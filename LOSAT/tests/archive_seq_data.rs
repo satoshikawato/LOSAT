@@ -1,14 +1,17 @@
-//! The nucleotide `Seq-data` of the BLAST archive (outfmt 11) packed four letters a byte
-//! (`ncbi2na`) or two (`ncbi4na`) at a time (`LOSAT_X_ARCHPACK`, `src/report/archive/bioseq.rs`).
+//! The nucleotide `Seq-data` of the BLAST archive (outfmt 11) and of the search strategy file
+//! (`-export_search_strategy`) packed four letters a byte (`ncbi2na`) or, through a table, two
+//! (`ncbi4na`) (`LOSAT_X_ARCHPACK`, `src/report/archive/bioseq.rs`).
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHPACK` is
-//! `0`, which packs one letter at a time. It acts on every nucleotide Bioseq the archive writes, so
-//! each search below runs its new path: the archive holds `ncbi2na` (records of A, C, G and T in
-//! either case) and `ncbi4na` (records with another letter). The property under test is that the
-//! archive, the messages and the exit status do not depend on the switch: BLASTN and TBLASTX with
-//! `-subject`, whose queries and subjects are both Bioseqs of the archive, of lengths 1 to 9 around
-//! each group of four letters and longer, in upper and lower case (`-lcase_masking`), with
-//! ambiguity codes.
+//! `0`, which packs one letter at a time. It acts on every nucleotide Bioseq the archive and the
+//! strategy file write, so each search below runs its new path: the archive holds `ncbi2na`
+//! (records of A, C, G and T in either case) and `ncbi4na` (records with another letter). The
+//! property under test is that the archive, the strategy file, the messages and the exit status do
+//! not depend on the switch: BLASTN and TBLASTX with `-subject`, whose queries and subjects are
+//! all Bioseqs of the archive, of lengths 1 to 9 around each group of four letters and longer, in
+//! upper and lower case (`-lcase_masking`), with ambiguity codes. With the `xstats` feature
+//! (`cargo test --all-features`) the `[X_STATS] ARCHPACK letters=N` line shows that the default
+//! packs the letters by four and by the table (N above 0) and `=0` does not (no line).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -16,6 +19,7 @@ use std::process::{Command, Output};
 mod temp_support;
 
 const OFF: (&str, &str) = ("LOSAT_X_ARCHPACK", "0");
+const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
 /// A FASTA file of `records` (title, letters) at `path`.
 fn write_fasta<T: AsRef<str>>(path: &Path, records: &[(T, Vec<u8>)]) {
@@ -46,6 +50,14 @@ fn losat(args: &[&str], switches: &[(&str, &str)]) -> Output {
         .expect("run LOSAT")
 }
 
+/// The count of the `[X_STATS] ARCHPACK letters=N` line of `stderr`; 0 when it has none.
+fn archpack_letters(stderr: &[u8]) -> u64 {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] ARCHPACK letters="))
+        .map_or(0, |count| count.parse().expect("a count"))
+}
+
 /// Letters of A, C, G and T from a fixed sequence (xorshift), `length` of them.
 fn letters(seed: u64, length: usize) -> Vec<u8> {
     let mut state = seed;
@@ -66,7 +78,19 @@ fn the_archive_does_not_depend_on_the_switch() {
     let mut lower = long.clone();
     lower[100..161].make_ascii_lowercase();
     let mut ambiguous = long.clone();
-    for (at, letter) in [(0, b'N'), (41, b'R'), (202, b'y'), (402, b'K')] {
+    for (at, letter) in [
+        (0, b'N'),
+        (41, b'R'),
+        (77, b'M'),
+        (99, b's'),
+        (123, b'W'),
+        (150, b'B'),
+        (181, b'd'),
+        (202, b'y'),
+        (250, b'H'),
+        (301, b'V'),
+        (402, b'K'),
+    ] {
         ambiguous[at] = letter;
     }
     let mut queries: Vec<(String, Vec<u8>)> = (1..=9)
@@ -90,6 +114,8 @@ fn the_archive_does_not_depend_on_the_switch() {
     write_fasta(&subject, &subjects);
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     for program in ["blastn", "tblastx"] {
+        let strategy_on = dir.join(format!("{program}-on.asn"));
+        let strategy_off = dir.join(format!("{program}-off.asn"));
         let args = [
             program,
             "-query",
@@ -97,9 +123,12 @@ fn the_archive_does_not_depend_on_the_switch() {
             "-subject",
             subject,
             "-lcase_masking",
+            "-export_search_strategy",
         ];
-        let on = losat(&args, &[]);
-        let off = losat(&args, &[OFF]);
+        let args_on = [&args[..], &[strategy_on.to_str().unwrap()]].concat();
+        let args_off = [&args[..], &[strategy_off.to_str().unwrap()]].concat();
+        let on = losat(&args_on, &[]);
+        let off = losat(&args_off, &[OFF]);
         assert!(
             on.status.success(),
             "{program}: {}",
@@ -111,5 +140,28 @@ fn the_archive_does_not_depend_on_the_switch() {
         assert_eq!(on.status.code(), off.status.code(), "{program}");
         assert!(on.stdout == off.stdout, "{program}: the archive differs");
         assert_eq!(on.stderr, off.stderr, "{program}");
+        let strategy = std::fs::read(&strategy_on).expect("read the strategy file");
+        let text = String::from_utf8_lossy(&strategy);
+        assert!(
+            text.contains("ncbi2na '"),
+            "{program}: strategy, no ncbi2na"
+        );
+        assert!(
+            text.contains("ncbi4na '"),
+            "{program}: strategy, no ncbi4na"
+        );
+        assert!(
+            strategy == std::fs::read(&strategy_off).expect("read the strategy file"),
+            "{program}: the strategy file differs"
+        );
+        if cfg!(feature = "xstats") {
+            let letters_on = archpack_letters(&losat(&args_on, &[STATS]).stderr);
+            let letters_off = archpack_letters(&losat(&args_off, &[STATS, OFF]).stderr);
+            assert!(
+                letters_on > 0,
+                "{program}: the default packed no letter by four"
+            );
+            assert_eq!(letters_off, 0, "{program}: =0 packed letters by four");
+        }
     }
 }

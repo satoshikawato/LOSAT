@@ -845,6 +845,31 @@ impl<'d> AlnMap<'d> {
         (length, gaps, gap_opens)
     }
 
+    /// The step `aln_seq_string` advances `row`'s screens by: `scrn_width` columns in the row's
+    /// letters (times its width, wrapping like NCBI's `TSeqPos`; 0 records no screens).
+    #[inline(always)]
+    fn screen_unit(&self, row: usize, scrn_width: u32) -> u32 {
+        scrn_width.wrapping_mul(self.width(row))
+    }
+
+    /// The number of screens `aln_seq_string` emits for `row`: its `aln_pos` after the last
+    /// segment, `(aln_stop + 1) * width` (the same wrapping sum), over `screen_unit`, rounded up;
+    /// its steps keep `scrn_pos` at whole units and its last block fills to the end. Exact while
+    /// that sum is below 2^31 letters. Past it NCBI's sum can wrap and the screen count it keeps
+    /// in an int be cut, and the count then depends on where the segments fall, which no count
+    /// made before the walk sees: so it sizes the screen deques only, where a wrong count costs
+    /// a regrow, never output.
+    fn screen_count(&self, row: usize, scrn_width: u32) -> usize {
+        match self.screen_unit(row, scrn_width) {
+            0 => 0,
+            unit => self
+                .aln_stop()
+                .wrapping_add(1)
+                .wrapping_mul(self.width(row))
+                .div_ceil(unit) as usize,
+        }
+    }
+
     /// `GetWholeAlnSeqString` of `row` and `buffer`, with the insert alignment starts, starts and
     /// lengths, `scrn_width`, and the screen lefts and rights (`whole_aln_seq_string`, outfmt 1-4), the
     /// letters read by `seq_string` (`GetSeqString`), or, without `letters`, its per-line
@@ -881,7 +906,7 @@ impl<'d> AlnMap<'d> {
         }
         let plus = self.is_positive_strand(row);
         let width = self.width(row);
-        let scrn_width = scrn_width.wrapping_mul(width);
+        let scrn_width = self.screen_unit(row, scrn_width);
         let record_coords = scrn_width != 0;
         if let Some(letters) = letters.as_mut() {
             letters.buffer.clear();
@@ -1086,10 +1111,12 @@ impl<'d> AlnMap<'d> {
         } else {
             self.ds.origins[row].saturating_sub(1)
         };
+        // Each screen deque allocated once, at the row's screen count.
+        let screens = self.screen_count(row, scrn_width);
         let mut buffer = Vec::new();
         let mut inserts = VecDeque::new();
-        let mut lefts = VecDeque::new();
-        let mut rights = VecDeque::new();
+        let mut lefts = VecDeque::with_capacity(screens);
+        let mut rights = VecDeque::with_capacity(screens);
         let mut wide_inserts: Option<Box<WideRowCoords>> = None;
         let mut wide_screens: Option<Box<WideRowCoords>> = None;
         let letters = Letters {

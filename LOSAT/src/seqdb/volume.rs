@@ -119,10 +119,17 @@ fn refuse_long_letters(
     if length <= i32::MAX as u64 {
         Ok(length as usize)
     } else {
-        Err(refusal(
-            "the sequence is longer than a signed 32-bit length",
-        ))
+        Err(long_letters_refusal(refusal))
     }
+}
+
+/// The refusal of `refuse_long_letters`, its words given to `refusal`: out of line and cold, so
+/// that the readers that check the limit keep only the comparison and stay small enough to
+/// inline into their callers.
+#[cold]
+#[inline(never)]
+fn long_letters_refusal(refusal: impl FnOnce(&str) -> SeqDbError) -> SeqDbError {
+    refusal("the sequence is longer than a signed 32-bit length")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
@@ -2085,6 +2092,7 @@ impl Volume {
     /// with NCBI's null pointer as its length of -1. A positive length past NCBI's signed 32-bit
     /// `int` is refused: LOSAT's readers of the letters, as NCBI's, hold a position in 32 bits
     /// (NCBI's own length wraps there, `ncbi_nucleotide_length`).
+    #[inline]
     pub fn nucleotide_letters_len(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let length = self
             .nucleotide_sequence_or_null_i64(oid, named)?

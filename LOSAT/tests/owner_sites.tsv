@@ -180,7 +180,7 @@ db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	7	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	feature/rg-ff3-5c: NCBI Int4 query length of a translated HSP's frame, the Bioseq length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147; blastxml2_format.cpp:109, 135)
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	5	5	feature/rg-ff3-5c: NCBI Int4 query length and a Hit's length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147, 398-399; blastxml2_format.cpp:109, 135, 410-411)
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	feature/rg-d2-ls NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	

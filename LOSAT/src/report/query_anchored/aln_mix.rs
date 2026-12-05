@@ -59,6 +59,7 @@
 //! so far is left out (`CAlnMixMatches::Add` throws, `Mix::add`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use super::{AddFlags, Denseg, Hsps, SeqKey, DENSEG_GAP, DENSEG_WIDE};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -331,10 +332,13 @@ fn begin(map: &BTreeMap<u64, u32>) -> It {
     map.keys().next().copied()
 }
 
-/// Moves `it` on by one (`it` is not `end()`).
+/// Moves `it` on by one (`it` is not `end()`): the first key past it.
+#[inline]
 fn next(map: &BTreeMap<u64, u32>, it: It) -> It {
     let key = it?;
-    map.range(key.checked_add(1)?..).next().map(|(&key, _)| key)
+    map.range((Bound::Excluded(key), Bound::Unbounded))
+        .next()
+        .map(|(&key, _)| key)
 }
 
 /// The last key of `map` (`--end()`), `None` when it is empty.
@@ -343,6 +347,7 @@ fn last(map: &BTreeMap<u64, u32>) -> It {
 }
 
 /// `--it` (`it` is not `begin()`): from `end()` the last key.
+#[inline]
 fn prev(map: &BTreeMap<u64, u32>, it: It) -> It {
     match it {
         None => map.keys().next_back().copied(),
@@ -351,6 +356,7 @@ fn prev(map: &BTreeMap<u64, u32>, it: It) -> It {
 }
 
 /// `lower_bound(key)`.
+#[inline]
 fn lower_bound(map: &BTreeMap<u64, u32>, key: u64) -> It {
     map.range(key..).next().map(|(&key, _)| key)
 }

@@ -229,7 +229,7 @@ struct StaleQuery {
 /// One subject group buffered for a held XML2/JSON query (`m_AccumulatedResults`).
 struct HeldHit {
     names: SubjectNames,
-    slen: i32,
+    slen: SubjectPos,
     hsps: Vec<(OwnedHsp, Vec<GapEditOp>)>,
     /// The exception that the HSP after `hsps` raised (`CaughtException`), raised again where
     /// the report writes that HSP; the query's later hits are not made.
@@ -1043,7 +1043,7 @@ impl Document {
                             });
                         }
                     }
-                    let mut hit = XmlHit::of(names, i64::from(slen));
+                    let mut hit = XmlHit::of(names, hit_len(slen));
                     if conflicted {
                         hit.unloaded = true;
                     }
@@ -1196,19 +1196,27 @@ impl Document {
 fn own_sources<'s>(
     own: &[(usize, usize)],
     sources: &'s [SubjectSource],
-    lengths: &[i32],
-) -> Vec<(usize, &'s SubjectSource, i32)> {
+    lengths: &[SubjectPos],
+) -> Vec<(usize, &'s SubjectSource, SubjectPos)> {
     own.iter()
         .map(|&(at, source)| (at, &sources[source], lengths[source]))
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
+/// The `Hit`'s `len` of a subject of length `slen` (`hit_subject`): NCBI's `int` of the length
+/// (`sequence::GetLength`, `GetBioseqLength`), also for a subject of 2^31 letters or more.
+fn hit_len(slen: SubjectPos) -> SubjectPos {
+    SubjectPos::from(slen as i32)
+}
+
 /// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
 /// not the hit's.
 fn own_source<'s>(
-    own: &[(usize, &'s SubjectSource, i32)],
+    own: &[(usize, &'s SubjectSource, SubjectPos)],
     at: usize,
-) -> Option<(&'s SubjectSource, i32)> {
+) -> Option<(&'s SubjectSource, SubjectPos)> {
     own.binary_search_by_key(&at, |&(align, _, _)| align)
         .ok()
         .map(|found| (own[found].1, own[found].2))
@@ -1347,7 +1355,7 @@ fn flush_held_iters(
                         ..Default::default()
                     });
                 }
-                let mut hit = XmlHit::of(&h.names, i64::from(h.slen));
+                let mut hit = XmlHit::of(&h.names, hit_len(h.slen));
                 if conflicted {
                     hit.unloaded = true;
                 }
@@ -1417,7 +1425,7 @@ fn build_subject_names(
     taxdb: &TaxdbRun,
     protein: bool,
     is_xml2: bool,
-) -> Result<(Vec<SubjectNames>, Vec<i32>, TaxdbNotes)> {
+) -> Result<(Vec<SubjectNames>, Vec<SubjectPos>, TaxdbNotes)> {
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
     let mut db_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = Vec::new();
@@ -1456,11 +1464,11 @@ fn build_subject_names(
                 let oid = db.oid(*ordinal);
                 let len = if db.seqtype() == SeqType::Protein {
                     db.protein_length(*ordinal)
-                        .map(|l| l as i32)
+                        .map(|l| l as SubjectPos)
                         .map_err(|e| database_error(e, PROGRAM))?
                 } else {
                     db.nucleotide_length(*ordinal)
-                        .map(|l| l as i32)
+                        .map(|l| l as SubjectPos)
                         .map_err(|e| database_error(e, PROGRAM))?
                 };
                 let rank = db_rank_of[idx].expect("database rank");
@@ -1497,10 +1505,10 @@ fn build_subject_names(
 
 /// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNames, i32)> {
+fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNames, SubjectPos)> {
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
-    let len = bioseq.length().unwrap_or(0) as i32;
+    let len = bioseq.length().unwrap_or(0);
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_believed(&believed, title, protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
@@ -1544,13 +1552,14 @@ impl<'r> HspMaker<'_, '_, 'r> {
     /// made the sequence map of a Bioseq that declares 4294967295 letters (`MadeMaps::map_length`),
     /// the map's length, or where that throws the names of NCBI's catch
     /// (`SubjectNames::of_lookup_throw`, of the Seq-align id) in place of the subject's own; with the
-    /// length the `Hit` writes (probes `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
+    /// length read, whose NCBI `int` the `Hit` writes (`hit_len`; probes `c_dlen_p`, `p_huge`,
+    /// `slen_huge` of agents 5A4 and 5A7).
     fn hit_subject(
         &self,
-        length: i32,
+        length: SubjectPos,
         source: Option<&SubjectSource>,
         aligns: &[ReadAlign<'_>],
-    ) -> Result<(Option<SubjectNames>, i32)> {
+    ) -> Result<(Option<SubjectNames>, SubjectPos)> {
         let key = source.and_then(BioseqKey::of_subject);
         match self.bioseq_length(key, length, "a subject Bioseq")? {
             Ok(length) => Ok((None, length)),
@@ -1566,20 +1575,22 @@ impl<'r> HspMaker<'_, '_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
     /// `GetBioseqLength` of the Bioseq `key` (`None`: a database sequence) that declares `length`
     /// letters: where NCBI's scope has made the sequence map of a Bioseq that declares 4294967295
-    /// letters (`MadeMaps::map_length`), the map's length (the `TSeqPos` as NCBI's `int`) or the
-    /// map's exception (`Err`), else `length`. `what` names the Bioseq in a refusal.
+    /// letters (`MadeMaps::map_length`), the map's length (its `TSeqPos`) or the map's exception
+    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the readers that keep NCBI's
+    /// `int` narrow it (`hit_len`, the query row's frame in `OwnedHsp::set_translated`), and a
+    /// subject's frame counts from it. `what` names the Bioseq in a refusal.
     fn bioseq_length(
         &self,
         key: Option<BioseqKey>,
-        length: i32,
+        length: SubjectPos,
         what: &str,
-    ) -> Result<std::result::Result<i32, crate::ncbi_exception::NcbiException>> {
+    ) -> Result<std::result::Result<SubjectPos, crate::ncbi_exception::NcbiException>> {
         let Some(key) = key else {
             return Ok(Ok(length));
         };
         match self.made.map_length(key, key.bioseq(self.scope)) {
             None => Ok(Ok(length)),
-            Some(Ok(map_length)) => Ok(Ok(map_length as i32)),
+            Some(Ok(map_length)) => Ok(Ok(SubjectPos::from(map_length))),
             Some(Err(RenderError::Exception(exception))) => Ok(Err(exception)),
             Some(Err(RenderError::Unsupported(part))) => Err(refused(&format!(
                 "{what} declaring 4294967295 letters with {part}"
@@ -1599,8 +1610,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         q_idx: usize,
         source: Option<&SubjectSource>,
         na: [bool; 2],
-        slen: i32,
-        own: &[(usize, &SubjectSource, i32)],
+        slen: SubjectPos,
+        own: &[(usize, &SubjectSource, SubjectPos)],
     ) -> Result<(
         Vec<(OwnedHsp, Vec<GapEditOp>)>,
         Option<crate::ncbi_exception::NcbiException>,
@@ -1650,8 +1661,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         q_idx: usize,
         source: Option<&SubjectSource>,
         na: [bool; 2],
-        slen: i32,
-        own: &[(usize, &SubjectSource, i32)],
+        slen: SubjectPos,
+        own: &[(usize, &SubjectSource, SubjectPos)],
     ) -> Result<()> {
         let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
             for align in aligns {
@@ -1689,7 +1700,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         q_idx: usize,
         source: &SubjectSource,
         na: [bool; 2],
-        slen: i32,
+        slen: SubjectPos,
         ops: &mut Vec<GapEditOp>,
     ) -> Result<OwnedHsp> {
         let both_na = na[0] && na[1];
@@ -1699,18 +1710,18 @@ impl<'r> HspMaker<'_, '_, 'r> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-154
         // `GetBioseqLength` of each row, read for every HSP before its letters, so that a map
         // which an earlier HSP's read made gives its length (`bioseq_length`); where one throws,
-        // NCBI's `catch` adds the HSP as is. NCBI keeps the lengths in a 32-bit signed integer
-        // (Int4 truncation of the query's declared length).
+        // NCBI's `catch` adds the HSP as is. NCBI keeps the lengths in a 32-bit signed integer;
+        // LOSAT keeps their values, and the frames narrow the query's (`set_translated`).
         let [query_key, subject_key] = row_keys((q_idx, &self.scope.queries[q_idx]), source);
         let declared = [
             (
                 query_key,
-                self.scope.queries[q_idx].length as i32,
+                self.scope.queries[q_idx].length,
                 "a query Bioseq",
             ),
             (subject_key, slen, "a subject Bioseq"),
         ];
-        let mut lengths = [0; 2];
+        let mut lengths: [SubjectPos; 2] = [0; 2];
         for (length, (key, declared, what)) in lengths.iter_mut().zip(declared) {
             match self.bioseq_length(key, declared, what)? {
                 Ok(read) => *length = read,
@@ -1845,19 +1856,20 @@ impl OwnedHsp {
     /// Sets the frames of a translated HSP (a Std-seg's), whose positions are the Std-seg's
     /// (`GetSeqStart` / `GetSeqStop`, the record's nucleotides of a translated row, lower first):
     /// the frame of each nucleotide row (`na`) by the strand of the Dense-seg's row (`strands`)
-    /// and the row's length that the HSP read (`lengths`, `GetBioseqLength`), as the search
-    /// programs' reports write them, and the frames as set (`framed`); and of a query row of
-    /// codons (`query_width` 3), the walk of its residues, from the highest nucleotide on the
-    /// minus strand (`XmlHsp::query_first`).
+    /// and the row's length that the HSP read (`lengths`, `GetBioseqLength`, as the row holds it:
+    /// `AlignRow::signed_pos`), as the search programs' reports write them, and the frames as set
+    /// (`framed`); and of a query row of codons (`query_width` 3), the walk of its residues, from
+    /// the highest nucleotide on the minus strand (`XmlHsp::query_first`).
     fn set_translated(
         &mut self,
         na: [bool; 2],
         strands: [Strand; 2],
         query_width: u32,
-        lengths: [i32; 2],
+        lengths: [SubjectPos; 2],
     ) {
-        // The query's positions and both lengths are NCBI's `int`s (the frame's arithmetic is
-        // theirs); the subject's positions are `SubjectPos` (line RG-D2 item ls).
+        // The query's positions and length are NCBI's `int`s (the frame's arithmetic is theirs);
+        // the subject's positions and length are their values (line RG-D2 item ls), so that a
+        // minus-strand subject's frame counts from its true length, as the searches' do.
         let ends: [(SubjectPos, SubjectPos); 2] = [
             (self.query_from.into(), self.query_to.into()),
             (self.hit_from, self.hit_to),
@@ -1865,7 +1877,8 @@ impl OwnedHsp {
         let frames: [i32; 2] = std::array::from_fn(|row| {
             let (from, to) = ends[row];
             if na[row] {
-                translation_frame(strands[row] != Strand::Minus, from, to, lengths[row].into())
+                let length = AlignRow::of(row).signed_pos(lengths[row]);
+                translation_frame(strands[row] != Strand::Minus, from, to, length)
             } else {
                 0
             }

@@ -293,9 +293,9 @@ fn hit_positions_past_int4_are_their_values() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
 /// A translated HSP's frames come from each nucleotide row's strand, positions and the length
-/// the HSP read (a minus-strand frame from the length, in NCBI's `int`); only a nucleotide row's
-/// frame is set; a query row of codons walks its residues from its lower position on the plus
-/// strand and from its higher one on the minus strand.
+/// the HSP read (a minus-strand frame from the length: the query's NCBI `int`, a subject's true
+/// length); only a nucleotide row's frame is set; a query row of codons walks its residues from
+/// its lower position on the plus strand and from its higher one on the minus strand.
 #[test]
 fn translated_hsp_frames_follow_strand_length_and_query_width() {
     use crate::report::serial::seqalign::Strand;
@@ -323,12 +323,17 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&bx), (-1, 0, [true, false]));
     assert_eq!(walk(&bx), (30, -3));
     // The length the HSP read decides a minus-strand frame: 101 letters, or 4294967295 letters
-    // declared (NCBI's `int` -1) where no map gives the length.
+    // declared where no map gives the length, the query's NCBI `int` -1.
     let mut bx = hsp((5, 31), (2, 10));
     bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [101, 40]);
     assert_eq!(frames(&bx).0, -2);
     let mut bx = hsp((5, 31), (2, 10));
-    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [-1, 40]);
+    bx.set_translated(
+        [true, false],
+        [Strand::Minus, Strand::Plus],
+        3,
+        [u32::MAX.into(), 40],
+    );
     assert_eq!(frames(&bx).0, 1);
     // TBLASTN: the subject's frame only; a protein query row walks one residue at a time.
     let mut tn = hsp((3, 12), (20, 49));
@@ -340,6 +345,18 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     let mut tn = hsp((3, 12), ((1 << 32) + 1, (1 << 32) + 30));
     tn.set_translated([false, true], [Strand::Plus, Strand::Plus], 1, [12, 60]);
     assert_eq!(frames(&tn), (0, 2, [false, true]));
+    // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
+    // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
+    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    let long: SubjectPos = (1 << 31) + 10;
+    let mut tn = hsp((3, 12), (long - 29, long - 1));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
+    assert_eq!(frames(&tn), (0, -2, [false, true]));
+    assert_eq!(
+        frames(&tn).1,
+        translation_frame(false, long - 29, long - 1, long)
+    );
+    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);

@@ -2695,6 +2695,103 @@ l5_loc_db_av3_17sqsr	-archive in/loc_db_av3.asn -outfmt "17 SQ SR"
 l5_loc_db_av4_17	-archive in/loc_db_av4.asn -outfmt 17
 l5_loc_db_av4_17sqsr	-archive in/loc_db_av4.asn -outfmt "17 SQ SR"
 l5_loc_db_av4_5	-archive in/loc_db_av4.asn -outfmt 5
+# Rows of item L2Q (line RG-F3, agents L2Q-1 to L2Q-4 of ad-RG-F3-47, 2026-12-05; review R-5l-3 L-2): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, at every output format. in/l5_l2_na.asn and in/l5_l2_aa.asn (made by hand from in/bn.asn): query 1 gb AB000011 (no version) and query 2 gb AB000011.1 of the other molecule type, the Seq-align naming gb AB000011.1 (so query 1's result): every format shows the HSP with the sequence that the row's query id finds (query 2), the block with query 1; where that sequence is a protein in the BLASTN archive, the query-anchored formats 1 to 4 write nothing of the section after its line feed (the mix holds both molecule types). in/l2q_sev.asn (protein query 1 and nucleotide query 2, both gb AB000011.1) and in/l2q_sevn.asn (two nucleotide queries of gb AB000011.1, other letters): the id finds the first query added, for the rows and the blocks.
+l5_l2_na_0	-archive in/l5_l2_na.asn -outfmt 0
+l5_l2_na_0h	-archive in/l5_l2_na.asn -html -outfmt 0
+l5_l2_na_1	-archive in/l5_l2_na.asn -outfmt 1
+l5_l2_na_2	-archive in/l5_l2_na.asn -outfmt 2
+l5_l2_na_3	-archive in/l5_l2_na.asn -outfmt 3
+l5_l2_na_4	-archive in/l5_l2_na.asn -outfmt 4
+l5_l2_na_5	-archive in/l5_l2_na.asn -outfmt 5
+l5_l2_na_6	-archive in/l5_l2_na.asn -outfmt 6
+l5_l2_na_6c	-archive in/l5_l2_na.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_na_7	-archive in/l5_l2_na.asn -outfmt 7
+l5_l2_na_7c	-archive in/l5_l2_na.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_na_8	-archive in/l5_l2_na.asn -outfmt 8
+l5_l2_na_9	-archive in/l5_l2_na.asn -outfmt 9
+l5_l2_na_10	-archive in/l5_l2_na.asn -outfmt 10
+l5_l2_na_10c	-archive in/l5_l2_na.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_na_11	-archive in/l5_l2_na.asn -outfmt 11
+l5_l2_na_12	-archive in/l5_l2_na.asn -outfmt 12
+l5_l2_na_13	-archive in/l5_l2_na.asn -outfmt 13 -out @OUT@/o.json
+l5_l2_na_14	-archive in/l5_l2_na.asn -outfmt 14 -out @OUT@/o.xml
+l5_l2_na_15	-archive in/l5_l2_na.asn -outfmt 15
+l5_l2_na_16	-archive in/l5_l2_na.asn -outfmt 16
+l5_l2_na_17	-archive in/l5_l2_na.asn -outfmt 17
+l5_l2_na_17sqsr	-archive in/l5_l2_na.asn -outfmt "17 SQ SR"
+l5_l2_na_18	-archive in/l5_l2_na.asn -outfmt 18
+l5_l2_aa_0	-archive in/l5_l2_aa.asn -outfmt 0
+l5_l2_aa_0h	-archive in/l5_l2_aa.asn -html -outfmt 0
+l5_l2_aa_1	-archive in/l5_l2_aa.asn -outfmt 1
+l5_l2_aa_2	-archive in/l5_l2_aa.asn -outfmt 2
+l5_l2_aa_3	-archive in/l5_l2_aa.asn -outfmt 3
+l5_l2_aa_4	-archive in/l5_l2_aa.asn -outfmt 4
+l5_l2_aa_5	-archive in/l5_l2_aa.asn -outfmt 5
+l5_l2_aa_6	-archive in/l5_l2_aa.asn -outfmt 6
+l5_l2_aa_6c	-archive in/l5_l2_aa.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_aa_7	-archive in/l5_l2_aa.asn -outfmt 7
+l5_l2_aa_7c	-archive in/l5_l2_aa.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_aa_8	-archive in/l5_l2_aa.asn -outfmt 8
+l5_l2_aa_9	-archive in/l5_l2_aa.asn -outfmt 9
+l5_l2_aa_10	-archive in/l5_l2_aa.asn -outfmt 10
+l5_l2_aa_10c	-archive in/l5_l2_aa.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l5_l2_aa_11	-archive in/l5_l2_aa.asn -outfmt 11
+l5_l2_aa_12	-archive in/l5_l2_aa.asn -outfmt 12
+l5_l2_aa_13	-archive in/l5_l2_aa.asn -outfmt 13 -out @OUT@/o.json
+l5_l2_aa_14	-archive in/l5_l2_aa.asn -outfmt 14 -out @OUT@/o.xml
+l5_l2_aa_15	-archive in/l5_l2_aa.asn -outfmt 15
+l5_l2_aa_16	-archive in/l5_l2_aa.asn -outfmt 16
+l5_l2_aa_17	-archive in/l5_l2_aa.asn -outfmt 17
+l5_l2_aa_17sqsr	-archive in/l5_l2_aa.asn -outfmt "17 SQ SR"
+l5_l2_aa_18	-archive in/l5_l2_aa.asn -outfmt 18
+l2q_sev_0	-archive in/l2q_sev.asn -outfmt 0
+l2q_sev_0h	-archive in/l2q_sev.asn -html -outfmt 0
+l2q_sev_1	-archive in/l2q_sev.asn -outfmt 1
+l2q_sev_2	-archive in/l2q_sev.asn -outfmt 2
+l2q_sev_3	-archive in/l2q_sev.asn -outfmt 3
+l2q_sev_4	-archive in/l2q_sev.asn -outfmt 4
+l2q_sev_5	-archive in/l2q_sev.asn -outfmt 5
+l2q_sev_6	-archive in/l2q_sev.asn -outfmt 6
+l2q_sev_6c	-archive in/l2q_sev.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sev_7	-archive in/l2q_sev.asn -outfmt 7
+l2q_sev_7c	-archive in/l2q_sev.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sev_8	-archive in/l2q_sev.asn -outfmt 8
+l2q_sev_9	-archive in/l2q_sev.asn -outfmt 9
+l2q_sev_10	-archive in/l2q_sev.asn -outfmt 10
+l2q_sev_10c	-archive in/l2q_sev.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sev_11	-archive in/l2q_sev.asn -outfmt 11
+l2q_sev_12	-archive in/l2q_sev.asn -outfmt 12
+l2q_sev_13	-archive in/l2q_sev.asn -outfmt 13 -out @OUT@/o.json
+l2q_sev_14	-archive in/l2q_sev.asn -outfmt 14 -out @OUT@/o.xml
+l2q_sev_15	-archive in/l2q_sev.asn -outfmt 15
+l2q_sev_16	-archive in/l2q_sev.asn -outfmt 16
+l2q_sev_17	-archive in/l2q_sev.asn -outfmt 17
+l2q_sev_17sqsr	-archive in/l2q_sev.asn -outfmt "17 SQ SR"
+l2q_sev_18	-archive in/l2q_sev.asn -outfmt 18
+l2q_sevn_0	-archive in/l2q_sevn.asn -outfmt 0
+l2q_sevn_0h	-archive in/l2q_sevn.asn -html -outfmt 0
+l2q_sevn_1	-archive in/l2q_sevn.asn -outfmt 1
+l2q_sevn_2	-archive in/l2q_sevn.asn -outfmt 2
+l2q_sevn_3	-archive in/l2q_sevn.asn -outfmt 3
+l2q_sevn_4	-archive in/l2q_sevn.asn -outfmt 4
+l2q_sevn_5	-archive in/l2q_sevn.asn -outfmt 5
+l2q_sevn_6	-archive in/l2q_sevn.asn -outfmt 6
+l2q_sevn_6c	-archive in/l2q_sevn.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sevn_7	-archive in/l2q_sevn.asn -outfmt 7
+l2q_sevn_7c	-archive in/l2q_sevn.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sevn_8	-archive in/l2q_sevn.asn -outfmt 8
+l2q_sevn_9	-archive in/l2q_sevn.asn -outfmt 9
+l2q_sevn_10	-archive in/l2q_sevn.asn -outfmt 10
+l2q_sevn_10c	-archive in/l2q_sevn.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_sevn_11	-archive in/l2q_sevn.asn -outfmt 11
+l2q_sevn_12	-archive in/l2q_sevn.asn -outfmt 12
+l2q_sevn_13	-archive in/l2q_sevn.asn -outfmt 13 -out @OUT@/o.json
+l2q_sevn_14	-archive in/l2q_sevn.asn -outfmt 14 -out @OUT@/o.xml
+l2q_sevn_15	-archive in/l2q_sevn.asn -outfmt 15
+l2q_sevn_16	-archive in/l2q_sevn.asn -outfmt 16
+l2q_sevn_17	-archive in/l2q_sevn.asn -outfmt 17
+l2q_sevn_17sqsr	-archive in/l2q_sevn.asn -outfmt "17 SQ SR"
+l2q_sevn_18	-archive in/l2q_sevn.asn -outfmt 18
 # Rows of item 6e, psiblast (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 H-1, 2026-12-04): NCBI BLAST+ 2.17.0, the official release build on the local machine, every row run twice byte-identical under unshare -rnu with BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_unr.asn (in/loc_ps1.asn with the location's Seq-id and the Seq-aligns' query ids set to the local id nowhere, as a psiblast -parse_deflines search of a FASTA query with a local id writes it; neither the database nor a subject holds it) at -outfmt 0 to 4, with -html and with -logfile (in a directory that exists: NCBI writes its posts to the log file and nothing to the standard error): NCBI writes the result set's heading `Results from round 1` before its post of the query that it does not resolve, exit status 255; in/r_batch_ps_unr.asn: in/loc_ps1.asn followed by in/r_ps_unr.asn (two archive objects).
 r_ps_unr_0	-archive in/r_ps_unr.asn -outfmt 0
 r_ps_unr_0h	-archive in/r_ps_unr.asn -html -outfmt 0

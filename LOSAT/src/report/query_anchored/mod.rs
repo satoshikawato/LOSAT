@@ -306,7 +306,11 @@ impl Hsps {
         let width = |protein: bool| if protein { 1 } else { 3 };
         let mixed = (protein && nucleotide) || self.translate_nuc_to_nuc;
         MixWidths {
-            query: if mixed { width(query_protein) } else { self.query_width },
+            query: if mixed {
+                width(query_protein)
+            } else {
+                self.query_width
+            },
             subject: if mixed {
                 width(subject_protein)
             } else {

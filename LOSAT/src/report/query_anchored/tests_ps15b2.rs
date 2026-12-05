@@ -134,7 +134,11 @@ fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
 fn widths_of(hsps: &Hsps, query: SeqKey) -> (u32, u32, bool) {
     let group: Vec<usize> = (0..hsps.hsps.len()).collect();
     let widths = hsps.mix_widths(&group);
-    (widths.of(0, query), widths.of(1, SeqKey::Subject(0)), widths.set)
+    (
+        widths.of(0, query),
+        widths.of(1, SeqKey::Subject(0)),
+        widths.set,
+    )
 }
 
 #[test]

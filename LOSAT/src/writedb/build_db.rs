@@ -823,6 +823,11 @@ impl<'a> BuildDatabase<'a> {
         &self.output_dbname
     }
 
+    /// The run's files (`OpenFiles`), which note a failed write of an output of the build.
+    pub(crate) fn files(&self) -> &OpenFiles {
+        &self.files
+    }
+
     /// The path of the database's files (`new`): NCBI's name of the database
     /// (`GetOutputDbName`), or where the run's files placed them.
     pub(crate) fn database_path(&self) -> &[u8] {

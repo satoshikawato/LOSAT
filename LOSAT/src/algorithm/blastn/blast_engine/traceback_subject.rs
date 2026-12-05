@@ -317,7 +317,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:234-246
         // Report tree containment and the later E-value reap as separate
         // phases, preserving the same ordering as NCBI traceback cleanup.
-        eprintln!(
+        crate::report::ostream::diag_line!(
                 "[DEBUG] Phase 2 breakdown: step1(extract)={}, step2(purge1)={} (-{}), step3(reeval)={} (-{}), step4(purge2)={} (-{}), step6(tree)={} (-{}), evalue_reap={} (-{})",
                 hits_step1,
                 hits_step2, hits_step1 - hits_step2,

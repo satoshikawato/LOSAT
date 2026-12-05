@@ -7607,9 +7607,9 @@ fn refuse_loaded_before_archive(
     held: &HeldBefore<'_>,
     program: &str,
 ) -> anyhow::Result<()> {
-    let loads: Vec<usize> = (0..records.len())
-        .filter(|&index| held.holds(index))
-        .collect();
+    let loaded: Vec<bool> = (0..records.len()).map(|index| held.holds(index)).collect();
+    let loaded = loaded.as_slice();
+    let loads: Vec<usize> = (0..records.len()).filter(|&index| loaded[index]).collect();
     if loads.is_empty() {
         return Ok(());
     }
@@ -7659,7 +7659,7 @@ fn refuse_loaded_before_archive(
         .filter_map(|(key, loads)| Some((weak.get(key)?, loads)))
         .flat_map(|(indices, loads)| {
             indices.iter().copied().filter(move |&index| {
-                !held.holds(index) && loads.iter().any(|&found| finds(index, found))
+                !loaded[index] && loads.iter().any(|&found| finds(index, found))
             })
         })
         .min();

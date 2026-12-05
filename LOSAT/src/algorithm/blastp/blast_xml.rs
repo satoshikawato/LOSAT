@@ -462,8 +462,8 @@ fn write_documents<W: StructuredXml>(
                 let Some(hit_list) = hit_list else {
                     return Ok(());
                 };
-                let lists =
-                    &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+                let lists = &hit_list.hsplist_array
+                    [..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
                 // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
                 let ranges = hit_ranges(
                     lists,
@@ -485,8 +485,9 @@ fn write_documents<W: StructuredXml>(
                             }
                         })?;
                     } else if posting && hit.lookup_throws.is_none() {
-                        // A held report's reads of the definition lines post nothing: psiblast and
-                        // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
+                        // A held report's reads of the definition lines post nothing: psiblast
+                        // and deltablast refuse a database whose titles post
+                        // (`TitleReads::of_outfmts`).
                         held_texts.push(taxdb_printer.held_hit(subject)?);
                     }
                     sink.hit(&hit, |hsps| {
@@ -541,7 +542,10 @@ fn write_documents<W: StructuredXml>(
     // A held report that the call keeps is made at a later arrival, the stop or the epilog; one
     // that a run which stops after the call holds is never made (`written_queries`).
     if !(xml.epilog || xml.stops || kept.is_empty()) {
-        bail!("LOSAT: the held report of a call without psiblast's rounds is never made");
+        bail!(
+            "LOSAT internal error: the held report of a call without psiblast's rounds is never \
+             made"
+        );
     }
     if xml.epilog {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
@@ -626,8 +630,8 @@ impl<'c> HeldRecords for CallRecords<'c> {
         });
         if answer.is_some_and(|answer| HeldRecord::written(answer) != record) {
             bail!(
-                "LOSAT: the held report's Hit of subject {} writes another record where NCBI \
-                 makes the report",
+                "LOSAT internal error: the held report's Hit of subject {} writes another record \
+                 where NCBI makes the report",
                 hit.s_idx
             );
         }

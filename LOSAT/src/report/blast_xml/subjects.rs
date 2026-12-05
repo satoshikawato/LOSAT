@@ -625,7 +625,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         self.names
             .get(s_idx)
             .and_then(Option::as_ref)
-            .context("LOSAT: the names of a held report's subject were not made")
+            .context("LOSAT internal error: the names of a held report's subject were not made")
     }
 }
 

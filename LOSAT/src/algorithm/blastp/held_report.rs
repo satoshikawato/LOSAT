@@ -93,7 +93,10 @@ impl HeldRecord {
 impl HeldSearch {
     /// The `Search` that the document writes for this one, whose query shows the id, title and
     /// length `shown` (`HeldRecords::search`).
-    pub(crate) fn xml_query<'s>(&'s self, (id, title, len): (&'s [u8], &'s [u8], i32)) -> XmlQuery<'s> {
+    pub(crate) fn xml_query<'s>(
+        &'s self,
+        (id, title, len): (&'s [u8], &'s [u8], i32),
+    ) -> XmlQuery<'s> {
         XmlQuery {
             id,
             title,

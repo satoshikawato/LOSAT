@@ -30,6 +30,19 @@ fn run(matrix: &FormattingMatrix) -> XmlRun<'_> {
 }
 
 fn writer(kind: Xml2Kind) -> Xml2Writer {
+    writer_of(kind, None)
+}
+
+/// A writer of the test's run that holds each report until the next query's arrives
+/// (`Xml2Document::holds_back`: an iterative search).
+fn held_writer(kind: Xml2Kind) -> Xml2Writer {
+    writer_of(kind, Some(crate::report::record::ProgramType::PsiBlast))
+}
+
+fn writer_of(
+    kind: Xml2Kind,
+    program_type: Option<crate::report::record::ProgramType>,
+) -> Xml2Writer {
     Xml2Writer::new(
         kind,
         Xml2Run {
@@ -39,7 +52,7 @@ fn writer(kind: Xml2Kind) -> Xml2Writer {
             cbs: 2,
             query_gencode: None,
             db_gencode: None,
-            program_type: None,
+            program_type,
             query_dropped: false,
         },
     )
@@ -154,11 +167,12 @@ impl HeldRecords for Records {
     type Hit = HeldSearchHit;
 
     fn search<'s>(&'s self, search: &'s HeldSearch) -> (XmlQuery<'s>, &'s [HeldSearchHit]) {
-        assert_eq!(search.query, 0);
-        (
-            search.xml_query((b"Query_1", b"q2 T letters", 12)),
-            &search.hits,
-        )
+        let id: &[u8] = match search.query {
+            0 => b"Query_1",
+            1 => b"Query_2",
+            query => panic!("no query {query} in the test's run"),
+        };
+        (search.xml_query((id, b"q2 T letters", 12)), &search.hits)
     }
 
     fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
@@ -177,11 +191,7 @@ impl HeldRecords for Records {
         })
     }
 
-    fn hsps(
-        &self,
-        hit: &HeldSearchHit,
-        each: impl FnMut(&BlastpHsp) -> Result<()>,
-    ) -> Result<()> {
+    fn hsps(&self, hit: &HeldSearchHit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
         hit.hsps.iter().try_for_each(each)
     }
 }
@@ -202,6 +212,14 @@ fn search(joins: bool) -> HeldSearch {
         searched: true,
         joins,
         hits: vec![hit(), hit()],
+    }
+}
+
+/// The `Search` of query `query` without rounds (`search`).
+fn query_search(query: usize) -> HeldSearch {
+    HeldSearch {
+        query,
+        ..search(false)
     }
 }
 
@@ -347,4 +365,83 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
         |_, _| Ok(()),
     );
     assert!(kept_fewer.is_err());
+}
+
+/// Writes the held report `search`, kept until NCBI makes it at the arrival `at` with the
+/// subject's own loads, as a call without rounds does (`blast_xml::make_kept`).
+fn write_kept(
+    document: &mut Xml2Writer,
+    run: &XmlRun<'_>,
+    (search, at): (&HeldSearch, usize),
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    let made = HeldMade {
+        at,
+        hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
+        answers: vec![HitLoad::Loaded; search.hits.len()],
+        thrown: None,
+    };
+    write_held_report(
+        (document, run),
+        (&Records::new(), std::slice::from_ref(search)),
+        &made,
+        (None, None),
+        out,
+        |_, _| Ok(()),
+    )?;
+    document.hold_hits(Vec::new());
+    Ok(())
+}
+
+// Line PS, PS15b-7 S3a: a call without psiblast's rounds keeps each query's held report and
+// writes it at the next query's arrival and at the epilog (`blast_xml::make_kept`,
+// `StructuredXml::write_made`): the document of two queries has the bytes of the one whose writer
+// held each report until the next query's report (`Xml2Document::report`); XML2 and JSON alike.
+#[test]
+fn a_held_report_written_at_the_arrival_has_the_bytes_of_the_report_held_until_it() {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let records = Records::new();
+    let searches = [query_search(0), query_search(1)];
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        // Each report held by the writer until the next query's is made.
+        let mut held = held_writer(kind);
+        let mut today = Vec::new();
+        for search in &searches {
+            held.arrive(None);
+            let (query, hits) = records.search(search);
+            held.query(&run, &query, &mut today, |sink| {
+                for hit in hits {
+                    sink.hit(&Records::own_hit(), |hsps| {
+                        records.hsps(hit, |hsp| {
+                            write_hsp(hsps, hsp, records.own.first(), (None, None))
+                        })
+                    })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+            held.hold_hits(Vec::new());
+        }
+        held.arrive(None);
+        held.finish(&mut today).unwrap();
+        // Each report kept and written where the next query arrives, the last at the epilog.
+        let mut made = held_writer(kind);
+        let mut out = Vec::new();
+        for at in 0..searches.len() {
+            if let Some(kept) = at.checked_sub(1) {
+                write_kept(&mut made, &run, (&searches[kept], at), &mut out).unwrap();
+            }
+            made.arrive(None);
+            made.write_made(&mut out).unwrap();
+        }
+        write_kept(&mut made, &run, (&searches[1], 2), &mut out).unwrap();
+        made.arrive(None);
+        made.finish(&mut out).unwrap();
+        assert!(!today.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&today)
+        );
+    }
 }

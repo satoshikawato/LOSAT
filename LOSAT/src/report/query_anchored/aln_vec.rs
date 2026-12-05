@@ -825,8 +825,11 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
     /// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
-    /// (A row's positions lie in its sequence and a row of width 3 has whole codons: the
-    /// `TranslateNAToAA` throw is an internal error here.) A segment of length 0 (an HSP of length
+    /// A row of width 3 whose slice is not whole codons (one clipped at the end of a protein
+    /// Bioseq that NCBI's scope finds for a nucleotide row, `blast_formatter`'s archive) throws
+    /// `TranslateNAToAA` (`TranslateNaToAa`): outfmt 0 skips its HSP (`read_aln_rows`,
+    /// `PairwiseEdge::NullbSkipTranslate`) and `super::write_section` its group, as NCBI's `try`
+    /// does. A segment of length 0 (an HSP of length
     /// 0, `serial::seqalign::empty_row_segments`) reads `seq_from` to `seq_from - 1`, whose
     /// `GetSeqData` interval is empty (`seq_to + 1` is `seq_from` in the unsigned `TSeqPos`, also
     /// at position 0): no letter, and still a translation, which `GetTransTable` makes of the

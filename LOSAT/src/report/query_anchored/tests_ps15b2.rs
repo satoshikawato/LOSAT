@@ -128,7 +128,9 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
 /// `None`: the program's). None: empty.
 fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
     push_btop(&mut hsps, 0, 1, 1, "10");
-    hsps.set_subject_proteins(|_| found);
+    if let Some(found) = found {
+        hsps.set_subject_proteins(&[found]);
+    }
     aln_mix::merge(&hsps, &[0])
         .ok()
         .flatten()

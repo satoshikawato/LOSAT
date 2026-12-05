@@ -5976,9 +5976,13 @@ fn write_anchored_section<W: Write>(
     };
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     // Each subject's rows take the molecule of the Bioseq that NCBI's scope finds for its Seq-id
-    // (`ReportSequences::subject_protein`, `CAlnMixSeq::m_IsAA`).
+    // (`ReportSequences::subject_proteins`, `CAlnMixSeq::m_IsAA`), read once for the section;
+    // the searches' HSPs keep the program's.
+    let of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
     let mut hsps = hsps_of(sequences);
-    hsps.set_subject_proteins(|s_idx| sequences.subject_protein(s_idx));
+    if let Some(found) = of_query.found() {
+        hsps.set_subject_proteins(found);
+    }
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs
     // as a nucleotide query's (its Bioseq is not a protein), then each merged frame's display
     // throws and is caught; where the merge throws `CAlnException`, LOSAT reproduces it, and where
@@ -6001,7 +6005,7 @@ fn write_anchored_section<W: Write>(
         },
         config.line_length,
         &hsps,
-        &super::query_anchored::OfQuery { sequences, q_idx },
+        &of_query,
     )
 }
 

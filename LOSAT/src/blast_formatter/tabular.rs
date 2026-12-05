@@ -1816,8 +1816,8 @@ impl SubjectSource {
         queries: &[QueryEntry<'_>],
         db: Option<&SeqDb>,
     ) -> bool {
-        // `Seq-inst.mol` 3: aa.
-        let aa = |bioseq: Bioseq<'_>| bioseq.molecule() == 3;
+        let aa =
+            |bioseq: Bioseq<'_>| bioseq.molecule() == crate::report::archive::read::queries::MOL_AA;
         match *self {
             SubjectSource::Database { .. } => {
                 db.expect("a database subject").seqtype() == SeqType::Protein

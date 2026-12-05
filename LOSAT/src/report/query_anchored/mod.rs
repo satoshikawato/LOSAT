@@ -233,12 +233,13 @@ impl Hsps {
     }
 
     /// Sets each HSP's `Hsp::subject_protein` to whether NCBI's scope finds its subject's Bioseq a
-    /// protein (`protein_of`; `None` keeps the program's). A Bioseq the scope finds for a
-    /// subject's id (`blast_formatter`'s archive: a database's or a Bioseq record's of another
-    /// molecule than the program's) gives its own molecule to `CAlnMixSeq::m_IsAA`.
-    pub(crate) fn set_subject_proteins(&mut self, protein_of: impl Fn(u32) -> Option<bool>) {
+    /// protein (`found`, by subject index: `ReportSequences::subject_proteins`; a subject past it
+    /// keeps the program's). A Bioseq the scope finds for a subject's id (`blast_formatter`'s
+    /// archive: a database's or a Bioseq record's of another molecule than the program's) gives
+    /// its own molecule to `CAlnMixSeq::m_IsAA`.
+    pub(crate) fn set_subject_proteins(&mut self, found: &[bool]) {
         for hsp in &mut self.hsps {
-            if let Some(protein) = protein_of(hsp.0) {
+            if let Some(&protein) = found.get(hsp.0 as usize) {
                 hsp.3 = protein;
             }
         }
@@ -605,8 +606,9 @@ pub(crate) trait Sequences {
     /// The size of `seq`'s sequence vector where a row can read past its end, which
     /// `aln_vec::AlnMap::seq_string` then reads as `GetSeqString` does
     /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
-    /// letters (a holder shorter than the subject, line DBID hr-2), the tabular formats' rows.
-    /// `None` where every row lies in its sequence.
+    /// letters (a holder shorter than the subject, line DBID hr-2), `blast_formatter`'s subjects
+    /// (the Bioseq that NCBI's scope finds for a subject's Seq-id, which can be shorter than its
+    /// rows), the tabular formats' rows. `None` where every row lies in its sequence.
     fn size(&self, _seq: SeqKey) -> Option<u32> {
         None
     }
@@ -668,11 +670,12 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
-    /// Whether the Bioseq that NCBI's scope finds for subject `s_idx`'s Seq-id is a protein
-    /// (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where it can be of
-    /// another kind than the program's subjects (`blast_formatter`'s archive: a database's or a
-    /// query's Bioseq); `None` where it is the program's.
-    fn subject_protein(&self, _s_idx: u32) -> Option<bool> {
+    /// Whether the Bioseq that NCBI's scope finds for each subject's Seq-id is a protein, by
+    /// subject index (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where
+    /// it can be of another kind than the program's subjects (`blast_formatter`'s archive: a
+    /// database's or a query's Bioseq), read once per section; `None` where every subject is the
+    /// program's (the searches: their HSPs and rows keep the program's molecule without a read).
+    fn subject_proteins(&self) -> Option<&[bool]> {
         None
     }
 
@@ -704,8 +707,26 @@ pub(crate) trait ReportSequences: Sync {
 
 /// The [`Sequences`] of query `q_idx`'s section, a subject's key being its index.
 pub(crate) struct OfQuery<'a> {
-    pub(crate) sequences: &'a dyn ReportSequences,
-    pub(crate) q_idx: usize,
+    sequences: &'a dyn ReportSequences,
+    q_idx: usize,
+    /// `ReportSequences::subject_proteins`, read once for the section.
+    found: Option<&'a [bool]>,
+}
+
+impl<'a> OfQuery<'a> {
+    pub(crate) fn new(sequences: &'a dyn ReportSequences, q_idx: usize) -> Self {
+        Self {
+            sequences,
+            q_idx,
+            found: sequences.subject_proteins(),
+        }
+    }
+
+    /// Whether NCBI's scope finds each subject's Bioseq a protein, where the report's sequences
+    /// tell (`ReportSequences::subject_proteins`).
+    pub(crate) fn found(&self) -> Option<&'a [bool]> {
+        self.found
+    }
 }
 
 impl Sequences for OfQuery<'_> {
@@ -723,12 +744,15 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
-    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_protein`); the
+    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`); the
     /// query's and the program's subjects' rows keep the reading they have without it.
     fn is_protein(&self, seq: SeqKey) -> bool {
         match seq {
             SeqKey::Query => false,
-            SeqKey::Subject(s_idx) => self.sequences.subject_protein(s_idx).unwrap_or(false),
+            SeqKey::Subject(s_idx) => self
+                .found
+                .and_then(|found| found.get(s_idx as usize).copied())
+                .unwrap_or(false),
         }
     }
 

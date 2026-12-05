@@ -312,3 +312,108 @@ fn window_size_below_zero_is_kept_signed() {
         }
     }
 }
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST) keeps for the BLAST archive the DUST masks
+// that the search made (`query_masks`'s `archive_dust`, `DustApart`), where `=0` makes them again
+// (`apply_dust_masking`, run.rs `write_reports_untimed`). For every query, the archive's read of
+// the kept masks (`archive::DustMasks::of`) is the DUST masks made again, with and without
+// `-lcase_masking`, on each strand, with `-dust no` and other DUST parameters, on 1 and 2
+// threads; and the search's masks do not depend on `archive_dust`. The queries: random letters,
+// low-complexity runs (which DUST masks), lower-case runs inside, across and outside them,
+// ambiguity codes, an empty query and a query of one letter.
+#[test]
+fn the_kept_dust_masks_are_the_dust_masks_made_again() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = |length: usize| -> Vec<u8> {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                b"ACGT"[(state % 4) as usize]
+            })
+            .collect()
+    };
+    let repeat = |unit: &[u8], length: usize| -> Vec<u8> {
+        unit.iter().copied().cycle().take(length).collect()
+    };
+    let lower = |mut letters: Vec<u8>, ranges: &[std::ops::Range<usize>]| {
+        for range in ranges {
+            letters[range.clone()].make_ascii_lowercase();
+        }
+        letters
+    };
+    let mut queries: Vec<Vec<u8>> = vec![
+        [random(60), repeat(b"CA", 80), random(60)].concat(),
+        lower(
+            [random(50), repeat(b"A", 70), random(50)].concat(),
+            &[60..90],
+        ),
+        lower(
+            [random(40), repeat(b"GAT", 90), random(40)].concat(),
+            &[0..20, 120..170],
+        ),
+        lower(random(200), &[10..40]),
+        random(150),
+        lower(repeat(b"TTAGGG", 120), &[0..120]),
+        [
+            random(30),
+            b"NNNNRYKM".to_vec(),
+            repeat(b"AC", 60),
+            random(30),
+        ]
+        .concat(),
+        Vec::new(),
+        b"a".to_vec(),
+    ];
+    for (index, query) in queries.clone().into_iter().enumerate() {
+        queries.push(lower(query.clone(), &[0..query.len() / (index + 2)]));
+    }
+    let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
+    for words in [
+        &[][..],
+        &["-lcase_masking"][..],
+        &["-lcase_masking", "-strand", "minus"][..],
+        &["-lcase_masking", "-strand", "plus"][..],
+        &["-strand", "minus"][..],
+        &["-dust", "no", "-lcase_masking"][..],
+        &["-dust", "10 32 1", "-lcase_masking"][..],
+    ] {
+        let args = blastn_args(words);
+        for threads in [1, 2] {
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                let (masks, hits, apart) = query_masks(&args, &letters[..], &mut [], pool, true)
+                    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                let (search, _, none) = query_masks(&args, &letters[..], &mut [], pool, false)
+                    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                let dust = apply_dust_masking(&args, &letters[..], pool);
+                assert_eq!(masks, search, "{words:?}");
+                assert!(none.is_empty() && hits.is_empty(), "{words:?}");
+                assert!(
+                    apart.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                    "{words:?}"
+                );
+                for (index, kept) in &apart {
+                    assert_ne!(kept, &masks[*index], "{words:?} {index}");
+                }
+                let kept = crate::algorithm::blastn::archive::DustMasks {
+                    masks: &masks,
+                    apart: &apart,
+                };
+                for (index, dust) in dust.iter().enumerate() {
+                    assert_eq!(kept.of(index), &dust[..], "{words:?} {threads} {index}");
+                }
+                // The cases reach both reads: masks that the lower case joined, and DUST masks.
+                let dusted = dust.iter().any(|masks| !masks.is_empty());
+                assert_eq!(dusted, !words.contains(&"no"), "{words:?}");
+                assert_eq!(
+                    !apart.is_empty(),
+                    words.contains(&"-lcase_masking"),
+                    "{words:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+}

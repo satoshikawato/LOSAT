@@ -173,8 +173,8 @@ pub(crate) struct CallBatches<'a> {
     pub query_masks: &'a [Vec<MaskedInterval>],
     /// The DUST-only masks of the call's queries (plus strand, in the searched letters),
     /// made for every query; with `-window_masker_db` (`window_masker`) the WindowMasker masks.
-    /// Only the archive reads them (empty without it).
-    pub dust_masks: &'a [Vec<MaskedInterval>],
+    /// Only the archive reads them (none without it).
+    pub dust_masks: DustMasks<'a>,
     /// With `-filtering_db`, the repeat hits of the call's queries (0-based, inclusive, in the
     /// searched letters) that their batch's set-up found
     /// (`repeat_filter::RepeatFilter::add_masks`), empty for a query without one.
@@ -190,6 +190,29 @@ pub(crate) struct CallBatches<'a> {
     /// The search is not `-ungapped`: an ungapped search has no gapped Karlin-Altschul block
     /// (`ka-blocks`) and its Seq-aligns are Dense-diags (`RunRecord::gapped`).
     pub gapped: bool,
+}
+
+/// The DUST-only masks of a call's queries (`CallBatches::dust_masks`): those of `masks`, by query,
+/// except the queries of `apart` (sorted by query), whose DUST masks are there.
+///
+/// EXPERIMENT (LOSAT_X_ARCHDUST): `masks` are the search's masks of the queries and `apart` the
+/// DUST masks of those whose masks the lower case or the repeat hits joined
+/// (`coordination::DustApart`); with `=0`, `masks` are the DUST masks made again for the archive
+/// and `apart` is empty. No NCBI counterpart (where LOSAT keeps the masks).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DustMasks<'a> {
+    pub masks: &'a [Vec<MaskedInterval>],
+    pub apart: &'a [(usize, Vec<MaskedInterval>)],
+}
+
+impl<'a> DustMasks<'a> {
+    /// The DUST-only masks of query `index`.
+    pub(crate) fn of(&self, index: usize) -> &'a [MaskedInterval] {
+        match self.apart.binary_search_by_key(&index, |(query, _)| *query) {
+            Ok(at) => &self.apart[at].1,
+            Err(_) => &self.masks[index],
+        }
+    }
 }
 
 /// What the archive of a call needs: the call's batches and their results.
@@ -421,14 +444,14 @@ pub(crate) fn for_each_batch(
             let intervals = match call.repeat_hits.get(index).filter(|hits| !hits.is_empty()) {
                 Some(hits) => repeat_mask_intervals(
                     record,
-                    &call.dust_masks[index],
+                    call.dust_masks.of(index),
                     offset,
                     call.lcase_masking,
                     hits,
                 ),
                 None => lcase_mask_intervals(
                     record,
-                    &call.dust_masks[index],
+                    call.dust_masks.of(index),
                     offset,
                     call.lcase_masking,
                     call.window_masker,

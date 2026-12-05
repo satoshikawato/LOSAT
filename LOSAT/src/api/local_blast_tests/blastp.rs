@@ -1163,3 +1163,77 @@ fn a_later_rounds_archive_of_subjects_is_the_engine_error_unchecked() {
         assert!(!sinks[0].is_empty(), "{subject}: round 1's archive");
     }
 }
+
+/// psiblast's or deltablast's command line `argv` run as the command line runs it, its report
+/// written to a file of its own (`-out`) and removed: the run's error, with its causes.
+fn command_line_error(argv: &[&str]) -> Option<String> {
+    let out = temp_path("out");
+    let mut argv = argv.to_vec();
+    argv.extend(["-out", out.to_str().expect("a UTF-8 path")]);
+    let settings = crate::blastinput::ncbi_environment::ApplicationSettings::default();
+    let result = match try_parse_from(argv).expect("argv").command {
+        Commands::Psiblast(args) => crate::algorithm::psiblast::run(args, settings),
+        Commands::Deltablast(args) => crate::algorithm::deltablast::run(args, settings),
+        _ => unreachable!("psiblast's or deltablast's arguments"),
+    };
+    let _ = std::fs::remove_file(&out);
+    result.err().map(|error| format!("{error:#}"))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:264-288
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-414
+// psiblast's search of an `-in_msa` PSSM with `-subject`: its archive of round 1 is NCBI's engine
+// error, which lists no record, so the records whose listing `archive_listed` refuses
+// (`gb|LOCUSV.1|`, `tpg|LOCUSV.2|`, `gb|LOCUSV|`) are not checked (`report_write::
+// psi_archive_fails`): NCBI BLAST+ 2.17.0 exits 3 with `Empty reference for CSearchDatabase`
+// (line DBID s7dl review 5, S1, cells m.ps.inp.vo.f11 of `-in_pssm`,
+// `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`, and msa_vo of `-in_msa`, `R/ad81/s7dl/fix8/p/`).
+#[test]
+fn a_pssm_searchs_archive_of_subjects_is_the_engine_error_unchecked() {
+    let error = command_line_error(&[
+        "losat",
+        "psiblast",
+        "-in_msa",
+        "tests/fixtures/msa/ps6_b_db_0.aln",
+        "-subject",
+        "tests/db_search/x7s7/s_vo.fa",
+        "-parse_deflines",
+        "-outfmt",
+        "11",
+    ])
+    .expect("the archive is the engine error");
+    assert!(
+        error.contains("Empty reference") && !error.contains("subject record"),
+        "{error}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+// deltablast's round 1 writes its batch's archive, of its queries, not the engine error of a PSSM
+// search, though round 1's arguments carry the CDD PSSM (`report_write::delta_batch_archive`): its
+// records are checked. NCBI BLAST+ 2.17.0 lists `tpg|LOCUSV.2|` in the place of `gb|LOCUSV|`,
+// which `archive_listed` refuses as an unsure choice (line DBID s7dl review 5, B1, cell
+// w.dl.i1.vo.f11, `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`; LOSAT had listed `gb|LOCUSV|` as
+// itself).
+#[test]
+fn deltablasts_round_1_archive_of_subjects_is_checked() {
+    let error = command_line_error(&[
+        "losat",
+        "deltablast",
+        "-query",
+        "tests/db_search/x7s7/q_l.fa",
+        "-subject",
+        "tests/db_search/x7s7/s_vo.fa",
+        "-parse_deflines",
+        "-rpsdb",
+        "tests/db_search/delta/deltatest",
+        "-outfmt",
+        "11",
+    ])
+    .expect("the records are refused");
+    assert!(
+        error.contains("gb|LOCUSV|") && error.contains("may find several subject records"),
+        "{error}"
+    );
+}

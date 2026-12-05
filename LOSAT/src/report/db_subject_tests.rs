@@ -8507,3 +8507,67 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
     assert!(joins_in_hit(&v2, &unversioned));
     assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+// Line DBID s7dl review 5, B1 (probes x.dl.i2.B.pm and x.dl.i2.C.pm,
+// `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`, NCBI BLAST+ 2.17.0 at
+// `PRE_FETCH_SEQS_LIMIT=2147483647`: round 1's archive lists `pir|ABCD|` as itself): deltablast's
+// round 1 prefetches all of the batch's results, each a call of LOSAT's, before the batch's one
+// archive. A result's call before the batch's last (`archive_written` false) checks no load and
+// fixes no listing; the last call checks the loads of all of them, by the run's records, and
+// names the record that its own prefetch loaded or that an earlier result loaded.
+#[test]
+fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
+    let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
+        accession: Some(b"ABCD".to_vec()),
+        ..Default::default()
+    })]);
+    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
+    // s_pB.fa: `pir||ABCD`, then `pir|ABCD|`, which `archive_listed` lists as `pir||ABCD`.
+    let b_shape = [Some(&pir_name), Some(&pir_acc)];
+    assert_eq!(archive_listed(&b_shape, "DELTABLAST").unwrap(), [0, 0]);
+    // A result's call that prefetches `loads`, then holds them as `prefetch_call` does.
+    let call = |run: &mut RecordHits, archive_written: bool, loads: Vec<usize>| {
+        let checked = refuse_weak_reads(
+            &b_shape,
+            Some(RecordLookups::Archive),
+            archive_written,
+            run,
+            [(
+                false,
+                SeqAlignReads::of_report(loads.clone()),
+                Vec::<usize>::new(),
+            )],
+            "DELTABLAST",
+        )
+        .map_err(|error| error.to_string());
+        run.add(loads);
+        checked
+    };
+    // The first result loads `pir||ABCD`, the last `pir|ABCD|`, which NCBI lists as itself.
+    let mut run = RecordHits::default();
+    assert!(call(&mut run, false, vec![0]).is_ok());
+    assert!(!run.archived, "the batch's archive is not written yet");
+    let error = call(&mut run, true, vec![1]).unwrap_err();
+    assert!(
+        error.contains(PREFETCH_BEFORE_ARCHIVE) && !error.contains(EARLIER_BEFORE_ARCHIVE),
+        "{error}"
+    );
+    // The other way round: the earlier result loaded `pir|ABCD|`.
+    let mut run = RecordHits::default();
+    assert!(call(&mut run, false, vec![1]).is_ok());
+    let error = call(&mut run, true, vec![0]).unwrap_err();
+    assert!(
+        error.contains(EARLIER_BEFORE_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
+        "{error}"
+    );
+    // `pir||ABCD` alone loaded: as `archive_listed` lists them (`pir|ABCD|` finds `pir||ABCD`
+    // before it).
+    let mut run = RecordHits::default();
+    assert!(call(&mut run, false, vec![]).is_ok());
+    assert!(call(&mut run, true, vec![0]).is_ok());
+    assert!(run.archived, "the batch's archive fixes the run's listing");
+    // A later batch's results follow that listing: their loads are not checked.
+    assert!(call(&mut run, false, vec![1]).is_ok());
+    assert!(call(&mut run, true, vec![1]).is_ok());
+}

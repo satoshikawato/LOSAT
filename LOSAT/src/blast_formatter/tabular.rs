@@ -434,9 +434,10 @@ fn refused(what: &str) -> anyhow::Error {
 /// query Bioseq's best id; `None` for a query that an earlier object's location resolved), the
 /// query that NCBI's XML, XML2 and JSON reports show for its result: the first of the whole
 /// vector whose Seq-id matches the result's (`CSeq_id::Match`), whose identity and length the
-/// report reads (the masks are the result's own) (two locations of one sequence show the first's; a query Bioseq whose id an
-/// earlier one's matches, as gb `AB000011` and `AB000011.1`, shows the earlier; one whose first id
-/// is not its best id, the later query whose first id is); a query without a result id its own.
+/// report reads (the masks are the result's own): two locations of one sequence show the first's;
+/// a query Bioseq whose id an earlier one's matches, as gb `AB000011` and `AB000011.1`, shows the
+/// earlier; one whose first id is not its best id, the later query whose first id is; a query
+/// without a result id its own.
 /// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and
 /// NCBI BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the
 /// queries' match keys (`defline_set::match_keys`, which every pair that matches shares), sorted,

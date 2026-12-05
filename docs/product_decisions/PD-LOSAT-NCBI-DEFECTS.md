@@ -3883,8 +3883,9 @@ file would differ, and NCBI's programs still could not open the database).
   official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both runs at `-outfmt` 5, 13, 14, 15 and 16
   with no byte on stdout and an empty `-out` file (`-outfmt 0` and `6`, which do not ask it, exit
   0). LOSAT refuses (exit 1, "... a query Bioseq whose best Seq-id is no query's first Seq-id
-  ...") before the prolog of object 1 and before the first byte of a later object (`blast_formatter::structured::shown_or_refused`; decision D49-1 of the
-  line's coordinator, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07).
+  ...") before the prolog of object 1 and before the first byte of a later object
+  (`blast_formatter::structured::shown_or_refused`; decision D49-1 of the line's coordinator,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more

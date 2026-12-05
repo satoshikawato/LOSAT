@@ -8860,7 +8860,7 @@ impl RowBlobs {
             _ => return,
         };
         self.any = true;
-        let mut add = |handle: HandleKey| {
+        let add = |handle: HandleKey| {
             self.holds
                 .entry(handle)
                 .and_modify(|held| {

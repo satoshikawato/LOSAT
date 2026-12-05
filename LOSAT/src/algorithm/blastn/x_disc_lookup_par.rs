@@ -363,7 +363,7 @@ pub fn print_summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if timing_on() && load(&BUILDS) > 0 {
         let s = |c: &AtomicU64| load(c) as f64 / 1e9;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] disc_lookup_build: {:.3}s (builds={} parallel={})",
             s(&BUILD_NANOS),
             load(&BUILDS),
@@ -400,7 +400,7 @@ pub fn print_summary() {
             load(&PREFAULT_ROUNDS),
             load(&PREFAULT_TOUCHES)
         ));
-        eprintln!("{split}");
+        crate::report::ostream::diag_line!("{split}");
     }
 }
 

@@ -1947,7 +1947,9 @@ most 9 in BLOSUM62).
   writes the date into the index files, so the committed `.gz` files are the fixtures (a rebuild differs).
   `rps_pam30.aux` is `rps_mini.aux` with `PAM30` and gap costs 9/1 (row `db.rps.rej.matrix`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
-  `db.rpstbn.emptyaux.6`).
+  `db.rpstbn.emptyaux.6`). `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
+  unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
+  `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).
 - `rpscol` (PS15a-1): one profile (`makeprofiledb` of a PSSM whose query id is the local id `Query_1`, an entry that
   NCBI's scope takes for the first query of a run read without `-parse_deflines`; the PSSM is the one of
   `PR/followups/rps_lcl_query_title.md`'s fixture, `tests/fasta/rps/col_qp.faa` the protein of it, `col_qn.fna` its
@@ -3221,9 +3223,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
   (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
   `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`; `spP` (from `spP.fa`:
-  `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 150, which the prefetch's bulk pass gives for `pP`'s
+  `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 140, which the prefetch's bulk pass gives for `pP`'s
   `ref|NP_100001.1|`) with `nq_12x.fna` (two proteins back-translated) gives BLASTX's holder shorter than the subject's
-  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `la_pq_r1.faa` (two
+  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `pq_hins.faa` (`pP`'s `ref|NP_100001.1|` letters without 81-90) with `spP pP` gives BLASTP's query-anchored rows the subject's letters 81-90 inserted past that holder's end (rows `db.hr2.bp.spP.ins.*`, line PS8a-3e: NCBI shows no letter there). `la_pq_r1.faa` (two
   proteins, the first with the `-parse_deflines` id `ref|NP_100001.1|`, with `spP pP`), `la_nq_r1.fna` and
   `la_nq_r2.fna` (seven queries: letters 0-150 of `multidb/slnH`'s holder, then letters 120-400 of `multidb/nP`'s
   `ref|NM_100001.1|` on either strand with a deletion, an insertion or both; the first or the second has the id
@@ -3452,6 +3454,16 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   which its x_CleanAndCompress reads past the end of, and NCBI crashes; LOSAT's refusal (row `kbx73_bp_t6w_pd_0`,
   `refused/`). tblastn and blastx archives of these titles (NCBI writes the query's title by the rules of the query's
   molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
+- `q_bn_tpe1.fna` (`>tpe|BN000025.1| q own_tpe`, the letters of `../ids/nucl.fna`'s 25 records) and `q_bp_tpg1.faa`
+  (`>tpg|DAA00016.1| q own_tpg`, the letters of that record of `../ids/prot.faa`): rows `db.x73.bn.own_tpe.*` and
+  `db.x73.bp.own_tpg.f0` (`../db_search_manifest/blastn.x73.tsv`, `blastp.x73.tsv`; line RG-KB item X7-3 PR-B, slice
+  b-4u, 2026-12-05, against `../ids/nucl_v5` and `prot_v5`): a database sequence with a third-party id found as the
+  query by its own id; NCBI's heading prefixes the query's title with `TPA: ` (`CDeflineGenerator` of a Bioseq
+  without a Blast-def-line), its description line does not (`fLeavePrefixSuffix`).
+- `q_rp_weak1.faa` (`>ref|XP_000101.1| q weak_unver pos1`, the letters of `../kb12c/qrp_own_gnl_1.faa`): rows
+  `db.x73.rps.weak_unver.mp1d.*` (`../db_search_manifest/rpsblast.x73.tsv`; review B1 of X7-3 PR-B, F3, 2026-12-05,
+  against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
+  the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

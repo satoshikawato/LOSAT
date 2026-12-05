@@ -818,9 +818,12 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 *dbg_ungapped_low += 1;
             }
             if in_window && debug_mode {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[DEBUG WINDOW] Seed at q={}, s={} SKIPPED: ungapped_score={} < {}",
-                    q_pos_usize, s_pos, ungapped_score, min_ungapped_score
+                    q_pos_usize,
+                    s_pos,
+                    ungapped_score,
+                    min_ungapped_score
                 );
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:768-772
@@ -856,9 +859,12 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         }
 
         if in_window && debug_mode {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[DEBUG WINDOW] Seed at q={}, s={} -> COLLECT UNGAPPED (score={}, len={})",
-                q_pos_usize, s_pos, ungapped_score, ungapped.length
+                q_pos_usize,
+                s_pos,
+                ungapped_score,
+                ungapped.length
             );
         }
 

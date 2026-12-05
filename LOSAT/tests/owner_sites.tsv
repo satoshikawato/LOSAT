@@ -17,7 +17,10 @@
 #   does; the case says why text is right there (NCBI's own lossy text, or text never written).
 # - direct-io: owners LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs,
 #   LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs (line WQA's D48 adds
-#   it). Write through ReportStream or ncbi_app::files (open_output_file) and judge a closed pipe
+#   it), which own every key but print. Write through ReportStream or ncbi_app::files
+#   (open_output_file), NCBI's post with report::ostream::cerr_post, a line of LOSAT's own with
+#   report::ostream::diag_line! (key print counts print!, println!, eprint! and eprintln!, which
+#   panic when the write fails, in the owners too; line RG-T item W2h), and judge a closed pipe
 #   with report::ostream; the case names the pull request that moves the site onto an owner, or
 #   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
@@ -296,13 +299,12 @@ direct-io	LOSAT/src/report/archive/strategy.rs	file-create	1	1
 direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4	
 direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
 direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
-direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	2	2	
+direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	3	2	fix/rg-t-tool-own-output-write-failure (rpsbproc's `closed_end`: LOSAT's text of a failed write on standard error itself, without `cerr`'s tie, whose buffers a closed pipe loses as NCBI's process ended by SIGPIPE loses them; `write_stderr_bytes` would tie first and meet the closed pipe again; Owner 2026-12-04 Q-RGT-PIPE=A)
 direct-io	LOSAT/src/seqdb/alias.rs	file-create	1	0	#1761: run_creates opens an existing regular file to write, without creating or emptying it, to learn whether the run's own write would open it (a -logfile that names a file the run reads); ncbi_app::files::open_output_file only creates or empties, so no owner can open it
 direct-io	LOSAT/src/seqmasks_io/run.rs	closed-pipe	3	3	
 direct-io	LOSAT/src/seqmasks_io/writer.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/utils/same_file.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/threading.rs	file-create	1	1	
-direct-io	LOSAT/src/utils/threading.rs	stderr	1	1	
 direct-io	LOSAT/src/utils/x_xdrop_capture.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/xreach.rs	file-create	1	1	
 direct-io	LOSAT/src/web_api/v1_blastn.rs	stderr	1	1	
@@ -399,17 +401,18 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	6	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452); wip/rg-kb-x73b3-20261205 (X7-3 b-3): found_records reads FoundFrom::of and described_query for the records that the BLASTN pairwise report writes in a found subject's place, as BLASTP's (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498; showalign.cpp:2279-2331)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastn/pairwise.rs	lookup	1	0	wip/rg-kb-x73b3-20261205 (X7-3 b-3): Rows::list reads FoundFrom::of for a found subject's rows, which show the found query's letters (c++/src/objtools/alnmgr/alnvec.cpp:116-121; as tabular.rs found_rows_into)
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	24	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297); wip/rg-kb-x73b2-20261204 (X7-3 b-2) reads FoundShown::described_query and describes_any for a subject whose display id alone the scope finds: its pairwise description line writes that query's title, and passes a found subject's line, which writes the found query's record (ListedTitles::described_at, described_records, shown_query_record, refuse_display_ids_of_queries; c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
@@ -475,7 +478,7 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	16	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866); wip/rg-kb-x73b2-20261204 (X7-3 b-2): check notes the query found by a reported sequence's display id alone (FoundShown::note_described over the scope span, span_of) from the same keys as its Seq-align lookup (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498); wip/rg-kb-x73b4-20261205 (X7-3 b-4p): check asks the batch scope's display_found, the description tables' refusal lookup (refuse_display_id_of_a_query), before FoundShown::note_described, which then runs only for a sequence whose display id a query has (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)

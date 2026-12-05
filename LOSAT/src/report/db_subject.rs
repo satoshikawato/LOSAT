@@ -5732,7 +5732,7 @@ impl ParsedSubject {
             ),
             FoundInstead::ThrowsOnId(exception) => format!(
                 "has the Seq-align id {id}, whose lookup in the database throws on the id itself ({}; {})",
-                String::from_utf8_lossy(exception.get_msg()),
+                crate::wording::quoted_ncbi_message(exception.get_msg()),
                 throws_on_id_does(refused)
             ),
             FoundInstead::Nothing => format!(
@@ -5795,7 +5795,7 @@ impl ParsedSubject {
             Some(FoundInstead::ThrowsOnId(exception)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, whose lookup in the database throws on the id itself ({}; NCBI BLAST+ 2.17.0's prefetch writes Error pre-fetching sequence data, and its later loads of the batch's subjects are made one by one)",
                 String::from_utf8_lossy(&self.alignment_fasta()),
-                String::from_utf8_lossy(exception.get_msg())
+                crate::wording::quoted_ncbi_message(exception.get_msg())
             )),
             Some(FoundInstead::Failed(failure)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, whose lookup in the database fails ({failure}; {})",

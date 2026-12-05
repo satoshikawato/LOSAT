@@ -22,7 +22,7 @@ use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
-use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
+use crate::algorithm::pssm_search::lookup::build_pssm_lookup_on;
 use crate::algorithm::pssm_search::prelim::{PssmPrelim, PssmSubjectScratch};
 use crate::algorithm::pssm_search::redo1;
 use crate::algorithm::pssm_search::traceback0::PssmTraceback0;
@@ -81,13 +81,41 @@ pub(super) fn pssm_lookup(
             .map(|&(left, right)| (i64::from(left), i64::from(right)))
             .collect(),
     };
-    let table = build_pssm_lookup_in(
+    // A round's table is built on its round driver's vectors (`ResolvedBlastpArgs::round_tables`),
+    // another search's on new ones.
+    let vectors = args
+        .round_tables
+        .as_ref()
+        .map(|tables| tables.spare.take())
+        .unwrap_or_default();
+    let table = build_pssm_lookup_on(
+        vectors,
         &psi.pssm,
         args.word_size,
         crate::core::blast_util::ncbi_int4_from_double(args.threshold),
         &lookup_segments,
     );
     (BlastpRuntimeLookup::Aa(table), contexts)
+}
+
+/// The lookup table of a call after its preliminary stage, where nothing of the call reads it any
+/// more: `None` when it is the table of a PSSM round ([`pssm_lookup`]) that a later round of its
+/// query may build on (`RoundTables::keep`), whose vectors go back to the round driver
+/// (`RoundTables::spare`); the table otherwise.
+pub(super) fn round_table_kept(
+    args: &ResolvedBlastpArgs,
+    lookup: BlastpRuntimeLookup,
+) -> Option<BlastpRuntimeLookup> {
+    match (args.round_tables.as_ref(), lookup) {
+        // `call_lookup`'s choice of `pssm_lookup`: no rpsblast search, a PSSM.
+        (Some(tables), BlastpRuntimeLookup::Aa(table))
+            if tables.keep && args.rps_search.is_none() && args.psi_search.is_some() =>
+        {
+            tables.spare.give(table);
+            None
+        }
+        (_, lookup) => Some(lookup),
+    }
 }
 
 /// The query's contexts of a PSSM search (and of psiblast's check of its queries before the

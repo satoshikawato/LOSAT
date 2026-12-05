@@ -11475,9 +11475,12 @@ fn search_call<'a>(
     // EXPERIMENT (LOSAT_X_BPLKPAHEAD): blastp-fast's last table of the call is then its last chunk's,
     // whose search starts the next block's build and gives it its table's vectors
     // (`XAheadBlock::x_last_table`).
-    let lookup = (!CallTableWords::of(&args, &query_batches, &query_lengths, false)
-        .is_ok_and(|words| words.splits()))
-    .then_some(lookup);
+    // A PSSM round's table goes back to its round driver here, where a later round of the query may
+    // build on its vectors (`pssm_hooks::round_table_kept`).
+    let lookup = pssm_hooks::round_table_kept(&args, lookup).filter(|_| {
+        !CallTableWords::of(&args, &query_batches, &query_lengths, false)
+            .is_ok_and(|words| words.splits())
+    });
     search_split_query_batches(
         &args,
         query_records,

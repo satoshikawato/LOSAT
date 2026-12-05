@@ -725,6 +725,10 @@ pub struct ResolvedBlastpArgs {
     /// (`algorithm::psiblast::in_pssm`); the search then runs the PSSM's stages
     /// (`algorithm::pssm_search`).
     pub psi_search: Option<std::sync::Arc<crate::algorithm::pssm_search::PsiSearch>>,
+    /// psiblast's and deltablast's rounds: the round driver's vectors of the query's PSSM tables,
+    /// on which this round's table is built (`pssm_search::lookup::RoundTables`); `None` for
+    /// every other search.
+    pub(crate) round_tables: Option<crate::algorithm::pssm_search::lookup::RoundTables>,
     /// rpsblast: the RPS engine's options (`BlastpArgs::rps`); the search then runs the RPS
     /// engine (`algorithm::rps_search`) in place of blastp's stages.
     pub rps_search: Option<std::sync::Arc<crate::algorithm::rps_search::engine::RpsSearch>>,
@@ -1602,6 +1606,7 @@ impl BlastpArgs {
             scope_refusal: self.scope_refusal.clone(),
             psi_pssm,
             psi_search,
+            round_tables: None,
             rps_search: self.rps.clone().map(std::sync::Arc::new),
             psi_rounds,
             delta: self.delta.clone().map(|options| {

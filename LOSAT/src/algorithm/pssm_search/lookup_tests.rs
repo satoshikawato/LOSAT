@@ -82,6 +82,119 @@ fn long_chains_go_to_the_overflow_array() {
     assert_eq!(table.query_length, 7);
 }
 
+/// Everything a finalized table holds, cell by cell (`BackboneCell` has no `PartialEq`).
+type TableBytes = (
+    Vec<(i32, [i32; AA_HITS_PER_CELL])>,
+    Vec<i32>,
+    Vec<u32>,
+    [i32; 6],
+);
+
+fn table_bytes(table: &BlastAaLookupTable<BackboneCell>) -> TableBytes {
+    (
+        table
+            .backbone
+            .iter()
+            .map(|cell| (cell.num_used, cell.entries))
+            .collect(),
+        table.overflow.clone(),
+        table.pv.clone(),
+        [
+            table.query_length,
+            table.word_length,
+            table.charsize,
+            table.mask,
+            table.longest_chain,
+            table.threshold,
+        ],
+    )
+}
+
+/// The table of NCBI's build order: the thin backbone's chains, then `BlastAaLookupFinalize`
+/// (`ThinBackbone::finalize`, makeprofiledb's build).
+fn thin_table(
+    rows: &QueryPssm,
+    word_length: usize,
+    threshold: i32,
+) -> BlastAaLookupTable<BackboneCell> {
+    let mut thin = ThinBackbone::new(word_length);
+    thin.add_pssm_words(rows, 0, i64::from(threshold), &[(0, rows.len() as i64 - 1)]);
+    thin.finalize(rows.len(), threshold)
+}
+
+/// A PSSM of `len` rows of BLOSUM62's columns of a fixed pseudo-random letter sequence (one of
+/// `seed`), whose tables hold cells of every length (none, one to three hits, overflow).
+fn blosum_pssm(len: usize, seed: u64) -> QueryPssm {
+    let mut state = seed;
+    pssm(
+        (0..len)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                // The 20 standard letters of NCBIstdaa (1 A .. 22 Y without B, J, O, U, X, Z, *).
+                const LETTERS: [usize; 20] = [
+                    1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22,
+                ];
+                let letter = LETTERS[(state >> 33) as usize % LETTERS.len()];
+                let mut row = [0i32; BLASTAA_SIZE];
+                for (j, cell) in row.iter_mut().enumerate() {
+                    *cell = crate::utils::matrix::blosum62_score(j as u8, letter as u8);
+                }
+                row
+            })
+            .collect(),
+    )
+}
+
+// The table built in place (a search's, `build_pssm_lookup_in`) is the thin backbone's table
+// (NCBI's build order): the same cells, presence bits, overflow array (index order, each chain
+// in insertion order) and values, for tables with inline cells, overflowing cells and no hit.
+#[test]
+fn the_table_built_in_place_is_the_thin_backbones() {
+    for (len, seed, threshold) in [(400, 1, 11), (250, 7, 9), (60, 3, 13), (5, 2, 30)] {
+        let rows = blosum_pssm(len, seed);
+        let in_place = build_pssm_lookup(&rows, 3, threshold);
+        let thin = thin_table(&rows, 3, threshold);
+        assert!(
+            table_bytes(&in_place) == table_bytes(&thin),
+            "len {len} seed {seed}"
+        );
+        assert!(len < 100 || !in_place.overflow.is_empty());
+    }
+    // Words of two letters, most of whose cells overflow at threshold 1.
+    let rows = blosum_pssm(300, 5);
+    assert!(table_bytes(&build_pssm_lookup(&rows, 2, 1)) == table_bytes(&thin_table(&rows, 2, 1)));
+}
+
+// A table built on an earlier table's vectors (a later round's, `build_pssm_lookup_on`) keeps
+// them: the same cells, presence bits and overflow array (no new allocation while the overflow
+// fits), and holds exactly what a table built on new vectors holds: the cells and presence bits
+// of the earlier table are cleared.
+#[test]
+fn a_table_built_on_earlier_vectors_reuses_them_and_is_the_new_table() {
+    let first = build_pssm_lookup(&blosum_pssm(400, 11), 3, 11);
+    let (backbone, pv) = (first.backbone.as_ptr(), first.pv.as_ptr());
+    let mut vectors = PssmTableVectors::of_table(first);
+    for (len, seed, threshold) in [(380, 12, 11), (120, 13, 12), (400, 11, 11)] {
+        let rows = blosum_pssm(len, seed);
+        let (overflow, overflow_capacity) =
+            (vectors.overflow.as_ptr(), vectors.overflow.capacity());
+        let reused = build_pssm_lookup_on(vectors, &rows, 3, threshold, &[(0, len as i64 - 1)]);
+        assert_eq!(reused.backbone.as_ptr(), backbone);
+        assert_eq!(reused.pv.as_ptr(), pv);
+        if reused.overflow.len() <= overflow_capacity {
+            assert_eq!(reused.overflow.as_ptr(), overflow);
+        }
+        assert!(table_bytes(&reused) == table_bytes(&thin_table(&rows, 3, threshold)));
+        vectors = PssmTableVectors::of_table(reused);
+    }
+    // Vectors of another word length are replaced.
+    let rows = blosum_pssm(50, 1);
+    let two = build_pssm_lookup_on(vectors, &rows, 2, 11, &[(0, 49)]);
+    assert!(table_bytes(&two) == table_bytes(&thin_table(&rows, 2, 11)));
+}
+
 /// The de Bruijn sequence of order 3 over the 28 letters, unwrapped (`debruijn` of the unit
 /// test below): every word of 3 letters appears once.
 fn debruijn3() -> Vec<u8> {

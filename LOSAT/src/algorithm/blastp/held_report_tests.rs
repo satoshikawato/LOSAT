@@ -43,19 +43,21 @@ fn writer_of(
     kind: Xml2Kind,
     program_type: Option<crate::report::record::ProgramType>,
 ) -> Xml2Writer {
-    Xml2Writer::new(
-        kind,
-        Xml2Run {
-            subject_names: None,
-            target: Xml2Target::Database,
-            gapped: true,
-            cbs: 2,
-            query_gencode: None,
-            db_gencode: None,
-            program_type,
-            query_dropped: false,
-        },
-    )
+    Xml2Writer::new(kind, params_of(2, program_type))
+}
+
+/// The writer parameters of the test's run with composition-based statistics `cbs`.
+fn params_of(cbs: i32, program_type: Option<crate::report::record::ProgramType>) -> Xml2Run {
+    Xml2Run {
+        subject_names: None,
+        target: Xml2Target::Database,
+        gapped: true,
+        cbs,
+        query_gencode: None,
+        db_gencode: None,
+        program_type,
+        query_dropped: false,
+    }
 }
 
 /// An HSP of 10 letters at the starts of the query and of subject `s_idx`.
@@ -531,4 +533,85 @@ fn the_carries_hand_each_format_s_kept_searches_to_the_next_call() {
     );
     assert!(carries.take_kept(1).is_empty());
     assert_eq!(carries.take_kept(0)[0].id, b"Query_3");
+}
+
+// Line PS, PS15b-7 S3b2b: a `Search` that a call kept and handed on is made by a later call whose
+// writer has other parameters, with the head of the call that kept it (`with_head_params`) and the
+// texts of the lookups that the keeping call made (`HeldSearchHit::text`): the bytes and posts of
+// the report that the keeping call's writer held until then; the making writer has its own
+// parameters again after the make. XML2 and JSON alike.
+#[test]
+fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_kept_it() {
+    let psi = Some(crate::report::record::ProgramType::PsiBlast);
+    let (keeping, making) = (params_of(1, psi), params_of(2, psi));
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let records = Records::new();
+    let text = |text: &[u8]| HeldHitText {
+        asks: false,
+        text: text.to_vec(),
+    };
+    let mut search = search(false);
+    search.run = Arc::new(HeldRun::of(&run, Some(keeping.clone()), (None, None)));
+    for (hit, words) in search.hits.iter_mut().zip([&b"t0\n"[..], b"t1\n"]) {
+        hit.text = Some(text(words));
+    }
+    let made = HeldMade {
+        at: 0,
+        hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
+        answers: vec![HitLoad::Loaded; search.hits.len()],
+        thrown: None,
+    };
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        // The keeping call's writer holds the report that it wrote until NCBI makes it.
+        let mut held = Xml2Writer::new(kind, keeping.clone());
+        let mut today = Vec::new();
+        let (query, hits) = records.search(&search);
+        held.query(&run, &query, &mut today, |sink| {
+            for _ in hits {
+                sink.hit(&Records::own_hit(), |hsps| {
+                    write_hsp(hsps, &hsp(1), records.own.first(), (None, None))
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        held.hold_hits(vec![text(b"t0\n"), text(b"t1\n")]);
+        held.arrive(None);
+        held.finish(&mut today).unwrap();
+        // A later call's writer makes it from the kept `Search`.
+        let made_by = |head: Option<&HeldRun>| {
+            let mut document = Xml2Writer::new(kind, making.clone());
+            let mut out = Vec::new();
+            let mut texts = Vec::new();
+            with_head_params(&mut document, head, |document| {
+                write_held_report(
+                    (document, &run),
+                    (&KeptRecords, std::slice::from_ref(&search)),
+                    &made,
+                    (None, None),
+                    &mut out,
+                    |hit, _| {
+                        texts.extend(hit.text.clone());
+                        Ok(())
+                    },
+                )
+            })
+            .unwrap();
+            assert_eq!(document.run_params(), Some(&making));
+            document.hold_hits(texts);
+            document.arrive(None);
+            document.finish(&mut out).unwrap();
+            (out, format!("{:?}", document.take_posts()))
+        };
+        let (out, posts) = made_by(Some(&*search.run));
+        assert!(!today.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&today)
+        );
+        assert_eq!(posts, format!("{:?}", held.take_posts()));
+        // The making call's own head writes its own parameters.
+        assert_ne!(made_by(None).0, today);
+    }
 }

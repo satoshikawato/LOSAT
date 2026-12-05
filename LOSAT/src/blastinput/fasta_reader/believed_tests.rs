@@ -117,16 +117,21 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 
 // Two queries of one scope (series Q of line RG, Q1c): the reader reads them, the batch that
 // holds both refuses them, two batches do not (NCBI empties its scope after a batch) but with
-// `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// `-subject` and outfmt 5 (`QueryScopeSpan::Run`). The subject reader refuses two records of one
+// id; one name with and without an accession is a weak family, which it reads
+// (`subjects_of_a_weak_family_are_left_to_the_report`).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
-    for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n",
+    for (fasta, weak) in [
+        (&b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..], false),
+        (b">abc a\nACGT\n>ABC b\nACGT\n", false),
+        (
+            b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
+            false,
+        ),
+        (b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n", false),
+        (b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n", true),
+        (b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n", true),
     ] {
         let records = read(fasta, false).unwrap();
         let error = one_scope(fasta, "BLASTP").unwrap_err();
@@ -144,10 +149,10 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
         assert!(error.contains("two query records"), "{error}");
         let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
         let mut source = FastaInputSource::from_bytes(fasta, config);
-        let error = read_all(&mut source, &mut |_| Ok(()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("two subject records"), "{error}");
+        match read_all(&mut source, &mut |_| Ok(())) {
+            Ok(records) => assert!(weak && records.len() == 2, "{fasta:?}"),
+            Err(error) => assert!(!weak && error.to_string().contains("two subject records")),
+        }
     }
 }
 

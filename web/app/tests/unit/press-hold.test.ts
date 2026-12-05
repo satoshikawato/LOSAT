@@ -159,10 +159,16 @@ function laidOut(options: {
   /** The button's style gives the size of its content, without its padding (6 px and 12 px) and border, as the page's buttons. */
   contentBox?: boolean;
   /**
-   * How the page takes a scroll to a fraction of a px: down to a whole px (WebKit's), or to the nearest (Chromium's); where
-   * it is not given, as asked (Firefox's, to its unit of 1/60 px).
+   * How the page takes a scroll to a fraction of a px: down to a whole px (WebKit's), to the nearest (Chromium's, and
+   * Chromium's under Playwright's emulation of a display scale), or to the nearest device px (Chromium's at a display scale
+   * that is no whole number); where it is not given, as asked (Firefox's, to its unit of 1/60 px). The button's top and the
+   * main area's padding are laid out as that browser's (`laid`).
    */
-  landing?: 'floor' | 'round';
+  landing?: 'floor' | 'round' | 'device';
+  /** The window's `devicePixelRatio`: a device px is 1/`scale` px. 1 where it is not given. */
+  scale?: number;
+  /** The main area's padding at its top, in its style. None where it is not given. */
+  padding?: string;
   /** The button is outside the main area, as the tabs are: no space above what the main area shows takes it down. */
   outside?: boolean;
   /** Whether the page has a held element at a press: none where it is false (`element()` gives none). */
@@ -212,7 +218,16 @@ function laidOut(options: {
    * the scale that its style's transform says.
    */
   const at = { top: options.top, height: 40, scale: 1, said: 1 };
-  const space = () => parseFloat(main.values.get('padding-top') ?? '0') || 0;
+  /** The space that the hold put above what the main area shows: what its padding has past that of its style. */
+  const base = parseFloat(options.padding ?? '0');
+  const space = () => (parseFloat(main.values.get('padding-top') ?? '') || base) - base;
+  /**
+   * A length as the page lays it out: down to a 64th of a px in Chromium and WebKit (a page that takes a scroll to a whole
+   * px or to a device px), to the nearest 60th of a px in Firefox.
+   */
+  const laid = (px: number) => (options.landing === undefined ? Math.round(px * 60) / 60 : Math.floor(px * 64) / 64);
+  /** The space above what the main area shows as the page lays it out. */
+  const laidSpace = () => laid(base + space()) - laid(base);
   const button = {
     ...style(),
     offsetParent: main,
@@ -226,7 +241,7 @@ function laidOut(options: {
     getBoundingClientRect: () => {
       const height = at.height * at.scale;
       const width = 120 * at.scale;
-      const top = at.top + space() - page.scrollTop + (at.height - height) / 2;
+      const top = at.top + laidSpace() - page.scrollTop + (at.height - height) / 2;
       const left = 10 + (120 - width) / 2;
       return { top, height, bottom: top + height, left, width, right: left + width };
     },
@@ -258,7 +273,7 @@ function laidOut(options: {
   };
   const styles = new Map<unknown, object>([
     [button, buttonStyle],
-    [main, { position: 'static', boxSizing: 'border-box', paddingTop: '0px' }],
+    [main, { position: 'static', boxSizing: 'border-box', paddingTop: options.padding ?? '0px' }],
     [body, { position: 'static' }],
   ]);
   vi.stubGlobal('getComputedStyle', (element: unknown) => styles.get(element) ?? { boxSizing: 'border-box' });
@@ -272,7 +287,15 @@ function laidOut(options: {
   const scrollPage = (top: number) => {
     asked.push(top);
     const before = page.scrollTop;
-    const landed = options.landing === 'floor' ? Math.floor(top) : options.landing === 'round' ? Math.round(top) : top;
+    const scale = options.scale ?? 1;
+    const landed =
+      options.landing === 'floor'
+        ? Math.floor(top)
+        : options.landing === 'round'
+          ? Math.round(top)
+          : options.landing === 'device'
+            ? Math.round(top * scale) / scale
+            : top;
     page.scrollTop = Math.max(0, Math.min(reach(), landed));
     if (page.scrollTop !== before) scrolls.push(page.scrollTop - before);
   };
@@ -300,6 +323,7 @@ function laidOut(options: {
     cancelAnimationFrame: (id: number) => frames.delete(id),
     scrollBy: ({ top }: { top: number }) => scrollPage(page.scrollTop + top),
     scrollTo: ({ top }: { top: number }) => scrollPage(top),
+    devicePixelRatio: options.scale ?? 1,
   });
   const document = Object.assign(new EventTarget(), { defaultView: view, documentElement: page, scrollingElement: page, body });
   const stop = holdWhilePressed(
@@ -322,15 +346,17 @@ function laidOut(options: {
     document,
     /** Where the button's top is in the window. */
     shown: () => button.getBoundingClientRect().top,
-    /** The layout moves the button's top to `top` (its height to `height`), and the document says that it changed. */
+    /** The space that the hold put above what the main area shows. */
+    space,
+    /** The layout moves the button's top to `top`, as laid out (its height to `height`), and the document says that it changed. */
     move: (top: number, height = at.height) => {
-      at.top = top;
+      at.top = laid(top);
       at.height = height;
       for (const observer of observers) if (observer.observing) observer.callback();
     },
-    /** The layout moves the button's top to `top` with no change of the document; the next frame comes. */
+    /** The layout moves the button's top to `top`, as laid out, with no change of the document; the next frame comes. */
     moveInFrame: (top: number) => {
-      at.top = top;
+      at.top = laid(top);
       const now = [...frames.values()];
       frames.clear();
       for (const frame of now) frame();
@@ -473,6 +499,85 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     });
   }
 
+  // Review r2 of #1891's fix, H1 and M1 (2026-12-05): Chromium at a display scale that is no whole number (a display at
+  // 125 % or 150 %, a zoom of 90 %) scrolls to the nearest device px only: a scroll to 1019 went to 1019.2 at 125 % and to
+  // 1018.86 at 175 %. The space above was counted for the whole px, and the control stayed off its place by as much, more
+  // after a second press; below 100 %, where a device px is longer than a px, the page was asked to scroll at each frame.
+  // A device px is no 64th of a px there, and the space above is to the nearest 64th: the control is within a 128th of a
+  // px of its place. A change of 0.6 px is followed as well, below a device px where that is longer than a px.
+  for (const scale of [0.67, 0.8, 0.9, 1.1, 1.25, 1.5, 1.75]) {
+    it(`keeps the pressed control in its place where the page scrolls to the nearest device px only, with at most two scrolls for a line that comes or goes (a display scale of ${Math.round(scale * 100)} %)`, () => {
+      const unit = Math.max(1, 1 / scale);
+      for (const line of [0.6, 18.1, 18.4, 25, 35.75]) {
+        const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'device', scale });
+        const before = p.shown();
+        p.press();
+        p.move(1300 + line);
+        p.moveInFrame(1300 + line);
+        p.moveInFrame(1300 + line);
+        expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(1 / 128 + 1e-9);
+        expect(p.asked.length).toBeLessThanOrEqual(2);
+        expect(p.space()).toBeLessThan(unit);
+        p.release();
+        p.click();
+        expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(1 / 128 + 1e-9);
+        // A second press, in which the line goes.
+        const asked = p.asked.length;
+        p.press();
+        p.move(1300);
+        p.moveInFrame(1300);
+        p.moveInFrame(1300);
+        expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(1 / 128 + 1e-9);
+        expect(p.asked.length - asked).toBeLessThanOrEqual(2);
+        p.release();
+        p.click();
+        expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(1 / 128 + 1e-9);
+      }
+    });
+  }
+
+  // Review r2 of #1891's fix, M1: a control outside the held element (the tabs) went to the nearest whole px, which the
+  // page took to the device px nearest to it, more than half a px from the place: the page was asked again at each frame.
+  for (const scale of [0.67, 0.9, 1.5]) {
+    it(`keeps a pressed control outside the held element within half a device px (or half a px) of its place where the page scrolls to the nearest device px only, with no scroll at each frame (a display scale of ${Math.round(scale * 100)} %)`, () => {
+      const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'device', scale, outside: true });
+      const before = p.shown();
+      p.press();
+      for (let lines = 1; lines <= 5; lines += 1) {
+        const asked = p.asked.length;
+        p.move(1300 + 24.6 * lines);
+        p.moveInFrame(1300 + 24.6 * lines);
+        p.moveInFrame(1300 + 24.6 * lines);
+        expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(Math.max(1, 1 / scale) / 2);
+        expect(p.asked.length - asked).toBeLessThanOrEqual(2);
+      }
+      expect(p.space()).toBe(0);
+    });
+  }
+
+  // Where the page lands on the whole px that it is asked for at a display scale (Playwright's emulation of one: Chromium
+  // takes a scroll to the nearest whole px, WebKit down to one, Firefox as asked), the page is asked for that whole px
+  // once, and the space above takes the rest: a device px that is no whole px (1018.4 at 125 %, 1018.67 at 150 %) would
+  // leave Chromium and WebKit off their place, and Firefox showed the page a device px off at such a scroll.
+  for (const [how, browser] of [
+    [{ landing: 'round', scale: 1.25 }, 'Chromium'],
+    [{ landing: 'floor', scale: 1.5 }, 'WebKit'],
+    [{ scale: 1.5 }, 'Firefox'],
+  ] as const) {
+    it(`asks for a whole px, once, at a display scale where the page lands there (a page that scrolls as ${browser}'s)`, () => {
+      const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, ...how });
+      const before = p.shown();
+      p.press();
+      p.move(1318.4);
+      p.moveInFrame(1318.4);
+      p.moveInFrame(1318.4);
+      expect(p.asked).toEqual([1019]);
+      expect(p.shown() - before).toBeCloseTo(0, 9);
+      // 0.6 px to a 64th of a px (Firefox takes it to its 60th, 0.6), or 0.609375 below a line laid out as 18.390625 px.
+      expect(Math.abs(p.space() - 0.6)).toBeLessThan(1 / 64);
+    });
+  }
+
   // Fix round 2 of #1891 (2026-12-05): at the click the space below a px went, and in WebKit and Chromium what the main
   // area shows moved up by as much (0.25 px after a line of 35.75 px, 0.6 px after one of 18.4 px): no scroll to a whole px
   // takes that back.
@@ -535,14 +640,45 @@ describe('the pressed control stays under the pointer until its click (line WQA,
       p.move(1318.4);
       p.release();
       p.click();
-      expect(parseFloat(p.main.values.get('padding-top') ?? '')).toBeCloseTo(0.6, 9);
+      expect(parseFloat(p.main.values.get('padding-top') ?? '')).toBeCloseTo(0.609375, 9);
       if (end === 'stop') p.stop();
       else {
         how.held = false;
         p.press();
       }
       expect(p.main.values.has('padding-top')).toBe(false);
+      if (end === 'stop') continue;
+      // The press after it, with the held element again: the space put away is not counted, and a line puts its own.
+      p.release();
+      p.click();
+      how.held = true;
+      const before = p.shown();
+      p.press();
+      p.move(1354.15);
+      expect(p.shown() - before).toBeCloseTo(0, 9);
+      expect(p.space()).toBeCloseTo(0.25, 9);
     }
+  });
+
+  it('puts the space above what the main area shows past the padding that its style gives it there', () => {
+    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor', padding: '8px' });
+    const before = p.shown();
+    p.press();
+    p.move(1335.75);
+    expect(p.main.values.get('padding-top')).toBe('8.25px');
+    p.release();
+    p.click();
+    expect(p.main.values.get('padding-top')).toBe('8.25px');
+    expect(p.shown()).toBe(before);
+    // A line of a whole px at a display scale of 125 %: the page is asked for that px (1019), which it takes to a device
+    // px past it (1019.2), and the space comes only then.
+    const q = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'device', scale: 1.25, padding: '8px' });
+    const at = q.shown();
+    q.press();
+    q.move(1319);
+    expect(q.asked).toEqual([1019]);
+    expect(parseFloat(q.main.values.get('padding-top') ?? '')).toBeCloseTo(8.203125, 9);
+    expect(Math.abs(q.shown() - at)).toBeLessThanOrEqual(1 / 128);
   });
 
   it('keeps the pressed control in its place as such lines come one after another above it: the space above stays below a px', () => {
@@ -562,7 +698,7 @@ describe('the pressed control stays under the pointer until its click (line WQA,
   });
 
   // Two readings of a scaled control in Firefox differ by up to 1/60 px: a line of a whole px with such a difference does
-  // not scroll the page a px too far, with a px of space above that would go at the click.
+  // not scroll the page a px further, with a space of nearly a px above that would stay after the click.
   it('scrolls by a line of a whole px, and puts no space above, when the reading differs from it by a fraction of a 16th of a px', () => {
     const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000 });
     const before = p.shown();
@@ -604,6 +740,12 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     p.moveInFrame(466);
     p.moveInFrame(466);
     expect(p.asked).toEqual([]);
+    // From 20 px down, once to the top.
+    const q = laidOut({ top: 500, scroll: 20, window: 700, height: 3000, outside: true });
+    q.press();
+    q.move(466);
+    q.moveInFrame(466);
+    expect(q.asked).toEqual([0]);
   });
 
   // Review of #1891, finding 3: Firefox gives the shown box of a scaled control to its unit (1/60 px), and two readings of
@@ -703,6 +845,7 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     // Above the button, 34 px went: the page scrolls up 10 px, to its top, and 24 px of space take the button down.
     p.move(466);
     expect(p.scrolls).toEqual([-10]);
+    expect(p.asked).toEqual([0]);
     expect(p.main.values.get('padding-top')).toBe('24px');
     p.release();
     p.click();

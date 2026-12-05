@@ -28,18 +28,19 @@
 // and Chromium's and Firefox's do not act at the page's top, nor for a change between what they keep in place and the
 // control. So from a press until its click, while the pointer is over the pressed element, the page keeps that element
 // where it was in the window and at least as large: when the page's layout moves its top by more than half a px, the
-// page scrolls by as much, to a whole px. Space above what the held element shows takes an element in it down by what
-// that scroll went past, below a px, so that it is back in its place; an element outside it (the tabs) is back within
-// half a px of its place.
+// page scrolls by as much, to a whole px (Chromium at a display scale such as 125 % or 90 % lands on a device px near it,
+// and scrolls once more where that is too far). Space above what the held element shows takes an element in it down by
+// what that scroll went past, below a px (a device px where that is longer), so that it is back in its place; an element
+// outside it (the tabs) is back within half a px of its place (half a device px where that is longer).
 // Its top, as what it shows below its top stays under the pointer when the element itself grows or shrinks at its end (a
 // warning, a section that comes in it); the top of its box in the layout, as a pressed button is scaled about its middle.
 // Where the page cannot scroll that far (its end, its top), the held element makes the room until the click: it is
 // longer, or has space above what it shows; what came back above takes that space back first. At the click the length
-// goes, and so does the space above what the held element shows, but for its part below a px: its going would move what
-// the held element shows up by as much, which no scroll to a whole px takes back. That part stays until the next press,
-// which counts it as its own, or until the page stops the hold. The page looks at the element after each change of the
-// document, before the next event (the release is one), and at each frame (a layout that changes with no change of the
-// document). The browsers' own scroll anchoring is off meanwhile, as it would move the page a second time. The keeping
+// goes, and so does the space above what the held element shows, but for its part below a px (a device px where that is
+// longer): its going would move what the held element shows up by as much, which no scroll takes back. That part stays
+// until the next press, which counts it as its own, or until the page stops the hold. The page looks at the element
+// after each change of the document, before the next event (the release is one), and at each frame (a layout that
+// changes with no change of the document). The browsers' own scroll anchoring is off meanwhile, as it would move the page a second time. The keeping
 // ends as the pointer leaves the element (a move, a scroll, a release elsewhere), where a release would not click it.
 // The page moves for nothing else: not for a press with the keys (the focused
 // control takes it wherever it is), nor between presses, nor for what the click does, nor against a scroll during the
@@ -204,19 +205,35 @@ export function holdWhilePressed(
   };
   /**
    * The space that the hold put above what the held element shows, and the padding that it had there before; after the
-   * click, the part of that space below a px, which stays above what `spaced` shows (release).
+   * click, the part of that space below a `unit`, which stays above what `spaced` shows (release).
    */
   let room = 0;
   let padding = 0;
   let spaced: HTMLElement | undefined;
   let frame: number | undefined;
+  /** A px, or a device px where that is longer: at a display scale or a zoom below 100 %, a device px is 1/`devicePixelRatio` px. */
+  const unit = (): number => Math.max(1, 1 / (view?.devicePixelRatio || 1));
+  /**
+   * A space to the nearest 64th of a px: Chromium and WebKit lay a length out down to a 64th of a px, and a space that the
+   * arithmetic of a scroll left a little short of one (0.24998 px for 0.25) went a 64th lower; Firefox takes a 64th to the
+   * nearest of its own unit (1/60 px).
+   */
+  const sixtyFourths = (px: number): number => Math.round(px * 64) / 64;
+  /** Puts `space` px of space, to a 64th of a px, above what `around` shows: above the padding that it had there before. */
+  const spaceAbove = (around: HTMLElement, space: number): void => {
+    const laid = sixtyFourths(space);
+    if (laid === room) return;
+    if (room === 0) padding = parseFloat(getComputedStyle(around).paddingTop) || 0;
+    room = laid;
+    set(around.style, 'padding-top', `${padding + room}px`);
+  };
   /**
    * Takes the pressed element back to its place in the window when the page's layout moved it: the page scrolls to a
-   * whole px. For an element in the held element, to the whole px at or past the place, and space above what the held
-   * element shows takes the element down by the rest, below a px; where the page's top is past the place, that space is
-   * as large as needed; the part of it below a px that an earlier click left is counted in it. What comes back above the
-   * element takes that space back first. Where the page cannot scroll so far down, the held element is longer by what is
-   * missing.
+   * whole px (or to a device px, where it lands on those only). For an element in the held element, to the px at or past
+   * the place, and space above what the held element shows takes the element down by the rest, below a `unit`; where the
+   * page's top is past the place, that space is as large as needed; the part of it below a `unit` that an earlier click
+   * left is counted in it. What comes back above the element takes that space back first. Where the page cannot scroll so
+   * far down, the held element is longer by what is missing.
    */
   const keep = (): boolean => {
     if (kept === undefined || view === null) return false;
@@ -229,31 +246,28 @@ export function holdWhilePressed(
     const now = placeOf(kept.element);
     if (now === undefined) return true;
     const moved = now - kept.place;
+    const page = target.scrollingElement ?? target.documentElement;
+    // The held element when space above what it shows takes the pressed element down: the pressed element is in it.
+    const around = held !== undefined && held !== kept.element && held.contains(kept.element) ? held : undefined;
     // The element is in its place when it is no more than half a px from it, and nothing moves for less: what is left
     // stays counted, and a later move adds to it. So a scaled element's arithmetic does not move the page: Firefox gives
     // its shown box to its own unit (1/60 px), so two readings of its middle differ by up to 1/60 px, a press during the
     // release of the one before included; and the page, which Firefox may leave scrolled to a fraction of a px, is not
-    // scrolled to the next whole px for such a difference.
-    if (Math.abs(moved) <= 0.5) return true;
-    const page = target.scrollingElement ?? target.documentElement;
-    // The held element when space above what it shows takes the pressed element down: the pressed element is in it.
-    const around = held !== undefined && held !== kept.element && held.contains(kept.element) ? held : undefined;
+    // scrolled to the next whole px for such a difference. An element outside the held element, which no space above
+    // takes down, is in its place within half a `unit`: no scroll takes it closer where a device px is longer than a px.
+    if (Math.abs(moved) <= (around === undefined ? unit() / 2 : 0.5)) return true;
     const scrolled = page.scrollTop;
     // Where the page would be scrolled for the element to be in its place with no space above what the held element shows.
     const want = scrolled + moved - (around === undefined ? 0 : room);
     // The page scrolls to a whole px, never to a fraction of one: WebKit took a scroll to 1035.75 down to 1035, Chromium
     // took it to the nearest px, and the element stayed up to 0.75 px from its place. For an element in the held element,
     // to the whole px at or past `want`, and the space above takes the rest; but a `want` no more than a 16th of a px past
-    // a whole px scrolls to that px and leaves as much counted: two readings of one place differ by up to 1/60 px (above),
-    // and a line of a whole px would else scroll a px too far, with a px of space that goes at the click. For an element
-    // outside it, to the nearest whole px: the element is back within half a px of its place. Never above the page's top.
+    // a whole px scrolls to that px and leaves as much counted, up to a 16th of a px: two readings of one place differ by
+    // up to 1/60 px (above), and a line of a whole px would else scroll the page a px further, with a space of nearly a px
+    // that stays after the click. For an element outside it, to the nearest whole px: the element is back within half a
+    // px of its place. Never above the page's top.
     const to = Math.max(0, around === undefined ? Math.round(want) : Math.ceil(want - 1 / 16));
-    const space = around === undefined ? 0 : Math.max(0, to - want);
-    if (around !== undefined && space !== room) {
-      if (room === 0) padding = parseFloat(getComputedStyle(around).paddingTop) || 0;
-      room = space;
-      set(around.style, 'padding-top', `${padding + room}px`);
-    }
+    if (around !== undefined) spaceAbove(around, Math.max(0, to - want));
     if (to !== scrolled) {
       if (held !== undefined && to > scrolled) {
         // How far the page reaches: its scroll height, or where it fits the window (which that height then is), its own;
@@ -264,14 +278,27 @@ export function holdWhilePressed(
       }
       view.scrollTo({ top: to, behavior: 'instant' });
       // Firefox gives the page's scroll height as a whole px, up from a page whose length has a fraction of a px (1456.75
-      // px: 1457), and its scroll stops at that fraction: the held element is longer by what the scroll lacked, and the
-      // page scrolls again, once.
-      if (held !== undefined && to > scrolled && page.scrollTop < to) {
+      // px: 1457), and its scroll stops at that fraction, the page's end: the held element is longer by what the scroll
+      // lacked, and the page scrolls again, once. Not where the page stopped below `to` before its end (Chromium at a
+      // display scale, below).
+      if (held !== undefined && to > scrolled && page.scrollTop < to && page.scrollTop + page.clientHeight > page.scrollHeight - 1) {
         held.style.minHeight = `${contentHeight(held) + to - page.scrollTop}px`;
         view.scrollTo({ top: to, behavior: 'instant' });
       }
-      // What the page scrolled is taken back. What is left of `moved` stays counted for the next look: up to half a px for
-      // an element outside the held element, up to a 16th of a px for one in it, or what the page could not scroll.
+      // Chromium at a display scale that is no whole number (a display at 125 % or 150 %, a zoom of 90 %) scrolls to the
+      // nearest device px only: a scroll to 1019 went to 1019.2 at 125 %, to 1018.86 at 175 % and to 1018.75 at 80 %. The
+      // space above takes what the page went past `want`. Where the page is below `want`, or a `unit` or more past it (to a
+      // 64th of a px, as the space would be), it scrolls once more, to the device px at or past `want`; for an element
+      // outside the held element, where the page is more than half a `unit` from `want`, to the nearest device px.
+      const landed = page.scrollTop;
+      const scale = view.devicePixelRatio || 1;
+      if (around === undefined ? Math.abs(landed - want) > unit() / 2 : landed < want - 1 / 16 || sixtyFourths(landed - want) >= unit()) {
+        const device = Math.max(0, (around === undefined ? Math.round(want * scale) : Math.ceil((want - 1 / 16) * scale)) / scale);
+        if (device !== landed) view.scrollTo({ top: device, behavior: 'instant' });
+      }
+      if (around !== undefined) spaceAbove(around, Math.max(0, page.scrollTop - want));
+      // What the page scrolled is taken back. What is left of `moved` stays counted for the next look: up to half a `unit`
+      // for an element outside the held element, up to a 16th of a px for one in it, or what the page could not scroll.
       kept.place += page.scrollTop - scrolled;
     }
     // The styles set here changed the document: that is no change to look at again.
@@ -307,10 +334,10 @@ export function holdWhilePressed(
     if (held !== undefined) {
       held.style.removeProperty('min-height');
       restore();
-      // The part of the space above what the held element shows that is below a px stays: its going would move what the
-      // element shows up by as much, which no scroll of the page to a whole px takes back. The next press counts it as its
-      // own, or puts it away for another held element; it goes when the hold stops.
-      room -= Math.floor(room);
+      // The part of the space above what the held element shows that is below a `unit` stays: its going would move what
+      // the element shows up by as much, which no scroll of the page takes back. The next press counts it as its own, or
+      // puts it away for another held element; it goes when the hold stops.
+      room -= Math.floor(room / unit()) * unit();
       if (room > 0) set(held.style, 'padding-top', `${padding + room}px`);
       spaced = held;
       held = undefined;

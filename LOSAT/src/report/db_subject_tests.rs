@@ -1764,7 +1764,7 @@ fn a_mixed_held_call_refuses_a_row_that_an_earlier_rows_blob_answers() {
 // held report loads V where it is made, at the epilog, after the PSSM's read, which gives U itself.
 // The other formats of a library call load V's record at the report, so their run's read of U
 // finds V's record and reads its letters: the mixed call refuses that read
-// (`ScopeWalk::read_by_both`, `ShownBy::Order`), which the held report alone reads as U.
+// (`HitLoad::read_by_both`, `ShownBy::Order`), which the held report alone reads as U.
 #[test]
 fn a_mixed_held_call_refuses_a_pssm_read_that_a_rows_blob_holds() {
     let v = DbSequence::of_unrestricted(0);
@@ -1963,7 +1963,7 @@ fn a_mixed_held_call_answers_a_pssm_read_that_both_runs_read_from_the_lookups_ho
 #[test]
 fn a_mixed_held_round_goes_on_with_the_walk_that_the_round_before_left() {
     let p = DbSequence::of_unrestricted(1);
-    let parsed = vec![
+    let parsed = [
         sequence(vec![gb("UU000001", 1)], 0),
         sequence(vec![gb("UU000001", 2)], 1),
         sequence(vec![gb_unversioned("UU000001")], 2),

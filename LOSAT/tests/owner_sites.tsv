@@ -470,7 +470,7 @@ scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
-scope	LOSAT/src/report/db_subject.rs	lookup	9	4	feature/ps-ps15b5 PS15b-5: a mixed library call's rows that read one by one note their report-time answer (RowBlobs::reorders reads ScopeWalk::holds_elsewhere, RowBlobs::note reads the holder's keys: the answer that the prefetch-on batch notes; c++/src/algo/blast/format/blast_format.cpp:2358-2399); #1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
 scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
 scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5	

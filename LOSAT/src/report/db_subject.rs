@@ -3467,7 +3467,7 @@ impl ScopeWalk {
                     (Some((one, _)), Some((other, _))) if one == other => Some((one, NO_LINE)),
                     _ => None,
                 };
-                (Self::either(answer, other), place)
+                (answer.either(other), place)
             }
             None => (answer, place),
         }
@@ -3502,7 +3502,7 @@ impl ScopeWalk {
             (answer, _) => answer,
         };
         match &mut self.other {
-            Some(other) => Self::either(answer, other.read(subject)),
+            Some(other) => answer.either(other.read(subject)),
             None => answer,
         }
     }
@@ -3591,36 +3591,6 @@ impl ScopeWalk {
         }
     }
 
-    /// Whether the answers `one` and `other` give the same sequence the same way, whatever the
-    /// line of a holder's Bioseq ([`ScopeWalk::bulk_ties`]).
-    fn same_sequence(one: HitLoad, other: HitLoad) -> bool {
-        match (one, other) {
-            (HitLoad::Shown(one), HitLoad::Shown(other)) => {
-                (one.holder(), one.by()) == (other.holder(), other.by())
-            }
-            (one, other) => one == other,
-        }
-    }
-
-    /// The answer of a read that takes the letters of the sequence it gives ([`ScopeWalk::read`],
-    /// psiblast's PSSM) in two runs, `one` and `other` ([`ScopeWalk::table_run`]): `one` where both
-    /// take the same letters (where neither gives another sequence, the subject's own, which its
-    /// lookup gives; else the same holder's, `ShownBy::Holder` or `ShownBy::Weak`, by whatever
-    /// line); else one LOSAT search cannot read as both (`ShownBy::Order`, [`ScopeWalk::either`]).
-    fn read_by_both(one: HitLoad, other: HitLoad) -> HitLoad {
-        let letters = |read: HitLoad| match read {
-            HitLoad::Shown(shown) => match shown.by() {
-                ShownBy::Holder | ShownBy::Weak => shown.holder().map(Some),
-                _ => None,
-            },
-            _ => Some(None),
-        };
-        match (letters(one), letters(other)) {
-            (Some(own), Some(others)) if own == others => one,
-            _ => Self::either(one, other),
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
     /// NCBI's run of the other formats of a held call (`CallReads::mixed`), as a walk of its own
@@ -3647,23 +3617,6 @@ impl ScopeWalk {
         // The run's record takes this walk's loads alone.
         table.take_held();
         table
-    }
-
-    /// The answer of two walks that differ in whether the run keeps one scope.
-    fn either(one: HitLoad, other: HitLoad) -> HitLoad {
-        if one == other {
-            return one;
-        }
-        let shown = |part: fn(ShownInstead) -> Option<DbSequence>| {
-            [one, other].into_iter().find_map(|load| match load {
-                HitLoad::Shown(shown) => part(shown),
-                _ => None,
-            })
-        };
-        HitLoad::Shown(
-            ShownInstead::unlined(shown(ShownInstead::holder), ShownBy::Order)
-                .naming(shown(ShownInstead::named)),
-        )
     }
 
     /// [`ScopeWalk::load`]'s resolution; `scope`: whether the scope's index answers (a report's
@@ -3866,7 +3819,7 @@ impl ScopeWalk {
             let others = other.bulk_sorted(keyed);
             for (key, answer) in &mut answers {
                 if let Some(&other) = others.get(key) {
-                    *answer = Self::either(*answer, other);
+                    *answer = answer.either(other);
                 }
             }
         }
@@ -3954,7 +3907,7 @@ impl ScopeWalk {
         }
         let answer = Self::answer(subject, resolved);
         match &self.other {
-            Some(other) => Self::either(answer, other.peek_with(subject, lookup)),
+            Some(other) => answer.either(other.peek_with(subject, lookup)),
             None => answer,
         }
     }
@@ -4380,8 +4333,8 @@ impl ScopeWalk {
                                 subject,
                                 Some(Resolved::Blob(seq, ShownBy::Holder, NO_LINE)),
                             );
-                            if !Self::same_sequence(later, answer) {
-                                answer = Self::either(answer, later);
+                            if !later.same_sequence(answer) {
+                                answer = answer.either(later);
                                 moved[index] = true;
                             }
                         }
@@ -8304,6 +8257,56 @@ pub enum HitLoad {
     Shown(ShownInstead),
 }
 
+impl HitLoad {
+    /// Whether this answer and `other` give the same sequence the same way, whatever the line of a
+    /// holder's Bioseq ([`ScopeWalk::bulk_ties`]).
+    fn same_sequence(self, other: HitLoad) -> bool {
+        match (self, other) {
+            (HitLoad::Shown(one), HitLoad::Shown(other)) => {
+                (one.holder(), one.by()) == (other.holder(), other.by())
+            }
+            (one, other) => one == other,
+        }
+    }
+
+    /// The answer of a read that takes the letters of the sequence it gives ([`ScopeWalk::read`],
+    /// psiblast's PSSM) in two runs, this one and `other` ([`ScopeWalk::table_run`]): this one
+    /// where both take the same letters (where neither gives another sequence, the subject's own,
+    /// which its lookup gives; else the same holder's, `ShownBy::Holder` or `ShownBy::Weak`, by
+    /// whatever line); else one LOSAT search cannot read as both (`ShownBy::Order`,
+    /// [`HitLoad::either`]).
+    fn read_by_both(self, other: HitLoad) -> HitLoad {
+        let letters = |read: HitLoad| match read {
+            HitLoad::Shown(shown) => match shown.by() {
+                ShownBy::Holder | ShownBy::Weak => shown.holder().map(Some),
+                _ => None,
+            },
+            _ => Some(None),
+        };
+        match (letters(self), letters(other)) {
+            (Some(own), Some(others)) if own == others => self,
+            _ => self.either(other),
+        }
+    }
+
+    /// The answer of two walks that differ in whether the run keeps one scope.
+    fn either(self, other: HitLoad) -> HitLoad {
+        if self == other {
+            return self;
+        }
+        let shown = |part: fn(ShownInstead) -> Option<DbSequence>| {
+            [self, other].into_iter().find_map(|load| match load {
+                HitLoad::Shown(shown) => part(shown),
+                _ => None,
+            })
+        };
+        HitLoad::Shown(
+            ShownInstead::unlined(shown(ShownInstead::holder), ShownBy::Order)
+                .naming(shown(ShownInstead::named)),
+        )
+    }
+}
+
 /// How one query's report reads its subjects in [`HitLoads::of_call`]: whether its batch's prefetch is
 /// off or fails, so that the report loads each subject where it reaches it (`one_by_one`,
 /// `common::database::BatchPrefetch::loads_one_by_one`), the query batch whose scope it reads in
@@ -8770,10 +8773,8 @@ impl TableCarry {
         self.0.take()
     }
 
-    /// Leaves `table` for the next call, without the loads that only the run's record takes
-    /// ([`ScopeWalk::take_held`]).
-    fn leave(&self, mut table: Box<ScopeWalk>) {
-        table.take_held();
+    /// Leaves `table` for the next call.
+    fn leave(&self, table: Box<ScopeWalk>) {
         self.0.replace(Some(table));
     }
 }
@@ -9487,8 +9488,10 @@ impl HitLoads {
             );
             loads.keep_held(last, walk);
         }
-        // The next call's run of the other formats goes on from here (`TableCarry`).
-        if let Some(table) = table {
+        // The next call's run of the other formats goes on from here (`TableCarry`), without the
+        // loads that only the run's record takes (`HitLoads::keep_held`).
+        if let Some(mut table) = table {
+            table.take_held();
             call.table.leave(table);
         }
         if ended.get() {
@@ -9639,7 +9642,7 @@ impl HitLoads {
         let answer = walk.peek_with(subject, true);
         let row = table.load(subject);
         if answer != row {
-            let holder = match ScopeWalk::either(answer, row) {
+            let holder = match answer.either(row) {
                 HitLoad::Shown(shown) => shown,
                 _ => ShownInstead::unlined(None, ShownBy::Order),
             };
@@ -9876,7 +9879,7 @@ impl HitLoads {
     /// call whose other formats read the subjects too (`CallReads::mixed`), each read is also
     /// NCBI's run of those formats' (`table`, [`ScopeWalk::table_run`]: its rows' loads and not
     /// the held report's); where the two runs read other letters, one LOSAT search cannot make
-    /// both PSSMs: refused (`ShownBy::Order`, [`ScopeWalk::read_by_both`],
+    /// both PSSMs: refused (`ShownBy::Order`, [`HitLoad::read_by_both`],
     /// `ParsedSubject::pssm_held_reason`), also for a subject that no row of the call shows (the
     /// PSSM reads beyond `-max_target_seqs`).
     fn load_after<'p>(
@@ -9901,7 +9904,7 @@ impl HitLoads {
             if let Some(subject) = parsed(key) {
                 let mut answer = walk.read(subject);
                 if let Some(table) = table.as_deref_mut() {
-                    answer = ScopeWalk::read_by_both(answer, table.read(subject));
+                    answer = answer.read_by_both(table.read(subject));
                 }
                 if let HitLoad::Shown(shown) = answer {
                     self.after_shown.insert((report, key), shown);

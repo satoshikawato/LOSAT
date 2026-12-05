@@ -66,12 +66,12 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, Sic, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
-use crate::seqid::relation::AddedHandles;
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
+use crate::seqid::relation::AddedHandles;
 use crate::seqid::ParsedSeqId;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
@@ -998,10 +998,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 self.added_handles
                     .get_or_init(|| AddedHandles::new(self.query_bioseq_ids()))
                     .finds(id, |at| {
-                        self.queries[at]
-                            .bioseq()
-                            .into_iter()
-                            .flat_map(Bioseq::ids)
+                        self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
                     }),
             ),
             found => found,

@@ -878,7 +878,9 @@ impl AddedHandles {
             }
         }
         let better = |a: &(u64, u8, Option<i32>, usize), b: &(u64, u8, Option<i32>, usize)| {
-            a.1 == b.1 && a.2.is_some_and(|version| b.2.is_none_or(|other| version > other))
+            a.1 == b.1
+                && a.2
+                    .is_some_and(|version| b.2.is_none_or(|other| version > other))
         };
         handles
             .iter()

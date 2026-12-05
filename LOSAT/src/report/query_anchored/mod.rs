@@ -972,8 +972,10 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiFreesSegment => {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
-        // Only a query read at the width 3 whose letters are a protein's gets there
-        // (`write_unreadable_section`): a translated row's segments have their HSP's frame.
+        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV), so this arm is reached
+        // only by what `merge_stop` does not ask. A query read at the width 3 whose letters are a
+        // protein's gets there (`write_unreadable_section`): a translated row's segments have
+        // their HSP's frame.
         aln_mix::MixError::NcbiNullSecondRow => {
             internal("a section whose merge NCBI BLAST+ writes through a null row in")
         }

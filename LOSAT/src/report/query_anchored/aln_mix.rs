@@ -649,10 +649,12 @@ impl Mix {
     /// survive (`MixError::NcbiAborts`, raised by `fill_unaligned_regions`). A first match
     /// without a second row has NCBI write through a null `seq2` (`MixError::NcbiNullSecondRow`):
     /// the matches of one row come after those of two (score 0, `SortByScore`) and every row of a
-    /// later pass has the starts of its Dense-seg's matches with the query, so only a query read
-    /// at the width 3 whose letters are a protein's makes one: its match of the query's letters
-    /// alone opens a row of its own where no match of two rows has the frame of its start (each
-    /// segment of a translated row has its HSP's frame).
+    /// later pass has the starts of its Dense-seg's matches with the query. So a query read at the
+    /// width 3 whose letters are a protein's makes one: its match of the query's letters alone
+    /// opens a row of its own where no match of two rows has the frame of its start (each segment
+    /// of a translated row has its HSP's frame). A match of the query's own Bioseq alone that
+    /// comes to a row left without a start also gets here (`kb12h_tn_a700_db_1`); `merge_stop`
+    /// maps that to `MergeStop::Aborts`, as NCBI's SIGSEGV ends the section.
     fn place(
         &mut self,
         seq1: SeqIx,

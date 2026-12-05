@@ -7534,11 +7534,11 @@ pub fn records_find_each_other(
 /// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
 /// records with hits (`with_hits`), one either way where the reports of a batch whose prefetch is
 /// off may read them in either order (`records_find_each_other`; the reports of a batch read them
-/// in their order, `refuse_batch_reads`). NCBI then shows the record found in the other's place (probes of line DBID
-/// item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act
-/// on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
-/// each record by its own id, and its reports show each record's letters
-/// (`blast_xml::subjects::XmlSubjects::joins`).
+/// in their order, `refuse_batch_reads`). NCBI then shows the record found in the other's place
+/// (probes of line DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`),
+/// which LOSAT does not act on (a weak find is only refused, decision XT-X7-2a1-11). At the
+/// default prefetch the batch reads each record by its own id, and its reports show each record's
+/// letters (`blast_xml::subjects::XmlSubjects::joins`).
 /// `program` names the running application.
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],

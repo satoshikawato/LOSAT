@@ -1078,3 +1078,47 @@ fn a_later_format_is_checked_by_its_own_runs_prefetch() {
     result.expect("outfmt 6 and 0 prefetch");
     assert!(sinks.iter().all(|sink| !sink.is_empty()));
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450
+// Each format of a library call holds what its own command line's run read in the earlier calls
+// (`db_subject::FormatRecordHits`): outfmt 6's prefetch loads all of qe's hits, gb||LOCUSZ too,
+// where outfmt 8's run reads only the subjects of qe's PSSM (emb||LOCUSZ); the PSSM of qrg then
+// reads gb||LOCUSZ, which finds emb||LOCUSZ, and takes its letters (NCBI's outfmt 8 alone writes
+// other scores in qrg's round 2 than with `PRE_FETCH_SEQS_LIMIT=2147483647`; probe
+// `blastdb-ids-20261021/R/ad75/s7dl/s1/`). The run kept the first format's records for every
+// format, and outfmt 8 after outfmt 6 found gb||LOCUSZ held and wrote those scores (line DBID
+// item s7wk-pscut, combined review S1).
+#[test]
+fn a_later_format_holds_what_its_own_run_read_for_the_earlier_queries() {
+    let run = |formats: &[&str]| {
+        search_formats(
+            &[
+                "losat",
+                "psiblast",
+                "-query",
+                "tests/db_search/x7s7/q_w.fa",
+                "-subject",
+                "tests/db_search/x7s7/s_ur.fa",
+                "-parse_deflines",
+                "-num_iterations",
+                "2",
+            ],
+            formats,
+        )
+    };
+    let six = "6 qseqid sseqid";
+    for formats in [&["8"][..], &[six, "8"], &["8", six]] {
+        let error = run(formats)
+            .0
+            .expect_err("the PSSM of qrg reads gb||LOCUSZ, which finds emb||LOCUSZ")
+            .to_string();
+        assert!(
+            error.contains("finds one for the other"),
+            "{formats:?}: {error}"
+        );
+    }
+    let (result, sinks) = run(&[six]);
+    result.expect("outfmt 6 prefetches");
+    assert!(!sinks[0].is_empty());
+}

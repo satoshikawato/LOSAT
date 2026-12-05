@@ -12327,24 +12327,22 @@ fn prefetch_call<'a>(
     // format's own run's answer (`report_prep::FormatReads::format`: the call's `batch_prefetch`,
     // which counts the batch's Seq-aligns as `report_values` does, psiblast's before the cut, or
     // that of a later format whose prefetch reads otherwise), of the records that the batch reads
-    // one by one, against
-    // those that the scope holds from the run's earlier batches (the earlier calls' of the
-    // format, `BlastpReports::record_hits`, one set for each format, to which the call adds the
-    // format's own, `db_subject::FormatRecordHits`, and those of the call's earlier batches):
-    // each batch's `ReportValues::record_reads`, which a batch whose prefetch is on loads before
-    // the formatter's cut and one whose prefetch is off reads for its reports and then for its
-    // PSSM, whatever the format (each format's reports by its own rows,
-    // `report_prep::format_report_rows`; `db_subject::refuse_weak_reads`: the PSSM's reads
-    // are refused in every format's run, also one whose reports look nothing up, such as outfmt
-    // 8). A refusal comes before any
-    // byte of the call, in a run of one call the whole run's: the block search, whose later
-    // blocks would refuse after the bytes of the earlier ones, does not run with such records
-    // (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of deltablast's round
-    // 1 is one result of its batch (`DeltaResult`), whose records are the run's, by the run's
-    // indices (`RecordReads::numbered_from`), made once for the batch's calls
+    // one by one, against those that the scope holds from the run's earlier batches (the earlier
+    // calls' of the format, `BlastpReports::record_hits`, one set for each format, to which the
+    // call adds the format's own, `db_subject::FormatRecordHits`, and those of the call's earlier
+    // batches): each batch's `ReportValues::record_reads`, which a batch whose prefetch is on loads
+    // before the formatter's cut and one whose prefetch is off reads for its reports and then for
+    // its PSSM, whatever the format (each format's reports by its own rows,
+    // `report_prep::format_report_rows`; `db_subject::refuse_weak_reads`: the PSSM's reads are
+    // refused in every format's run, also one whose reports look nothing up, such as outfmt 8). A
+    // refusal comes before any byte of the call, in a run of one call the whole run's: the block
+    // search, whose later blocks would refuse after the bytes of the earlier ones, does not run
+    // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of
+    // deltablast's round 1 is one result of its batch (`DeltaResult`), whose records are the run's,
+    // by the run's indices (`RecordReads::numbered_from`), made once for the batch's calls
     // (`DeltaResult::run_believed`); the run's earlier results are read before it. The archive
-    // lists the call's records: a later result's call has one, which the first result's call,
-    // whose records are the run's, checked with the others (line DBID item s7wk-dl, review 1 B1).
+    // lists the call's records: a later result's call has one, which the first result's call, whose
+    // records are the run's, checked with the others (line DBID item s7wk-dl, review 1 B1).
     if !records_parsed.is_empty() {
         let own_believed: Vec<_>;
         let (believed, first_subject) = match reports.delta_result {

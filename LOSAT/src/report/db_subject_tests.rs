@@ -8102,7 +8102,7 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
         let batches = batches
             .into_iter()
             .map(|(one_by_one, reads, pssm)| (one_by_one, SeqAlignReads::of_report(reads), pssm));
-        refuse_weak_reads(records, lookups, earlier, batches, "PSIBLAST")
+        refuse_weak_reads(records, lookups, true, earlier, batches, "PSIBLAST")
     };
     let mut none = RecordHits::default();
     let off = Some(RecordLookups::PrefetchOff);
@@ -8206,6 +8206,7 @@ fn the_archive_refuses_the_reads_around_it() {
             refuse_weak_reads(
                 records,
                 Some(RecordLookups::Archive),
+                true,
                 earlier,
                 batches,
                 "PSIBLAST",

@@ -7463,6 +7463,7 @@ pub fn refuse_weak_batches(
     refuse_weak_reads(
         records,
         Some(lookups),
+        true,
         if none { &mut none_held } else { &mut *earlier },
         batches
             .into_iter()
@@ -7475,6 +7476,8 @@ pub fn refuse_weak_batches(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-533
 /// `refuse_weak_batches` of a call whose query batches may also make a PSSM (psiblast's and
 /// deltablast's), for a format of lookups `lookups` (`RecordLookups::of`; `None` for one whose
 /// reports NCBI's scope does not look up or whose bytes do not change by it, such as outfmt 8, 9,
@@ -7497,10 +7500,19 @@ pub fn refuse_weak_batches(
 /// reports' `pir||ABCD`. The refusal comes before any byte of the call (the callers check it
 /// before the call's reports), also where NCBI writes the batch's reports before its PSSM reads
 /// the record (review 2 of line DBID item s7wk-pscut, N2): a refused run writes no report. The
-/// archive's lookups (`RecordLookups::Archive`) are `refuse_archive_reads`'s.
+/// archive's lookups (`RecordLookups::Archive`) are `refuse_archive_reads`'s, where
+/// `archive_written` says that the archive is written at the call's batch; it is not for a
+/// result of deltablast's round 1 other than its batch's last (blastp's `DeltaResult::last`):
+/// NCBI prefetches all of the batch's results, then writes the batch's one archive
+/// (`deltablast_app.cpp:490-497`), so the loads before it are checked at the last result's call,
+/// with `records` the run's and `earlier` holding the loads of the batch's earlier results, and
+/// only that call's archive fixes the run's listing (`RecordHits::archived`; line DBID s7dl
+/// review 5, B1). An earlier result's call checks only its PSSM's reads, which come after the
+/// batch's archive (`deltablast_app.cpp:518-533`).
 pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,
+    archive_written: bool,
     earlier: &mut RecordHits,
     batches: impl IntoIterator<Item = (bool, SeqAlignReads, P)>,
     program: &str,
@@ -7510,11 +7522,12 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
     // The archive's list of the records (`archive_listed`), which each batch's archive writes,
-    // and whether the run's first archive is written (by an earlier call, `RecordHits::archived`).
+    // and whether the run's first archive is written (by an earlier call, `RecordHits::archived`),
+    // or the loads are checked at a later call (`archive_written` false).
     let mut archive = match lookups {
         Some(RecordLookups::Archive) => Some(ArchiveCheck {
             listed: archive_listed(records, program)?,
-            loads_checked: earlier.archived,
+            loads_checked: earlier.archived || !archive_written,
         }),
         _ => None,
     };
@@ -7543,8 +7556,9 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         held.add(records, reads.iter().chain(pssm.iter().copied()));
     }
     // The run's later calls follow the listing of its first archive, which this call's first
-    // batch wrote or an earlier call did (none where the call has no batch: no archive).
-    if archive.is_some_and(|archive| archive.loads_checked) {
+    // batch wrote or an earlier call did (none where the call has no batch: no archive, and none
+    // before the archive is written).
+    if archive_written && archive.is_some_and(|archive| archive.loads_checked) {
         earlier.archived = true;
     }
     Ok(())
@@ -7563,8 +7577,11 @@ struct ArchiveCheck {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:715-772
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-533
 /// `refuse_weak_reads`'s step of one query batch of an archive (outfmt 11; `records` the call's,
-/// as `archive_listed`, the run's for psiblast, whose calls hold every `-subject` record): the
+/// as `archive_listed`, the run's for psiblast, whose calls hold every `-subject` record, and for
+/// the last result of deltablast's batch): the
 /// batch reads one by one or not, with its reads and its PSSM's (`refuse_weak_reads`'s), and
 /// `held` holds the records loaded before it (`earlier`, the run's earlier calls' loads, and the
 /// call's earlier batches'). Each batch's `WriteArchive` looks every record up in file order
@@ -7615,9 +7632,15 @@ struct ArchiveCheck {
 ///   there (`report_write::psi_archive_fails` of blastp's engine; probes x.ps.i2.B and x.ps.i2.C,
 ///   `blastdb-ids-20261021/R/ad77/s7dl/p/`, `run_x.sh`, at `PRE_FETCH_SEQS_LIMIT` 0, 1 and the
 ///   default: NCBI's bytes and exit 3, which LOSAT refused as loaded by round 1, line DBID s7dl
-///   fix 7). deltablast writes its archive after a PSSM of subjects only where `-num_iterations`
-///   is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s empty reference), so
-///   its later calls' one record (`records`) never meets such a read.
+///   fix 7). deltablast writes the archive of its round 1 once for its query batch, after the
+///   prefetch of all of the batch's results, each a call of LOSAT's (`deltablast_app.cpp:490-497`;
+///   blastp's `DeltaResult`): the loads before it are checked at the batch's last result's call,
+///   over the run's records, those of the batch's earlier results held as an earlier call's
+///   (`refuse_weak_reads`'s `archive_written`; line DBID s7dl review 5, B1, cells x.dl.i2.B.pm,
+///   x.dl.i2.C.pm and w.dl.i1.vo, `blastdb-ids-20261021/R/ad80/s7dlrv5/`, which LOSAT wrote
+///   unchecked where NCBI's listing may differ). Round 1's PSSM, which the batch's first result
+///   makes, reads after that archive (`deltablast_app.cpp:518-533`), this case's; the archives of
+///   the later rounds are NCBI's engine error with `-subject` (`psi_archive_fails`).
 ///
 /// Probes of the merge of line DBID items s7wk-dl and s7wk-a11 (`blastdb-ids-20261021/R/ad76/
 /// s7dl/merge/p/`, `run_x.sh` x.ps.i1.B.pm.f11 and x.ps.i1.C.pm.f11, `run_y.sh` y.ps.sp.B.* and

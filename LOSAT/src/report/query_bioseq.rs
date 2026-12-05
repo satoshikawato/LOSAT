@@ -1842,8 +1842,9 @@ pub(crate) enum DroppedHit {
         found: crate::seqid::relation::Found,
         generated: bool,
     },
-    /// Refused: the domain database (`DroppedReport::domain`) may hold the sequence's Seq-align
-    /// id, whose sequence NCBI shows in its place.
+    /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
+    /// the call loaded it, and the domain database (`DroppedReport::domain`) may hold the id, whose
+    /// sequence NCBI's scope shows in its place once it has dropped the query.
     Domain,
 }
 
@@ -1865,9 +1866,11 @@ impl DroppedHit {
             }
             DroppedHit::Domain => Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
-                "has a Seq-align id that the domain database (-rpsdb) holds, or holds in another \
-                 letter case: with -show_domain_hits, NCBI BLAST+'s scope finds that domain \
-                 database sequence for the id before -db's and shows it in this sequence's place",
+                "has the Seq-align id of a query of its query batch (read with -parse_deflines, or \
+                 generated), which the domain database (-rpsdb) holds, or holds in another letter \
+                 case: with -show_domain_hits, NCBI BLAST+'s scope finds that domain database \
+                 sequence for the id once it has dropped the query, and shows it in this \
+                 sequence's place in the XML2 and JSON report",
                 program,
             )),
         }
@@ -1898,8 +1901,11 @@ pub(crate) struct DroppedReport<'a> {
     /// The queries of the batch whose first result of another Seq-id makes the report
     /// (`blast_engine::held_report_maker`); `None` where the epilog makes it.
     pub(crate) maker: Option<ReportMaker<'a>>,
-    /// deltablast's `-show_domain_hits`: the domain database, which NCBI's scope asks before
-    /// `-db` (`deltablast_app.cpp:252-256`), for the reports of `-db`'s sequences.
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db`: the domain database, which
+    /// NCBI's scope asks before `-db` (`deltablast_app.cpp:252-256`), for the reports of `-db`'s
+    /// sequences that the scope of the query's batch found as a query when the call loaded them
+    /// (`ListedTitles::refuse_dropped_hits`; the domain loader's answers for the others are the
+    /// call's domain records, `ListedTitles::domain_shown`, which every report writes).
     pub(crate) domain: Option<&'a ScopeDatabase<'a, 'a>>,
 }
 
@@ -1953,9 +1959,15 @@ impl DroppedReport<'_> {
     ///   `Hit` of the database's `lcl|Query_2` is the second query, `"title": "second q two"`,
     ///   its `len` the query's). A weak find refuses alone.
     /// - [`DroppedHit::Domain`] where the domain database may hold the Seq-align id
-    ///   (`ScopeDatabase::may_hold`): NCBI shows the domain database's sequence (review 29 of
-    ///   X7-2c, A3 F2 and F3: deltablast `-show_domain_hits`, the `Hit` of `-db`'s `lcl|Query_1`
-    ///   is the domain sequence; the fix of every format is line DBID's item dlz).
+    ///   (`ScopeDatabase::may_hold`; asked only for a sequence that the scope of the query's batch
+    ///   found as a query, `ListedTitles::refuse_dropped_hits`): NCBI shows the domain database's
+    ///   sequence once the query has left its scope (review 29 of X7-2c, A3 F2 and F3: deltablast
+    ///   `-show_domain_hits`, the `Hit` of `-db`'s `lcl|Query_1`, the generated id of the query,
+    ///   is the domain sequence), which the call's records do not hold: they hold the query's
+    ///   Bioseq that the reports made before the drop show. The domain loader's answers for the
+    ///   other sequences are the call's domain records (line DBID item dlz,
+    ///   `ListedTitles::domain_shown`), the same in this report as in every other one (probes
+    ///   `pz.f15`, `dlb_b_show.pd.f15` of round r35 of X7-2c).
     /// - The catch's names ([`DroppedHit::Caught`]) where no lookup found the query (`find` none)
     ///   and the sequence's Seq-align id has an own key of the query's Seq-loc id (an id that
     ///   differs from it in letter case alone, `lcl|MyProt` for the query `lcl|myprot`: the

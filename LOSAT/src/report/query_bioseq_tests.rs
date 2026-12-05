@@ -3429,8 +3429,10 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
         .unwrap_err()
         .to_string();
     for words in [
-        "database sequence 7 has a Seq-align id that the domain database (-rpsdb) holds",
+        "database sequence 7 has the Seq-align id of a query of its query batch (read with \
+         -parse_deflines, or generated), which the domain database (-rpsdb) holds",
         "-show_domain_hits",
+        "once it has dropped the query",
         "LOSAT's DELTABLAST",
     ] {
         assert!(domain.contains(words), "{words}: {domain}");

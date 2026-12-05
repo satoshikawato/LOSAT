@@ -2208,7 +2208,11 @@ impl ListedTitles<'_> {
     /// the call's queries, whose XML2 and JSON reports NCBI makes after it dropped the queries from
     /// its scope (`report_write::xml2_query_dropped`): what the report of the call's query `q`
     /// shows for each (`report(q)`, `report::query_bioseq::DroppedReport::hit`) where the report
-    /// cannot show it (`DroppedHit::refuse`).
+    /// cannot show it (`DroppedHit::refuse`). The report's domain database
+    /// (`DroppedReport::domain`) is asked only for the subjects that the scope of `q` found as a
+    /// query when the call loaded them: the others' Bioseqs the owner of the domain loader's
+    /// answers (`domain_shown`, which asks the domain database before `-db` as NCBI's scope does
+    /// after the drop too) has decided for every report of the call.
     pub(super) fn refuse_dropped_hits<'r>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2217,15 +2221,23 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() {
             return Ok(());
         }
+        let seen = self.seen();
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
             let report = report(query);
+            let decided = crate::report::query_bioseq::DroppedReport {
+                domain: None,
+                ..report
+            };
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;
                 if let Some(Some(subject)) = self.parsed.get(rank) {
+                    let found = report.domain.is_some()
+                        && seen.hides_ordinal([query], self.listed.ordinals[rank]);
+                    let report = if found { report } else { decided };
                     report.hit(subject).refuse(
                         subject,
                         || self.oids.oid(self.listed.ordinals[rank]),

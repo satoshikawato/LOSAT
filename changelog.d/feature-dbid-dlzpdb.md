@@ -11,6 +11,6 @@
   sequence for two such ids that LOSAT would show as different sequences, and one where the order of a domain
   sequence's load and the ask of its other id is not known, where it wrote each id's own sequence; runs where NCBI
   BLAST+ shows each id its own sequence are written as before. With `-outfmt` 13 to 16, whose report of a query
-  NCBI BLAST+ writes once the next query's results come, LOSAT also refuses where two adjacent query batches ask for
-  two such ids. Ids whose chain, accession or local id differ in case alone stay as they were (NCBI's scope keeps
-  them apart, or both sides answer them alike).
+  NCBI BLAST+ writes once the next query's results come or the run ends, LOSAT also refuses where the last report of
+  a query batch would then show such an id as another sequence than its own. Ids whose chain, accession or local id
+  differ in case alone stay as they were (NCBI's scope keeps them apart, or both sides answer them alike).

@@ -1497,8 +1497,8 @@ fn search_delta_batch(
     // `-db`, whose loader the scope asks after a domain loader of its own.
     let scope_side = delta.scope_domain();
     // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
-    // scope after each batch but with outfmt 5, formats the report of a batch's last query in the
-    // next batch's scope with outfmt 13 to 16, and with rounds formats the domain sections first.
+    // scope after each batch but with outfmt 5, makes the batch's last report in the next batch's
+    // scope with outfmt 13 to 16, and with rounds formats the domain sections first.
     if let Some(side) = scope_side.as_deref() {
         let keeps_scope =
             (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));

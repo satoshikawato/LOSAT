@@ -834,9 +834,7 @@ fn write_xml_of<const PHI: bool>(
                 .map_or(args.psi_search.is_none(), |io| io.fasta_query);
             // Its report is made after NCBI drops its batch where it is the batch's last report
             // (`ScopeRecords::dropped`).
-            let last_of_batch = reports
-                .scope_records
-                .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
+            let last_of_batch = reports.last_of_batch(ranges.searched_base);
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
                 blastp_xml2_run(

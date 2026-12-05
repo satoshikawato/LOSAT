@@ -39,7 +39,42 @@ pub fn main_entry() -> Result<()> {
             std::process::exit(1);
         }
     }
+    if result.is_ok() {
+        let status = log_end(0);
+        if status != 0 {
+            std::process::exit(status);
+        }
+    }
     result
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+// `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+/// The exit status of the command line's run that ends with `status` after its posts to the file
+/// of `-logfile` (`ncbi_environment::log_write_failed`): where one failed and the run ends with
+/// exit status 0, LOSAT's text of a failed write, "BLAST failed to write output", on the
+/// terminal's standard error (where the run's messages went to the file,
+/// `ncbi_environment::terminal_stderr`), not in the file, as `ncbi_app::Diag::write_failure`
+/// writes it, and exit status 6 (`cli::NativeError::write_failure`), where NCBI's is 0 (a closed
+/// pipe there ends NCBI's process by SIGPIPE): a failed run never ends with 0 (line RG's RGCUT-1,
+/// Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04 Q-RGT-PIPE=A; line RG-T item
+/// W2i). A run that ends with an error keeps it.
+fn log_end(status: i32) -> i32 {
+    if status != 0 || !crate::blastinput::ncbi_environment::log_write_failed() {
+        return status;
+    }
+    let failure = crate::cli::NativeError::write_failure();
+    match crate::blastinput::ncbi_environment::terminal_stderr() {
+        Some(mut terminal) => {
+            let _ = terminal.write_all(&failure.text());
+        }
+        None => {
+            let mut stderr = std::io::stderr();
+            let _ = stderr.write_all(&failure.text());
+            let _ = stderr.flush();
+        }
+    }
+    failure.exit
 }
 
 fn run_main_entry() -> Result<()> {
@@ -242,10 +277,18 @@ fn run_main_entry() -> Result<()> {
                 if diag.closed() {
                     std::process::exit(diag.write_failure());
                 }
+                if diag.log_end() == crate::report::ostream::StreamEnd::Failed {
+                    crate::blastinput::ncbi_environment::note_log_write_failed();
+                }
                 loaded
             }
             None => start.write_config_load(&mut target, &mut std::io::stderr()),
         };
+        // A post of the load that the file of `-logfile` did not take ends a run that ends well
+        // as a failed write (`log_end`; line RG-T item W2i).
+        if target.write_failed() {
+            crate::blastinput::ncbi_environment::note_log_write_failed();
+        }
         match loaded {
             Ok(None) => {}
             Ok(Some(status)) => std::process::exit(status),
@@ -297,9 +340,10 @@ fn run_main_entry() -> Result<()> {
         // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
         Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
-        Err(
-            crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
-        ) => std::process::exit(status),
+        // A help text printed after a post of the load that the file of `-logfile` did not take
+        // ends as a run that ends well (`log_end`).
+        Err(crate::ncbi_app::ReadEnd::Exit(status)) => std::process::exit(log_end(status)),
+        Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296

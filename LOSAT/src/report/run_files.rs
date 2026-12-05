@@ -857,7 +857,7 @@ impl OpenFiles {
                 // `diag_target` opens it there (`cerr` where it does not open).
                 |path, _key| {
                     ToolLog::Target(
-                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::File),
+                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::file),
                     )
                 },
             ),
@@ -1673,12 +1673,12 @@ impl FileTable {
     /// appends to it (`Opening::Append`), as NCBI's log handler writes (`RunFiles::log_target`,
     /// `OpenFiles::log_target`).
     fn log_file(self: &Arc<Self>, name: &[u8], key: Vec<u8>) -> DiagTarget {
-        DiagTarget::Stream(Mutex::new(Box::new(self.open(
+        DiagTarget::stream(Box::new(self.open(
             name,
             key,
             Opening::Append,
             Some(RunFileOption::Logfile),
-        ))))
+        )))
     }
 
     /// `RunFiles::end`: the files of the run's paths, whole to the receiver in the order in which

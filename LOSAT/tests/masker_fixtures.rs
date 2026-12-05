@@ -1615,7 +1615,11 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
     // archive, its flat archive and the descriptors of the set (white space removed).
     let shapes = [
         ("in/nest_db.asn", "in/db.asn", ""),
-        ("in/nest_title_db.asn", "in/db.asn", "descr{title\"querypair\"},"),
+        (
+            "in/nest_title_db.asn",
+            "in/db.asn",
+            "descr{title\"querypair\"},",
+        ),
         ("in/nest_mask_n.asn", "in/mask_n.asn", ""),
         ("in/nest_mask_n2.asn", "in/mask_n2.asn", ""),
     ];

@@ -290,8 +290,9 @@ struct PlannedQuery<'a> {
     /// the scores of their first Seq-align where those give it an `hspNum` (`TableValues`, read
     /// by `build_query_hits`): `-num_descriptions` where the table runs, else 0.
     table_rows: usize,
-    /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs (refused
-    /// where any Seq-align's scores could give it its values: `validate_object_hits`).
+    /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs: any
+    /// Seq-align may come first in its subject's after the sort, so each is read with the table's
+    /// scores (`build_query_hits`, `validate_object_hits`).
     sorted_table: bool,
     /// `subjects.sources.len()` before this query was planned, for truncating on a deferred stop.
     sources_before: usize,
@@ -2261,18 +2262,8 @@ fn validate_object_hits<'r>(
     let table_unused = RefCell::new(Vec::new());
 
     for (q, pq) in planned.iter().enumerate() {
+        table_unused.borrow_mut().clear();
         for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
-            // Under a sort any Seq-align may come first in its run of the description table
-            // (`PlannedQuery::sorted_table`), whose row LOSAT takes from the HSPs alone.
-            if pq.sorted_table && !matches!(align.table_hsp_num(), Ok(0)) {
-                return Err(refused(
-                    "a Seq-align with -sorthits or -sorthsps above 0 whose scores carry a \
-                     seq_hspnum score other than 0 (from which the description table takes its \
-                     values where the sort puts the Seq-align first in its subject's) or seq_ \
-                     scores that do not read",
-                ));
-            }
             // The Seq-aligns from the first that does not convert are never converted (under a
             // sort, those of `sorted_placeholders`).
             if pq.never_converted(i).is_some() {
@@ -2284,6 +2275,27 @@ fn validate_object_hits<'r>(
             let table_first = pq.table_unchecked
                 && (s_idx as usize) < num_descriptions
                 && (i == 0 || pq.align_s_idx[i - 1] != s_idx);
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3100
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+            // Under a sort the table reads the scores of the Seq-align that the sort puts first
+            // in its subject's (`PlannedQuery::sorted_table`, `build_query_hits`): any of them,
+            // read here with the table's; one whose `seq_` scores do not read is refused, as
+            // whether NCBI reads them is the sort's.
+            let table_sink = (table_first || pq.sorted_table).then_some(TableSink {
+                index: u32::try_from(i).unwrap_or(u32::MAX),
+                given: &table_unused,
+            });
+            let table_err = |stop: ReadStop| {
+                if pq.sorted_table && align.table_hsp_num().is_err() {
+                    refused(
+                        "a Seq-align with -sorthits or -sorthsps above 0 whose seq_ scores do not \
+                         read (NCBI BLAST+'s description table reads those of the Seq-align that \
+                         the sort puts first in its subject's)",
+                    )
+                } else {
+                    read_stop(stop)
+                }
+            };
             // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
@@ -2311,14 +2323,7 @@ fn validate_object_hits<'r>(
             };
             // An HSP of length 0 has no letters to read (`empty_rows_hit`).
             if empty_rows(&ds, translated) {
-                hsp_scores(
-                    align,
-                    table_first.then_some(TableSink {
-                        s_idx,
-                        given: &table_unused,
-                    }),
-                )
-                .map_err(read_stop)?;
+                hsp_scores(align, table_sink).map_err(table_err)?;
                 continue;
             }
             let range = row_extent(&ds, 1);
@@ -2366,13 +2371,10 @@ fn validate_object_hits<'r>(
                 rows_nucleotide,
                 translated,
                 lengths,
-                table_first.then_some(TableSink {
-                    s_idx,
-                    given: &table_unused,
-                }),
+                table_sink,
                 scratch,
             )
-            .map_err(read_stop)?;
+            .map_err(table_err)?;
             // A row that the display cannot translate is not read (`untranslatable`).
             if (core.aln.width(0) == 3 || core.aln.width(1) == 3)
                 && !untranslatable(ds.widths, codes)
@@ -2468,8 +2470,9 @@ fn validate_object_hits<'r>(
 /// are decoded only for `s_idx < align_s_idx_end` (`0` for query-anchored formats `1`–`4`, which
 /// read sequences through `ReportSequences`, and for description-only subjects in outfmt 0).
 /// With `given`, the first Seq-align of each run that the description table reads
-/// (`PlannedQuery::table_rows`) is read with the table's scores, whose values go there where they
-/// give the table its row (`TableSink`).
+/// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
+/// read with the table's scores, whose values go there by the HSP's index in `out` where they can
+/// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     q: usize,
@@ -2518,9 +2521,14 @@ fn build_query_hits<'r>(
             translated,
             table: given
                 .filter(|_| {
-                    (rank as usize) < pq.table_rows && (i == 0 || pq.align_s_idx[i - 1] != rank)
+                    pq.sorted_table
+                        || ((rank as usize) < pq.table_rows
+                            && (i == 0 || pq.align_s_idx[i - 1] != rank))
                 })
-                .map(|given| TableSink { s_idx: rank, given }),
+                .map(|given| TableSink {
+                    index: u32::try_from(out.len()).unwrap_or(u32::MAX),
+                    given,
+                }),
         };
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
@@ -3479,25 +3487,25 @@ struct HitContext<'c> {
     title: &'c [u8],
     /// The translated program of the HSP (`None`: blastn's or blastp's rows).
     translated: Option<Translated>,
-    /// The first Seq-align of a run that the description table reads
-    /// (`PlannedQuery::table_rows`): its scores are read with the table's (`hsp_scores`).
+    /// A Seq-align whose scores can give the description table its row (`build_query_hits`):
+    /// read with the table's (`hsp_scores`).
     table: Option<TableSink<'c>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
-/// Where the scores of the first Seq-align of the run of hit `s_idx` that the description table
-/// reads put the table's values ([`TableValues`]) where they give it its row (`hsp_num` not 0):
+/// Where the scores of the Seq-align of the HSP `index` of the query's hits put the description
+/// table's values ([`TableValues`]) where they give a row whose first HSP it is (`hsp_num` not 0):
 /// `given`, the query's `PairwiseConfig::table_values`.
 #[derive(Clone, Copy)]
 struct TableSink<'c> {
-    s_idx: u32,
+    index: u32,
     given: &'c RefCell<Vec<(u32, TableValues)>>,
 }
 
 impl TableSink<'_> {
     fn take(self, values: TableValues) {
         if values.hsp_num != 0 {
-            self.given.borrow_mut().push((self.s_idx, values));
+            self.given.borrow_mut().push((self.index, values));
         }
     }
 }

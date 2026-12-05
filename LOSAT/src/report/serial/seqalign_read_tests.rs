@@ -342,7 +342,7 @@ fn the_table_checked_scores_read_the_description_table_s_scores_too() {
         (set[0].scores().is_ok(), set[0].table_checked_scores())
     };
     let with = |scores: &str| DENSEG.replacen("score { ", &format!("score {{ {scores}, "), 1);
-    let kind = |(plain, table): (bool, Result<AlnScores, ReadStop>)| match table {
+    let kind = |(plain, table): (bool, Result<(AlnScores, TableValues), ReadStop>)| match table {
         Err(ReadStop::Stop(Stop::InvalidSelection {
             type_name: "Score.value",
             required,
@@ -385,6 +385,34 @@ fn the_table_checked_scores_read_the_description_table_s_scores_too() {
         read(&segment("{ id str \"score\", value int 1 }")),
         (true, Ok(_))
     ));
+    // The values the description table shows where `seq_hspnum` is not 0, each -1 where the list
+    // has none (`GetSeqAlignSetCalcParamsFromASN`'s defaults).
+    let given = |scores: &str| read(&with(scores)).1.unwrap().1;
+    assert_eq!(
+        given("{ id str \"score\", value int 1 }"),
+        TableValues::default()
+    );
+    let values = given(
+        "{ id str \"seq_hspnum\", value int 2 }, { id str \"seq_evalue\", value real { 25, 10, -2 } }, \
+         { id str \"seq_bit_score\", value real { 125, 10, -1 } }, { id str \"sum_n\", value int 3 }, \
+         { id str \"seq_total_bit_score\", value real { 20, 10, 0 } }, \
+         { id str \"seq_percent_coverage\", value int 78 }, \
+         { id str \"seq_percent_identity\", value int 99 }",
+    );
+    assert_eq!(
+        values,
+        TableValues {
+            hsp_num: 2,
+            evalue: 0.25,
+            bit_score: 12.5,
+            total_bit_score: 20.0,
+            percent_coverage: 78,
+            percent_identity: 99.0,
+            sum_n: 3,
+        }
+    );
+    let real = given("{ id str \"seq_hspnum\", value int 1 }, { id str \"seq_percent_identity\", value real { 875, 10, -1 } }");
+    assert_eq!((real.hsp_num, real.percent_identity), (1, 87.5));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:558-566

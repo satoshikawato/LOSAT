@@ -71,9 +71,10 @@ pub struct PairwiseConfig {
     /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
     pub(crate) unconverted: Option<Box<crate::ncbi_exception::NcbiException>>,
-    /// The rows of the query's description table, by subject index in increasing order, that
-    /// NCBI takes from the scores of their subject's first Seq-align of an archive, which carries
-    /// a `seq_hspnum` other than 0 (`TableValues`; `blast_formatter`). Empty for every search.
+    /// The values of the query's HSPs, by index in the query's hits (`HspIndex`) in increasing
+    /// order, whose Seq-align of an archive carries a `seq_hspnum` other than 0 (`TableValues`;
+    /// `blast_formatter`): the description table takes a subject's row from them where its first
+    /// HSP is one of them (`GivenRows`). Empty for every search.
     pub(crate) table_values: Vec<(u32, super::serial::seqalign_read::TableValues)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -2868,8 +2869,8 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     subject_order: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
-    // The rows taken from their first Seq-align's scores (`PairwiseConfig::table_values`).
-    given: &[(u32, super::serial::seqalign_read::TableValues)],
+    // The rows taken from their first Seq-align's scores (`GivenRows`).
+    given: GivenRows<'_>,
     subject_labels: &[DescriptionLabel],
     show_sum_n: bool,
     columns: Option<SortColumns>,
@@ -4427,7 +4428,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             group.described(report.num_descriptions),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
-            &self.config.table_values,
+            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             false,
             self.config.sort_columns(query.query_length),
             |s_idx| {
@@ -4697,16 +4698,16 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
 // "Max ident" and grows only for a percentage of more digits, which none has.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
-// A subject of `given` (an archive's first Seq-align of the subject with a `seq_hspnum` other than
-// 0, `PairwiseConfig::table_values`) shows the values of its `seq_` scores instead, -1 where it
-// has none (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1).
+// A subject of `given` (its first HSP, after the sorts, is an archive's Seq-align with a
+// `seq_hspnum` other than 0) shows the values of its `seq_` scores instead, -1 where it has none
+// (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1).
 #[allow(clippy::too_many_arguments)]
 fn write_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
-    given: &[(u32, super::serial::seqalign_read::TableValues)],
+    given: GivenRows<'_>,
     show_sum_n: bool,
     columns: Option<SortColumns>,
     mut label_of: impl FnMut(u32) -> DescriptionLabel,
@@ -4750,8 +4751,7 @@ fn write_description_table<W: Write>(
         .filter_map(|s_idx| {
             let hits = subject_hits.get(s_idx)?;
             let first = *hits.first()?;
-            if let Ok(at) = given.binary_search_by_key(s_idx, |(s_idx, _)| *s_idx) {
-                let values = &given[at].1;
+            if let Some(values) = given.of_subject(*s_idx) {
                 return Some((
                     *s_idx,
                     (values.bit_score, values.evalue),
@@ -4911,6 +4911,51 @@ pub(crate) fn is_total_score_refusal(error: &anyhow::Error) -> bool {
         .downcast_ref::<io::Error>()
         .and_then(io::Error::get_ref)
         .is_some_and(|inner| inner.is::<TotalScoreRefusal>())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3100
+/// The rows of a description table that NCBI takes from the scores of a subject's first Seq-align
+/// (`x_GetScoreInfoForTable`): `values`, the query's `PairwiseConfig::table_values` by HSP index,
+/// and `first`, each subject's HSP indices in the table's order (`QueryGroup::subject_hit_indices`,
+/// after `-sorthits` and `-sorthsps`, whose `SortSeqalignForSortableFormat` comes before the table).
+#[derive(Clone, Copy)]
+pub(crate) struct GivenRows<'a> {
+    values: &'a [(u32, super::serial::seqalign_read::TableValues)],
+    first: Option<&'a std::collections::HashMap<u32, Vec<HspIndex>>>,
+}
+
+impl<'a> GivenRows<'a> {
+    /// No row of `seq_` scores (every search, psiblast's and phiblast's rounds).
+    pub(crate) fn none() -> Self {
+        Self {
+            values: &[],
+            first: None,
+        }
+    }
+
+    pub(crate) fn of(
+        values: &'a [(u32, super::serial::seqalign_read::TableValues)],
+        first: &'a std::collections::HashMap<u32, Vec<HspIndex>>,
+    ) -> Self {
+        Self {
+            values,
+            first: Some(first),
+        }
+    }
+
+    /// The values of subject `s_idx`'s row where its first HSP gives them.
+    fn of_subject(&self, s_idx: u32) -> Option<&'a super::serial::seqalign_read::TableValues> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let index = u32::try_from(*self.first?.get(&s_idx)?.first()?).ok()?;
+        let at = self
+            .values
+            .binary_search_by_key(&index, |(index, _)| *index)
+            .ok()?;
+        Some(&self.values[at].1)
+    }
 }
 
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
@@ -5279,8 +5324,8 @@ fn write_blastn_description_table<W: Write>(
     described: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
-    // The rows taken from their first Seq-align's scores (`PairwiseConfig::table_values`).
-    given: &[(u32, super::serial::seqalign_read::TableValues)],
+    // The rows taken from their first Seq-align's scores (`GivenRows`).
+    given: GivenRows<'_>,
     subject_titles: &std::collections::HashMap<u32, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
@@ -5761,7 +5806,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             described,
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
-            &self.config.table_values,
+            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             &group.subject_titles,
             &report.parsed_subjects,
             &report.subject_sources,
@@ -6479,7 +6524,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             group.described(report.num_descriptions),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
-            &self.config.table_values,
+            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             &group.subject_titles,
             &report.parsed_subjects,
             &report.subject_sources,
@@ -6872,7 +6917,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             descriptions,
             order.len() <= self.report.num_descriptions,
             grouped,
-            &self.config.table_values,
+            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             &group.subject_titles,
             self.parsed_subjects,
             self.subject_sources,
@@ -7514,7 +7559,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             descriptions,
             order.len() <= self.options.num_descriptions,
             grouped,
-            &self.config.table_values,
+            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             self.subject_labels,
             !self.options.gapped && self.options.sum_stats,
             self.config.sort_columns(query.query_length),

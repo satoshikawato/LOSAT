@@ -146,6 +146,62 @@ fn hit_of(index: usize) -> UngappedHit {
     UngappedHit::saved(0, &ctx, index, 0, &ungapped)
 }
 
+// No NCBI counterpart (X_HITS_MAX, decision X-68-3): the merge of a stage whose hits would fill
+// the list (here this thread's bound of 50, `XHitsMaxGuard`) puts them after the list's own
+// through `x_push_ungapped`, which stops at the bound: the list ends full, with no panic, its
+// capacity within the bound, also where a partition is full (its keys past its hits have none,
+// as a fold that `x_push_ungapped` refused leaves them). A stage one below the bound keeps the
+// strips' order, its capacity cut at the bound. On the code before the bound the list took every
+// hit (and a full partition's keys with no hit ended in an index panic).
+#[test]
+fn a_stage_that_would_fill_the_list_leaves_it_full() {
+    let _bound = super::super::super::XHitsMaxGuard::set(50);
+    // partitions of `sizes` hits (keys ascending in strip 0), `extra` keys with no hit in the
+    // first, and `before` hits already in a list of capacity `capacity`
+    let run = |sizes: &[usize], extra: usize, before: usize, capacity: usize| {
+        let mut states: Vec<PartState> = sizes.iter().map(|_| PartState::new()).collect();
+        let mut index = 0usize;
+        for (p, &size) in sizes.iter().enumerate() {
+            for _ in 0..size {
+                states[p].out.hit_keys.push(index as u64);
+                states[p].hits.push(hit_of(index));
+                index += 1;
+            }
+        }
+        for k in 0..extra {
+            states[0].out.hit_keys.push((index + k) as u64);
+        }
+        let mut hits: Vec<UngappedHit> = Vec::with_capacity(capacity);
+        hits.extend((0..before).map(|i| hit_of(1_000_000 + i)));
+        let mut hash = DiagHashTable::new(16);
+        let occ0 = hash.occupancy;
+        let (mut order, mut apps) = (Vec::new(), Vec::new());
+        merge(
+            &mut hash,
+            &mut hits,
+            &mut states,
+            occ0,
+            1,
+            &mut order,
+            &mut apps,
+        );
+        assert!(hits.capacity() <= 50, "capacity {}", hits.capacity());
+        hits.iter()
+            .map(|hit| hit.seed_q_off as usize)
+            .collect::<Vec<usize>>()
+    };
+    let full = run(&[15, 15, 15], 0, 10, 10);
+    assert_eq!(full.len(), 50);
+    assert!(full[..10].iter().all(|&q| q >= 1_000_000));
+    let full = run(&[50, 3], 10, 0, 0);
+    assert_eq!(full.len(), 50);
+    let below = run(&[15, 15, 15], 0, 4, 30);
+    assert_eq!(below.len(), 49);
+    let mut want: Vec<usize> = (0..4).map(|i| 1_000_000 + i).collect();
+    want.extend(0..45);
+    assert_eq!(below, want);
+}
+
 // LOSAT_X_PAIRPARMERGE: `hits_by_strips_on_pool` on pools of 2, 3 and 8 threads, cut into 1,
 // 2, 7, one per strip and more ranges than strips, and `hits_by_strips_here` off a pool (its
 // `runs` left over from the stage before), put the hits after those already in the list in

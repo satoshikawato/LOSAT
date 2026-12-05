@@ -1577,7 +1577,7 @@ fn hits_by_strips_here(
     runs: &mut Vec<(u64, u32, u32)>,
 ) {
     let mut cur = vec![0usize; states.len()];
-    hits.reserve(states.iter().map(|st| st.hits.len()).sum());
+    super::super::x_reserve_ungapped(hits, states.iter().map(|st| st.hits.len()).sum());
     hits_of_strips(states, 0..strips, &mut cur, runs, |hit| hits.push(hit));
     // every key is of one of the stage's strips
     assert!(cur.iter().zip(states).all(|(&c, st)| c == st.hits.len()));
@@ -1618,7 +1618,7 @@ fn hits_by_strips_on_pool(
     // every key is of one of the stage's strips
     assert_eq!(total, states.iter().map(|st| st.hits.len()).sum::<usize>());
     let len0 = hits.len();
-    hits.reserve(total);
+    super::super::x_reserve_ungapped(hits, total);
     let mut rest = &mut hits.spare_capacity_mut()[..total];
     let mut slices = Vec::with_capacity(ranges);
     for r in 0..ranges {
@@ -1689,6 +1689,18 @@ fn hits_of_strips(
     }
 }
 
+/// No NCBI counterpart: the hits of a stage that would fill the list (`merge`), put after `hits`
+/// until it is full (`x_push_ungapped`).
+#[cold]
+#[inline(never)]
+fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
+    for st in states {
+        for &hit in &st.hits {
+            super::super::x_push_ungapped(hits, hit);
+        }
+    }
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:428-447
 /// The end of a partitioned stage of `strips` strips (module comment): the hits in key order
 /// after `hits`; the appended cells numbered `occ0 + rank` of their keys; the chains of the
@@ -1707,8 +1719,15 @@ fn merge(
     apps: &mut Vec<(u64, u32, u32)>,
 ) {
     let parts = states.len();
-    // EXPERIMENT (LOSAT_X_PAIRPARMERGE): the same order strip by strip (on the pool in ranges).
-    if !hits_by_strips(hits, states, strips, order) {
+    // No NCBI counterpart: hits that would fill the list (`X_HITS_MAX`; also a full partition's,
+    // whose later keys have no hit) go through `x_push_ungapped`, which stops at the bound; the
+    // chunk then ends the search (`prelim_subject::chunk_hsp_list`), so their order is not kept.
+    // EXPERIMENT (LOSAT_X_PAIRPARMERGE): else the same order strip by strip (on the pool in
+    // ranges).
+    let total: usize = states.iter().map(|st| st.hits.len()).sum();
+    if hits.len().saturating_add(total) >= super::super::x_hits_max() {
+        fill_hits(hits, states);
+    } else if !hits_by_strips(hits, states, strips, order) {
         order.clear();
         for (p, st) in states.iter().enumerate() {
             debug_assert_eq!(st.hits.len(), st.out.hit_keys.len());
@@ -1721,7 +1740,7 @@ fn merge(
             );
         }
         order.sort_unstable();
-        hits.reserve(order.len());
+        super::super::x_reserve_ungapped(hits, order.len());
         for &(_, p, j) in order.iter() {
             hits.push(states[p as usize].hits[j as usize]);
         }

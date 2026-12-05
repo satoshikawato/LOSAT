@@ -186,3 +186,60 @@ fn record_chunk_merge_error_names_mapped_oid_and_orders_by_ordinal() {
         assert!(!text.contains("OID 5"), "{text}");
     }
 }
+
+// No NCBI counterpart (X_HITS_MAX, decision X-68-3): a chunk whose list of initial hits is full
+// (here this thread's bound of 100, `XHitsMaxGuard`; pushed through `x_push_ungapped`, which
+// drops the hits past it) records LOSAT's out-of-memory report, exit status 4, for its subject
+// in the batch's error cell and frees the list (`record_full_hit_list`, which `chunk_hsp_list`
+// calls before the sort numbers the hits or groups them by query, so for the chunk's sort and the
+// query group tasks alike); the cell keeps the first subject by ordinal id, a chunk-merge
+// refusal included. On the code before the bound the list took all 150 hits, and a list past
+// 2^32 hits ended in the sort's panic.
+#[test]
+fn a_full_list_of_initial_hits_records_the_out_of_memory_report() {
+    let _bound = super::super::XHitsMaxGuard::set(100);
+    let ctx = QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: 1_000,
+        masks: Vec::new(),
+    };
+    let mut hits = Vec::new();
+    for index in 0..150 {
+        let ungapped = super::super::UngappedData {
+            q_start: index,
+            s_start: index,
+            length: 10,
+            score: 20,
+        };
+        super::super::x_push_ungapped(
+            &mut hits,
+            UngappedHit::saved(0, &ctx, index, index, &ungapped),
+        );
+    }
+    assert_eq!(hits.len(), 100);
+    assert!(x_hits_full(&hits));
+
+    let cell: std::sync::Mutex<Option<(u32, anyhow::Error)>> = std::sync::Mutex::new(None);
+    record_full_hit_list(&mut hits, &cell, 7);
+    assert_eq!((hits.len(), hits.capacity()), (0, 0), "the list is freed");
+    let expected = crate::cli::NativeError::out_of_memory();
+    {
+        let guard = cell.lock().unwrap();
+        let (ordinal, error) = guard.as_ref().expect("recorded ordinal 7");
+        assert_eq!(*ordinal, 7);
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .expect("LOSAT's out-of-memory report");
+        assert_eq!(native.exit, 4);
+        assert_eq!(native.message, expected.message);
+    }
+    // a later subject keeps the first; an earlier one replaces it, and a chunk-merge refusal of a
+    // later one does not
+    record_full_hit_list(&mut Vec::new(), &cell, 9);
+    assert_eq!(cell.lock().unwrap().as_ref().map(|entry| entry.0), Some(7));
+    record_full_hit_list(&mut Vec::new(), &cell, 3);
+    record_chunk_merge_error(&cell, 5, |ordinal| ordinal, "BLASTN");
+    assert_eq!(cell.lock().unwrap().as_ref().map(|entry| entry.0), Some(3));
+}

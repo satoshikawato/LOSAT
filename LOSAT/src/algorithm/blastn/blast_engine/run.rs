@@ -365,7 +365,7 @@ pub fn x_tb_range_print_summary() {
 /// EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_STATS): the summary line `main` prints at exit. No
 /// NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_bn_sort_print_summary() {
-    if std::env::var_os("LOSAT_X_STATS").is_some() {
+    if crate::utils::xstats::on() {
         let sorts = X_SORTS_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed);
         if sorts > 0 {
             crate::report::ostream::diag_line!(
@@ -3229,25 +3229,111 @@ fn x_sort_idle_bytes() -> usize {
     *IDLE.get_or_init(|| crate::utils::x_mapped::x_idle_bytes("LOSAT_X_SORTIDLE", X_SORT_IDLE_MIB))
 }
 
+/// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
+/// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
+/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
+/// `x_qgroup_par::group_in_place`) are `u32`s. A list that reaches it is full (`x_hits_full`):
+/// it takes no more hits (`x_push_ungapped`; the merge of a partitioned stage,
+/// `x_pair_seed::part`), and its chunk ends the search with LOSAT's out-of-memory report, exit
+/// status 4 (`prelim_subject::chunk_hsp_list`). Its capacity never passes the bound
+/// (`x_reserve_ungapped`), so the check costs nothing per hit: it runs where a push finds the
+/// capacity reached. NCBI counts a chunk's hits in an `Int4`.
+const X_HITS_MAX: usize = u32::MAX as usize;
+
+/// The bound of the lists of initial hits (`X_HITS_MAX`).
+#[cfg(not(test))]
+#[inline(always)]
+fn x_hits_max() -> usize {
+    X_HITS_MAX
+}
+
+// The bound of the lists of initial hits of this thread in unit tests: `X_HITS_MAX` unless a
+// test sets a smaller one (a full list without 2^32 hits).
+#[cfg(test)]
+std::thread_local! {
+    static X_HITS_MAX_TEST: std::cell::Cell<usize> = const { std::cell::Cell::new(X_HITS_MAX) };
+}
+
+#[cfg(test)]
+fn x_hits_max() -> usize {
+    X_HITS_MAX_TEST.with(std::cell::Cell::get)
+}
+
+/// Sets this thread's bound of the lists of initial hits (`X_HITS_MAX_TEST`) until it is dropped.
+#[cfg(test)]
+struct XHitsMaxGuard;
+
+#[cfg(test)]
+impl XHitsMaxGuard {
+    fn set(max: usize) -> Self {
+        X_HITS_MAX_TEST.with(|bound| bound.set(max));
+        XHitsMaxGuard
+    }
+}
+
+#[cfg(test)]
+impl Drop for XHitsMaxGuard {
+    fn drop(&mut self) {
+        X_HITS_MAX_TEST.with(|bound| bound.set(X_HITS_MAX));
+    }
+}
+
+/// No NCBI counterpart: whether a list of initial hits is full (`X_HITS_MAX`).
+#[inline(always)]
+fn x_hits_full(hits: &[UngappedHit]) -> bool {
+    hits.len() >= x_hits_max()
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:336-355
 /// `hits.push(hit)`, growing as `Vec` does; with LOSAT_X_BNMAPPED with the capacity of
-/// `x_mapped::x_reserve_mapped`.
+/// `x_mapped::x_reserve_mapped`. A full list (`X_HITS_MAX`) takes no more hits.
 #[inline(always)]
 fn x_push_ungapped(hits: &mut Vec<UngappedHit>, hit: UngappedHit) {
-    if hits.len() == hits.capacity() {
-        x_grow_ungapped(hits);
+    if hits.len() == hits.capacity() && !x_grow_ungapped(hits) {
+        return;
     }
     hits.push(hit);
 }
 
+/// The growth of a list of initial hits whose capacity is reached (`x_reserve_ungapped`), or
+/// `false`, having grown nothing, where the list is full (`X_HITS_MAX`).
 #[cold]
 #[inline(never)]
-fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) {
-    if x_bn_mapped() {
-        crate::utils::x_mapped::x_reserve_mapped(hits, 1);
-    } else {
-        hits.reserve(1);
+fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) -> bool {
+    if x_hits_full(hits) {
+        return false;
     }
+    x_reserve_ungapped(hits, 1);
+    true
+}
+
+/// No NCBI counterpart: room for `additional` more hits in a list of initial hits, which the
+/// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, with
+/// LOSAT_X_BNMAPPED `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the
+/// list's capacity never passes it (a push at the bound then reaches `x_grow_ungapped`).
+fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize) {
+    let max = x_hits_max();
+    let need = hits.len().saturating_add(additional);
+    debug_assert!(need <= max, "the caller checked that the hits fit");
+    if hits.capacity() >= need {
+        return;
+    }
+    // The capacity of `reserve` and `x_reserve_mapped`: twice the capacity, or `need` if more
+    // (Vec's first capacity, 4 hits, and a mapped buffer's least length, `x_mapped_capacity`,
+    // are far below the bound).
+    if need.max(hits.capacity().saturating_mul(2)) <= max {
+        if x_bn_mapped() {
+            crate::utils::x_mapped::x_reserve_mapped(hits, additional);
+        } else {
+            hits.reserve(additional);
+        }
+    } else {
+        hits.reserve_exact(max - hits.len());
+    }
+    debug_assert!(
+        hits.capacity() <= max,
+        "the capacity stays within the bound"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:271-300
@@ -3286,17 +3372,19 @@ fn x_bn_sort_in_place() -> bool {
 }
 
 // No NCBI counterpart: counters of the summary line (`x_bn_sort_print_summary`, LOSAT_X_STATS):
-// the lists sorted in place and their hits; they change no value NCBI computes.
+// the lists sorted in place and their hits, counted only where LOSAT_X_STATS is set
+// (`xstats::on`); they change no value NCBI computes.
 static X_SORTS_IN_PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_HITS_SORTED_IN_PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// No NCBI counterpart: sets each hit's `ordinal` to its place in `hits`, the order in which the
-/// seed stage saved them, before the in-place sort (`x_sort_ungapped_hits`). NCBI counts a
-/// chunk's hits in an `Int4`.
+/// seed stage saved them, before the in-place sort (`x_sort_ungapped_hits`). A list holds fewer
+/// than `X_HITS_MAX` hits (a full one ends the search before it is sorted,
+/// `prelim_subject::chunk_hsp_list`), so each place is a `u32`.
 fn x_number_hits(hits: &mut [UngappedHit]) {
-    assert!(
-        u32::try_from(hits.len().saturating_sub(1)).is_ok(),
-        "fewer than 2^32 hits in a chunk"
+    debug_assert!(
+        !x_hits_full(hits),
+        "a full list ends the search before its sort"
     );
     for (ordinal, hit) in hits.iter_mut().enumerate() {
         hit.ordinal = ordinal as u32;
@@ -3315,8 +3403,11 @@ fn x_sort_ungapped_hits(
     mapped: Option<&crate::utils::x_mapped::XPool<UngappedHit>>,
 ) {
     if in_place {
-        X_SORTS_IN_PLACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        X_HITS_SORTED_IN_PLACE.fetch_add(hits.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        if crate::utils::xstats::on() {
+            X_SORTS_IN_PLACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            X_HITS_SORTED_IN_PLACE
+                .fetch_add(hits.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         hits.sort_unstable_by_key(|hit| (hit.k1, hit.k2, hit.ordinal));
     } else if let Some(pool) = mapped {
         crate::utils::x_mapped::x_sort_by_mapped(hits, score_compare_ungapped_hits, pool);

@@ -55,10 +55,10 @@ use super::{
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
     encode_iupac_to_blastna, merge_prelim_hit_lists, na_scan, next_subject_chunk, prelim_hsp_list,
     prelim_subject_best_hit, read_db_seq_ranges, two_stage_scan, ungapped_subject_stage, x_diag_lv,
-    x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct, GapAlignScratch,
-    HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex, SubjectChunk,
-    SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, COMPRESSION_RATIO,
-    DBSEQ_CHUNK_OVERLAP,
+    x_hits_full, x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct,
+    GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex,
+    SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, UngappedHit,
+    COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::XPrelimSubject;
@@ -169,7 +169,9 @@ pub(super) struct PrelimBatch<'a> {
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
     /// `-db_hard_mask`, the database, the algorithm whose masks a database sequence's search reads
     /// and the kind, and the first error of those reads by ordinal id (the batch returns it after
-    /// the preliminary stage).
+    /// the preliminary stage). The same cell holds the chunk-merge refusals
+    /// (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of initial
+    /// hits (`record_full_hit_list`), the first by ordinal id of all of them.
     pub(super) lcase_masking: bool,
     pub(super) db_mask: Option<(&'a database::BlastnDatabase, i32, MaskKind)>,
     /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
@@ -926,6 +928,17 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             Vec::new()
         };
     }
+    // No NCBI counterpart: a full list (`X_HITS_MAX`) ends the search with LOSAT's out-of-memory
+    // report (`record_full_hit_list`), before the sort numbers its hits or groups them by query;
+    // the chunk goes on as one without initial hits.
+    if x_hits_full(ungapped_hits) {
+        record_full_hit_list(ungapped_hits, batch.db_mask_error, s_idx);
+        return if reuse_prelim_hits {
+            std::mem::take(prelim_hits)
+        } else {
+            Vec::new()
+        };
+    }
     if UNGAPPED {
         return prelim_hsp_list::ungapped_hsp_list(
             ungapped_hits,
@@ -1090,6 +1103,17 @@ fn record_chunk_merge_error(
     let error = crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal(
         oid, None, program,
     );
+    record_first_error(error_cell, ordinal, error);
+}
+
+/// No NCBI counterpart: keeps `error` of the subject of ordinal id `ordinal` in the batch's error
+/// cell (`PrelimBatch::db_mask_error`) unless it holds one of a smaller ordinal id, so that the
+/// error reported is the first subject's whatever order the threads take.
+fn record_first_error(
+    error_cell: &std::sync::Mutex<Option<(u32, anyhow::Error)>>,
+    ordinal: u32,
+    error: anyhow::Error,
+) {
     let mut first = error_cell.lock().expect("the error cell is not poisoned");
     if first
         .as_ref()
@@ -1097,6 +1121,25 @@ fn record_chunk_merge_error(
     {
         *first = Some((ordinal, error));
     }
+}
+
+/// No NCBI counterpart: a chunk whose list of initial hits is full (`X_HITS_MAX`, LOSAT's bound
+/// of a list): records LOSAT's out-of-memory report (`NativeError::out_of_memory`, exit status 4)
+/// for subject `s_idx` in the batch's error cell (`record_first_error`), which the batch returns
+/// after the preliminary stage, and frees the list.
+#[cold]
+#[inline(never)]
+fn record_full_hit_list(
+    hits: &mut Vec<UngappedHit>,
+    error_cell: &std::sync::Mutex<Option<(u32, anyhow::Error)>>,
+    s_idx: usize,
+) {
+    *hits = Vec::new();
+    record_first_error(
+        error_cell,
+        s_idx as u32,
+        crate::cli::NativeError::out_of_memory().into(),
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-585

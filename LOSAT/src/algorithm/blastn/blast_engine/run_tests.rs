@@ -2463,10 +2463,11 @@ static X_SORT_TEST_POOL: crate::utils::x_mapped::XPool<UngappedHit> =
 // (above the 1 MiB from which the stable sort's scratch is mapped) with two to four values per
 // key; and so does a chunk's sort (`x_sort_chunk_hits`, the switch's side). The hits' ordinals are
 // stale before the sort (the reverse of their places), so a sort that left them out of its key or
-// did not number the hits first would reorder the hits with the same values (lists of more than
-// 20 hits, which the unstable sort does not sort by insertion); one that sorted on a key without
-// its `!` (score or length ascending) or with a sign not flipped (`-7` above `90`, `-5` above
-// `220`) would reorder the hits with other values.
+// did not number the hits first would reorder the hits with the same keys in the lists of 200 and
+// 40,000 random hits (the 100 hits with the same values are one run that the unstable sort leaves
+// as it is, so that list does not catch it); one that sorted on a key without its `!` (score or
+// length ascending) or with a sign not flipped (`-7` above `90`, `-5` above `220`) would reorder
+// the hits with other values.
 #[test]
 fn the_hits_sorted_in_place_come_in_the_stable_sorts_order() {
     let contexts = x_sort_test_contexts(2, 1000);
@@ -2645,6 +2646,67 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
             );
         }
     }
+}
+
+// No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
+// (here this thread's bound of 1,000, `XHitsMaxGuard`): pushes past it are dropped with no panic,
+// its capacity never passes it (a doubling that would is cut at it, `x_reserve_ungapped`), and it
+// is then full (`x_hits_full`), which ends the search (`prelim_subject::chunk_hsp_list`). The
+// largest list that is not full (999 hits of five queries that hold as many) goes through both
+// sorts, the chunk's (`x_sort_chunk_hits`) and the grouping for the query group tasks
+// (`sort_ungapped_hits_for_gapped`), which number and group it within `u32`s. On the code before
+// the bound the list took all 1,500 hits.
+#[test]
+fn a_list_of_initial_hits_stops_full_at_the_bound() {
+    let _bound = XHitsMaxGuard::set(1_000);
+    let contexts = x_sort_test_contexts(5, 300);
+    let hits = x_sort_test_hits(1_500, &contexts, 29, true);
+    let mut list = Vec::new();
+    for &hit in &hits {
+        x_push_ungapped(&mut list, hit);
+        assert!(list.capacity() <= 1_000, "capacity {}", list.capacity());
+    }
+    assert_eq!(list.len(), 1_000);
+    assert!(x_hits_full(&list));
+    assert_eq!(
+        x_sort_test_fields(&list),
+        x_sort_test_fields(&hits[..1_000])
+    );
+    assert!(!x_grow_ungapped(&mut list), "a full list does not grow");
+
+    // a doubling past the bound is cut at it
+    let mut list: Vec<UngappedHit> = Vec::with_capacity(600);
+    list.extend_from_slice(&hits[..600]);
+    x_reserve_ungapped(&mut list, 1);
+    assert!(
+        (601..=1_000).contains(&list.capacity()),
+        "capacity {}",
+        list.capacity()
+    );
+
+    // the largest list that is not full
+    let mut chunk = hits[..999].to_vec();
+    assert!(!x_hits_full(&chunk));
+    x_sort_chunk_hits(&mut chunk);
+    let mut whole = hits[..999].to_vec();
+    whole.sort_by(score_compare_ungapped_hits);
+    assert_eq!(x_sort_test_fields(&chunk), x_sort_test_fields(&whole));
+    let queries: Vec<FastaRecord> = (0..5)
+        .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
+        .collect();
+    let mut grouped = hits[..999].to_vec();
+    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        &mut grouped,
+        &contexts,
+        true,
+        true,
+        &queries,
+        &good_init_extends,
+    );
+    assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
+    assert_eq!(counts.expect("grouped by query").iter().sum::<u32>(), 999);
+    assert_eq!(total, 999);
 }
 
 // No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the in-place sort takes no scratch:

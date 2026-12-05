@@ -192,7 +192,9 @@
   (a full disk, a file at its size limit, a closed pipe such as `-logfile /dev/stdout` whose reader
   has gone), which NCBI BLAST+ 2.17.0 ends with exit code 0 (by the signal at a closed pipe), ends
   the run with `BLAST failed to write output`, exit code 6, unless it already ends with an error,
-  in the search programs and in LOSAT Web's search runs; the Owner's decision RGCUT-1 of
+  in the search programs and in LOSAT Web's search runs, where `-logfile /dev/full`, `/dev/fuse`
+  and `/dev/net/tun` now fail their writes as the command line's files of them do (LOSAT Web lost
+  them before); the Owner's decision RGCUT-1 of
   2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 (question Q-RGCUT, option A), and answer
   「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST, as in 1.50; line RG-T item W2i; numbered after line RG-F3 item TAG-D's 1.54)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items

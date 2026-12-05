@@ -309,8 +309,6 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/random",
         "/dev/urandom",
         "/dev/ptmx",
-        "/dev/fuse",
-        "/dev/net/tun",
         "//dev/ptmx",
         stdin_links_39.as_str(),
     ] {
@@ -319,20 +317,26 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
             "{name}"
         );
     }
-    // `/dev/full` and its spellings: a log whose writes fail for want of space, as the command
-    // line's file of it, which notes the failure for the run's end (line RG-T item W2i); no file
-    // of the run.
+    // The devices whose writes fail (`FAILING_DEVICES`) and their spellings: a log whose writes
+    // fail, as the command line's file of it, which notes the failure for the run's end (line RG-T
+    // item W2i); no file of the run.
     for name in [
         "/dev/full",
         "//dev/full",
         "/dev/./full",
         "/proc/self/root/dev/full",
+        "/dev/fuse",
+        "/dev/net/tun",
+        "//dev/net/tun",
     ] {
         let Ok(full) = target(Some(name)) else {
             panic!("{name}: opens");
         };
         assert!(matches!(full, DiagTarget::Stream(_)), "{name}");
         assert!(!full.write_failed(), "{name}: no post");
+        // An empty post (a configuration load that posts nothing) makes no write.
+        full.write_text(b"", &mut io::sink());
+        assert!(!full.write_failed(), "{name}: an empty post");
         full.write_text(b"Warning: a post\n", &mut io::sink());
         assert!(full.write_failed(), "{name}: a failed post");
         assert_eq!(RunFiles::log_host_name(OsStr::new(name)), None, "{name}");

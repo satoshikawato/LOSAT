@@ -650,13 +650,14 @@ fn x_run_with_build_ahead<V: Send, R>(
 
 // No NCBI counterpart: the floor of the room for the next table's hits (module header); untouched
 // capacity is not resident. It changes no value NCBI computes.
-/// The fewest hits (exact blastp: overflow entries) the second spare has room for: 2^18 (1 MiB).
+/// The fewest overflow entries the room made for exact blastp's next table holds (`x_make_room`):
+/// 2^18 (1 MiB).
 const X_MIN_HITS_ROOM: usize = 1 << 18;
 
 // No NCBI counterpart: the room for the next table's hits (module header); it changes no value NCBI
 // computes.
-/// The room for the next block's table, from a table of `hits` hits (exact blastp: overflow entries),
-/// the most of a table so far (`largest_hits`, raised to `hits`) and the next block's words
+/// The room for the next block's exact table, from a table of `hits` overflow entries, the most of a
+/// table so far (`largest_hits`, raised to `hits`) and the next block's words
 /// (`next_words`: the most hits or overflow entries its table can hold, as the block plan counted
 /// them, `x_query_blocks::x_block_appends`; 0 where it counted none): the room asked (the next
 /// block's words, and at least the largest plus a half and `X_MIN_HITS_ROOM`) and the capacity a

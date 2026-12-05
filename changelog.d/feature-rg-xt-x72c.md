@@ -8,7 +8,10 @@
   alone; `PD-LOSAT-NCBI-DEFECTS` 1.157). With `-outfmt 5`, where NCBI BLAST+ shows the queries of
   the earlier batches too, a later batch's hit on an earlier batch's query is written as NCBI writes it (a sequence with the
   id of a later batch's query stays refused there), and `psiblast` and `deltablast` `-outfmt 13` to
-  `16` of a FASTA query that the database holds now write that database sequence for the query,
+  `16` of a FASTA query that the database holds now write that database sequence for the query
+  (a sequence that the lookup of the id gives but that does not hold it, such as `lcl|AB000001` for
+  `gb|AB000001|`, is not taken: the query is then written as one that no database holds, as NCBI
+  BLAST+ does),
   where NCBI BLAST+ writes the query's report after it has moved on to the next query (in `psiblast`
   every query, in `deltablast` the query of a batch's last report). In those reports, where a query's id (the one that
   `-parse_deflines` reads, or `lcl|Query_N`) differs from a database sequence's id in letter case
@@ -20,7 +23,8 @@
   `-parse_deflines`, as NCBI BLAST+ shows that query for it; `deltablast -show_domain_hits` writes
   a main-database sequence whose id the domain database holds as that domain sequence there too, as
   NCBI BLAST+ does, and refuses it where that id is also the id of a query of its batch (the one
-  that `-parse_deflines` reads, or `lcl|Query_N`).
+  that `-parse_deflines` reads, or `lcl|Query_N`) and the domain database holds it, or holds it in
+  another letter case.
   `deltablast -show_domain_hits` with `-outfmt 13` to `16` now writes a domain database sequence
   that has the query's id (or its form without the version) in the report that ends a query batch
   (its last query's; with `-num_iterations 0` and several queries read together, the first query's

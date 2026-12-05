@@ -1353,7 +1353,7 @@
   1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
   query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
   holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-11, Owner-delegated,
+  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-12, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
   past the 1.156 of an open pull request)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -6578,6 +6578,12 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   the query's Seq-id as the query: its Seq-id, generated title and letters at the query's positions, and the Hits written
   after the drop show that sequence (decisions XT-X7-2c-4 and XT-X7-2c-5, rows `db.ps15b4.r.nzp.self.15` and `.16`,
   `db.dl15b6.r.nzp.self.it1.15`, `db.dl15b6.r.nzp.last.it1.16`, `db.dl15b6.r.dom.q2nd0.15` and `db.dl15b6.r.dom.qpd.16`).
+  A database holds the Seq-id there as NCBI's data loader decides (`CBlastDbDataLoader::x_GetOid`, the rule that line DBID item dlz's
+  domain records follow): one of the ids of the sequence that its lookup gives is the id (read at the sequence's ordinal
+  in a database that an alias restricts, rows `db.ps15b4.r.x72c.nodefl.15` and `db.dl15b6.r.x72c.nodefl.15`); a sequence that
+  the lookup gives but that does not hold the id (`lcl|AB000001` for `gb|AB000001|`) is not served, the next database is
+  asked (deltablast's domain database before `-db`, row `db.x72c.dl.ab_lcl.pd.f15`), and where none serves the id the report
+  names the query by its id, as NCBI writes it (rows `db.x72c.ps.ab_gb.pd.f15` and `db.x72c.dl.ab_gb.pd.f15`; decision XT-X7-2c-12).
   Those reports refuse a sequence whose id another sequence of the database holds too (or holds in another letter case),
   a sequence without a parsed header or without a definition line that holds the id, one whose title NCBI makes from the
   taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, and a psiblast library
@@ -6598,8 +6604,12 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` writes a main-database sequence whose id
   the domain database holds as that domain database's sequence in such a report too, as NCBI shows it, through line DBID item dlz's domain
   records (rows `db.x72c.dl.dlb_b_show.pd.f15`, `db.x72c.dl.dlb_b_show.pd.f13` and `db.x72c.dl.dlb_b_q2.pd.bs1.f15`; decision XT-X7-2c-11), and refuses it
-  where that id is also the id of a query of its batch (the one that `-parse_deflines` reads, or the generated `lcl|Query_N`), which those records give
-  the query's record for the call while NCBI shows the domain database's sequence once it has dropped the query (row `db.x72c.dl.dlb_b_show.f15`; item X7-2i). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
+  where that id is also the id of a query of its batch (the one that `-parse_deflines` reads, or the generated `lcl|Query_N`) and the
+  domain database holds it, or holds it in another letter case, which those records give
+  the query's record for the call while NCBI shows the domain database's sequence once it has dropped the query (rows
+  `db.x72c.dl.dlb_b_show.f15`, `db.x72c.dl.oq.pd.f15` and `db.x72c.dl.pz_qpd.pd.f15`; item X7-2i); a query of another batch does not count
+  (row `db.x72c.dl.mb.f15`), and where the domain database's lookup gives a sequence that does not hold the id, the `-db`
+  sequence is written, as NCBI writes it (row `db.x72c.dl.ab_lcl_q2.pd.f15`; decision XT-X7-2c-12). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise and query-anchored reports (outfmt 0 to 4, item X7-3), with psiblast's `-phi_pattern`, with an
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
   PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row

@@ -3550,3 +3550,8 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `gb|AB000001.1|LOCN`; line DBID item s7v, rows `db.x7.s7.v.*`): NCBI writes each record's own rows in the tables
   (outfmt 6, 7, 10) and shows them as one hit in the pairwise report (refused by name, `db.x7.s7.v.bp.f0.reject`);
   psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`; `s_u.fa`: `db.x7.s7.v.ps.u.mts1`).
+- `v_t2.fa` (`gb|AAA00001|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001.1|` = the last 75 letters of part A and the
+  first 60 of part B), `v_t3.fa` (`gb|AAA00001.1|LOCN` part A, `gb||LOCN` part B, `gb|AAA00001|` the same 135 letters),
+  `v_nt2.fa`, `v_nt3.fa` their nucleotide forms (line DBID item s7v, review 1 B1; rows `db.x7.s7.v.bp.t2.cov`,
+  `.bp.t3.cov`, `.bn.t2.cov`, `.bn.t3.cov`): the third record matches the first but not the second, and NCBI's `qcovs`
+  and `qcovus` group follows the hit's first id, so the three records are one group and the later rows show `N/A`.

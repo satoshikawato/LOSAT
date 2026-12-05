@@ -37,8 +37,8 @@ use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
-    filter, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp, XmlQuery,
-    XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
+    filter, hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit,
+    XmlHsp, XmlQuery, XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
 use crate::report::query_warnings::{QueryWarnings, EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
@@ -381,20 +381,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             .as_deref()
             .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
         let written = document.query(&xml_run, &xml_query, &mut buf, |sink| {
-            let mut first = 0usize;
-            while first < query_hits.len() {
+            // The subject's HSPs and those of the subjects that follow it whose hits its `Hit`
+            // shows (`hit_ranges`: `XmlSubjects::joins` of the `Hit`'s first subject).
+            let hits = hit_ranges(
+                query_hits,
+                |hsp| Some(hsp.hit.s_idx as usize),
+                |first, s_idx| subjects.joins(first, s_idx),
+            );
+            for std::ops::Range { start: first, end } in hits {
                 let s_idx = query_hits[first].hit.s_idx;
-                // The subject's HSPs and those of the copies of one record that follow it
-                // (`XmlSubjects::joins`, as `hit_ranges`).
-                let mut end = first + 1;
-                while end < query_hits.len() {
-                    let (previous, next) =
-                        (query_hits[end - 1].hit.s_idx, query_hits[end].hit.s_idx);
-                    if previous != next && !subjects.joins(previous as usize, next as usize) {
-                        break;
-                    }
-                    end += 1;
-                }
                 let subject = cache.get(s_idx as usize, program)?.names()?;
                 let subject_record_length = subjects.length(s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
@@ -483,7 +478,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     Ok(())
                 })?;
-                first = end;
             }
             Ok(())
         });

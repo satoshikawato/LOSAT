@@ -89,7 +89,7 @@ fn database_failure(error: BdbError) -> Failure {
             Failure::Refused(unsupported(&format!(
                 "the report of the database error '{}', which names the place in NCBI's source \
                  that throws it,",
-                String::from_utf8_lossy(exception.get_msg())
+                crate::wording::quoted_ncbi_message(exception.get_msg())
             )))
         }
         BdbError::Ncbi(exception) => Failure::Caught(exception),

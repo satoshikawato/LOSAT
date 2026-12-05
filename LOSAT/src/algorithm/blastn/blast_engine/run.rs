@@ -5411,7 +5411,7 @@ fn post_process_hits_and_write(
                     .sum::<usize>()
             })
             .sum();
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Received {} raw hits total, starting post-processing...",
             total_hits
         );
@@ -5467,14 +5467,14 @@ fn post_process_hits_and_write(
             .traceback_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if verbose {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
                 post_elapsed.as_secs_f64(),
                 total_hits
             );
         }
     } else if verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
             chain_start.elapsed().as_secs_f64(),
             total_hits
@@ -6044,13 +6044,13 @@ fn post_process_hits_and_write(
             .format_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if verbose {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[INFO] Output written in {:.2}s",
                 write_elapsed.as_secs_f64()
             );
         }
     } else if verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Output written in {:.2}s",
             write_start.elapsed().as_secs_f64()
         );
@@ -6403,8 +6403,8 @@ pub fn run(
                 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:329-332
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ =
                         crate::report::archive::write_error_archive(handle, &lines, &mut report);
                 }
@@ -8223,9 +8223,11 @@ impl SubjectCtx<'_> {
     /// stage of `search_subject` before it searches the subject (`prelim_subject::prelim_subject`,
     /// `traceback_subject::traceback_subject`). No NCBI counterpart (a LOSAT diagnostic line).
     fn debug_cutoffs(&self, cutoff_scores: &[i32]) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[BLASTN_DEBUG] Subject {} (len={}): cutoff_scores={:?}",
-            self.s_id, self.s_len_full, cutoff_scores
+            self.s_id,
+            self.s_len_full,
+            cutoff_scores
         );
     }
 }
@@ -9472,7 +9474,7 @@ fn run_in_pool(
         }
         // The batch's LOSAT_TIMING block, where its search wrote it before.
         if !batch.timing.is_empty() {
-            eprint!("{}", batch.timing);
+            crate::report::ostream::diagnostic_post(batch.timing.as_bytes());
         }
         let mut batch_hit_lists = batch.hit_lists;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:264-275
@@ -11548,7 +11550,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     );
 
     if args.verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
             approx_table_entries,
             max_q_off,
@@ -11846,7 +11848,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // Cutoff scores are computed per subject in the main loop; no global map needed.
 
     if args.verbose {
-        eprintln!("Searching...");
+        crate::report::ostream::diag_line!("Searching...");
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-501

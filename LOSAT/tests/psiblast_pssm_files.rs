@@ -816,7 +816,9 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
 // folder: NCBI's post of the object stream's first write, then `BLAST failed to write output`,
 // status 6) ends it with its own error, after the files of the queries before it, also where one
 // of their `-out_ascii_pssm` files cannot be written: the run's own error is kept and written
-// once, as a stop error comes first in the rounds.
+// once, as a stop error comes first in the rounds. NCBI 2.17.0 (line WQA D48, 2026-12-05, these
+// two commands): status 0, the same standard output, and the post at byte 4090, or 4088 with
+// `-out_ascii_pssm`, which makes NCBI's PSSM hold its diagnostics (a different text).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
@@ -835,19 +837,12 @@ fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
     };
     let stopped = run(&[]);
     assert_eq!(stopped.status.code(), Some(6));
-    let stderr = String::from_utf8_lossy(&stopped.stderr);
-    // NCBI's post in LOSAT's words (`write_fault`), then the write failure.
-    assert!(
-        stderr.starts_with("Error: (802.5) [psiblast] Output stream: error at byte ")
-            && stderr.ends_with(": stack is empty: write fault\nBLAST failed to write output\n")
-            && stderr.lines().count() == 2,
-        "{stderr}"
-    );
+    assert_eq!(stopped.stderr, write_failure("psiblast", 4090));
     let missing = dir.join("nodir").join("a");
     let failed = run(&["-out_ascii_pssm", path(&missing)]);
     assert_eq!(failed.status.code(), Some(6));
     assert_eq!(failed.stdout, stopped.stdout);
-    assert_eq!(failed.stderr, stopped.stderr);
+    assert_eq!(failed.stderr, write_failure("psiblast", 4088));
     assert_eq!(names(&dir), ["p.1", "p.2"]);
 }
 

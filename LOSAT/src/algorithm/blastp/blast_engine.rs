@@ -8415,14 +8415,17 @@ fn x_resolve_block_mode(
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of whole batches of `queries` (the searched queries of
 /// `query_batches`, which are batches of the whole input) closed on their letters
-/// (`x_query_blocks::x_query_blocks` with `x_bp_qblock`), where there is more than one, or one
-/// block of letters whose standard table's words pass the most of a block (`x_aa_one_block_splits`;
-/// the blocks are then closed on their words on the search's pool, `x_word_blocks`), or, for the
-/// block search (`closed_in_build`) of a compressed table closed in its build (`x_cut_in_build`),
-/// one block of letters of more than one batch (`x_resolve_block_mode` builds its first block);
-/// `None` otherwise (the switch off, a batch the blocks cannot take). The blocks of the block
-/// search (`x_query_block_plan`, with the checks of its reports) and of the preliminary stage of
-/// the search of all queries (`x_prelim_block_plan`, which closes no block in its build).
+/// (`x_query_blocks::x_query_blocks` with `x_bp_qblock`), where there is more than one block, or
+/// where there is one block of letters that a table may still have to split:
+/// - the standard table, whose words pass the most of a block (`x_aa_one_block_splits`; the
+///   blocks are then closed on their words on the search's pool, `x_word_blocks`);
+/// - the compressed table, only where `closed_in_build` (the block search, `x_query_block_plan`)
+///   and `x_cut_in_build` (the table's build closes the block at a batch boundary, with no count
+///   of its words before): one block of letters of more than one batch. The search of all queries
+///   (`x_prelim_block_plan`, `closed_in_build` false) has no such rule: its compressed plans
+///   split only on letters, as `x_aa_one_block_splits` (false for a compressed table) says.
+///
+/// `None` otherwise (the switch off, a batch the blocks cannot take).
 fn x_batch_blocks(
     args: &ResolvedBlastpArgs,
     queries: &[FastaRecord],

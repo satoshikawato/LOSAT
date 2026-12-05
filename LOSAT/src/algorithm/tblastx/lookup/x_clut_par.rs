@@ -99,9 +99,9 @@
 //!
 //! Waves (item SC9i of line NP): the backbone's cells are cut by their last letter (the index's
 //! most significant digit, weight `A^(word_length - 1)`) into waves of `x_wave_letters` letters
-//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's cells, sorts them by stripe
-//! (the wave's stripes, 2^shift cells each from its first cell) and runs the wave's stripes before
-//! it makes the next wave's appends, so that the packed appends held at once are one wave's instead
+//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's cells,
+//! sorts them by stripe (the wave's stripes, 2^shift cells each from its first cell) and runs the
+//! wave's stripes before it makes the next wave's appends, so that the packed appends held at once are one wave's instead
 //! of the table's (4 bytes per hit; for `-word_size 7` they were twice the table's hits, 182 MB of a
 //! 50-cDNA query batch at its end). The table is the same:
 //! - a wave's appends are the chunks' appends to its cells, in order (`XWords::for_each_word_in`
@@ -1550,7 +1550,7 @@ fn x_try_build_flat_parallel_of<H: XQueryOffset>(
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix (as `x_flat_of`);
 // `serial` is the serial builder of the same words.
 // The appends pass (`x_flat_appends_on`) and then the stripes pass (`x_flat_stripes_on`), one after
-// the other here; a build ahead of its block may run them apart (item SC2d, module header).
+// the other here (the module header).
 #[inline(always)]
 fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     scores: S,
@@ -1861,8 +1861,7 @@ fn x_wave_appends(
 }
 
 // The second pass of `x_flat_parallel_on` (module header): the stripes (count, layout and fill) of
-// the appends that `x_flat_appends_on` made, on `spare`'s vectors (with `x_ahead`, a build ahead of
-// its block: all of them, and no table without their room), then each later wave's appends and
+// the appends that `x_flat_appends_on` made, on `spare`'s vectors, then each later wave's appends and
 // stripes (item SC9i of line NP) and the PV array. The words of `scores` are those of the appends
 // pass (`XWords`, made again for the later waves).
 #[inline(always)]

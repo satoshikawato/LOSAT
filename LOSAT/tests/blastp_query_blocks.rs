@@ -18,9 +18,8 @@
 //! (blocks of 50,000 letters need all of them) and the split batch's (five, `queries_with_split`). The block plan reads no other size whose outcome the
 //! four change (it needs more than one block, the `Int8` search space of the database and the
 //! longest query, the diagonal table's window, the batches' split sizes and, for blastp-fast, their
-//! words, `x_word_blocks`, which also closes the blocks on them). Two rules of other default
-//! switches that read sizes are not
-//! reached by the four: a table built ahead that passes the largest before it by more than a half
+//! words: the table's build closes a block on them at a batch boundary, `x_cut_in_build`). Two
+//! rules of other default switches that read sizes are not reached by the four: a table built ahead that passes the largest before it by more than a half
 //! (`LOSAT_X_BPLKPAHEAD`: `blastp_lookup_ahead.rs`) and several redo windows that end inside queries
 //! (`LOSAT_X_BPREDOPAR`: the default test, `blastp_redo_par.rs`).
 //!
@@ -219,9 +218,8 @@ fn blocks_write_the_rows_of_the_search_of_all_queries() {
 }
 
 // blastp-fast's compressed lookup table: each block builds its own (exactness argument for the
-// compressed scan in `x_query_blocks.rs`), after the count of its batches' words
-// (`x_word_blocks`, in groups on the pool at four threads: three groups of one batch here; one
-// counter for every batch at one thread).
+// compressed scan in `x_query_blocks.rs`); with the defaults a block closes in the table's build
+// (`x_cut_in_build`, at a batch boundary), with no count of its batches' words before it.
 #[test]
 fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
     let subject = fixture("MejoMJNV.faa");
@@ -270,12 +268,13 @@ fn a_split_batch_in_a_block_writes_the_rows_of_the_search_of_all_queries() {
     std::fs::remove_dir_all(query.parent().unwrap()).unwrap();
 }
 
-// With a lowered threshold blastp-fast's blocks also close on the words of their tables
-// (`x_word_blocks` in `blast_engine.rs`): at `-threshold 7` the first two batches of `queries`
-// hold more words than four per backbone cell plus the largest batch's, so the blocks of
-// `TWO_BLOCKS` letters become a block per batch (three searches, at `-threshold 9` they stay two),
-// and the rows are those of the search of all queries. Four threads: the pool counts the batches
-// (one thread: the unit tests of `x_word_blocks`).
+// With a lowered threshold blastp-fast's blocks also close on the words of their tables, in the
+// table's build (`x_cut_in_build`; `x_bp_compressed_block_pass1` in `x_clut_block.rs` makes the
+// cut): at `-threshold 7` the first two batches of `queries` hold more words than four per backbone
+// cell plus the largest batch's, so the blocks of `TWO_BLOCKS` letters become a block per batch
+// (three searches, at `-threshold 9` they stay two), and the rows are those of the search of all
+// queries. Four threads. (`LOSAT_X_BPFFILL=0` counts the words before the blocks, `x_word_blocks`:
+// the unit tests of that function.)
 #[test]
 fn blastp_fast_blocks_close_on_the_words_of_a_lowered_threshold() {
     let subject = fixture("MejoMJNV.faa");

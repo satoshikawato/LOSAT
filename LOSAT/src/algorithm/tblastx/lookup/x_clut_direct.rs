@@ -336,8 +336,10 @@ impl XSegmentPool {
     }
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
-    /// Keeps at most `at_most` non-zero-capacity empty record buffers (untouched capacity stays
-    /// unmapped; already-faulted pages are reused on the next block without `mmap`/`munmap`).
+    /// Keeps at most `at_most` non-zero-capacity empty record buffers. The partition's last read of
+    /// a worker's record returned the pages of its first block (`pop_back_with::<false>`:
+    /// `release_read(0)`), so a kept buffer holds no resident page: the next block saves the
+    /// `mmap`/`munmap` of the buffer, and its pages fault in as the record is written.
     fn keep_records(&self, segments: Vec<Vec<u32>>, at_most: usize) {
         let new: Vec<Vec<u32>> = segments
             .into_iter()
@@ -2509,10 +2511,12 @@ const fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
 
-// No NCBI counterpart: maximum touched entries per worker for keeping a 32 MiB `XRecord` first
-// block in `XSegmentPool` across blocks so total pooled physical RSS across all `parts` workers
-// stays within a quarter of `X_MAPPED_BYTES` (8 MiB) while never shrinking below `X_MAPPED_BYTES`
-// (which would move glibc's dynamic mmap threshold).
+// No NCBI counterpart: the most entries a worker may have recorded in its 32 MiB `XRecord` first
+// block for that buffer to be kept in `XSegmentPool` across blocks: a quarter of `X_MAPPED_BYTES`
+// (8 MiB) of entries over all `parts` workers. The buffer keeps its capacity, never below
+// `X_MAPPED_BYTES` (which would move glibc's dynamic mmap threshold). The partition has returned
+// the pages of a kept buffer (`release_read(0)`), so what the cap decides is which workers' buffers
+// are pooled, not resident memory.
 fn x_pool_keep_max_entries(parts: usize) -> usize {
     if parts <= 1 {
         usize::MAX

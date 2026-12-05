@@ -2169,8 +2169,11 @@ Rebuilding less:
   preliminary stage. It is kept to the end, as without the switch, only where the search gives its vectors to a spare of
   the block search that a later block's build takes (`LOSAT_X_BPLKPFLAT`, `LOSAT_X_BPLKPAHEAD`,
   `blast_engine/x_lookup_ahead.rs` `XAheadBlock::x_table_taken_later`): in the block search of `LOSAT_X_BPQBLOCK` with
-  more than one thread, every block but the last two where the build ahead acts (block i's vectors go to the build of
-  block i + 2, which starts when block i + 1's table is ready) and every block but the last where only
+  more than one thread: for exact blastp, every block but the last two where the build ahead acts (block i's vectors go
+  to the build of block i + 2, which starts when block i + 1's table is ready); for blastp-fast where the build
+  ahead acts, none (block i's thread gives the table's vectors to the spare right after the preliminary stage,
+  `XAheadBlock::after_prelim`, for Phase 2 of block i + 1's build, so the switch has nothing left to drop); and
+  every block but the last where only
   `LOSAT_X_BPLKPFLAT` acts (the next block's own build takes them). So the builds reuse the vectors as before, and only
   the tables that nothing reuses leave early. Reports do not change (`tests/blastp_redo_memory.rs`, which also shows by
   `LOSAT_X_REACH` that a block search of several blocks keeps the tables of its first blocks).
@@ -2663,8 +2666,9 @@ Rebuilding less:
   `[X_STATS] BPLKPFLAT tables= recycled= recycled_hits=` (`tables`: flat tables the switch's pool build made
   (each search's, each query chunk's and, with `LOSAT_X_BPLKPAHEAD`, each build ahead); `recycled` /
   `recycled_hits`: builds whose `starts` / whose `hits` are the buffer of an earlier table, `hits` only where
-  it had the room; with `LOSAT_X_BPLKPAHEAD` on, also builds ahead on the second spare's vectors, which
-  `x_make_room` allocated or moved there, since the reuse test sees only capacity). The unit tests of
+  it had the room; with `LOSAT_X_BPLKPAHEAD` on, a build ahead counts when it takes the vectors that the
+  block before it gave to the block search's one spare after its preliminary stage: the reuse test sees only
+  capacity, and `hits` count only where the spare's `hits` have the room for the block's appends). The unit tests of
   `x_clut_par.rs` build on recycled vectors and on vectors of garbage (`u32::MAX`, `i32::MIN`) and compare
   every table with the serial build's and the reference's; those of `x_query_blocks.rs` and
   `x_lookup_ahead.rs` compare the contexts made with the Karlin tasks.
@@ -2675,22 +2679,32 @@ Rebuilding less:
   builder prints its phases)) builds the next query block's query frames, lookup
   table and contexts during the block before it, as one task on the search's pool, instead of at the start
   of the next block's own search (`blastp/blast_engine/x_lookup_ahead.rs`, exactness argument in its
-  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's table
-  is ready (at once when it was itself built ahead; for blastp-fast where a batch of the block is split, the
-  block's last table: that of the batch's last query chunk, built after the block's scan and the other
-  chunks', the call's own table freed before the chunks) the next block's build is spawned there; the next
-  block's search then takes the values instead of computing them. They are the values of the same calls
+  header): the block loop runs each block's search in a `rayon::in_place_scope`, and the next block's build is
+  spawned there, for exact blastp when the block's table is ready (at once when it was itself built ahead); the
+  next block's search then takes the values instead of computing them. They are the values of the same calls
   (`blastp_query_frames`, `blastp_compressed_lookup`; exact blastp: `blastp_aa_lookup`, a leaf task without
-  rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would need the reference builder (`TooLarge`) or lacks
-  the room in its vectors gives nothing, and the block builds inline, so an error is raised where it is
-  without the switch; a panic of the build is kept and resumed where the block's search would start (with
-  `panic = "abort"`, the release profile, it ends the process when it happens). Memory: one more table
-  (`starts`, `hits`, PV array) and one block's frames and contexts are alive while the next block's table
-  is built; every vector of that table is allocated by the block search's thread, never by a pool task:
-  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the next block's
-  table: the most hits its words can add (`x_block_appends`, counted by the block plan), and at least the
-  largest table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is
-  not resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
+  rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would
+  need the reference builder (`TooLarge`) or (exact blastp) lacks the room in its vectors gives nothing, and the block builds inline, so an error is raised
+  where it is without the switch; a panic of the build is kept and resumed where the block's search would start
+  (with `panic = "abort"`, the release profile, it ends the process when it happens). blastp-fast: the build ahead
+  is in two phases (`x_run_with_two_phase_ahead`, `x_bp_compressed_block_pass1` and
+  `x_bp_compressed_block_finish`). Phase 1 starts when the block's table is ready (at once when the block was
+  itself built ahead; where a batch of the block is split, the table of the batch's last query chunk) and runs
+  beside the block's preliminary stage: the next block's query frames and Karlin blocks, and the record fill,
+  4 bytes per entry, which in the block search (`LOSAT_X_BPQBLOCK`, with the defaults) also closes the block at a
+  query batch boundary, so no counting pass runs before it. It writes to no vector of the table that the
+  block's search reads. After the block's preliminary stage nothing reads that table, so the block's thread
+  gives its vectors (`starts`, `hits`, PV array) to the block search's one spare (`x_bp_lookup_spare`,
+  `XFlatSpare::give`; `x_release_hits` returns the pages of `hits` while the records are still being made), and
+  Phase 2 (layout and fill of the table from the records) runs on those vectors beside the block's redo,
+  traceback and output. If Phase 1 is still running when the preliminary stage ends, Phase 2 starts when Phase 1
+  ends; a Phase 1 that ends after the block's search has returned runs Phase 2 at the end of the scope. Memory:
+  one flat table is alive at a time beside the next block's records (4 bytes per entry, in `XSegmentPool`
+  buffers kept off transparent huge pages on Linux), the vectors of one table are recycled for the next, and
+  the block's frames and contexts are alive while the next block's table is built; where Phase 1 has ended
+  when the table is given, the block's thread sizes `hits` for the next block's entries
+  (`x_ensure_hits_room`), never a pool task. If Phase 1 or Phase 2 gives nothing, the next block builds
+  inline. Exact blastp: one more table
   (backbone 0.44 MiB, overflow 6-8.5 MiB at 50,000-letter blocks, PV 3.5 KiB), on vectors the block search's
   thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow,
   with the block's words of the standard table and the 24 zero hits a table of 16-bit hits keeps after its

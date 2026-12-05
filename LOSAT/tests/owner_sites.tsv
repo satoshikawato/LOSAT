@@ -435,7 +435,7 @@ scope	LOSAT/src/algorithm/blastx/report.rs	lookup	5	5
 scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/common/database.rs	lookup	18	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/common/database.rs	lookup	19	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297); wip/rg-kb12i-20261205 (line RG-KB item 12i): other_bioseq finds another sequence's Bioseq by scope_finds, the handle match of the scope (c++/src/objmgr/data_source.cpp:1439-1471), not Compare
 scope	LOSAT/src/algorithm/common/database.rs	query_refusal	10	10	
 scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	

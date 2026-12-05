@@ -893,11 +893,22 @@ pub(super) fn prefetch_reported_subjects(
                 BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
                 _ => false,
             }),
-            format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
-                _ => false,
-            }),
+            crate::report::db_subject::BioseqReads {
+                taxonomy: format_plans.iter().any(|outfmt| match outfmt {
+                    BlastpReport::Xml2(_) => true,
+                    BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
+                    _ => false,
+                }),
+                // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject
+                // whose handle is empty; every other report that reads the subjects writes it.
+                empty_handle: format_plans.iter().any(|outfmt| match outfmt {
+                    BlastpReport::CustomTabular(spec) => {
+                        spec.writes_rows()
+                            && spec.reads_subject(crate::blastinput::app::Program::Blastp)
+                    }
+                    report => report.reads_subjects(),
+                }),
+            },
             (&hit_loads, domain_records),
             (
                 format_plans.iter().fold(

@@ -2751,9 +2751,10 @@ impl ListedTitles<'_> {
             faults.push((rank, error));
         }
         // `GetBioseq` builds the Bioseq from the first definition line that holds the id or its
-        // local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where its ids do not hold
-        // the id, the scope finds no Bioseq for it in that blob and asks its next loader (probes
-        // `dg2.*` and `dg.*` of review 2 of item dlz).
+        // local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where none of its ids is
+        // one by whose handle the scope finds the id (`shared::kept_bioseq`, line RG-KB item 12i:
+        // `pdb|1ABC|` does not find `pdb|1ABC|AB`), the scope finds no Bioseq for it in that blob
+        // and asks its next loader (probes `dg2.*` and `dg.*` of review 2 of item dlz).
         if !read.bioseq {
             return Ok(None);
         }
@@ -4414,8 +4415,10 @@ impl ListedTitles<'_> {
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
     /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `taxonomy`: whether a format
-    /// writes the subjects' taxids or their names (13 to 16, a table of taxonomy fields).
+    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
+    /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
+    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
+    /// handle is empty, every one but the organism report).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
@@ -4432,7 +4435,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
-        taxonomy: bool,
+        reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
@@ -4499,7 +4502,7 @@ impl ListedTitles<'_> {
                     written
                         .record
                         .fetched_with_scope(
-                            taxonomy,
+                            reads,
                             written.load,
                             written.seen_by_scope(seen_by_scope),
                         )

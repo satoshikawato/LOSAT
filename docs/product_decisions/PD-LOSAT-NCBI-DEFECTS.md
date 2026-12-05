@@ -6564,9 +6564,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-show_gis`) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write the tables so
   writes NCBI's bytes for such a sequence found by the query's own or weak id: the query's ids and title in
   the description line and the heading, its length, and the rows and counts of its letters; a description
-  line whose display id NCBI's scope finds as a query writes that query's title, unless an earlier load gave
-  the line another database sequence. RPSBLAST and deltablast's `-show_domain_hits` domain sections write a
-  profile found by the query's own id as BLASTP writes such a sequence (rows `db.x73.*`). The query-anchored
+  line whose display id NCBI's scope finds as a query writes that query's title (also with `-query_loc`),
+  unless an earlier load gave the line another database sequence. RPSBLAST and deltablast's
+  `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
+  such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
+  (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored
   formats (outfmt 1 to 4), BLAST XML, XML2 and JSON, and the pairwise reports of BLASTX, TBLASTN and TBLASTX
   keep the refusal.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the

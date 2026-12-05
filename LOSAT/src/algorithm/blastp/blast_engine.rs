@@ -10834,7 +10834,10 @@ fn resolve_seen_queries(
     // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules:
     // `WrittenFinds` and the PSSM reads of the round), and, for a subject found by its display id
     // alone, whether the pairwise report's description line writes that query's title (line RG
-    // item X7-3, `FoundWriters::describes_found`, which the check reads).
+    // item X7-3, `FoundWriters::describes_found`, which the check reads). That title is the
+    // record's under `-query_loc` too (`FastaRecord::cut` keeps it), as NCBI's scope holds the
+    // whole record: `can_show` refuses only the own-id finds, as BLASTN's `ranged`
+    // (review B1 of X7-3 PR-B, F1).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let run = crate::report::query_bioseq::SeenRun {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
@@ -10842,7 +10845,7 @@ fn resolve_seen_queries(
         known,
         record: &record,
         protein: true,
-        writers: can_show.then_some(&writers),
+        writers: Some(&writers),
         taxdb: false,
         // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
         // is then false.

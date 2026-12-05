@@ -1239,6 +1239,27 @@ fn the_pairwise_report_writes_blastp_finds() {
     }
 }
 
+// Line RG item X7-3 (review B1, F2): a psiblast or deltablast round that makes a PSSM of the
+// found letters (`-num_iterations` 2 or more, `-out_pssm`) writes no title that a display id
+// names; the description line refuses it (`refuse_display_id_of_a_query`), as its own-id finds.
+#[test]
+fn a_pssm_round_describes_no_found_query() {
+    use crate::blastinput::app::Program;
+    let round = |search_reads| FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Pairwise],
+        search_reads,
+        finds: WrittenFinds::All,
+    };
+    assert!(round(SearchReads::None).describes_found());
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        let pssm = round(search_reads);
+        assert_eq!(pssm.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
+        assert!(!pssm.describes_found());
+        assert!(!pssm.shows_shown());
+    }
+}
+
 // Line RG item X7-3 slice b-3: BLASTN's pairwise report writes own and weak finds and the
 // titles that display ids name, as BLASTP's; a call whose only note is a described title still
 // gives its view (`FoundFrom::described_query`) while `any` stays false (the tables' gate).

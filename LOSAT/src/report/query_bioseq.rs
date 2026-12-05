@@ -909,13 +909,17 @@ impl FoundWriters<'_> {
     /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) writes in
     /// a description line the title of the query that NCBI's scope finds by the line's display id
     /// (line RG item X7-3, [`FoundShown::note_described`]): where it writes own and weak finds
-    /// ([`Self::finds_of`]). The query-anchored formats' description tables keep LOSAT's refusal
+    /// ([`Self::finds_of`]), in a call whose search makes no PSSM of the found letters
+    /// (`search_reads`, as [`Self::shows_shown`]): psiblast's and deltablast's rounds that make a
+    /// PSSM (`-num_iterations` 2 or more, `-out_pssm`) refuse the title. The query-anchored
+    /// formats' description tables keep LOSAT's refusal
     /// (`common::database::refuse_display_id_of_a_query`).
     pub(crate) fn describes_found(&self) -> bool {
         self.writers
             .iter()
             .any(|writer| matches!(writer, FoundWriter::Pairwise))
             && self.finds_of(&FoundWriter::Pairwise) == WrittenFinds::All
+            && !self.search_reads.reads()
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the

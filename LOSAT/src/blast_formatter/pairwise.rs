@@ -51,15 +51,15 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, scan_mode_definition_bytes,
-    section_aborts, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
-    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
-    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
-    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
-    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
-    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
-    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
-    TblastxPairwiseQuery, TblastxPairwiseReport,
+    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, refuse_other_row_section,
+    scan_mode_definition_bytes, section_aborts, write_blastn_pairwise_prolog,
+    write_blastn_pairwise_report, write_blastp_epilog, write_blastp_pairwise_prolog,
+    write_blastp_pairwise_window, write_blastx_epilog, write_blastx_pairwise_report,
+    write_blastx_prolog, write_tblastn_pairwise_prolog, write_tblastn_pairwise_report,
+    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
+    BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
+    BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
+    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
@@ -2268,7 +2268,17 @@ fn validate_object_hits<'r>(
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
-            if !has_self_hit && !check_frees {
+            // The query rows of the other molecule than the subjects' (`other_query_rows`), whose
+            // merge NCBI may not finish (`refuse_other_row_section`).
+            let other_rows = other_query_rows(
+                lookups.entry(queries, pq.block),
+                &pq.hsp_queries,
+                (queries, lookups),
+                (subject_bioseqs, sources, &pq.runs),
+                db,
+                translated,
+            );
+            if !has_self_hit && !check_frees && other_rows.is_empty() {
                 continue;
             }
             q_subject_titles.clear();
@@ -2308,6 +2318,19 @@ fn validate_object_hits<'r>(
                 nucleotide,
                 check_frees,
                 has_self_hit,
+            )?;
+            refuse_other_row_section(
+                view,
+                report_sort,
+                num_alignments,
+                q,
+                &q_hits,
+                &q_subject_titles,
+                &q_run_parsed,
+                (nucleotide, rows_nucleotide),
+                |s_idx| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false),
+                |hsp| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query),
+                &other_rows,
             )?;
             q_hits.clear();
         }
@@ -2509,6 +2532,67 @@ struct QueryArchiveSequences<'a, 'r> {
     show_gis: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+/// The query rows of a query's section whose Bioseqs are of the other molecule than its
+/// subjects', each with whether it is a protein (`ReportSequences::other_query_row`): `CAlnMix`
+/// tells a row's molecule by its Bioseq (`IsProtein`), so a query Bioseq that an untranslated
+/// Seq-align's query id finds, of the other molecule than the subjects (a protein against
+/// BLASTN's, a nucleotide sequence against BLASTP's), mixes both kinds (`Hsps::mix_widths`),
+/// whatever the first query's molecule. `query` is the block's query (`SeqKey::Query`),
+/// `hsp_queries` the query rows of its Seq-aligns (`PlannedQuery::hsp_queries`) and `runs` its
+/// subjects (`PlannedQuery::runs`) by their sources. Asked by the writer
+/// (`QueryArchiveSequences::new`) and before the object's first byte (`validate_object_hits`).
+fn other_query_rows<'r>(
+    query: &QueryEntry<'r>,
+    hsp_queries: &[SeqKey],
+    (queries, lookups): (&[QueryEntry<'r>], &QueryLookups<'r>),
+    (subject_bioseqs, sources, runs): (
+        &[crate::report::archive::read::request::Bioseq<'r>],
+        &[SubjectSource],
+        &[u32],
+    ),
+    db: Option<&crate::seqdb::SeqDb>,
+    translated: Option<Translated>,
+) -> Vec<(SeqKey, bool)> {
+    let mut other_rows = Vec::new();
+    if translated.is_some() {
+        return other_rows;
+    }
+    let protein_bioseq = super::tabular::bioseq_protein;
+    let subjects_of = |protein: bool| {
+        runs.iter().any(|&at| match sources[at as usize] {
+            SubjectSource::Database { .. } => {
+                db.is_some_and(|db| (db.seqtype() == SeqType::Protein) == protein)
+            }
+            SubjectSource::Bioseq(idx) => protein_bioseq(subject_bioseqs[idx]) == protein,
+            SubjectSource::Query(idx) => queries[idx]
+                .bioseq()
+                .is_some_and(|bioseq| protein_bioseq(bioseq) == protein),
+        })
+    };
+    let subjects = [subjects_of(false), subjects_of(true)];
+    let other = |entry: &QueryEntry<'_>| {
+        entry
+            .bioseq()
+            .map(protein_bioseq)
+            .filter(|&protein| subjects[usize::from(!protein)])
+    };
+    if let Some(protein) = other(query) {
+        other_rows.push((SeqKey::Query, protein));
+    }
+    let mut seen = HashSet::new();
+    for &key in hsp_queries {
+        if let SeqKey::Row(row) = key {
+            if seen.insert(row) {
+                if let Some(protein) = other(lookups.entry(queries, row as usize)) {
+                    other_rows.push((key, protein));
+                }
+            }
+        }
+    }
+    other_rows
+}
+
 impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2527,43 +2611,19 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     ) -> Result<Self> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
-        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-        // `CAlnMix` tells a row's molecule by its Bioseq (`IsProtein`): a query Bioseq that an
-        // untranslated Seq-align's query id finds, of the other molecule than the subjects (a
-        // protein against BLASTN's, a nucleotide sequence against BLASTP's), mixes both kinds
-        // (`Hsps::mix_widths`), whatever the first query's molecule.
-        let protein_bioseq = super::tabular::bioseq_protein;
-        let subjects_of = |protein: bool| {
-            translated.is_none()
-                && planned.runs.iter().any(|&at| match sources[at as usize] {
-                    SubjectSource::Database { .. } => {
-                        db.is_some_and(|db| (db.seqtype() == SeqType::Protein) == protein)
-                    }
-                    SubjectSource::Bioseq(idx) => protein_bioseq(subject_bioseqs[idx]) == protein,
-                    SubjectSource::Query(idx) => queries[idx]
-                        .bioseq()
-                        .is_some_and(|bioseq| protein_bioseq(bioseq) == protein),
-                })
-        };
-        let subjects = [subjects_of(false), subjects_of(true)];
-        let other = |entry: &QueryEntry<'_>| {
-            entry
-                .bioseq()
-                .map(protein_bioseq)
-                .filter(|&protein| subjects[usize::from(!protein)])
-        };
-        let mut other_rows = Vec::new();
-        if let Some(protein) = other(query) {
-            other_rows.push((SeqKey::Query, protein));
-        }
+        let other_rows = other_query_rows(
+            query,
+            hsp_queries,
+            (queries, lookups),
+            (subject_bioseqs, sources, &planned.runs),
+            db,
+            translated,
+        );
         let mut rows = HashMap::new();
         for &key in hsp_queries {
             if let SeqKey::Row(row) = key {
                 if let std::collections::hash_map::Entry::Vacant(vacant) = rows.entry(row) {
                     let entry = lookups.entry(queries, row as usize);
-                    if let Some(protein) = other(entry) {
-                        other_rows.push((key, protein));
-                    }
                     vacant.insert(anchored_query_sequence(entry, db, show_gis)?);
                 }
             }

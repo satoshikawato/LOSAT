@@ -216,12 +216,20 @@ impl Sequences for Unread {
 /// A merge of a nucleotide query row of a BLASTP section that NCBI cannot finish (the layout of
 /// `a_query_letter_against_a_gap_on_a_row_of_its_own_is_ncbis_crash`, whose widths are the same)
 /// is refused by name, after nothing of the section; a protein row of a BLASTN section has its
-/// own words.
+/// own words. blast_formatter asks the same refusal before the object's first byte
+/// (`refuse_other_row_merge`), which lets a section without such a row and a merge that NCBI
+/// finishes pass.
 #[test]
 fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     let mut hsps = Hsps::default();
     push_btop(&mut hsps, 0, 1, 1, "10A-10");
-    hsps.set_other_query_row(SeqKey::Query, false);
+    assert!(refuse_other_row_merge(&hsps).is_ok());
+    hsps.set_other_query_rows(|query| (query == SeqKey::Query).then_some(false));
+    let early = refuse_other_row_merge(&hsps).unwrap_err();
+    let mut finished = Hsps::default();
+    push_btop(&mut finished, 0, 1, 1, "60");
+    finished.set_other_query_row(SeqKey::Query, false);
+    assert!(refuse_other_row_merge(&finished).is_ok());
     let mut out = Vec::new();
     let view = View {
         identity: false,
@@ -241,6 +249,7 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
          sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
          alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
     );
+    assert_eq!(early.to_string(), error.to_string());
     let protein = UnreadableMergeRefusal {
         of: MergeOf::QueryRow { protein: true },
         failure: MergeFailure::Wraps,

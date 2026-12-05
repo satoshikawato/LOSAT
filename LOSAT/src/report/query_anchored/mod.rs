@@ -240,6 +240,16 @@ impl Hsps {
         }
     }
 
+    /// Marks each query row of the HSPs (`query_rows`) for which `other` tells that its Bioseq
+    /// is of the other molecule, a protein or not (`set_other_query_row`).
+    pub(crate) fn set_other_query_rows(&mut self, other: impl Fn(SeqKey) -> Option<bool>) {
+        for query in self.query_rows() {
+            if let Some(protein) = other(query) {
+                self.set_other_query_row(query, protein);
+            }
+        }
+    }
+
     /// The query rows of the HSPs, each once, in their order (`Hsp::query`; the query's alone
     /// while `query_rows` is empty, as in the search programs).
     pub(crate) fn query_rows(&self) -> Vec<SeqKey> {
@@ -1061,6 +1071,38 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
     Ok((merged, num_distinct_frames))
 }
 
+/// The error of the merge of `hsps` (`write_decorated_section`): LOSAT's refusal
+/// (`UnreadableMergeRefusal`) where a query row of the other molecule than the subjects'
+/// (`Hsps::set_other_query_row`) makes NCBI's merge fail without a checkable result
+/// (`MergeFailure`), else `unasked_merge_stop`.
+fn merge_stop(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
+    let other = hsps.other_queries.first().map(|&(_, protein)| protein);
+    match (MergeFailure::of(&error), other) {
+        (Some(failure), Some(protein)) => UnreadableMergeRefusal {
+            of: MergeOf::QueryRow { protein },
+            failure,
+        }
+        .error(),
+        _ => unasked_merge_stop(error),
+    }
+}
+
+/// The refusal of a section with a query row of the other molecule than the subjects'
+/// (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_stop`), asked before the
+/// object's first byte as the aborts of `ncbi_aborts` are (blast_formatter's
+/// `validate_object_hits`): NCBI's output before its crash is what its stream had flushed, which
+/// depends on its buffer, so no prefix of it is NCBI's. `Ok` for a section without such a row
+/// and for a merge that ends otherwise (the writer meets the same merge).
+pub(crate) fn refuse_other_row_merge(hsps: &Hsps) -> io::Result<()> {
+    if hsps.other_queries.is_empty() {
+        return Ok(());
+    }
+    match merge_groups(hsps) {
+        Err(error) if MergeFailure::of(&error).is_some() => Err(merge_stop(hsps, error)),
+        _ => Ok(()),
+    }
+}
+
 /// The error of a merge that stops in a way that the program's report asked before the query's
 /// first byte, or that NCBI's code reaches only with input that a BLAST search does not make.
 fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
@@ -1136,21 +1178,10 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
     }
     // A merge of a query row of the other molecule than the subjects' (`Hsps::
     // set_other_query_row`) can fail as that of a PSSM query of the molecule `other` does
-    // (`write_unreadable_section`): LOSAT refuses where NCBI's merge has no checkable result.
-    let (merged, num_distinct_frames) = match merge_groups(hsps) {
-        Ok(merged) => merged,
-        Err(error) => {
-            let other = hsps.other_queries.first().map(|&(_, protein)| protein);
-            return Err(match (MergeFailure::of(&error), other) {
-                (Some(failure), Some(protein)) => UnreadableMergeRefusal {
-                    of: MergeOf::QueryRow { protein },
-                    failure,
-                }
-                .error(),
-                _ => unasked_merge_stop(error),
-            });
-        }
-    };
+    // (`write_unreadable_section`): LOSAT refuses where NCBI's merge has no checkable result,
+    // which blast_formatter asks before the object's first byte (`refuse_other_row_merge`).
+    let (merged, num_distinct_frames) =
+        merge_groups(hsps).map_err(|error| merge_stop(hsps, error))?;
     writer.write_all(b"\n")?;
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {

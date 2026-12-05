@@ -460,52 +460,9 @@ fn write_documents<W: StructuredXml>(
                 }
                 sink.hit(&hit, |hsps| {
                     for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
-                        // The rows read the query's letters, which throw for a query of the
-                        // molecule `other`; `s_BlastXMLAddIteration` catches it.
-                        if let Some(coding) = xml.query_other_coding {
-                            return Err(crate::report::blast_xml::CaughtException(
-                                crate::report::tabular::query_sequence_exception(coding),
-                            )
-                            .into());
-                        }
-                        let row = hit_rows
-                            .get(next_row)
-                            .context("BLASTP report rows do not cover the hit list")?;
+                        let row = hit_rows.get(next_row);
                         next_row += 1;
-                        let identities = read_num_ident(row.seqalign_num_ident, xml.program_type);
-                        if hsps.unaligned([XmlHsp::unaligned(
-                            hsp.raw_score,
-                            hsp.bit_score,
-                            seqalign_evalue_read(hsp.e_value),
-                            identities,
-                        )])? {
-                            continue;
-                        }
-                        let (Some(qrow), Some(srow)) = (&row.query_seq, &row.subject_seq) else {
-                            bail!("unimplemented BLASTP report alignment for final HSP");
-                        };
-                        // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
-                        let (q_end, s_end) = hsp.seqalign_ends();
-                        hsps.hsp(&XmlHsp {
-                            score: hsp.raw_score,
-                            bit_score: hsp.bit_score,
-                            evalue: seqalign_evalue_read(hsp.e_value),
-                            query_from: hsp.q_start as i32,
-                            query_to: q_end as i32,
-                            hit_from: hsp.s_start as i32,
-                            hit_to: s_end as i32,
-                            query_frame: 0,
-                            hit_frame: 0,
-                            framed: [false, false],
-                            qrow: qrow.as_bytes(),
-                            srow: srow.as_bytes(),
-                            ops: hsp.gap_info.as_deref(),
-                            query_first: hsp.q_start as i32 - 1,
-                            query_step: 1,
-                            blastn: false,
-                            alignment_identities: identities,
-                        })?;
+                        write_hsp(hsps, hsp, row, (xml.query_other_coding, xml.program_type))?;
                     }
                     Ok(())
                 })?;
@@ -571,6 +528,65 @@ fn write_documents<W: StructuredXml>(
         )?;
     }
     Ok(())
+}
+
+/// Writes the HSP `hsp` of a `Hit` with its rows `row` (`None` where the report's rows end
+/// before it) through `hsps`, for a query whose rows throw where it is of the molecule `other`
+/// (`query_other_coding`, `BlastpXml::query_other_coding`) and the program `program_type`
+/// (`BlastpXml::program_type`): the one HSP body of the documents, the rounds' reports and the
+/// held database report that NCBI makes later (`held_report::write_held_report`).
+pub(crate) fn write_hsp(
+    hsps: &mut crate::report::blast_xml::writer::HspSink<'_>,
+    hsp: &super::hsp::BlastpHsp,
+    row: Option<&PairwiseHit>,
+    (query_other_coding, program_type): (
+        Option<i32>,
+        Option<crate::report::record::ProgramType>,
+    ),
+) -> Result<()> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
+    // The rows read the query's letters, which throw for a query of the molecule `other`;
+    // `s_BlastXMLAddIteration` catches it.
+    if let Some(coding) = query_other_coding {
+        return Err(crate::report::blast_xml::CaughtException(
+            crate::report::tabular::query_sequence_exception(coding),
+        )
+        .into());
+    }
+    let row = row.context("BLASTP report rows do not cover the hit list")?;
+    let identities = read_num_ident(row.seqalign_num_ident, program_type);
+    if hsps.unaligned([XmlHsp::unaligned(
+        hsp.raw_score,
+        hsp.bit_score,
+        seqalign_evalue_read(hsp.e_value),
+        identities,
+    )])? {
+        return Ok(());
+    }
+    let (Some(qrow), Some(srow)) = (&row.query_seq, &row.subject_seq) else {
+        bail!("unimplemented BLASTP report alignment for final HSP");
+    };
+    // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
+    let (q_end, s_end) = hsp.seqalign_ends();
+    hsps.hsp(&XmlHsp {
+        score: hsp.raw_score,
+        bit_score: hsp.bit_score,
+        evalue: seqalign_evalue_read(hsp.e_value),
+        query_from: hsp.q_start as i32,
+        query_to: q_end as i32,
+        hit_from: hsp.s_start as i32,
+        hit_to: s_end as i32,
+        query_frame: 0,
+        hit_frame: 0,
+        framed: [false, false],
+        qrow: qrow.as_bytes(),
+        srow: srow.as_bytes(),
+        ops: hsp.gap_info.as_deref(),
+        query_first: hsp.q_start as i32 - 1,
+        query_step: 1,
+        blastn: false,
+        alignment_identities: identities,
+    })
 }
 
 #[cfg(test)]

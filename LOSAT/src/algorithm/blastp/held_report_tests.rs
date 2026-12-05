@@ -1,0 +1,324 @@
+use super::*;
+use crate::common::Hit;
+use crate::report::blast_xml::matrix::FormattingMatrix;
+use crate::report::blast_xml::records::UNNAMED;
+use crate::report::blast_xml::REFERENCE_GAPPED_BLAST;
+use crate::report::blast_xml2::{Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
+use crate::report::db_subject::{HeldKey, ShownBy, ShownInstead};
+
+/// The run of a psiblast search of a database of the sequences H (0) and S (1).
+fn run(matrix: &FormattingMatrix) -> XmlRun<'_> {
+    XmlRun {
+        program: "psiblast",
+        app: "psiblast",
+        version: "PSIBLAST 2.17.0+",
+        reference: REFERENCE_GAPPED_BLAST,
+        db_name: b"vHS",
+        matrix: Some("BLOSUM62"),
+        expect: 10.0,
+        gap_open: 11,
+        gap_extend: 1,
+        reward_penalty: None,
+        filter: b"F",
+        pattern: None,
+        db_num: 2,
+        db_len: 200,
+        db_len_overflow: false,
+        db_lines: &[],
+        positives: Some(matrix),
+    }
+}
+
+fn writer(kind: Xml2Kind) -> Xml2Writer {
+    Xml2Writer::new(
+        kind,
+        Xml2Run {
+            subject_names: None,
+            target: Xml2Target::Database,
+            gapped: true,
+            cbs: 2,
+            query_gencode: None,
+            db_gencode: None,
+            program_type: None,
+            query_dropped: false,
+        },
+    )
+}
+
+/// An HSP of 10 letters at the starts of the query and of subject `s_idx`.
+fn hsp(s_idx: u32) -> BlastpHsp {
+    BlastpHsp {
+        num: 1,
+        identity: 90.0,
+        length: 10,
+        mismatch: 1,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 10,
+        s_start: 1,
+        s_end: 10,
+        gapped_q_start: 0,
+        gapped_s_start: 0,
+        e_value: 1e-5,
+        bit_score: 25.0,
+        num_ident: 9,
+        query_context: 0,
+        query_frame: 0,
+        subject_frame: 0,
+        query_length: 12,
+        q_idx: 0,
+        s_idx,
+        raw_score: 50,
+        gap_info: None,
+        num_positives: 9,
+        comp_adjustment_method: 2,
+        seqalign_ends_from_ops: false,
+        engine_uncounted: false,
+    }
+}
+
+/// The rows of `hsp` with the subject's letters `subject`.
+fn row(hsp: &BlastpHsp, subject: &str) -> PairwiseHit {
+    let mut row = PairwiseHit::from(Hit {
+        identity: hsp.identity,
+        length: hsp.length,
+        mismatch: hsp.mismatch,
+        gapopen: 0,
+        q_start: hsp.q_start,
+        q_end: hsp.q_end,
+        s_start: hsp.s_start,
+        s_end: hsp.s_end,
+        e_value: hsp.e_value,
+        bit_score: hsp.bit_score,
+        num_ident: hsp.num_ident,
+        query_frame: 0,
+        query_length: 12,
+        q_idx: 0,
+        s_idx: hsp.s_idx,
+        raw_score: hsp.raw_score,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: hsp.num_positives,
+    });
+    row.query_seq = Some("MKVLAAGIVG".to_string());
+    row.subject_seq = Some(subject.to_string());
+    row
+}
+
+/// The records of the test's run: the query, S's own record and rows, and H's (the holder of
+/// S's Seq-align id) with H's letters in S's place.
+struct Records {
+    own: [PairwiseHit; 1],
+    holder: [PairwiseHit; 1],
+}
+
+impl Records {
+    fn new() -> Self {
+        Records {
+            own: [row(&hsp(1), "MKVLSAGIVG")],
+            holder: [row(&hsp(1), "MKVLTAGIVG")],
+        }
+    }
+
+    fn own_hit() -> XmlHit<'static> {
+        XmlHit {
+            id: b"ref|NP_100001.1|",
+            title: b"stitle subject S",
+            accession: b"NP_100001",
+            len: 120,
+            taxid: 0,
+            taxonomy: UNNAMED,
+            descriptions: &[],
+            defline_thrown: false,
+            unloaded: false,
+            lookup_throws: None,
+        }
+    }
+
+    fn holder_hit() -> XmlHit<'static> {
+        XmlHit {
+            id: b"gi|5301|ref|NP_100001.1|",
+            title: b"htitle holder H",
+            len: 110,
+            ..Self::own_hit()
+        }
+    }
+}
+
+impl HeldRecords for Records {
+    fn query(&self, query: usize) -> (&[u8], &[u8], i32) {
+        assert_eq!(query, 0);
+        (b"Query_1", b"q2 T letters", 12)
+    }
+
+    fn hit(&self, _: &HeldSearchHit, record: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])> {
+        Ok(match record {
+            HeldRecord::Own => (Self::own_hit(), &self.own[..]),
+            HeldRecord::Holder(holder, 0) if holder == DbSequence::of_unrestricted(0) => {
+                (Self::holder_hit(), &self.holder[..])
+            }
+            HeldRecord::Holder(..) => bail!("no other holder in the test's database"),
+        })
+    }
+
+    fn refusal(&self, hit: &HeldSearchHit, reason: String) -> anyhow::Error {
+        anyhow::anyhow!("database sequence {} {reason}", hit.ordinal)
+    }
+}
+
+/// The `Search` of round `joins` (the second where set) with S's `Hit` twice, as two rounds'
+/// `Hit`s of one subject are kept.
+fn search(joins: bool) -> HeldSearch {
+    let hit = || HeldSearchHit {
+        subject: None,
+        ordinal: 1,
+        hsps: vec![hsp(1)],
+    };
+    HeldSearch {
+        query: 0,
+        stats: XmlStats::NONE,
+        message: None,
+        masks: Vec::new(),
+        searched: true,
+        joins,
+        hits: vec![hit(), hit()],
+    }
+}
+
+/// The bytes of a round's document of the two `Hit`s `hits` (each with its rows), as the round
+/// writes them (`blast_xml::write_hsp` for each HSP).
+fn round_bytes(kind: Xml2Kind, hits: [(XmlHit<'_>, &[PairwiseHit]); 2]) -> Vec<u8> {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let mut document = writer(kind);
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"q2 T letters",
+        len: 12,
+        stats: XmlStats::NONE,
+        message: None,
+        result: ResultSet::of_batch(true),
+        masks: &[],
+        joins_held: false,
+    };
+    let mut out = Vec::new();
+    document
+        .query(&run, &query, &mut out, |sink| {
+            for (hit, rows) in &hits {
+                sink.hit(hit, |hsps| write_hsp(hsps, &hsp(1), rows.first(), (None, None)))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    document.finish(&mut out).unwrap();
+    out
+}
+
+/// The bytes of the held report `search` made with the answers `answers`.
+fn held_bytes(kind: Xml2Kind, search: &HeldSearch, answers: Vec<HitLoad>) -> Result<Vec<u8>> {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let mut document = writer(kind);
+    let made = HeldMade {
+        at: 1,
+        hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
+        answers,
+        thrown: None,
+    };
+    let mut out = Vec::new();
+    write_held_report(
+        (&mut document, &run),
+        std::slice::from_ref(search),
+        &made,
+        (&Records::new(), (None, None)),
+        &mut out,
+    )?;
+    document.finish(&mut out)?;
+    Ok(out)
+}
+
+// Line PS, PS15b-7 U7: the held report written where NCBI makes it has the bytes of a round's
+// document for equal answers: the subject's own record for its own load (`HitLoad::Loaded`) and
+// for its own record placed before its lookup (`HitLoad::Placed`), the holder's record, length and
+// letters for a load that gave a holder that LOSAT writes; XML2 and JSON alike.
+#[test]
+fn a_held_report_made_later_writes_the_bytes_of_a_rounds_report_for_equal_answers() {
+    let records = Records::new();
+    let holder = HitLoad::Shown(ShownInstead::new(
+        Some(DbSequence::of_unrestricted(0)),
+        ShownBy::Holder,
+        0,
+    ));
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let own = || (Records::own_hit(), &records.own[..]);
+        let held = || (Records::holder_hit(), &records.holder[..]);
+        let search = search(false);
+        assert_eq!(
+            held_bytes(kind, &search, vec![HitLoad::Loaded, HitLoad::Placed]).unwrap(),
+            round_bytes(kind, [own(), own()])
+        );
+        assert_eq!(
+            held_bytes(kind, &search, vec![HitLoad::Placed, holder]).unwrap(),
+            round_bytes(kind, [own(), held()])
+        );
+        assert_ne!(round_bytes(kind, [own(), own()]), round_bytes(kind, [own(), held()]));
+    }
+}
+
+// The writer refuses what a round's checks refuse: another sequence that LOSAT does not write (no
+// line, or an order that it does not know), and a report whose answers do not cover its `Hit`s.
+#[test]
+fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = ParsedSeqId::Other(crate::seqid::model::TextseqId {
+        accession: Some(b"NP_100001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let s = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![id],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    let mut search = search(false);
+    for hit in &mut search.hits {
+        hit.subject = Some(std::sync::Arc::new(s.clone()));
+    }
+    // S's own load is written as itself.
+    assert_eq!(HeldRecord::of(Some(&s), HitLoad::Loaded), Ok(HeldRecord::Own));
+    let unnamed = HitLoad::Shown(ShownInstead::unlined(
+        Some(DbSequence::of_unrestricted(0)),
+        ShownBy::Holder,
+    ));
+    let error = held_bytes(Xml2Kind::Single16, &search, vec![HitLoad::Loaded, unnamed]);
+    assert!(error.is_err());
+    let ordered = HitLoad::Shown(ShownInstead::new(None, ShownBy::Order, 0));
+    assert_eq!(
+        HeldRecord::of(None, ordered),
+        Ok(HeldRecord::Own),
+        "a Hit without parsed Seq-ids is always itself"
+    );
+    assert!(held_bytes(Xml2Kind::Single16, &search, vec![HitLoad::Loaded]).is_err());
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let made = HeldMade {
+        at: 1,
+        hits: vec![HeldKey::Key(1); 3],
+        answers: vec![HitLoad::Loaded; 3],
+        thrown: None,
+    };
+    let kept_fewer = write_held_report(
+        (&mut writer(Xml2Kind::Single16), &run(&matrix)),
+        &[search],
+        &made,
+        (&Records::new(), (None, None)),
+        &mut Vec::new(),
+    );
+    assert!(kept_fewer.is_err());
+}

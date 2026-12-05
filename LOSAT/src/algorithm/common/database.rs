@@ -5727,9 +5727,32 @@ impl<'d> ShownHolders<'d> {
         (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
         queries: crate::report::query_bioseq::FoundFrom<'_>,
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
-        let Some((holder, line)) = loads.written_holder(key) else {
+        let Some(written) = loads.written_holder(key) else {
             return Ok(None);
         };
+        self.shown_holder(
+            (loads, key, written),
+            (ordinal, subject),
+            (tables, finds),
+            queries,
+        )
+    }
+
+    /// [`ShownHolders::shown`] of the holder `holder` on its line `line` that a load gave for the
+    /// subject `key`: the subject's written holder (`HitLoads::written_holder`), or the answer
+    /// of a held report's `Hit` where NCBI makes the report (`HeldMade::answers`,
+    /// `blastp::held_report::HeldRecord::Holder`), with the same checks and refusals.
+    pub(crate) fn shown_holder(
+        &self,
+        (loads, key, (holder, line)): (
+            &crate::report::db_subject::HitLoads,
+            usize,
+            (crate::seqdb::DbSequence, usize),
+        ),
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+        (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
+        queries: crate::report::query_bioseq::FoundFrom<'_>,
+    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         if finds.every {
             return Ok(None);
         }

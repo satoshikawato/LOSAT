@@ -3645,3 +3645,11 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   shows `gb||LOCUSW` and its 600). Review 2 of item s7wk-pscut (S2), probes `sl1`, `sl2` and `bxsl` in
   `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`, and `bnsl`, `tnsl`, `txsl` (controls `*sl3`) in
   `R/ad73/s7dl/fix1c/p/`.
+- `q_pf.fa` (`qa`, `qb`: the letters of `pir||ABCD s`) against `s_pb.fa` (`pir||ABCD s`, then `pir|ABCD| w`, letters that
+  `qa` and `qb` hit at `-evalue 10`) with PSIBLAST `-parse_deflines -evalue 10 -outfmt 11`: with
+  `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch loads each record before the archive looks them up and the archive lists
+  each as itself, so LOSAT refuses where its listing (`pir|ABCD|` finds `pir||ABCD`) would differ
+  (`db.x7.s7.ps.pm.f11.reject`; the probe `x.ps.i1.B.pm.f11` of `blastdb-ids-20261021/R/ad76/s7dl/merge/p/`); and with
+  `-save_pssm_after_last_round` at the default prefetch NCBI's PSSM takes `pir||ABCD`'s letters for `pir|ABCD|`, so LOSAT
+  refuses and writes no PSSM (`db.x7.s7.ps.sp.f11.reject`; probe `y.ps.sp.B.pd.f11`). Line DBID item s7dl + a11 merge,
+  round 4, probes in `R/ad77/s7dl/p/`.

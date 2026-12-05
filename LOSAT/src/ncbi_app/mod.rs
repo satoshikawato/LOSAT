@@ -338,7 +338,8 @@ impl Diag<'_> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
     // `cli::NativeError::write_failure`)
     /// The end of a run whose output or `-logfile` could not be written
-    /// (`report::ostream::StreamEnd::Failed`), which NCBI's tools end with exit status 0 and no
+    /// (`report::ostream::StreamEnd::Failed`), or whose text printed in place of its run (`print`:
+    /// a version, a help text) could not be, which NCBI's tools end with exit status 0 and no
     /// text, or met a pipe whose reader has closed it (`StreamEnd::Closed`, `closed`), where
     /// SIGPIPE ends NCBI's process: LOSAT's text of a failed write, "BLAST failed to write
     /// output", on the standard error stream itself (as LOSAT's refusals, `refuse`: `-logfile`
@@ -646,7 +647,9 @@ pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
 ///   <message>` for each message of the chain, oldest first, and `Error:  <message>` of the
 ///   exception's own (`Diag::report_arg_exception`); exit status 1.
 ///
-/// A failed write is dropped, as NCBI's programs drop a failed write to `cout` and `cerr`.
+/// A help text that cannot be written on `out` ends the run as a failed write (`print`: exit
+/// status 6, where NCBI's programs drop it, line RG's RGCUT-1); a failed write of an argument
+/// error's report is dropped, as NCBI's programs drop a failed write to `cerr`.
 pub(crate) fn read(
     tool: &'static Tool,
     words: &[OsString],
@@ -673,8 +676,20 @@ pub(crate) fn read(
             return Err(ReadEnd::Exit(diag.report_arg_exception(&error, None)));
         }
     };
-    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-    Err(ReadEnd::Exit(0))
+    Err(match print(out, text.as_bytes(), diag) {
+        0 => ReadEnd::Exit(0),
+        status => ReadEnd::WriteFailed(status),
+    })
+}
+
+/// Prints `text` in place of the run (`cli::print`: a version, a help text) on `out`; the run's
+/// exit status: 0, or where the write failed the end of a failed write on `diag`
+/// (`Diag::write_failure`, exit status 6).
+pub(crate) fn print(out: &mut dyn Write, text: &[u8], diag: &mut Diag) -> i32 {
+    match crate::cli::print(out, text) {
+        Ok(()) => 0,
+        Err(_) => diag.write_failure(),
+    }
 }
 
 /// How a read of the arguments (`read`) ends where it gives none.
@@ -683,6 +698,10 @@ pub(crate) enum ReadEnd {
     /// The run ends with this exit status: `read` has written what NCBI writes (the help on the
     /// standard output, an argument error's report).
     Exit(i32),
+    /// The text printed in place of the run (the help, the XML) could not be written on `out`:
+    /// the run ends with this exit status, the end of a failed write that `print` wrote on the
+    /// diagnostics (`Diag::write_failure`).
+    WriteFailed(i32),
     /// LOSAT's refusal of a word that the caller does not run (`-xmlhelp` in the library API),
     /// not written: the caller writes it as its refusals (`Diag::refuse` on the command line).
     Refused(String),
@@ -1048,11 +1067,9 @@ fn run_app_target<'a>(
         // `-version` and the full versions (`ncbi_version::print`, line RG item E3), before the
         // arguments are read, whatever their bytes.
         Preparsed::Version(request) => {
-            let _ = out.write_all(
-                crate::ncbi_version::print_with_components(request, tool.program, tool.components)
-                    .as_bytes(),
-            );
-            return 0;
+            let text =
+                crate::ncbi_version::print_with_components(request, tool.program, tool.components);
+            return print(out, text.as_bytes(), &mut diag);
         }
         Preparsed::Words { words, dryrun, .. } => (words, dryrun),
     };
@@ -1085,7 +1102,7 @@ fn run_app_target<'a>(
     // writes none.
     let args = match read(tool, &words, out, &mut diag, xml_help, files) {
         Ok(args) => args,
-        Err(ReadEnd::Exit(status)) => return status,
+        Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => return status,
         Err(ReadEnd::Refused(reason)) => return diag.refuse(&reason),
     };
     let settings = match start.settings() {
@@ -1097,6 +1114,9 @@ fn run_app_target<'a>(
     // after the arguments have passed their definitions; LOSAT refuses the settings it refuses
     // in a run first). NCBI BLAST+ 2.17.0 dustmasker: `-in missing.fa -dryrun` and
     // `-infmt blastdb -in missing -dryrun` give exit status 0 and no output.
+    // The file streams of the run (makeprofiledb's database and RPS files, blastdb_aliastool's
+    // lists) note a failed write in its notes, which its end reads (`finish_streams`).
+    let _run = files.enter_run();
     let status = if dryrun {
         match tool.dry_run {
             Some(init) => init(

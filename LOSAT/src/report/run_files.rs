@@ -1276,12 +1276,28 @@ impl OpenFiles {
         Ok(Some(host_path))
     }
 
-    /// Activates the `Receiver` disk-path limit check (`check_disk_path`) on the current thread
-    /// for the duration of the returned guard. On `Disk` (`table` is `None`), leaves no active
-    /// table so CLI paths are untouched.
-    pub(crate) fn enter_disk_guard(&self) -> DiskPathGuard {
-        let previous = ACTIVE_DISK_TABLE.with(|slot| slot.replace(self.table.clone()));
-        DiskPathGuard { previous }
+    /// Makes the run the active run of the current thread for the duration of the returned guard
+    /// (`ACTIVE_RUN`): its file streams note a failed write in its notes
+    /// (`note_failed_file_write`), which its end reads (`finish_streams`). A tool's run enters it
+    /// once, where it starts (`ncbi_app::run_app_target`; makeblastdb's with the path check,
+    /// `enter_disk_guard`).
+    pub(crate) fn enter_run(&self) -> RunGuard {
+        self.enter_active(None)
+    }
+
+    /// `enter_run` with the `Receiver` disk-path limit check (`check_disk_path`) of makeblastdb's
+    /// run. On `Disk` (`table` is `None`), no table is active, so CLI paths are untouched.
+    pub(crate) fn enter_disk_guard(&self) -> RunGuard {
+        self.enter_active(self.table.clone())
+    }
+
+    fn enter_active(&self, disk_table: Option<Arc<FileTable>>) -> RunGuard {
+        let active = ActiveRun {
+            disk_table,
+            notes: self.end_notes(),
+        };
+        let previous = ACTIVE_RUN.with(|slot| slot.replace(Some(active)));
+        RunGuard { previous }
     }
 
     /// Hands the files that the run made in the host's folders (`place`) to the receiver, as the
@@ -1318,24 +1334,48 @@ impl OpenFiles {
     }
 }
 
+/// The run whose files the current thread writes (`OpenFiles::enter_run`). A run's files are
+/// written on the thread that runs it (the writer of makeblastdb and makeprofiledb starts no
+/// thread), on the command line, in a library call and in LOSAT Web alike.
+struct ActiveRun {
+    /// makeblastdb's `Receiver` file table for `check_disk_path` (`OpenFiles::enter_disk_guard`);
+    /// `None` on `Disk` and for the other tools.
+    disk_table: Option<Arc<FileTable>>,
+    /// The run's notes, where its file streams note a failed write (`note_failed_file_write`).
+    notes: EndNotes,
+}
+
 thread_local! {
-    /// Active `Receiver` file table on this thread for `check_disk_path`, set by
-    /// `OpenFiles::enter_disk_guard` during a `makeblastdb` tool run.
-    static ACTIVE_DISK_TABLE: RefCell<Option<Arc<FileTable>>> = const { RefCell::new(None) };
+    /// The active run on this thread (`OpenFiles::enter_run`, `OpenFiles::enter_disk_guard`).
+    static ACTIVE_RUN: RefCell<Option<ActiveRun>> = const { RefCell::new(None) };
 }
 
-/// RAII guard restoring the previous thread-local `ACTIVE_DISK_TABLE` on drop.
-pub(crate) struct DiskPathGuard {
-    previous: Option<Arc<FileTable>>,
+/// RAII guard restoring the previous thread-local `ACTIVE_RUN` on drop.
+pub(crate) struct RunGuard {
+    previous: Option<ActiveRun>,
 }
 
-impl Drop for DiskPathGuard {
+impl Drop for RunGuard {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        ACTIVE_DISK_TABLE.with(|slot| {
+        ACTIVE_RUN.with(|slot| {
             *slot.borrow_mut() = previous;
         });
     }
+}
+
+/// Notes a failed write of a file stream of the active run (`OpenFiles::enter_run`) other than
+/// at a closed pipe: a file that the system did not open, a write, `lseek` or `close(2)` that
+/// failed (`writedb::ofstream::FileBuf`), a volume file left under its old name by a rename that
+/// failed (`writedb::files`), which NCBI's writer drops (exit status 0) and the run's end reports
+/// (`OpenFiles::finish_streams`: exit status 6, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+/// Nothing outside a run (the stream's own tests).
+pub(crate) fn note_failed_file_write() {
+    ACTIVE_RUN.with(|slot| {
+        if let Some(active) = slot.borrow().as_ref() {
+            active.notes.note_failed_write();
+        }
+    });
 }
 
 /// Whether `path` satisfies Linux's `NAME_MAX` (255 bytes per component) and `PATH_MAX` (< 4096
@@ -1349,9 +1389,12 @@ pub(crate) fn fits_path(path: &[u8]) -> bool {
 /// path NCBI opens (`m_OutputDbName` + extension, or GI-mask typed name + extension); paths inside
 /// the run directory are checked directly. Returns `Ok(())` on `Disk` (CLI) runs.
 pub(crate) fn check_disk_path(path: &std::path::Path) -> io::Result<()> {
-    ACTIVE_DISK_TABLE.with(|slot| {
+    ACTIVE_RUN.with(|slot| {
         let borrow = slot.borrow();
-        let Some(table) = borrow.as_ref() else {
+        let Some(table) = borrow
+            .as_ref()
+            .and_then(|active| active.disk_table.as_ref())
+        else {
             return Ok(());
         };
         let raw = crate::utils::os_bytes::path_bytes(path);

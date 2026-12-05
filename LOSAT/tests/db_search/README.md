@@ -3572,6 +3572,8 @@ batch 2, `lcl|zzq`'s) and `db.dlz.nz.3az4.f15.reject` (the same with `-num_itera
 the two 20-byte stdout cells are the JSON's opening, the other two the reports before the refused one (`ncbi-first`, with
 LOSAT's version statement written as NCBI's). `db.dlz.b1.a3z.f15` (`BATCH_SIZE=1`, the two ids in batches 1 and 3),
 `db.dlz.it.xb.ab.f15` (`-num_iterations 2`) and `db.dlz.xb.ab.f15.pf0` (`PRE_FETCH_SEQS_LIMIT=0`) are equal to NCBI's.
+Fix round 4 (2026-12-05, review 4 S2): `db.dlz.1b.ab.f15` (`qab.faa` as one query batch, no `BATCH_SIZE`): the batch's main prefetch loads
+`lcl|qa`'s `pdb|2xyz|B` before the domain prefetch loads `lcl|zzq`'s domain hit `pdb|2XYZ|B` for the last report, and NCBI writes each id's own sequence.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

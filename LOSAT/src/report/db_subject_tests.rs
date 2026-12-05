@@ -8418,10 +8418,14 @@ fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
     // A later batch (BATCH_SIZE=1, nub) and the call of the epilog (n2, n3): NCBI's bytes.
     assert!(refuse(&mut earlier, vec![(true, vec![0, 1])]).is_ok());
     assert!(refuse(&mut earlier, vec![]).is_ok());
-    // A batch whose prefetch ran before the archive loads its records, and the earlier batches
-    // theirs: `gb||LOCUSN` is listed as itself then.
-    assert!(refuse(&mut earlier, vec![(false, vec![])]).is_err());
+    // A batch whose prefetch ran before the run's first archive loads its records, and the
+    // earlier batches theirs: `gb||LOCUSN` is listed as itself then. After the run's first
+    // archive (the calls above), whose lookups fixed the listing, nothing is checked.
+    let mut loaded = RecordHits::default();
+    loaded.add([0, 1]);
+    assert!(refuse(&mut loaded, vec![(false, vec![])]).is_err());
     assert!(refuse(&mut RecordHits::default(), vec![(false, vec![1])]).is_err());
+    assert!(refuse(&mut earlier, vec![(false, vec![])]).is_ok());
 }
 
 /// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,

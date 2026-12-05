@@ -31,8 +31,8 @@ pub const COMPRESSED_OVERFLOW_CELLS_IN_BANK: usize = 209_710;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1306
 pub type CompressedScoreMatrix = [[i32; BLASTAA_SIZE]; BLASTAA_SIZE];
 
-// No NCBI counterpart: the value of a cell index that names no cell (NCBI's NULL `next` and
-// `head` pointers). No cell has this index: a `Vec` of cells holds fewer than `isize::MAX` bytes.
+// No NCBI counterpart: the value of a cell index that names no cell (NCBI's NULL `next`
+// pointer). No cell has this index: a `Vec` of cells holds fewer than `isize::MAX` bytes.
 pub const COMPRESSED_NO_CELL: usize = usize::MAX;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:203-208
@@ -67,7 +67,7 @@ impl Default for CompressedOverflowCell {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
 // The first cell of a list that a cell of more than 5 offsets must have (`head` is not NULL).
 #[inline(always)]
-pub(crate) fn overflow_head_cell(head: usize) -> usize {
+fn overflow_head_cell(head: usize) -> usize {
     assert_ne!(
         head, COMPRESSED_NO_CELL,
         "NCBI BLAST compressed overflow head must exist"
@@ -76,29 +76,36 @@ pub(crate) fn overflow_head_cell(head: usize) -> usize {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:210-231
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CompressedBackbonePayload {
-    Inline([i32; COMPRESSED_HITS_PER_BACKBONE_CELL]),
-    Overflow {
-        query_offsets: [i32; COMPRESSED_HITS_PER_BACKBONE_CELL - 2],
-        /// The newest overflow cell (an index; `COMPRESSED_NO_CELL` while the list is empty).
-        head: usize,
-    },
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:787-801
-impl Default for CompressedBackbonePayload {
-    fn default() -> Self {
-        Self::Inline([0; COMPRESSED_HITS_PER_BACKBONE_CELL])
-    }
-}
-
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:221-231
+// `payload` is NCBI's union: the offsets after `query_offset` while the cell has at most 5
+// (`query_offsets`), and past 5 NCBI's `overflow_list`: two offsets in words 0-1 and the index of
+// the list's newest cell (`head`) in words 2-3, as two `u32` halves (`overflow_head`). `num_used`
+// tells which, as NCBI's readers tell it. The cell is NCBI's size, 24 bytes (on wasm32 too), and
+// the index takes 64 bits: the table takes as many cells as memory holds (Q-BANK).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompressedLookupBackboneCell {
     pub num_used: i32,
     pub query_offset: i32,
-    pub payload: CompressedBackbonePayload,
+    pub payload: [i32; COMPRESSED_HITS_PER_BACKBONE_CELL],
+}
+
+impl CompressedLookupBackboneCell {
+    // No NCBI counterpart: `payload.overflow_list.head` of a cell of more than 5 offsets, the
+    // index kept in words 2-3 of `payload` (low half first).
+    #[inline(always)]
+    pub(crate) fn overflow_head(&self) -> usize {
+        let low = u64::from(self.payload[2] as u32);
+        let high = u64::from(self.payload[3] as u32);
+        overflow_head_cell((low | high << 32) as usize)
+    }
+
+    // No NCBI counterpart: sets the `head` member of NCBI's `overflow_list` in words 2-3 of
+    // `payload` (see above); words 0-1 keep their offsets.
+    #[inline(always)]
+    fn set_overflow_head(&mut self, head: usize) {
+        let head = head as u64;
+        self.payload[2] = head as u32 as i32;
+        self.payload[3] = (head >> 32) as u32 as i32;
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:236-267
@@ -204,55 +211,30 @@ impl BlastCompressedAaLookupTable {
                 self.backbone[index].query_offset = query_offset;
             }
             1..=4 => {
-                let CompressedBackbonePayload::Inline(query_offsets) =
-                    &mut self.backbone[index].payload
-                else {
-                    unreachable!("NCBI BLAST overflow list cannot exist before entry 6");
-                };
-                query_offsets[(num_entries - 1) as usize] = query_offset;
+                self.backbone[index].payload[(num_entries - 1) as usize] = query_offset;
             }
             5 => {
-                let query_offsets = {
-                    let CompressedBackbonePayload::Inline(query_offsets) =
-                        &self.backbone[index].payload
-                    else {
-                        unreachable!("NCBI BLAST overflow list cannot exist before entry 6");
-                    };
-                    *query_offsets
-                };
+                let query_offsets = self.backbone[index].payload;
                 let new_cell = self.compressed_list_get_new_cell();
                 let cell = &mut self.overflow_cells[new_cell];
                 cell.next = COMPRESSED_NO_CELL;
                 cell.query_offsets[0] = query_offsets[2];
                 cell.query_offsets[1] = query_offsets[3];
                 cell.query_offsets[2] = query_offset;
-                self.backbone[index].payload = CompressedBackbonePayload::Overflow {
-                    query_offsets: [query_offsets[0], query_offsets[1]],
-                    head: new_cell,
-                };
+                self.backbone[index].set_overflow_head(new_cell);
             }
             _ => {
                 let cell_index = usize::try_from(num_entries - 3)
                     .expect("NCBI BLAST compressed hit count must fit in usize")
                     & COMPRESSED_HITS_CELL_MASK;
-                let head = match &self.backbone[index].payload {
-                    CompressedBackbonePayload::Overflow { head, .. } => *head,
-                    CompressedBackbonePayload::Inline(_) => {
-                        unreachable!("NCBI BLAST entry 7+ requires overflow storage")
-                    }
-                };
+                let head = self.backbone[index].overflow_head();
                 let head = if cell_index == 0 {
                     let new_cell = self.compressed_list_get_new_cell();
                     self.overflow_cells[new_cell].next = head;
-                    let CompressedBackbonePayload::Overflow { head, .. } =
-                        &mut self.backbone[index].payload
-                    else {
-                        unreachable!("NCBI BLAST entry 7+ requires overflow storage");
-                    };
-                    *head = new_cell;
+                    self.backbone[index].set_overflow_head(new_cell);
                     new_cell
                 } else {
-                    overflow_head_cell(head)
+                    head
                 };
                 self.overflow_cells[head].query_offsets[cell_index] = query_offset;
             }
@@ -420,29 +402,19 @@ impl BlastCompressedAaLookupTable {
             Vec::with_capacity(usize::try_from(numhits).expect("NCBI hit count fits usize"));
         offsets.push(cell.query_offset);
         if numhits <= (COMPRESSED_HITS_PER_BACKBONE_CELL as i32 + 1) {
-            let CompressedBackbonePayload::Inline(query_offsets) = &cell.payload else {
-                unreachable!("NCBI BLAST small compressed cell uses inline storage");
-            };
             for i in 0..(numhits - 1) as usize {
-                offsets.push(query_offsets[i]);
+                offsets.push(cell.payload[i]);
             }
             return offsets;
         }
 
-        let CompressedBackbonePayload::Overflow {
-            query_offsets,
-            head,
-        } = &cell.payload
-        else {
-            unreachable!("NCBI BLAST large compressed cell uses overflow storage");
-        };
-        offsets.push(query_offsets[0]);
-        offsets.push(query_offsets[1]);
+        offsets.push(cell.payload[0]);
+        offsets.push(cell.payload[1]);
 
         let first_cell_entries = usize::try_from(numhits - 3)
             .expect("NCBI compressed overflow hit count must fit usize")
             & COMPRESSED_HITS_CELL_MASK;
-        let mut curr_cell = overflow_head_cell(*head);
+        let mut curr_cell = cell.overflow_head();
         for i in 0..first_cell_entries {
             offsets.push(self.overflow_cells[curr_cell].query_offsets[i]);
         }
@@ -481,37 +453,27 @@ impl BlastCompressedAaLookupTable {
             s_off,
         };
         if numhits <= COMPRESSED_HITS_PER_BACKBONE_CELL + 1 {
-            let CompressedBackbonePayload::Inline(query_offsets) = &cell.payload else {
-                unreachable!("NCBI BLAST small compressed cell uses inline storage");
-            };
             for i in 0..(numhits - 1) {
                 dest[i + 1] = OffsetPair {
-                    q_off: query_offsets[i] as u32,
+                    q_off: cell.payload[i] as u32,
                     s_off,
                 };
             }
             return;
         }
 
-        let CompressedBackbonePayload::Overflow {
-            query_offsets,
-            head,
-        } = &cell.payload
-        else {
-            unreachable!("NCBI BLAST large compressed cell uses overflow storage");
-        };
         dest[1] = OffsetPair {
-            q_off: query_offsets[0] as u32,
+            q_off: cell.payload[0] as u32,
             s_off,
         };
         dest[2] = OffsetPair {
-            q_off: query_offsets[1] as u32,
+            q_off: cell.payload[1] as u32,
             s_off,
         };
 
         let first_cell_entries = (numhits - 3) & COMPRESSED_HITS_CELL_MASK;
         let mut written = 3usize;
-        let mut curr_cell = overflow_head_cell(*head);
+        let mut curr_cell = cell.overflow_head();
         for i in 0..first_cell_entries {
             dest[written] = OffsetPair {
                 q_off: self.overflow_cells[curr_cell].query_offsets[i] as u32,

@@ -2431,7 +2431,8 @@ Rebuilding less:
   exception Q-BANK: no cap at NCBI's 1024 banks, no refusal). Each block of `LOSAT_X_BPQBLOCK` builds its own flat table. The scans read a cell as its slice:
   the fused loop (`blastp/x_seed_fused_clut.rs`) (`-window_size 0`: the offset-pair scan,
   `scan_subject`'s statements). The table holds 4 bytes per hit plus 4 per backbone cell (the
-  reference: 32 bytes per backbone cell plus 8 per overflowed hit), and its build holds another 4 bytes per hit.
+  reference builder's cells are NCBI's size: 24 bytes per backbone cell on every target, and 24 bytes
+  per overflow cell of four offsets on a 64-bit target, 20 on wasm32), and its build holds another 4 bytes per hit.
   Measured 2026-10-14 on the WSL machine (blastp-fast, 2M query letters x 1M subject letters,
   `LOSAT_X_BPQBLOCK=20000` on both sides, one thread, 8 alternating pairs, load 5.9-8.2):
   `blastp_build_lookup` summed over the blocks 4.55 -> 2.27 s (median ratio 0.54), `blastp_scan_ungapped`

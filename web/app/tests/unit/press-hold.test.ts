@@ -719,6 +719,20 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     expect(p.main.values.has('padding-top')).toBe(false);
   });
 
+  // Review r4 of #1891's fix, L1 (2026-12-05): Firefox at 125 % lands on the whole px it is asked for (1019), which is no
+  // device px. A line of 19 px read a 64th of a px longer is scrolled by once, to 1019, with no space above: the page is
+  // not taken on to the device px past it (1019.2), which would leave a space of 0.19 px that the click removes.
+  it('scrolls once, to the whole px, and puts no space above, at 125 % where the page lands on the whole px it is asked for', () => {
+    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, scale: 1.25 });
+    const before = p.shown();
+    p.press();
+    p.move(1319 + 1 / 64);
+    p.moveInFrame(1319 + 1 / 64);
+    expect(p.asked).toEqual([1019]);
+    expect(p.space()).toBe(0);
+    expect(Math.abs(p.shown() - before)).toBeLessThan(1 / 16);
+  });
+
   // Review r3 of #1891's fix, L2 (2026-12-05): the scroll once more at a display scale goes to the device px at or past a
   // 16th of a px below `want`, as the first one goes to the whole px at or past it. At 125 %, a line of 20 px read a 64th
   // of a px longer is scrolled by once, to 1020, with no space above. At 175 %, a line of 21.15625 px puts the place a

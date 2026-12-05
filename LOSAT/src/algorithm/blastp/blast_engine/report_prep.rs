@@ -630,7 +630,6 @@ pub(super) fn prefetch_reported_subjects(
         prefetch_taxids,
         prefetch_only,
         psiblast_prefetched,
-        pre_prune_replaced_titles,
         batch_ranges,
         batch_prefetch,
         pssm_reads,
@@ -831,43 +830,12 @@ pub(super) fn prefetch_reported_subjects(
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
-    let (hit_loads, walk) = match listed_titles.as_ref() {
-        // A call without listed subjects still makes the held report that the calls before
-        // handed on, at its first arrival.
-        None => match database {
-            Some(database) if !call_reads.held_in.is_empty() => (
-                database.held_loads(
-                    (ranges.x_ordinal_base, Some(batch_prefetch)),
-                    reported_lists.len(),
-                    (after_throw, &call_reads),
-                ),
-                None,
-            ),
-            _ => Default::default(),
-        },
-        Some(titles) => {
-            titles.hit_loads(
-                // The batches numbered from the call's first input record (psiblast's rounds of a
-                // query, one batch, share it).
-                (database, ranges.x_ordinal_base),
-                reported_lists,
-                batch_prefetch,
-                (after_throw, &call_reads),
-                |query| {
-                    pairwise_reading.map_or_else(Default::default, |reading| {
-                        pairwise_read_order(
-                            titles,
-                            std::slice::from_ref(&reported_lists[query]),
-                            query,
-                            engine_counts,
-                            reading,
-                            found_before,
-                        )
-                    })
-                },
-            )
-        }
-    };
+    let (hit_loads, walk) = call_hit_loads(
+        prep,
+        reported_lists,
+        (after_throw, &call_reads),
+        (pairwise_reading, found_before),
+    );
     // A `Hit` that the calls before handed on and whose load here gives another record than the
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`).
     if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
@@ -943,80 +911,12 @@ pub(super) fn prefetch_reported_subjects(
         (&hit_loads, DomainRecords::for_pssm(domain.as_ref())),
         psiblast_pssms,
     )?;
-    let mut shown_records = Vec::new();
-    if let Some(titles) = listed_titles.as_ref() {
-        let db = database.expect("listed titles are a database's");
-        titles.check_reported_titles(db, reported_lists, title_reads)?;
-        // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
-        // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
-        // in the batches before `prefetch_stop` too, so no round silently reads a bad title into
-        // NCBI's header cache.
-        for &rank in pre_prune_replaced_titles
-            .iter()
-            .take(reported_lists.len())
-            .flatten()
-        {
-            titles.check_rank_title(db, rank, title_reads)?;
-        }
-        // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
-        // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-        // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-        // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-        // record; 13 to 16 and the tables of taxonomy fields write their taxids).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
-        // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
-        // round) reads the letters of each included subject by its Seq-align id, as those formats
-        // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
-        // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
-        // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
-        shown_records = titles.check_parsed_reports(
-            database,
-            reported_lists,
-            format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-            format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-                _ => false,
-            }),
-            format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
-                _ => false,
-            }),
-            (&hit_loads, domain_records),
-            (
-                format_plans.iter().fold(
-                    crate::report::tabular::PrintedIds::default(),
-                    |words, outfmt| words.or(outfmt.printed_ids()),
-                ),
-                crate::algorithm::common::database::HolderTables::of(
-                    crate::blastinput::app::Program::Blastp,
-                    format_plans.iter().filter_map(|outfmt| match outfmt {
-                        BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
-                        _ => None,
-                    }),
-                ),
-                &BlastpReport::found_writers(args, format_plans, reports.psi_round),
-            ),
-        )?;
-        // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
-        // sequence's from the domain database.
-        for (rank, bioseq) in &shown_records {
-            crate::algorithm::common::database::check_reported_title(
-                DomainRecords::database_of(domain.as_ref(), *rank, (db, scope_next)).seqdb(),
-                bioseq.ordinal(),
-                bioseq.record.replaced_title_bytes(),
-                title_reads,
-                args.app.name(),
-            )?;
-        }
-        // A PSSM read that another sequence answers where LOSAT does not know which, or whose
-        // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
-        // refusals, as NCBI reads the PSSM after the round's reports.
-        if let Some(refusal) = pssm_refusal {
-            return Err(refusal);
-        }
-    }
+    let shown_records = check_listed_reports(
+        prep,
+        (reported_lists, title_reads),
+        (&hit_loads, domain.as_ref(), scope_next),
+        pssm_refusal,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
     // Before the reports of a batch NCBI fetches every subject that the batch reports, and with
     // `taxdb.bti` on the search path the taxonomy database writes its messages there
@@ -1698,6 +1598,176 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
                     .joins_held
         })
         .collect()
+}
+
+/// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's
+/// `m_Ids`; where the call has no listed subjects, the held report that the calls before handed on
+/// still makes its loads, at its first arrival.
+fn call_hit_loads(
+    prep: &ReportPrep<'_, '_>,
+    reported_lists: &[Option<BlastpHitList>],
+    (after_throw, call_reads): (
+        crate::report::db_subject::FormatThrow,
+        &crate::report::db_subject::CallReads,
+    ),
+    (pairwise_reading, found_before): (
+        Option<crate::report::pairwise::PairwiseReading>,
+        Option<&[bool]>,
+    ),
+) -> (
+    crate::report::db_subject::HitLoads,
+    Option<crate::report::db_subject::WalkIds>,
+) {
+    let ReportPrep {
+        ranges,
+        database,
+        listed_titles,
+        engine_counts,
+        batch_prefetch,
+        ..
+    } = *prep;
+    match listed_titles.as_ref() {
+        // A call without listed subjects still makes the held report that the calls before
+        // handed on, at its first arrival.
+        None => match database {
+            Some(database) if !call_reads.held_in.is_empty() => (
+                database.held_loads(
+                    (ranges.x_ordinal_base, Some(batch_prefetch)),
+                    reported_lists.len(),
+                    (after_throw, call_reads),
+                ),
+                None,
+            ),
+            _ => Default::default(),
+        },
+        Some(titles) => {
+            titles.hit_loads(
+                // The batches numbered from the call's first input record (psiblast's rounds of a
+                // query, one batch, share it).
+                (database, ranges.x_ordinal_base),
+                reported_lists,
+                batch_prefetch,
+                (after_throw, call_reads),
+                |query| {
+                    pairwise_reading.map_or_else(Default::default, |reading| {
+                        pairwise_read_order(
+                            titles,
+                            std::slice::from_ref(&reported_lists[query]),
+                            query,
+                            engine_counts,
+                            reading,
+                            found_before,
+                        )
+                    })
+                },
+            )
+        }
+    }
+}
+
+/// The refusals of the call's reports of the listed subjects (`ListedTitles`), in the order NCBI
+/// reads them: the database titles, the subjects with parsed Seq-ids and their holders' titles,
+/// and last the PSSM read that LOSAT does not make as NCBI (`pssm_refusal`, `make_pssms`).
+/// Returns the records of the holders and domain sequences that the reports write for subjects
+/// (`ReportedPrefetch::shown_records`).
+fn check_listed_reports(
+    prep: &ReportPrep<'_, '_>,
+    (reported_lists, title_reads): (
+        &[Option<BlastpHitList>],
+        crate::algorithm::common::database::TitleReads,
+    ),
+    (hit_loads, domain, scope_next): (
+        &crate::report::db_subject::HitLoads,
+        Option<&DomainRecords>,
+        Option<&database::BlastpDatabase>,
+    ),
+    pssm_refusal: Option<anyhow::Error>,
+) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
+    let ReportPrep {
+        args,
+        reports,
+        database,
+        listed_titles,
+        format_plans,
+        pre_prune_replaced_titles,
+        ..
+    } = *prep;
+    let Some(titles) = listed_titles.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
+    let db = database.expect("listed titles are a database's");
+    titles.check_reported_titles(db, reported_lists, title_reads)?;
+    // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
+    // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
+    // in the batches before `prefetch_stop` too, so no round silently reads a bad title into
+    // NCBI's header cache.
+    for &rank in pre_prune_replaced_titles
+        .iter()
+        .take(reported_lists.len())
+        .flatten()
+    {
+        titles.check_rank_title(db, rank, title_reads)?;
+    }
+    // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
+    // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
+    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
+    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
+    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+    // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
+    // round) reads the letters of each included subject by its Seq-align id, as those formats
+    // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
+    // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
+    // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
+    let shown_records = titles.check_parsed_reports(
+        database,
+        reported_lists,
+        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
+        format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+            _ => false,
+        }),
+        format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
+            _ => false,
+        }),
+        (hit_loads, domain_records),
+        (
+            format_plans.iter().fold(
+                crate::report::tabular::PrintedIds::default(),
+                |words, outfmt| words.or(outfmt.printed_ids()),
+            ),
+            crate::algorithm::common::database::HolderTables::of(
+                crate::blastinput::app::Program::Blastp,
+                format_plans.iter().filter_map(|outfmt| match outfmt {
+                    BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
+                    _ => None,
+                }),
+            ),
+            &BlastpReport::found_writers(args, format_plans, reports.psi_round),
+        ),
+    )?;
+    // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
+    // sequence's from the domain database.
+    for (rank, bioseq) in &shown_records {
+        crate::algorithm::common::database::check_reported_title(
+            DomainRecords::database_of(domain, *rank, (db, scope_next)).seqdb(),
+            bioseq.ordinal(),
+            bioseq.record.replaced_title_bytes(),
+            title_reads,
+            args.app.name(),
+        )?;
+    }
+    // A PSSM read that another sequence answers where LOSAT does not know which, or whose
+    // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
+    // refusals, as NCBI reads the PSSM after the round's reports.
+    if let Some(refusal) = pssm_refusal {
+        return Err(refusal);
+    }
+    Ok(shown_records)
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in

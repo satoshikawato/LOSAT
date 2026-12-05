@@ -3348,6 +3348,27 @@ Rebuilding less:
   `hit_list_helpers_keep_the_same_lists_on_both_types` compares the hit-list helpers on both element types.
   With `LOSAT_TIMING=1` each search of a query
   set prints `[TIMING] x_bppcompact: expanded_lists=<n>`.
+- `LOSAT_X_ARCHDUST=1` (the BLAST archive, outfmt 11, of BLASTN; speed; in the strict set from the pull request
+  that added it, 2026-12-05; `=0` runs the previous path: DUST made again for every query when the reports are
+  written, WindowMasker with `-window_masker_db`, as on dev before it; always on, no rule on sizes, threads or
+  options; `algorithm/blastn/coordination.rs` `query_masks` (`archive_dust`, `DustApart`),
+  `algorithm/blastn/archive.rs` `DustMasks`): each query's `LCaseMask` in the archive holds its DUST masks (with
+  `-window_masker_db` its WindowMasker masks), which `write_reports_untimed` made again for every query after the
+  search, although the set-up of the query's batch had made them from the same letters with the same options
+  before the lower case (`-lcase_masking`) and the repeat hits (`-filtering_db`) joined them. Now the archive reads
+  the masks that the search made: a query's masks where nothing joined them, else its DUST masks, which the batch
+  keeps apart (`DustApart`: the query's index and its DUST masks, for the queries whose masks the lower case or
+  the repeat hits changed). Memory: where nothing joined the masks nothing more is kept (dev's list of 24 bytes a
+  query, made when the reports are written, is gone); 32 bytes plus 16 a mask for each query whose masks changed,
+  held until its reports are written, and a copy of a batch's DUST masks while its masks are made. The same bytes
+  for every input (unit test `the_kept_dust_masks_are_the_dust_masks_made_again`: random and low-complexity
+  queries, lower case inside, across and outside DUST's runs, an empty query and one of one letter, with and
+  without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads;
+  `tests/archive_dust.rs` compares the archives with `=0`'s: `-query_loc`, several batches, a batch with no valid
+  context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
+  Evidence (callgrind Ir, 1 thread, release build of dev 87a4172fe1 with and without the change, line WUX-3a):
+  BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects, outfmt 11 <Ir> -> <Ir> (x<Ir>); outfmt 6
+  <Ir>; `=0` <Ir>. Max RSS of the outfmt 11 run <RSS> -> <RSS> KiB (max of 3).
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

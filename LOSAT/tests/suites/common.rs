@@ -7,6 +7,8 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
+#[path = "../archive_dust.rs"]
+mod archive_dust;
 #[path = "../archive_replaced_bytes.rs"]
 mod archive_replaced_bytes;
 #[path = "../balanced_title.rs"]

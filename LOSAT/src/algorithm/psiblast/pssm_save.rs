@@ -5,9 +5,9 @@
 //! written whole at the save (NCBI's ASN.1 text insertion flushes at the object's end);
 //! a file that cannot be written ends the run as NCBI's does (`report::ostream::write_object_file`).
 //! The ASCII PSSM goes through a model of the file's `ofstream` buffer (`NcbiStdio::File`) by
-//! `PrintAsciiPssm`'s insertions (`InsertedText`): its bytes reach the file where that buffer
-//! writes, when the next save's `GetStream` deletes the stream (after the new file opened), and at
-//! the run's end, after the report (`AsciiStream`). With the writes of each descriptor in NCBI's
+//! `PrintAsciiPssm`'s insertions, as its text is built (`InsertedText`): its bytes reach the file
+//! where that buffer writes, when the next save's `GetStream` deletes the stream (after the new
+//! file opened), and at the run's end, after the report (`AsciiStream`). With the writes of each descriptor in NCBI's
 //! order, a PSSM file that is also standard output, standard error or the `-out` file gets NCBI's
 //! bytes (the kernel orders a pipe and overlays a file from the writes alone).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407
@@ -22,16 +22,33 @@ use anyhow::Result;
 /// NCBI's insertions of a text into its stream, in order: `operator<<` of a string or a number is
 /// one `sputn` of its bytes (a number's padding inside them); `operator<<` of a character is a
 /// `put` (one `sputc`) with no width, and with a width a `sputc` of each fill byte before the
-/// character's `sputn`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// character's `sputn`. Each save inserts its one text into a new stream, whose buffer starts
+/// empty (`save_ascii`), so where that buffer writes depends on the text alone: `writes` is found
+/// as the text is built, by a model of the buffer (`NcbiStdio::File`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InsertedText {
     pub(crate) bytes: Vec<u8>,
-    /// The size of each insertion: a `sputn` of that many bytes, or `SPUTC`.
-    insertions: Vec<u32>,
+    /// The new stream's buffer after the insertions so far.
+    buffer: NcbiBuffer,
+    /// The end in `bytes` of each write the buffer makes; what follows the last stays held until
+    /// the stream's deletion.
+    writes: Vec<usize>,
+    /// Each insertion's size and whether it is a `sputc` (a probe of the tests on the one path).
+    #[cfg(test)]
+    log: Vec<(usize, bool)>,
 }
 
-/// The insertion of one byte by `sputc` (a `sputn` of no bytes is none).
-const SPUTC: u32 = 0;
+impl Default for InsertedText {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            buffer: NcbiBuffer::new(NcbiStdio::File),
+            writes: Vec::new(),
+            #[cfg(test)]
+            log: Vec::new(),
+        }
+    }
+}
 
 impl InsertedText {
     /// A text that NCBI inserts at once (one `sputn`).
@@ -42,13 +59,28 @@ impl InsertedText {
         text
     }
 
+    /// The insertion of the last `n` bytes of `bytes` (by `sputc` where `sputc`): the buffer
+    /// writes what it holds where the insertion overflows it.
+    fn inserted(&mut self, sputc: bool, n: usize) {
+        if sputc {
+            self.buffer.sputc(&self.bytes);
+        } else {
+            self.buffer.sputn(n, &self.bytes);
+        }
+        if self.buffer.held() == 0 {
+            self.writes.push(self.bytes.len());
+        }
+        #[cfg(test)]
+        self.log.push((n, sputc));
+    }
+
     /// `<<` of `bytes` (a string, or a number as `num_put` writes it).
     pub(crate) fn sputn(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         self.bytes.extend_from_slice(bytes);
-        self.insertions.push(bytes.len() as u32);
+        self.inserted(false, bytes.len());
     }
 
     /// `<<` of the string `text`.
@@ -56,11 +88,19 @@ impl InsertedText {
         self.sputn(text.as_bytes());
     }
 
+    /// `<<` of the integer `value` after `setw(width)`: one `sputn` of its digits with the
+    /// padding before them (`utils::decimal::push_decimal_right`).
+    pub(crate) fn int(&mut self, width: usize, value: i64) {
+        let at = self.bytes.len();
+        crate::utils::decimal::push_decimal_right(&mut self.bytes, value, width);
+        self.inserted(false, self.bytes.len() - at);
+    }
+
     /// `<<` of the character `byte` with no width: a `put`, which a full buffer writes with the
     /// byte (an insertion of the same byte by `sputn` writes where it fills the buffer's room).
     pub(crate) fn put(&mut self, byte: u8) {
         self.bytes.push(byte);
-        self.insertions.push(SPUTC);
+        self.inserted(true, 1);
     }
 
     /// The insertion of the character `byte` in a field of `width`: `__ostream_insert` fills
@@ -68,20 +108,19 @@ impl InsertedText {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:244
     pub(crate) fn padded_char(&mut self, width: usize, byte: u8) {
         for _ in 1..width {
-            self.bytes.push(b' ');
-            self.insertions.push(SPUTC);
+            self.put(b' ');
         }
         self.sputn(&[byte]);
     }
 
-    /// Each insertion's bytes, with whether it is a `sputc`.
+    /// Each insertion's bytes, with whether it is a `sputc` (the tests' probe `log`).
+    #[cfg(test)]
     fn insertions(&self) -> impl Iterator<Item = (&[u8], bool)> + '_ {
         let mut at = 0;
-        self.insertions.iter().map(move |&size| {
-            let n = if size == SPUTC { 1 } else { size as usize };
+        self.log.iter().map(move |&(n, sputc)| {
             let bytes = &self.bytes[at..at + n];
             at += n;
-            (bytes, size == SPUTC)
+            (bytes, sputc)
         })
     }
 }
@@ -93,7 +132,6 @@ impl InsertedText {
 pub(crate) struct AsciiFile {
     file: Option<std::fs::File>,
     held: Vec<u8>,
-    buffer: NcbiBuffer,
     failed: bool,
 }
 
@@ -103,30 +141,32 @@ impl AsciiFile {
             failed: file.is_none(),
             file,
             held: Vec::new(),
-            buffer: NcbiBuffer::new(NcbiStdio::File),
         }
     }
 
-    /// `PrintAsciiPssm` into the stream: the buffer writes what it holds where an insertion
-    /// overflows it.
+    /// `PrintAsciiPssm` into the new stream, its one text: the writes of its buffer
+    /// (`InsertedText::writes`) are made, and the buffer holds the rest.
     fn insert(&mut self, text: &InsertedText) {
-        for (bytes, sputc) in text.insertions() {
-            if self.file.is_none() {
+        use std::io::Write;
+        debug_assert!(self.held.is_empty(), "one text a stream");
+        let mut from = 0;
+        for &end in &text.writes {
+            let Some(file) = self.file.as_mut() else {
+                return;
+            };
+            if file.write_all(&text.bytes[from..end]).is_err() {
+                self.file = None;
+                self.failed = true;
                 return;
             }
-            self.held.extend_from_slice(bytes);
-            if sputc {
-                self.buffer.sputc(&self.held);
-            } else {
-                self.buffer.sputn(bytes.len(), &self.held);
-            }
-            if self.buffer.held() == 0 {
-                self.write_held();
-            }
+            from = end;
+        }
+        if self.file.is_some() {
+            self.held.extend_from_slice(&text.bytes[from..]);
         }
     }
 
-    /// Writes what the buffer holds (its overflow, or the stream's deletion).
+    /// Writes what the buffer holds (the stream's deletion).
     fn write_held(&mut self) {
         use std::io::Write;
         if let Some(file) = self.file.as_mut() {
@@ -136,7 +176,6 @@ impl AsciiFile {
             }
         }
         self.held.clear();
-        self.buffer.flush();
     }
 }
 

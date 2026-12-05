@@ -81,6 +81,11 @@ fn ascii_pssm_characters_with_no_width_are_puts() {
     assert_eq!(parts[row + 3], (&b"  "[..], false));
 }
 
+/// The bytes the stream of `text` has written so far: the end of its buffer's last write.
+fn written(text: &InsertedText) -> usize {
+    text.writes.last().copied().unwrap_or(0)
+}
+
 #[test]
 fn ascii_file_holds_a_put_that_fills_its_buffer() {
     // 8190 held: a `put` fills the buffer (8191, nothing written) and the next insertion finds no
@@ -89,7 +94,6 @@ fn ascii_file_holds_a_put_that_fills_its_buffer() {
     let dir = scratch("put");
     let held = |put: bool| {
         let path = dir.join(if put { "put.txt" } else { "sputn.txt" });
-        let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
         let mut text = InsertedText::default();
         for _ in 0..90 {
             text.sputn(&[b'c'; 91]);
@@ -99,10 +103,15 @@ fn ascii_file_holds_a_put_that_fills_its_buffer() {
         } else {
             text.sputn(b"V");
         }
+        let after_letter = written(&text);
+        text.sputn(b"  ");
+        let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+        assert_eq!(len(&path), 0);
         file.insert(&text);
-        let after_letter = len(&path);
-        file.insert(&InsertedText::whole(b"  ".to_vec()));
-        (after_letter, len(&path))
+        assert_eq!(len(&path), written(&text) as u64);
+        drop(file);
+        assert_eq!(len(&path), 8193);
+        (after_letter, written(&text))
     };
     assert_eq!(held(true), (0, 8193));
     assert_eq!(held(false), (8191, 8191));
@@ -112,34 +121,31 @@ fn ascii_file_holds_a_put_that_fills_its_buffer() {
 fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
     let dir = scratch("overflow");
     let path = dir.join("a.txt");
-    let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
     // 101 insertions of 81 bytes: 8181 bytes held (a `sputn` is held while it ends below 8191).
     let mut text = InsertedText::default();
     for _ in 0..101 {
         text.sputn(&[b'a'; 81]);
     }
-    file.insert(&text);
-    assert_eq!(len(&path), 0);
+    assert_eq!(written(&text), 0);
     // The next one ends past 8191: the buffer and it are written at once.
-    file.insert(&InsertedText::whole(vec![b'b'; 81]));
-    assert_eq!(len(&path), 8262);
+    text.sputn(&[b'b'; 81]);
+    assert_eq!(written(&text), 8262);
     // Then 8190 held by `sputn` and the 8191st by the fill's `sputc` (the buffer is full, nothing
     // written); the character's `sputn` finds no room: the buffer and it are written at once.
-    let mut text = InsertedText::default();
     for _ in 0..90 {
         text.sputn(&[b'c'; 91]);
     }
     text.padded_char(2, b'd');
+    assert_eq!(written(&text), 8262 + 8192);
+    // Small insertions into the empty buffer are held,
+    text.padded_char(2, b'e');
+    assert_eq!(text.writes, [8262, 8262 + 8192]);
+    // and the stream writes where its buffer does,
+    let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+    assert_eq!(len(&path), 0);
     file.insert(&text);
     assert_eq!(len(&path), 8262 + 8192);
-    // Small insertions into the empty buffer are held,
-    file.insert(&{
-        let mut text = InsertedText::default();
-        text.padded_char(2, b'e');
-        text
-    });
-    assert_eq!(len(&path), 8262 + 8192);
-    // and the stream's deletion writes them.
+    // and its deletion writes what the buffer holds.
     drop(file);
     assert_eq!(len(&path), 8262 + 8192 + 2);
     let bytes = std::fs::read(&path).unwrap();

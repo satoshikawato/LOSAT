@@ -1156,7 +1156,7 @@ pub(crate) fn write_ascii_pssm(
     long: Option<AsciiPssmDiagnostics<'_>>,
     blocks: &[(&str, KarlinBlk)],
 ) -> super::pssm_save::InsertedText {
-    // Each `str`, `put` and `padded_char` is one `<<` of NCBI's (`InsertedText`).
+    // Each `str`, `int`, `put` and `padded_char` is one `<<` of NCBI's (`InsertedText`).
     let mut out = super::pssm_save::InsertedText::default();
     if long.is_some() {
         out.str("\nLast position-specific scoring matrix computed, weighted ");
@@ -1183,6 +1183,10 @@ pub(crate) fn write_ascii_pssm(
         num_digits += 1;
     }
     let width = num_digits + 2;
+    // A row's bytes: number, residue and scores (13 + 20 fields), and with `long` the 20
+    // percentages, the information and the weight; the headers and the Karlin-Altschul blocks.
+    let row_bytes = 13 + 20 * width + if long.is_some() { 100 } else { 0 };
+    out.bytes.reserve(query.len() * row_bytes + 1024);
     out.str("         ");
     for &c in &RESIDUE_ORDER {
         out.padded_char(width, NCBISTDAA_TO_AMINOACID[c]);
@@ -1196,7 +1200,7 @@ pub(crate) fn write_ascii_pssm(
     for (i, &residue) in query.iter().enumerate() {
         let row = &scores[i];
         out.str("\n");
-        out.str(&format!("{:>5}", i + 1));
+        out.int(5, (i + 1) as i64);
         out.str(" ");
         out.put(NCBISTDAA_TO_AMINOACID[residue as usize]);
         out.str("  ");
@@ -1204,7 +1208,7 @@ pub(crate) fn write_ascii_pssm(
             if row[c] == BLAST_SCORE_MIN {
                 out.str("-I ");
             } else {
-                out.str(&format!("{:>width$}", row[c]));
+                out.int(width, row[c].into());
             }
         }
         out.str(" ");
@@ -1216,7 +1220,7 @@ pub(crate) fn write_ascii_pssm(
                 let mut value = 100.0;
                 value *= long.weighted_residue_freqs[i][c];
                 value = (value + if value > 0.0 { 0.5 } else { -0.5 }) as i32 as f64;
-                out.str(&format!("{:>4}", value as i32));
+                out.int(4, (value as i32).into());
             }
         }
         out.str("  ");

@@ -479,6 +479,14 @@ pub(super) struct ReportedPrefetch {
     /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
     /// whose records are its sequences' (`DomainRecords`); `None` where none is.
     pub(super) domain: Option<DomainRecords>,
+    /// The subjects, by rank, that `-db`'s data loader loads for the batch of each call query
+    /// whose XML2 and JSON report NCBI makes after it dropped the query from its scope, by the
+    /// call query, for the check of the query's Seq-id after the search
+    /// (`query_bioseq::DroppedQuery::refuse_loaded`): the batch's loads (`LoadedBefore::subjects`),
+    /// but those that deltablast's `-show_domain_hits` shows from the domain database, whose loader
+    /// loads them (`DomainRecords`). Only the queries whose record holds `-db`'s answer, of the
+    /// calls of `-db` (not a domain section's).
+    pub(super) dropped_loads: Vec<(usize, Vec<usize>)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -1575,6 +1583,44 @@ pub(super) fn prefetch_reported_subjects(
         ),
         _ => (prefetch_posts, Default::default()),
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    // The loads of each dropped query's batch, whose ids `-db`'s loader answers for the query's
+    // Seq-id before its lookup when the report asks for the query (review 37 of line RG item
+    // X7-2c, F1; `ReportedPrefetch::dropped_loads`).
+    let dropped_queries: Vec<usize> = if args.domain_formatter.is_none() && database.is_some() {
+        (0..query_records.len().min(hit_lists.len()))
+            .filter(|&query| {
+                args.dropped_queries
+                    .of(&query_records[query].local_id)
+                    .is_some_and(crate::report::query_bioseq::DroppedQuery::asks_database)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let dropped_loads = if dropped_queries.is_empty() {
+        Vec::new()
+    } else {
+        let batch_loads: Vec<(usize, usize)> = loaded(hit_lists.len())
+            .filter(|&(_, rank)| !domain_ref.is_some_and(|domain| domain.has(rank)))
+            .collect();
+        dropped_queries
+            .into_iter()
+            .map(|query| {
+                let number = batch_ranges
+                    .iter()
+                    .find(|span| span.contains(&query))
+                    .map(|span| span.start);
+                let ranks = batch_loads
+                    .iter()
+                    .filter(|&&(batch, _)| Some(batch) == number)
+                    .map(|&(_, rank)| rank)
+                    .collect();
+                (query, ranks)
+            })
+            .collect()
+    };
     Ok(ReportedPrefetch {
         subject_reads,
         posts,
@@ -1586,6 +1632,7 @@ pub(super) fn prefetch_reported_subjects(
         title_decodes,
         shown_records,
         domain,
+        dropped_loads,
     })
 }
 

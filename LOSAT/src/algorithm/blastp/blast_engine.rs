@@ -6976,12 +6976,19 @@ fn refuse_held_xml2_reports(
                 )?),
                 None => None,
             };
+            // `-db`'s answer (the last of `databases`), which the call checks against its
+            // batch's loads after the search (`DroppedQuery::refuse_loaded`); none where the
+            // domain database served the query.
+            let database_answer = match found {
+                Some((source, oid)) => (source + 1 == databases.len()).then_some(Some(oid)),
+                None => Some(None),
+            };
             // A query that no lookup finds keeps the default report, but where a run of one
             // batch reports a sequence that its id ties to it (`DroppedReport::hit`).
             if find.is_some() || searched_batches == 1 {
                 dropped.push((
                     searched[query].local_id.clone(),
-                    crate::report::query_bioseq::DroppedQuery::new(&id, find),
+                    crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer),
                 ));
             }
         }
@@ -7071,7 +7078,11 @@ fn held_report_maker(
 /// (`blast_xml::SubjectNameCache::dropped_hit`). `first`: the run's searched query of the call's
 /// first query (`BlastpRanges::searched_base`); `database`: the call's `-db`, whose posts of
 /// NCBI's warning of a UTF8String header the domain database's asks take into account
-/// (`ScopeDatabase::other_database`).
+/// (`ScopeDatabase::other_database`). Before the reported sequences, the queries themselves:
+/// the report asks the scope for the query first, which `-db`'s loader answers with a sequence
+/// that the query's batch loaded where it holds the query's Seq-id (`dropped_loads`,
+/// `ReportedPrefetch::dropped_loads`; `ListedTitles::refuse_dropped_loads`, review 37 of line RG
+/// item X7-2c, F1).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_hits(
@@ -7082,10 +7093,28 @@ fn refuse_dropped_hits(
     query_records: &[FastaRecord],
     first: usize,
     reports: &BlastpReports<'_>,
+    dropped_loads: &[(usize, Vec<usize>)],
 ) -> Result<()> {
     use crate::report::query_bioseq::{
-        DroppedReport, ReportMaker, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE,
+        DroppedReport, ReportMaker, ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
     };
+    if let (Some(database), false) = (database, dropped_loads.is_empty()) {
+        titles.refuse_dropped_loads(
+            &ScopeDatabase {
+                sequence: DATABASE_SEQUENCE,
+                seqdb: database.seqdb(),
+                lookup: None,
+                indexed: None,
+                other_database: None,
+            },
+            dropped_loads,
+            |query| {
+                query_records
+                    .get(query)
+                    .and_then(|record| args.dropped_queries.of(&record.local_id))
+            },
+        )?;
+    }
     if titles.parsed.is_empty() {
         return Ok(());
     }
@@ -12404,6 +12433,7 @@ fn prefetch_call<'a>(
                 query_records,
                 ranges.searched_base,
                 reports,
+                &prefetched.dropped_loads,
             ),
             _ => Ok(()),
         })

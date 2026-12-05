@@ -1000,6 +1000,7 @@ fn a_runs_dropped_finds_are_set_once() {
                 title: title.to_vec(),
                 letters: Vec::new(),
             }),
+            None,
         )
     };
     let finds = DroppedQueries::default();
@@ -3391,6 +3392,89 @@ fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holde
     );
 }
 
+/// After the search, the sequences that the dropped query's batch loaded (review 37 of line RG
+/// item X7-2c, F1): `x_GetOid` answers the ids that a load registered before its lookup, so a
+/// loaded sequence of `ids/pshare_v5` other than the one the loader served that holds an id of the
+/// query's handle (`lcl|555` at OID 1, where the lookup gives OID 0; `lcl|Abc`, which differs from
+/// OID 4's `lcl|abc` in letter case alone) refuses the query (`Unsure::Loaded`), as one that the
+/// loader served nothing for (`lcl|555` at OID 0); no load, the served sequence alone, or a
+/// sequence that holds no id of the handle (OID 3, `gb|FFF00032.1|`) keeps the first-OID rule. A
+/// query that the domain database served asks `-db` nothing.
+#[test]
+fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
+    let shared = open_protein_db("ids/pshare_v5");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: None,
+        indexed: None,
+        other_database: None,
+    };
+    let loaded = |text: &str, served: Option<u32>, oids: &[u32]| {
+        database
+            .loaded_holder(&id(text), served, oids.iter().copied())
+            .unwrap()
+    };
+    for oids in [&[][..], &[0], &[0, 3], &[3, 0]] {
+        assert_eq!(loaded("lcl|555", Some(0), oids), None, "{oids:?}");
+    }
+    assert_eq!(
+        loaded("lcl|555", Some(0), &[3, 0, 1]),
+        Some(Unsure::Loaded(1))
+    );
+    assert_eq!(loaded("lcl|555", None, &[3, 0]), Some(Unsure::Loaded(0)));
+    assert_eq!(loaded("lcl|Abc", None, &[3, 4]), Some(Unsure::Loaded(4)));
+    assert_eq!(loaded("lcl|zzz", None, &[0, 1, 3, 4, 5]), None);
+    // The loader's `m_Ids` keys whole handles: an accession in another letter case is one handle,
+    // an unversioned or another version (which NCBI's scope matches weakly) is not.
+    assert_eq!(
+        loaded("gb|fff00032.1|", None, &[3]),
+        Some(Unsure::Loaded(3))
+    );
+    for text in ["gb|FFF00032|", "gb|FFF00032.2|"] {
+        assert_eq!(loaded(text, None, &[0, 1, 3, 4, 5]), None, "{text}");
+    }
+    // A generated id (`lcl|Query_1` of a query read without `-parse_deflines`) is a local id as
+    // any other (`x7r/domqid`: OID 0 `lcl|Query_1`, 1 `lcl|myprof`, 2 `lcl|Query_2`).
+    let domqid = open_protein_db("x7r/domqid");
+    let generated = ScopeDatabase {
+        seqdb: &domqid,
+        ..database
+    };
+    assert_eq!(
+        generated
+            .loaded_holder(&id("lcl|Query_1"), None, [1, 2, 0])
+            .unwrap(),
+        Some(Unsure::Loaded(0))
+    );
+    assert_eq!(
+        generated
+            .loaded_holder(&id("lcl|Query_3"), None, [0, 1, 2])
+            .unwrap(),
+        None
+    );
+    let query = DroppedQuery::new(&id("lcl|555"), None, Some(Some(0)));
+    assert!(query.refuse_loaded(&database, [0, 3], "psiblast").is_ok());
+    let refusal = query
+        .refuse_loaded(&database, [0, 1], "psiblast")
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refusal,
+        "the query lcl|555 has the Seq-id of the database sequence 1, which holds the id or one \
+         that differs from it in letter case alone and which the query's batch loads for its \
+         reports (NCBI BLAST+'s data loader gives a sequence that it has loaded for each id that \
+         it holds, before its lookup): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to \
+         16) of psiblast's and deltablast's FASTA queries against a database after it drops the \
+         query from its scope, and can show that database sequence for the query; this is not \
+         supported by LOSAT's psiblast"
+    );
+    let domain_served = DroppedQuery::new(&id("lcl|555"), None, None);
+    assert!(domain_served
+        .refuse_loaded(&database, [0, 1], "psiblast")
+        .is_ok());
+}
+
 /// The data loader's rule (`ScopeDatabase::serves`, `x_GetOid`: one of the ids of the sequence
 /// that the lookup gives compares equal to the id; review 35 of line RG item X7-2c, B1, M1, M2):
 /// `dlz/pq` holds `lcl|AB000001` (OID 1) and `dlz/wdom2` holds `gb|AB000001.1|` (OID 1). The
@@ -3651,7 +3735,7 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
 #[test]
 fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_database() {
     use crate::seqid::relation::{Found, QueryFinds};
-    let query = |text: &str, find: Option<DroppedFind>| DroppedQuery::new(&id(text), find);
+    let query = |text: &str, find: Option<DroppedFind>| DroppedQuery::new(&id(text), find, None);
     fn report_of(query: &DroppedQuery) -> DroppedReport<'_> {
         DroppedReport {
             query: Some(query),
@@ -3810,6 +3894,7 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
             title: Vec::new(),
             letters: Vec::new(),
         }),
+        None,
     );
     let domain_report = DroppedReport {
         query: Some(&query),
@@ -3891,7 +3976,7 @@ fn a_dropped_reports_hit_by_a_generated_id_is_a_query_of_the_maker_batch_alone()
     }
     // The dropped query `lcl|Query_1` with no find: its own id in another case is the catch's,
     // the maker batch's query still comes first.
-    let dropped = DroppedQuery::new(&id("lcl|Query_1"), None);
+    let dropped = DroppedQuery::new(&id("lcl|Query_1"), None, None);
     let with_query = DroppedReport {
         query: Some(&dropped),
         ..maker

@@ -2247,6 +2247,32 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
+    /// LOSAT's refusals of the call's queries whose XML2 and JSON reports NCBI makes after it
+    /// dropped them from its scope, where `-db` (`database`) holds the query's Seq-id in a sequence
+    /// that its batch loads, other than the one that `-db`'s loader served for it before the search
+    /// (`report::query_bioseq::DroppedQuery::refuse_loaded`): `loads`, the ranks that each call
+    /// query's batch loads (`report_prep::ReportedPrefetch::dropped_loads`), and `query(q)`, the
+    /// run's record of the call's query `q`.
+    pub(super) fn refuse_dropped_loads<'r>(
+        &self,
+        database: &crate::report::query_bioseq::ScopeDatabase<'_, '_>,
+        loads: &[(usize, Vec<usize>)],
+        query: impl Fn(usize) -> Option<&'r crate::report::query_bioseq::DroppedQuery>,
+    ) -> Result<()> {
+        for (q, ranks) in loads {
+            if let Some(dropped) = query(*q) {
+                dropped.refuse_loaded(
+                    database,
+                    ranks
+                        .iter()
+                        .map(|&rank| self.oids.oid(self.listed.ordinals[rank]).get()),
+                    self.program,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Queries read without `-parse_deflines`: notes in `seen` each subject with parsed Seq-ids of
     /// the final hit lists `hit_lists` of the batch's searched queries `searched` whose Seq-align
     /// id the batch's scope finds as a generated id (`queries`,

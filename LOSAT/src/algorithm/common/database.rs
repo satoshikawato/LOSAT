@@ -14139,8 +14139,12 @@ impl KeptHeader {
 /// ([`LoaderOid::HeaderUtf8`]) post. The one front end of the loader's rule: the dropped
 /// query's find (`report::query_bioseq::ScopeDatabase::serves`) and deltablast's
 /// `-show_domain_hits` loaders (`ListedTitles::loader_shown`). The ids that the loader's
-/// earlier loads registered (`m_Ids`, which `x_GetOid` answers first) are the caller's. `Err`:
-/// the read of the header fails.
+/// earlier loads registered (`m_Ids`, which `x_GetOid` answers first) are the caller's: the
+/// dropped query's find asks them before the search where several batches are searched (every
+/// other sequence that holds an id of the handle, `ScopeDatabase::other_holder`), and after the
+/// search of the sequences that the query's batch loaded (`ScopeDatabase::loaded_holder`, from
+/// `ListedTitles::refuse_dropped_loads`); the domain loader (`ListedTitles::loader_shown`) asks
+/// none yet (line DBID item dlzmid). `Err`: the read of the header fails.
 pub(crate) fn loader_oid(
     db: &SeqDb,
     lookup: &crate::seqdb::lookup::SeqidLookup<'_>,

@@ -6080,7 +6080,10 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
     let refused = unread
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
-    assert!(refused.contains("writes that sequence's names and letters"), "{refused}");
+    assert!(
+        refused.contains("writes that sequence's names and letters"),
+        "{refused}"
+    );
     // A build that throws is no empty handle: the organism report still refuses it, with the
     // refusal of the load that throws (`bioseq_load_throws_reason`), as for any other report.
     let thrown = subject(GivenBuild::Throws(150));

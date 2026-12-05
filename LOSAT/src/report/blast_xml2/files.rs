@@ -102,6 +102,12 @@ impl FsSideFiles {
     fn path_bytes(&self, n: u32) -> Vec<u8> {
         self.name(&self.path_base, n)
     }
+
+    /// Opens the n-th side file for a report (`write_file`, `open_parts`): NCBI's
+    /// `CNcbiOfstream::open`, whose failure is "Cannot open output file" (`side_file_open_error`).
+    fn open_side_file(&self, n: u32) -> anyhow::Result<std::fs::File> {
+        std::fs::File::create(self.path(n)).map_err(|_| super::framing::side_file_open_error())
+    }
 }
 
 impl SideFiles for FsSideFiles {
@@ -120,8 +126,7 @@ impl SideFiles for FsSideFiles {
     /// (`out_buffer::xml_pieces`, `json_pieces`) through the file's buffer decide NCBI's end.
     fn write_file(&mut self, n: u32, report: &[u8]) -> anyhow::Result<()> {
         use crate::report::serial::out_buffer::{json_pieces, xml_pieces};
-        let file = std::fs::File::create(self.path(n))
-            .map_err(|_| super::framing::side_file_open_error())?;
+        let file = self.open_side_file(n)?;
         let xml = self.extension == ".xml";
         crate::report::ostream::write_side_file(file, report, || {
             if xml {
@@ -136,8 +141,7 @@ impl SideFiles for FsSideFiles {
     /// (`SideFiles::open_parts`): the parts go to the file as NCBI's stream writes them
     /// (`ostream::SideFileWriter`), as `write_file` writes a report made whole.
     fn open_parts(&mut self, n: u32) -> anyhow::Result<super::framing::SideFileParts> {
-        let file = std::fs::File::create(self.path(n))
-            .map_err(|_| super::framing::side_file_open_error())?;
+        let file = self.open_side_file(n)?;
         Ok(super::framing::SideFileParts::File(
             crate::report::ostream::SideFileWriter::open(file)?,
         ))

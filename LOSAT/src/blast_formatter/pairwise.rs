@@ -2252,9 +2252,10 @@ fn check_query_record_rows<'r>(
         // which stops only on the query's own record as a subject); else only TBLASTN's HSPs of
         // such a subject, which `validate_object_hits` leaves to this rule.
         let own_record = blastx
-            && pq.runs.iter().any(
-                |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
-            );
+            && pq
+                .runs
+                .iter()
+                .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
         let every = reading.sort.sorts() || own_record;
         build_query_hits(
             q,

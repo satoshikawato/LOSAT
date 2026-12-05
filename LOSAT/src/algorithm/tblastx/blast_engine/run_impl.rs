@@ -2376,15 +2376,31 @@ fn write_tblastx_outputs(
         debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
         let of_queries =
             |queries: std::ops::Range<usize>| super::super::database::query_hits(&hits, queries);
-        let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
-            super::super::database::prefetch_format(&outputs.formats),
-            run.queries.len(),
-            0,
-            run.archive_spans,
-            |span| super::super::database::seq_aligns_of(of_queries(span)),
-            |_| false,
+        let batches_of = |format| {
+            crate::algorithm::common::database::BatchPrefetch::of(
+                format,
+                run.queries.len(),
+                0,
+                run.archive_spans,
+                |span| super::super::database::seq_aligns_of(of_queries(span)),
+                |_| false,
+            )
+        };
+        let prefetch = batches_of(super::super::database::prefetch_format(&outputs.formats));
+        // Each format's batches as its own command line's run prefetches them, a later format's
+        // where it answers otherwise than the first (`common::database::FormatBatches`; review 3
+        // of the s7dl merge, S1: an archive after outfmt 6).
+        let format_batches = crate::algorithm::common::database::FormatBatches::of(
+            &output_formats
+                .iter()
+                .map(|format| format.prefetch_format())
+                .collect::<Vec<_>>(),
+            prefetch.limit(),
+            batches_of,
         );
-        for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
+        for (index, (format, output_format)) in
+            outputs.formats.iter_mut().zip(&output_formats).enumerate()
+        {
             if output_format.is_pairwise() {
                 format
                     .refusal
@@ -2406,15 +2422,18 @@ fn write_tblastx_outputs(
                         &believed,
                         lookups,
                         &mut run.record_hits.borrow_mut(),
-                        prefetch.report_batches().map(|(batch, one_by_one)| {
-                            (
-                                one_by_one,
-                                crate::report::db_subject::SeqAlignReads::of_report(
-                                    super::super::database::subject_hsps(of_queries(batch))
-                                        .map(|hsps| hsps[0].hit.s_idx as usize),
-                                ),
-                            )
-                        }),
+                        format_batches
+                            .format(index, &prefetch)
+                            .report_batches()
+                            .map(|(batch, one_by_one)| {
+                                (
+                                    one_by_one,
+                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                        super::super::database::subject_hsps(of_queries(batch))
+                                            .map(|hsps| hsps[0].hit.s_idx as usize),
+                                    ),
+                                )
+                            }),
                         args.app().name(),
                     ))?;
             }

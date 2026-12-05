@@ -1975,15 +1975,30 @@ fn refuse_parsed_records(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
-    let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
-        super::database::prefetch_format(&outputs.formats),
-        results.len(),
-        0,
-        batch_spans,
-        |span| super::database::seq_aligns_of(&results[span], gapped),
-        |_| false,
+    let batches_of = |format| {
+        crate::algorithm::common::database::BatchPrefetch::of(
+            format,
+            results.len(),
+            0,
+            batch_spans,
+            |span| super::database::seq_aligns_of(&results[span], gapped),
+            |_| false,
+        )
+    };
+    let prefetch = batches_of(super::database::prefetch_format(&outputs.formats));
+    // Each format's batches as its own command line's run prefetches them, a later format's where
+    // it answers otherwise than the first (`common::database::FormatBatches`; review 3 of the
+    // s7dl merge, S1: an archive after outfmt 6).
+    let format_batches = crate::algorithm::common::database::FormatBatches::of(
+        &outputs
+            .formats
+            .iter()
+            .map(super::database::format_prefetch)
+            .collect::<Vec<_>>(),
+        prefetch.limit(),
+        batches_of,
     );
-    for format in outputs.formats.iter_mut() {
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if (0..=4).contains(&number) {
             format
@@ -2006,8 +2021,11 @@ fn refuse_parsed_records(
                     &believed,
                     lookups,
                     &mut crate::report::db_subject::RecordHits::default(),
-                    prefetch.report_batches().map(|(batch, one_by_one)| {
-                        (
+                    format_batches
+                        .format(index, &prefetch)
+                        .report_batches()
+                        .map(|(batch, one_by_one)| {
+                            (
                             one_by_one,
                             crate::report::db_subject::SeqAlignReads::of_report(
                                 results[batch].iter().flat_map(
@@ -2015,7 +2033,7 @@ fn refuse_parsed_records(
                                 ),
                             ),
                         )
-                    }),
+                        }),
                     "TBLASTN",
                 ))?;
         }

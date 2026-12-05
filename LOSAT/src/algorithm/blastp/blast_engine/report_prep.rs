@@ -3005,16 +3005,18 @@ impl RecordReads {
 /// the first format, `ReportValues::batch_prefetch`), or, for a later format whose prefetch reads
 /// nothing where the first's reads or the reverse (`PrefetchFormat::batches_as`: psiblast's
 /// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), by its own (`other`, the one
-/// other answer of `s_PreFetchSeqs`). Line DBID item s7wk-pscut, fix round 1d
+/// other answer of `s_PreFetchSeqs`, `common::database::FormatBatches`, as blastn's, tblastn's and
+/// tblastx's refusals take it). Line DBID item s7wk-pscut, fix round 1d
 /// (`blastdb-ids-20261021/R/ad74/s7dl/fix1d3/p/`, lib.*.pd.f6f8): psiblast's outfmt 8 after
 /// outfmt 6 with `-num_iterations 2` was checked by outfmt 6's prefetch and written, where its
 /// own run's PSSM reads the records one by one and takes one for the other.
 #[derive(Debug, Default)]
 pub(super) struct FormatReads {
     first: RecordReads,
-    other: Option<(BatchPrefetch, RecordReads)>,
-    /// Whether each of the call's formats, by its index, reads by `other`.
-    by_other: Vec<bool>,
+    /// The reads by the other answer's batches (`batches`).
+    other: Option<RecordReads>,
+    /// The batches of each format (`common::database::FormatBatches`).
+    batches: crate::algorithm::common::database::FormatBatches,
 }
 
 impl FormatReads {
@@ -3030,19 +3032,15 @@ impl FormatReads {
         batches_of: impl Fn(crate::algorithm::common::database::PrefetchFormat) -> BatchPrefetch,
     ) -> Self {
         let formats: Vec<_> = formats.collect();
-        let by_other: Vec<bool> = formats
-            .iter()
-            .map(|format| !format.batches_as(formats[0], limit))
-            .collect();
-        let other = by_other.iter().position(|&other| other).map(|index| {
-            let batches = batches_of(formats[index]);
-            let reads = RecordReads::prefetched(hit_lists, |query| batches.loads_one_by_one(query));
-            (batches, reads)
+        let batches =
+            crate::algorithm::common::database::FormatBatches::of(&formats, limit, batches_of);
+        let other = batches.other().map(|batches| {
+            RecordReads::prefetched(hit_lists, |query| batches.loads_one_by_one(query))
         });
         FormatReads {
             first: RecordReads::prefetched(hit_lists, |query| call.loads_one_by_one(query)),
             other,
-            by_other,
+            batches,
         }
     }
 
@@ -3084,19 +3082,14 @@ impl FormatReads {
         &'a mut self,
         call: &'a BatchPrefetch,
     ) -> impl Iterator<Item = (&'a BatchPrefetch, &'a mut RecordReads)> {
-        std::iter::once((call, &mut self.first)).chain(
-            self.other
-                .as_mut()
-                .map(|(batches, reads)| (&*batches, reads)),
-        )
+        std::iter::once((call, &mut self.first))
+            .chain(self.batches.other().zip(self.other.as_mut()))
     }
 
     /// `RecordReads::numbered_from` of each reads.
     pub(super) fn numbered_from(mut self, first_subject: usize) -> Self {
         self.first = self.first.numbered_from(first_subject);
-        self.other = self
-            .other
-            .map(|(batches, reads)| (batches, reads.numbered_from(first_subject)));
+        self.other = self.other.map(|reads| reads.numbered_from(first_subject));
         self
     }
 
@@ -3108,7 +3101,9 @@ impl FormatReads {
         call: &'a BatchPrefetch,
     ) -> (&'a BatchPrefetch, &'a RecordReads) {
         match &self.other {
-            Some((batches, reads)) if self.by_other.get(index) == Some(&true) => (batches, reads),
+            Some(reads) if self.batches.by_other(index) => {
+                (self.batches.format(index, call), reads)
+            }
             _ => (call, &self.first),
         }
     }

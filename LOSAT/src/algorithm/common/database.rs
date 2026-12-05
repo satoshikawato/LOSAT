@@ -3553,6 +3553,66 @@ impl BatchPrefetch {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
+// `prefetch_may_be_off`)
+/// The batches of each format of a call that writes several (a library call,
+/// `api::local_blast`), as each format's own command line's run prefetches them: the call's
+/// batches (its first format's, [`BatchPrefetch`]), or, for a later format whose prefetch reads
+/// where the first's does not or the reverse ([`PrefetchFormat::batches_as`]: an archive after
+/// outfmt 6, which NCBI writes in place of the prefetch, outfmt 6 after an archive, psiblast's
+/// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), the one other answer of
+/// `s_PreFetchSeqs`. The one owner of a later format's batches for the refusal of the records that
+/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of blastn,
+/// tblastn and tblastx; blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item
+/// s7wk-a11, review 3 of the s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch
+/// and were refused.
+#[derive(Debug, Default)]
+pub(crate) struct FormatBatches {
+    /// The batches of the formats that read by the other answer.
+    other: Option<BatchPrefetch>,
+    /// Whether each of the call's formats, by its index, reads by `other`.
+    by_other: Vec<bool>,
+}
+
+impl FormatBatches {
+    /// The batches of the call's prefetch formats `formats` (in order) at the call's limit `limit`
+    /// ([`BatchPrefetch::limit`]): where a later format answers otherwise than the first, those
+    /// that `batches_of` makes for it.
+    pub(crate) fn of(
+        formats: &[PrefetchFormat],
+        limit: Option<i32>,
+        batches_of: impl FnOnce(PrefetchFormat) -> BatchPrefetch,
+    ) -> Self {
+        let by_other: Vec<bool> = formats
+            .iter()
+            .map(|format| !format.batches_as(formats[0], limit))
+            .collect();
+        let other = by_other
+            .iter()
+            .position(|&other| other)
+            .map(|index| batches_of(formats[index]));
+        FormatBatches { other, by_other }
+    }
+
+    /// The batches of the other answer, `None` where every format reads as the first.
+    pub(crate) fn other(&self) -> Option<&BatchPrefetch> {
+        self.other.as_ref()
+    }
+
+    /// Whether the call's format `index` reads by the other answer ([`FormatBatches::other`]).
+    pub(crate) fn by_other(&self, index: usize) -> bool {
+        self.other.is_some() && self.by_other.get(index) == Some(&true)
+    }
+
+    /// The batches of the call's format `index`: the call's `call`, or the other answer's.
+    pub(crate) fn format<'a>(&'a self, index: usize, call: &'a BatchPrefetch) -> &'a BatchPrefetch {
+        match &self.other {
+            Some(other) if self.by_other(index) => other,
+            _ => call,
+        }
+    }
+}
+
 /// What the batches of a call read of each subject they report ([`BatchPrefetch::reads`]).
 #[derive(Debug)]
 pub(crate) struct BatchReads(BatchesRead);

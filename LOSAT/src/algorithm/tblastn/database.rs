@@ -1511,15 +1511,21 @@ fn parsed_shown(
 pub(super) fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
-    let number =
-        formats
-            .first()
-            .map_or(crate::blastinput::app::output_format::PAIRWISE, |format| {
-                match super::stage_e_report::format_number(format.outfmt) {
-                    10 | 18 | 20 => 6,
-                    number => number,
-                }
-            });
+    formats.first().map_or(
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
+        format_prefetch,
+    )
+}
+
+/// The format `format` as NCBI's prefetch of each query batch of its run asks it
+/// (`prefetch_format`): outfmt 10, 18 and 20 as the tabular 6.
+pub(super) fn format_prefetch(
+    format: &crate::api::local_blast::FormatOutput<'_>,
+) -> shared::PrefetchFormat {
+    let number = match super::stage_e_report::format_number(format.outfmt) {
+        10 | 18 | 20 => 6,
+        number => number,
+    };
     shared::PrefetchFormat::of(number, false)
 }
 

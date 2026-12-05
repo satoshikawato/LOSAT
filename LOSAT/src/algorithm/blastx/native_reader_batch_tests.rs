@@ -350,7 +350,8 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
 
 /// Under the bounds the batch flow's call site passes for the K of `LOSAT_X_BXW4CAP`'s tables
 /// (`x_bx_mem::flow_bounds(W4_UNIT_CAP)`, K = 1: `flow_bound(1) = 4`, a lookahead of 1, 1 live and
-/// 1 place; the call site reads the same function, so 2K batches live there fail this test), many units of one place with inner pool work
+/// 1 place; a 2K written into `flow_bounds` fails this test, a tuple written out again at the call
+/// site is not checked here), many units of one place with inner pool work
 /// (`xitems::x_map`) are searched one at a time: the first `HELD` units hold their batch ends (after
 /// `scan_end`, which gives back the place) for `SCAN_HOLD`, and the next unit does not start during
 /// them, so no unit's table is built or scanned beside another's batch end; every unit is written in

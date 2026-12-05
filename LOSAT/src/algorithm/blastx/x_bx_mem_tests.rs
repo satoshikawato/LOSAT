@@ -178,8 +178,9 @@ fn compressed_and_four_letter_tables_keep_one_unit_at_a_time() {
 }
 
 // The capped batch flow keeps K batches live and K places, whatever K is: the call site of
-// `native.rs`'s batch flow passes `flow_bounds(K)` to `x_flow`, so a 2K flow put back there fails here
-// (and `native_reader_batch_tests`' one-at-a-time test, which runs `x_flow` with these bounds).
+// `native.rs`'s batch flow passes `flow_bounds(K)` to `x_flow`. This pins `flow_bounds` itself: a 2K
+// written into `flow_bounds` fails here (and in `native_reader_batch_tests`' one-at-a-time test, which
+// runs `x_flow` with these bounds); a tuple written out again at the call site is not checked.
 #[test]
 fn capped_flow_keeps_k_batches_live_and_k_places() {
     for k in [1, 2, 3, 8, 64] {

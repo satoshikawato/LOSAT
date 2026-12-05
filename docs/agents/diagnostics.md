@@ -7769,8 +7769,8 @@ Scheduling (each value computed by one thread with the original function; order 
   9.68 s and 6,410 MiB; the same queries at `-threshold 11` x scer_pep 1.00 s and 472 MiB instead of 0.97 s and 919
   MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to 1.33 times the time
   (+0.08 s) with half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead of 0.39 s and 59 MiB, NCBI 94 MiB at one
-  thread). With the small-batch stalls removed in the same change (0d2d2defde against 7602de283d, ws node 1,
-  32 cores, final run, 5 rounds, reports equal in every arm and to NCBI's), those runs take 0.50 to 1.11 times the
+  thread). With the small-batch stalls removed in the same change (ws A/B of 2026-12-05, 0d2d2defde against
+  7602de283d, ws node 1, 32 cores, 5 rounds, reports equal in every arm and to NCBI's), those runs take 0.50 to 1.11 times the
   time before it: cDNAs x scer_pep 0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs
   x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
   instead of 1.01 s at 8 threads.

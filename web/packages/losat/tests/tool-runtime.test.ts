@@ -169,7 +169,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     const run = posts();
     const done = await worker.tool(toolOf(['windowmasker', '-ustat', 'counts/dm_u2.obinary', '-in', 'fa'], files), run);
     expect(done.status).toBe(3);
-    expect(joined(run.stderr).toString()).toContain("Application's execution failed: basic_filebuf::xsgetn error reading the file: Is a directory");
+    expect(joined(run.stderr).toString()).toContain("Application's execution failed: error reading the file: Is a directory");
   });
 
   it('runs makeblastdb in the writable directory: its database comes after the run, by name, and the input does not', async () => {

@@ -91,7 +91,7 @@ fn assert_ok_empty(out: &Output, label: impl std::fmt::Debug) {
 fn assert_rc_err(out: &Output, rc: i32, err: &str, label: &str) {
     assert_eq!(
         (out.status.code(), out_str(&out.stderr).as_ref()),
-        (Some(rc), err),
+        (Some(rc), losat::wording::losat_text(err).as_ref()),
         "{label}"
     );
 }

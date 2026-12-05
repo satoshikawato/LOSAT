@@ -1,0 +1,8 @@
+# BLASTP 2.17.0+
+# Query: kco1 q own_lcl pos2
+# Database: tests/db_search/kb12c/kcp
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+kco1	kcb0	100.000	200	0	0	1	200	1	200	5.49e-154	420
+kco1	kco1	2.500	120	117	0	201	320	1	120	3.76e-93	263
+# BLAST processed 1 queries

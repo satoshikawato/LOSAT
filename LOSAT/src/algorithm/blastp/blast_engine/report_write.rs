@@ -569,7 +569,10 @@ fn write_xml_of<const PHI: bool>(
                 return Vec::new();
             }
             let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
+                crate::algorithm::psiblast::rounds::searched_letters(
+                    reports.psi_round,
+                    record.seq(),
+                ),
                 query_valid[q_idx],
                 reports.x_queries_before + q_idx < reports.identity_warned,
                 filtered_empty && !query_batch_skipped[q_idx],
@@ -1504,6 +1507,8 @@ pub(super) fn write_pairwise(
             .domain_formatter
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
+        unconverted: None,
+        rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`
     // (the file's values).
@@ -2370,6 +2375,7 @@ pub(super) fn write_phi_text(
                     &query_titles[q_idx..=q_idx],
                     subject_ids,
                     subject_accessions,
+                    view.listed_titles.as_ref(),
                     view.hit_loads,
                     &[no_set],
                     None,
@@ -2436,6 +2442,7 @@ pub(super) fn write_text(
         query_titles,
         subject_ids,
         subject_accessions,
+        view.listed_titles.as_ref(),
         view.hit_loads,
         no_alignment_set,
         psiblast_hits_found.as_deref(),

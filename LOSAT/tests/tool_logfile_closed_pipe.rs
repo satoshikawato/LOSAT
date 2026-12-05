@@ -9,8 +9,10 @@
 //!
 //! NCBI's handler of the `-logfile` file writes each post at once and does not look at what the
 //! write returns, so the first post that meets the closed pipe ends NCBI by SIGPIPE (exit status
-//! 141 from the shell, no message): the configuration's messages and the run's warnings and errors. LOSAT ends there with
-//! exit status 0 and no message: the output NCBI wrote before the post (its flushes: blastdbcmd's
+//! 141 from the shell, no message): the configuration's messages and the run's warnings and errors. LOSAT ends there
+//! with `BLAST failed to write output` on a standard error that is open and exit status 6, as the
+//! search programs end (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04; exit status 0 and no
+//! message before): the output NCBI wrote before the post (its flushes: blastdbcmd's
 //! `endl`, each ASN.1 object, the end of the FASTA formatter) is written, and what NCBI's buffers
 //! still held is lost, as NCBI's ended process loses it (blastdb_aliastool's GI list file: empty)
 //! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). Without `-logfile` the posts go to `cerr`,
@@ -68,7 +70,8 @@ struct Case {
     words: &'static [&'static str],
     variables: &'static [(&'static str, &'static str)],
     log: Log,
-    /// NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 0), except the argument errors
+    /// NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 6 with its text of a failed write
+    /// after NCBI's kept standard error: `FAILED_WRITE`), except the argument errors
     /// whose status is LOSAT's 1 where NCBI's is 141 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES version
     /// 1.19: rows H10, B58, arg_dbtype and badopt).
     status: i32,
@@ -90,6 +93,11 @@ enum Kept {
 }
 
 const EMPTY: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// LOSAT's text of a failed write, which ends a run where SIGPIPE ends NCBI's (exit status 6;
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+/// 2026-12-04).
+const FAILED_WRITE: &[u8] = b"BLAST failed to write output\n";
 
 /// The point where NCBI's run ends is named in each comment.
 const CASES: &[Case] = &[
@@ -836,22 +844,27 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             Log::Stderr | Log::Cerr => run.stdout(Stdio::piped()).stderr(closed_pipe()),
         };
         let output = run.output().unwrap();
-        let kept = match case.log {
+        let kept: &[u8] = match case.log {
+            Log::Stdout if case.status == 141 => match output.stderr.strip_suffix(FAILED_WRITE) {
+                Some(ncbi) => ncbi,
+                None => {
+                    failures.push(format!("{label}: no text of a failed write"));
+                    &output.stderr
+                }
+            },
             Log::Stdout => &output.stderr,
             Log::Stderr | Log::Cerr => &output.stdout,
         };
-        let status = if case.status == 141 { 0 } else { case.status };
+        let status = if case.status == 141 { 6 } else { case.status };
         if output.status.code() != Some(status) {
             failures.push(format!("{label}: exit status {:?}", output.status.code()));
         }
         let same = match case.kept {
-            Kept::Bytes(want) => {
-                kept.as_slice() == losat::wording::losat_output_bytes(want).as_ref()
-            }
+            Kept::Bytes(want) => kept == losat::wording::losat_output_bytes(want).as_ref(),
             Kept::StartsWith(want) => kept.starts_with(want),
             Kept::Prefix(path, length) => {
                 let ncbi = fs::read(tests_dir().join(path)).unwrap();
-                kept.as_slice() == losat::wording::losat_output_bytes(&ncbi[..length]).as_ref()
+                kept == losat::wording::losat_output_bytes(&ncbi[..length]).as_ref()
             }
             Kept::Lines(path, lines) => {
                 let ncbi = fs::read_to_string(tests_dir().join(path)).unwrap();
@@ -861,7 +874,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
                     .take(lines)
                     .map(|line| line.replace("<RUN>", &run))
                     .collect();
-                kept.as_slice() == losat::wording::losat_output_bytes(want.as_bytes()).as_ref()
+                kept == losat::wording::losat_output_bytes(want.as_bytes()).as_ref()
             }
         };
         if !same {

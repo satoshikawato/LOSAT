@@ -62,14 +62,27 @@ pub struct FoundQuery {
     /// The record's one line in the organism report (outfmt 18): its best id, the title made
     /// from the record's title, no taxid (`ParsedSubject::tax_deflines`).
     tax_deflines: Vec<crate::report::tax_report::TaxDefline>,
+    /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
+    /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
+    /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
+    /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
+    /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
+    /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
+    /// one per found query cost every later allocation of a found-heavy run).
+    letters: Box<[u8]>,
 }
 
 impl FoundBioseq {
-    /// The Bioseq of the query record `record` (a protein query where `protein`), or `None` where
-    /// LOSAT does not write the record's tabular ids as NCBI (`ParsedSubject::tabular_ids`,
-    /// `all_tabular_ids`), which the caller refuses.
+    /// The Bioseq of the query record `record` read with `-parse_deflines` (a protein query where
+    /// `protein`), or `None` where LOSAT does not write the record's tabular ids as NCBI
+    /// (`ParsedSubject::tabular_ids`, `all_tabular_ids`), which the caller refuses; `None` also
+    /// for a record without its ids (`record.believed`), which no Seq-align id finds by them
+    /// (`FoundShown::note` indexes a span's queries by those ids): the Bioseq of a query found
+    /// by its generated id is [`FoundBioseq::of_generated`]'s, its one maker (X7-2b P4-2: a
+    /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
-        let subject = ParsedSubject::of_record(record.believed, record.title);
+        let believed = record.believed?;
+        let subject = ParsedSubject::of_record(believed, record.title);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -81,11 +94,57 @@ impl FoundBioseq {
             tabular,
             all_ids: ids,
             length: record.length,
+            letters: bioseq_letters(record.letters),
         };
         Some(ShownBioseq {
             record: Arc::new(subject),
             source,
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-507,523-565
+    /// The Bioseq of a query record read without `-parse_deflines` (`record.believed` is `None`),
+    /// found by its generated id `record.local_id` (`lcl|Query_N`, or a PSSM query's local id),
+    /// as NCBI's scope holds it: that local id alone and the record's title, no Blast-def-line.
+    /// The tables write it as a `-subject` record of that id (`common::tabular::TabularSubjects::
+    /// Records`): `sseqid`, `sacc` and `saccver` the local id (`SetSubjectId` keeps a local id
+    /// without `-parse_deflines`), `sall*` the first word of the title (`x_SetSubjectIds`'s
+    /// `s_ReplaceLocalId`, `FastaRecord::shown_id`; probe `bp.qid.f6c` of line RG item X7-1:
+    /// `Query_1`, `pq`), `sgi` 0, no title or taxonomy (`N/A`); the organism report its one line
+    /// of that id and the record's generated title (`TaxDefline::of_record`).
+    pub(crate) fn of_generated(record: QueryRecordRef<'_>, protein: bool) -> Self {
+        let id = record.local_id.as_bytes();
+        let word = crate::blastinput::fasta_reader::RecordNames {
+            local_id: record.local_id,
+            title: record.title,
+            believed: None,
+            bioseq_ids: None,
+        }
+        .shown_id();
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::blastinput::fasta_reader::believed::generated_ids(record.local_id),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let source = FoundQuery {
+            tabular: [id.to_vec(), id.to_vec(), id.to_vec()],
+            gi: 0,
+            all_ids: if word == id {
+                Vec::new()
+            } else {
+                DeflineIds::of_record(word)
+            },
+            length: record.length,
+            tax_deflines: vec![crate::report::tax_report::TaxDefline::of_record(
+                id,
+                record.title,
+                protein,
+            )],
+            letters: bioseq_letters(record.letters),
+        };
+        ShownBioseq {
+            record: Arc::new(ParsedSubject::of_record(&ids, record.title)),
+            source,
+        }
     }
 
     /// `sseqid`, `sacc` and `saccver`.
@@ -118,6 +177,20 @@ impl FoundBioseq {
     pub fn tax_deflines(&self) -> &[crate::report::tax_report::TaxDefline] {
         &self.source.tax_deflines
     }
+
+    /// The letters of the whole record as the rows read them in the sequence's place (upper
+    /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
+    pub fn letters(&self) -> &[u8] {
+        &self.source.letters
+    }
+}
+
+/// The letters of a query record's Bioseq from the record's letters `letters` as the FASTA reader
+/// keeps them (lower case where a mask covers them): NCBI's reader keeps the mask apart and the
+/// Bioseq holds the residues in upper case (`fasta.cpp:945-949`). One allocation of the letters'
+/// length, none for no letters.
+fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
+    letters.iter().map(u8::to_ascii_uppercase).collect()
 }
 
 impl ShownBioseq {

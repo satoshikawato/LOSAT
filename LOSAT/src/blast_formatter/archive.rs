@@ -81,7 +81,8 @@ use crate::seqid::ParsedSeqId;
 /// status. The errors are
 /// `CATCH_ALL`'s (`super::catch_all`), after what was written before them; the stream writes what
 /// it holds when the run ends (`CArgs` closes the file of `-out`; `cout` is flushed at the
-/// program's end).
+/// program's end), and a failed write of it that NCBI does not report ends a run that ended well
+/// with exit status 6 (`Output::end`).
 pub(crate) fn format_archive(
     options: &Options,
     settings: &ApplicationSettings,
@@ -114,7 +115,8 @@ pub(crate) fn format_archive(
         structured: None,
         buf: Vec::new(),
     };
-    match run.run_all(archive, diag) {
+    let result = run.run_all(archive, diag);
+    match run.output.end(result) {
         Ok(()) => 0,
         Err(error) => super::catch_all(diag, error),
     }
@@ -488,9 +490,10 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     /// The formatter's destructor after the object's `result` (the stream's former mask, none,
     /// restored, then `flush`, then its members': SAM's records, `sam_records`, whose failed
-    /// write is not reported) and, for a failure of the stream while the formatter lived, the
-    /// application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed to write output", exit
-    /// status 6, after the posts of the region, or `std::terminate`); otherwise `result`.
+    /// write NCBI does not report: the run's `end` does) and, for a failure of the stream while
+    /// the formatter lived, the application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed
+    /// to write output", exit status 6, after the posts of the region, or `std::terminate`);
+    /// otherwise `result`.
     fn end_object(&mut self, result: anyhow::Result<()>, diag: &mut Diag) -> anyhow::Result<()> {
         if !std::mem::take(&mut self.formatting) {
             return result;
@@ -524,6 +527,27 @@ impl<'o> Output<'o> {
         };
         self.drain_posts(diag);
         ended
+    }
+
+    /// The run's end after its objects, `result` being its result (`ReportStream::end`): a run that
+    /// ended well, but whose writes of the stream failed where NCBI does not report it (SAM's
+    /// records, a flush after the formatter's end), ends with "BLAST failed to write output",
+    /// exit status 6, where NCBI's exit status is 0 (Owner decision RGCUT-1, 2026-12-04,
+    /// Q-RGCUT=A: a run that failed always ends non-zero); a failed run ends with its error.
+    fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        match &mut self.stream {
+            Some(OutStream::Report(stream)) => stream.end(result),
+            Some(OutStream::Caller(caller)) => {
+                let ended_well = result
+                    .as_ref()
+                    .map_or_else(crate::cli::is_silent_end, |()| true);
+                if ended_well && !matches!(caller.bad(), Ok(false)) {
+                    return Err(NativeError::write_failure().into());
+                }
+                result
+            }
+            None => result,
+        }
     }
 
     /// Writes the stream's own posts (`Posts`) where the diagnostics go, in the order of NCBI's
@@ -1947,13 +1971,19 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
 /// `what()`). The archive reader and the request's options raise no `CInputException` or
 /// `CArgException`.
 fn exception_error(exception: &NcbiException) -> anyhow::Error {
+    if is_serial_exception(exception) {
+        invalid_archive()
+    } else {
+        NativeError::exception(exception).into()
+    }
+}
+
+/// Whether `exception` is of a serial exception class (`CSerialException` and the classes of
+/// `wording::SERIAL_EXCEPTION_CLASSES`): the run reports it as an invalid archive.
+pub(super) fn is_serial_exception(exception: &NcbiException) -> bool {
     let kind = exception.kind();
     let class = kind.split("::").next().unwrap_or(kind);
-    match class {
-        "CSerialException" => invalid_archive(),
-        class if crate::wording::SERIAL_EXCEPTION_CLASSES.contains(&class) => invalid_archive(),
-        _ => NativeError::exception(exception).into(),
-    }
+    class == "CSerialException" || crate::wording::SERIAL_EXCEPTION_CLASSES.contains(&class)
 }
 
 #[cfg(test)]

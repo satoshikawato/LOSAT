@@ -211,7 +211,7 @@ static SHADOW_COMPARED: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn print_shadow_stats() {
     let subjects = SHADOW_SUBJECTS.load(Ordering::Relaxed);
     if subjects > 0 && state().mode == 2 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_SHADOW] BXUNGAPSENT subjects={subjects} compared={} (two-hit ungapped extensions identical)",
             SHADOW_COMPARED.load(Ordering::Relaxed)
         );

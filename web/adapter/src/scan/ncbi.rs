@@ -29,8 +29,8 @@
 //! inputs that the command line reads.
 
 use losat::web_adapter::{
-    defline_named_molecule, gap_line_letters, record_too_long, DataLineAlphabet, FastaInputSource,
-    ReadError, ReaderConfig, MAX_RECORD_LETTERS,
+    defline_named_molecule, gap_line_letters, losat_text, record_too_long, DataLineAlphabet,
+    FastaInputSource, ReadError, ReaderConfig, MAX_RECORD_LETTERS,
 };
 
 use super::{ResidueCounts, ScanError, ScanRecord};
@@ -955,9 +955,14 @@ impl Records {
                 check: Some(check), ..
             } if !check.plausible() => {
                 let line = self.line_number;
-                self.stop(format!(
-                    "CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."
-                ));
+                // NCBI's text in LOSAT's words, as the command line's reader writes it (`FASTA
+                // input: Near line ...`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
+                self.stop(
+                    losat_text(&format!(
+                        "CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."
+                    ))
+                    .into_owned(),
+                );
                 return;
             }
             LineState::Gap(line) => self.gap(&line),
@@ -1061,7 +1066,8 @@ pub struct ReaderStop {
     /// letters: a byte-order mark, a line of other text) cannot follow another input, whose last
     /// record would read it (review M2, 2026-11-20).
     pub defline: bool,
-    /// The reader's message (`CFastaReader: Near line …`).
+    /// The reader's message in LOSAT's words (`FASTA input: Near line …`, NCBI's `CFastaReader: Near
+    /// line …`).
     pub message: String,
 }
 

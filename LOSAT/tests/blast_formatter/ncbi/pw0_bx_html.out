@@ -1,0 +1,288 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+<b>Query=</b> qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:74>22.7</a>    0.27 
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:19>22.7</a>    0.36 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:58>20.8</a>    1.9  
+
+
+><a name=BL_ORD_ID:74></a> BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]
+Length=141
+
+ Score = 22.7 bits (47),  Expect = 0.27, Method: Compositional matrix adjust.
+ Identities = 11/47 (23%), Positives = 24/47 (51%), Gaps = 2/47 (4%)
+ Frame = +2
+
+Query  62   DHAAHLLFSANRWEVCSKIKQL--LDDGIHVVVSRRSKA*IPSSRAC  196
+            +   ++L S N  E+ S + +   +DD +HV+ +R +   +   + C
+Sbjct  82   NFGGYILLSGNSGEIISGLGEPRDIDDELHVLSNRPNTTALFKIKNC  128
+
+
+><a name=BL_ORD_ID:19></a> BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]
+Length=395
+
+ Score = 22.7 bits (47),  Expect = 0.36, Method: Composition-based stats.
+ Identities = 9/17 (53%), Positives = 11/17 (65%), Gaps = 0/17 (0%)
+ Frame = -2
+
+Query  130  QQLFNFRTNFPTISRKQ  80
+            Q+LF    NFP I RK+
+Sbjct  182  QKLFEASKNFPVIKRKE  198
+
+
+><a name=BL_ORD_ID:58></a> BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score = 20.8 bits (42),  Expect = 1.9, Method: Compositional matrix adjust.
+ Identities = 9/23 (39%), Positives = 12/23 (52%), Gaps = 0/23 (0%)
+ Frame = +3
+
+Query  117  LNNCWMMVFMLLSRDDQKHEYHH  185
+            LNN     F ++SR+D   E  H
+Sbjct  730  LNNISNDEFTVISREDTPKEIAH  752
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+<b>Query=</b> qx2 no hits
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:24>22.7</a>    0.073
+BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:35>20.4</a>    0.64 
+BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:10>20.0</a>    0.83 
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:31>19.6</a>    0.97 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:58>18.5</a>    3.0  
+BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:53>18.1</a>    4.1  
+BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:54>17.3</a>    7.4  
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:18>17.3</a>    7.7  
+BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:30>17.3</a>    8.7  
+BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:32>16.9</a>    9.3  
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:25>16.9</a>    9.5  
+BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:55>16.9</a>    9.8  
+
+
+><a name=BL_ORD_ID:24></a> BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]
+Length=1473
+
+ Score = 22.7 bits (47),  Expect = 0.073, Method: Composition-based stats.
+ Identities = 12/32 (38%), Positives = 20/32 (63%), Gaps = 2/32 (6%)
+ Frame = -2
+
+Query  92   NILCPNWVGVPRPMLGDDKKRVYSSLS--LCS  3
+            NIL P+++ +PR  +GD  + +  +L   LCS
+Sbjct  759  NILPPSFIKMPRINMGDVYENLADNLGGRLCS  790
+
+
+ Score = 22.7 bits (47),  Expect = 0.079, Method: Composition-based stats.
+ Identities = 13/32 (41%), Positives = 18/32 (56%), Gaps = 1/32 (3%)
+ Frame = +2
+
+Query  47    LTSDVVHPPNSGTICFDYTWKISKNYFL*PTT  142
+             L S+   P N GT+ F+Y  K S +  + PTT
+Sbjct  1371  LASNTGFPDNYGTVFFNYELK-SPSKIITPTT  1401
+
+
+><a name=BL_ORD_ID:35></a> BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]
+Length=1527
+
+ Score = 20.4 bits (41),  Expect = 0.64, Method: Composition-based stats.
+ Identities = 9/32 (28%), Positives = 18/32 (56%), Gaps = 3/32 (9%)
+ Frame = +2
+
+Query  59    VVHPPNSGTIC---FDYTWKISKNYFL*PTTL  145
+             ++ P NS T+    F++ WK ++  +   TT+
+Sbjct  988   LIFPKNSETLASYGFEFVWKCTQEKYGYDTTM  1019
+
+
+><a name=BL_ORD_ID:10></a> BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]
+Length=1283
+
+ Score = 20.0 bits (40),  Expect = 0.83, Method: Composition-based stats.
+ Identities = 11/29 (38%), Positives = 17/29 (59%), Gaps = 6/29 (21%)
+ Frame = +3
+
+Query  24   VYALFVIA*HRTWYTHPIRAQYVSIIPGK  110
+            VY+LFV+      Y +   A +V+II G+
+Sbjct  971  VYSLFVV------YNYTNYALFVTIIGGE  993
+
+
+><a name=BL_ORD_ID:31></a> BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]
+Length=771
+
+ Score = 19.6 bits (39),  Expect = 0.97, Method: Composition-based stats.
+ Identities = 7/17 (41%), Positives = 10/17 (59%), Gaps = 0/17 (0%)
+ Frame = -1
+
+Query  108  FQV*SKHIVPELGGCTT  58
+            F   S HI+P + GC +
+Sbjct  474  FNCNSFHILPNIKGCES  490
+
+
+><a name=BL_ORD_ID:58></a> BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score = 18.5 bits (36),  Expect = 3.0, Method: Composition-based stats.
+ Identities = 6/11 (55%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
+ Frame = -1
+
+Query  78    ELGGCTTSDVR  46
+             E   C TSD+R
+Sbjct  1822  EFASCLTSDMR  1832
+
+
+><a name=BL_ORD_ID:53></a> BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]
+Length=815
+
+ Score = 18.1 bits (35),  Expect = 4.1, Method: Composition-based stats.
+ Identities = 9/22 (41%), Positives = 13/22 (59%), Gaps = 2/22 (9%)
+ Frame = +2
+
+Query  8    TVIGLSIRAFCHRLTSDVVHPP  73
+            TV G++  +  HR T+D V  P
+Sbjct  123  TVTGVTTSS--HRTTTDTVATP  142
+
+
+><a name=BL_ORD_ID:54></a> BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]
+Length=531
+
+ Score = 17.3 bits (33),  Expect = 7.4, Method: Composition-based stats.
+ Identities = 9/22 (41%), Positives = 10/22 (45%), Gaps = 0/22 (0%)
+ Frame = -1
+
+Query  117  LEIFQV*SKHIVPELGGCTTSD  52
+            L I     KHI+P L     SD
+Sbjct  67   LWILNYWQKHIIPSLPKNGRSD  88
+
+
+><a name=BL_ORD_ID:18></a> BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]
+Length=2526
+
+ Score = 17.3 bits (33),  Expect = 7.7, Method: Composition-based stats.
+ Identities = 9/23 (39%), Positives = 12/23 (52%), Gaps = 0/23 (0%)
+ Frame = +1
+
+Query  73    QFGHNMFRLYLENFQKLFPVTDH  141
+             QF + + RL LEN   +   T H
+Sbjct  1660  QFPYFILRLCLENSDLVNTETTH  1682
+
+
+ Score = 16.9 bits (32),  Expect = 9.7, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +1
+
+Query  55    GRGTPTQ  75
+             GRGTP +
+Sbjct  2130  GRGTPVE  2136
+
+
+><a name=BL_ORD_ID:30></a> BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]
+Length=1039
+
+ Score = 17.3 bits (33),  Expect = 8.7, Method: Compositional matrix adjust.
+ Identities = 6/17 (35%), Positives = 10/17 (59%), Gaps = 0/17 (0%)
+ Frame = +3
+
+Query  87   YVSIIPGKFPKTISCNR  137
+            +VSI+     K++ C R
+Sbjct  687  FVSIVSKVLKKSLPCER  703
+
+
+><a name=BL_ORD_ID:32></a> BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]
+Length=820
+
+ Score = 16.9 bits (32),  Expect = 9.3, Method: Composition-based stats.
+ Identities = 4/12 (33%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = -2
+
+Query  116  WKFSRYNRNILC  81
+            WK S +   ++C
+Sbjct  103  WKLSNFAAKLMC  114
+
+
+><a name=BL_ORD_ID:25></a> BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]
+Length=1243
+
+ Score = 16.9 bits (32),  Expect = 9.5, Method: Composition-based stats.
+ Identities = 6/12 (50%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = +1
+
+Query  13   DRLEYTRFLSSP  48
+            DRLEY+   + P
+Sbjct  381  DRLEYSSMETFP  392
+
+
+><a name=BL_ORD_ID:55></a> BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]
+Length=1241
+
+ Score = 16.9 bits (32),  Expect = 9.8, Method: Composition-based stats.
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  95   RNILCPNW  72
+            + +LC NW
+Sbjct  810  KYVLCKNW  817
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

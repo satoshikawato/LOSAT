@@ -213,8 +213,8 @@ fn parse_ids_partial(text: &[u8]) -> Result<Vec<ParsedSeqId>, Stop> {
         return Err(Stop::Refused(format!(
             "a Seq-id in a title that NCBI reads with a warning ({}) is not supported \
              by LOSAT's {}",
-            // LOSAT's own refusal text.
-            String::from_utf8_lossy(&message),
+            // LOSAT's own refusal text; NCBI's warning in LOSAT's words.
+            crate::wording::quoted_ncbi_message(&message),
             super::PROGRAM
         )));
     }

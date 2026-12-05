@@ -60,13 +60,21 @@ fn null_element(stream: Stream, position: StreamPosition, extra: &[&str]) -> Nul
 }
 
 /// NCBI's text of what `cli::NativeError::thrown` reports (`post`, then `CATCH_ALL`'s
-/// `Error: ` and `what()` and an end of line): the frozen bytes of NCBI, before LOSAT's words.
+/// `Error: ` and `what()` and an end of line): the frozen bytes of NCBI, before LOSAT's words,
+/// but for the post's line, which `post` writes in LOSAT's words ([`frozen_post_in_losat_words`]).
 fn ncbi_report(thrown: &NullElement) -> Vec<u8> {
     let mut report = thrown.post(Some("psiblast"));
     report.extend_from_slice(b"Error: ");
     report.extend_from_slice(&thrown.exception().ncbi_what());
     report.push(b'\n');
     report
+}
+
+/// The frozen report with its first line, the post, in LOSAT's words (NCBI's text in LOSAT's
+/// words, `crate::wording::losat_bytes`).
+fn frozen_post_in_losat_words(frozen: &[u8]) -> Vec<u8> {
+    let (post, rest) = frozen.split_at(frozen.iter().position(|&b| b == b'\n').unwrap() + 1);
+    [&*crate::wording::losat_bytes(post), rest].concat()
 }
 
 // D3c-3c review R4: the place of the throw (`NullElement::site`: file, line and function of each
@@ -76,17 +84,17 @@ fn the_report_of_each_stream_is_ncbis_frozen_text() {
     let text = null_element(Stream::AsnText, StreamPosition::Line(28), &["[]", "[]"]);
     assert_eq!(
         String::from_utf8_lossy(&ncbi_report(&text)),
-        String::from_utf8_lossy(TEXT_ERR)
+        String::from_utf8_lossy(&frozen_post_in_losat_words(TEXT_ERR))
     );
     let binary = null_element(Stream::AsnBinary, StreamPosition::Byte(216), &["[]", "[]"]);
     assert_eq!(
         String::from_utf8_lossy(&ncbi_report(&binary)),
-        String::from_utf8_lossy(BINARY_ERR)
+        String::from_utf8_lossy(&frozen_post_in_losat_words(BINARY_ERR))
     );
     let xml = null_element(Stream::Xml, StreamPosition::Line(59), &[]);
     assert_eq!(
         String::from_utf8_lossy(&ncbi_report(&xml)),
-        String::from_utf8_lossy(XML_ERR)
+        String::from_utf8_lossy(&frozen_post_in_losat_words(XML_ERR))
     );
 }
 

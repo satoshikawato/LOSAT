@@ -1743,17 +1743,6 @@ impl ReportedSubjects {
             database.program,
         )
     }
-
-    /// Whether the record that the reports write for the sequence of rank `rank` is another
-    /// sequence's, a holder's (`shared::ShownHolders::shown`, line DBID hr-2): its letters and
-    /// display id are the holder's (as BLASTX's `ReportedSubjects::holds_other`).
-    pub(crate) fn holds_other(&self, rank: usize) -> bool {
-        self.parsed
-            .get(rank)
-            .and_then(Option::as_deref)
-            .and_then(ParsedSubject::database_sequence)
-            .is_some_and(|holder| Some(&holder.ordinal()) != self.ordinals.get(rank))
-    }
 }
 
 #[cfg(test)]

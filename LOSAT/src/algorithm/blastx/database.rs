@@ -1808,7 +1808,7 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
+    /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
@@ -1817,44 +1817,19 @@ impl ReportedSubjects {
         if self.seen.is_empty() {
             return None;
         }
-        self.found_view().of(ordinal, *self.ordinals.get(rank)?)
+        self.reported_finds().of(ordinal, rank)
     }
 
     /// The finds of the reader batch's queries, numbered as the call's
-    /// (`FoundShown::numbered_from`).
-    fn found_view(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
-        self.seen.numbered_from(self.seen_first)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-    /// The query Bioseq whose record the pairwise report (outfmt 0) writes in the place of the
-    /// sequence of rank `rank` in the report of the reader batch's query `ordinal`
-    /// (`report::query_bioseq::FoundFrom::shown_query`, line RG item X7-3): the one that the
-    /// scope finds by its Seq-align id ([`Self::seen_of`]), else the one whose title its
-    /// description line writes, found by its display id. One test where the scope finds none.
-    pub(crate) fn shown_query_of(
-        &self,
-        ordinal: usize,
-        rank: usize,
-    ) -> Option<crate::report::query_bioseq::ShownQuery<'_>> {
-        self.found_view()
-            .shown_query(ordinal, *self.ordinals.get(rank)?)
-    }
-
-    /// Whether the scope finds or describes some reported sequence as a query
-    /// (`FoundFrom::shows_any`): where none is, no report asks [`Self::shown_query_of`].
-    pub(crate) fn shows_found(&self) -> bool {
-        self.found_view().shows_any()
-    }
-
-    /// Whether the record that the reports write for the sequence of rank `rank` is another
-    /// sequence's, a holder's (`shared::ShownHolders::shown`, line DBID hr-2): its letters and
-    /// display id are the holder's.
-    pub(crate) fn holds_other(&self, rank: usize) -> bool {
-        self.parsed_subject(rank)
-            .and_then(ParsedSubject::database_sequence)
-            .is_some_and(|holder| Some(&holder.ordinal()) != self.ordinals.get(rank))
+    /// (`FoundShown::numbered_from`), of the reported sequences by rank: the one owner of what
+    /// the reports write for a sequence that the scope finds or describes as a query
+    /// (`report::pairwise::ReportedFinds`, line RG item X7-3).
+    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
+        crate::report::pairwise::ReportedFinds::new(
+            self.seen.numbered_from(self.seen_first),
+            &self.ordinals,
+            &self.parsed,
+        )
     }
 
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none).

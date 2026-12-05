@@ -798,6 +798,23 @@ fn anchored_reads_found(program: crate::blastinput::app::Program) -> bool {
     matches!(program, Program::Blastp | Program::Blastn)
 }
 
+/// Whether `program`'s report of the view `view` (outfmt 0 to 4) writes the found queries'
+/// records in their sequences' places (`report::pairwise::ReportedFinds::records`): outfmt 0's
+/// where [`pairwise_reads_found`], outfmt 1 to 4's where [`anchored_reads_found`], the rule that
+/// [`FoundWriters::finds_of`] reads too. A view that does not gets no records and keeps LOSAT's
+/// refusal of those sequences (line RG item X7-3 PR-D).
+pub(crate) fn view_reads_found(
+    program: crate::blastinput::app::Program,
+    view: crate::report::pairwise::PairwiseView,
+) -> bool {
+    match view {
+        crate::report::pairwise::PairwiseView::Pairwise => pairwise_reads_found(program),
+        crate::report::pairwise::PairwiseView::QueryAnchored { .. } => {
+            anchored_reads_found(program)
+        }
+    }
+}
+
 /// Which finds of a reported database sequence as a query the call's reports may write as the
 /// found query's Bioseq (`FoundWriters::finds`): the program's rule apart from its writers, the
 /// one owner that both [`FoundWriters::shows_shown`] (own and weak ids under `-parse_deflines`)

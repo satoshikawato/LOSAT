@@ -1557,20 +1557,18 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     Ok(None)
 }
 
-/// The query Bioseqs that NCBI's scope finds for a `-db` search's reported sequences (`seen`,
-/// by the reported sequence's ordinal id `ordinals[s_idx]`), where some is found: the rows of
-/// such a pair read that query's letters (`set_found_identities`) and the default tables show
+/// The query Bioseqs that NCBI's scope finds for a `-db` search's reported sequences by their
+/// Seq-align ids (`report::pairwise::ReportedFinds::of`, by rank), where some is found: the rows
+/// of such a pair read that query's letters (`set_found_identities`) and the default tables show
 /// its `saccver` (line RG item X7-2b, `common::tabular::TabularSubjects::values_for`).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct FoundIds<'a>(Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>);
+pub(crate) struct FoundIds<'a>(Option<crate::report::pairwise::ReportedFinds<'a>>);
 
 impl<'a> FoundIds<'a> {
-    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (a `-db` search's),
-    /// none where `seen` holds none.
-    pub(crate) fn of(
-        database: Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>,
-    ) -> Self {
-        Self(database.filter(|(_, seen)| seen.any()))
+    /// The finds `finds` of a `-db` search's reported sequences, none where no sequence is found
+    /// (one test per HSP then).
+    pub(crate) fn of(finds: Option<crate::report::pairwise::ReportedFinds<'a>>) -> Self {
+        Self(finds.filter(|finds| finds.any()))
     }
 
     /// Whether some reported sequence is found.
@@ -1585,8 +1583,7 @@ impl<'a> FoundIds<'a> {
 
     /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
     pub(crate) fn of_pair(&self, q_idx: usize, s_idx: usize) -> Option<&'a FoundBioseq> {
-        let (ordinals, seen) = self.0?;
-        seen.of(q_idx, *ordinals.get(s_idx)?)
+        self.0?.of(q_idx, s_idx)
     }
 
     /// The `saccver` of the query Bioseq found for the pair of `hsp`.

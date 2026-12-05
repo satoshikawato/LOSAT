@@ -141,9 +141,9 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// that the scope finds or describes in that sequence's place (`found`, line RG item X7-3,
 /// `report::pairwise::FoundRecords`; the default for the query-anchored formats, which stay
 /// refused), so only its other sequences are asked (`common::database::pairwise_unshown_ranks`;
-/// one whose record is a holder's, `ReportedSubjects::holds_other`, stays refused, line DBID hr2dl
-/// D-6). With the stream of `report_stream` a call is
-/// one query batch (NCBI's scope is the batch's), so the refusal of a generated id comes after the
+/// one whose record is a holder's, `report::pairwise::ReportedFinds::holds_other`, stays refused,
+/// line DBID hr2dl D-6). With the stream of `report_stream` a call is one query batch (NCBI's
+/// scope is the batch's), so the refusal of a generated id comes after the
 /// reports of the batches before, and so does that of a description line that LOSAT refuses and,
 /// under `-parse_deflines`, of a database sequence with the id of a query of the run
 /// (`common::database::refuse_reported_ids_of_queries`, in the batch loop), as outfmt 0's (line RG
@@ -229,7 +229,7 @@ pub(crate) fn refuse_pairwise_reports(
             program,
         );
     };
-    let reported = database.reported;
+    let (reported, finds) = (database.reported, database.reported_finds());
     let oid_of = |rank: u32| database.oids.oid(reported.ordinals[rank as usize]);
     crate::algorithm::common::database::refuse_described_lines(
         run.queries.len(),
@@ -255,7 +255,7 @@ pub(crate) fn refuse_pairwise_reports(
             // `check_pairwise_parsed` checked with the database's taxonomy).
             crate::algorithm::common::database::pairwise_unshown_ranks(
                 described(q_idx)?,
-                |rank| reported.holds_other(rank as usize),
+                |rank| finds.holds_other(rank as usize),
                 |rank| found.record(q_idx, rank).map(|record| &**record),
                 (false, false),
                 oid_of,

@@ -19,7 +19,6 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::NO_DATA_MESSAGE;
 use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_bioseq::ShownQuery;
 use crate::report::record::{QueryNames, SubjectNames};
 use crate::report::sam::SamFinds;
 use anyhow::Result;
@@ -84,6 +83,11 @@ pub(super) fn refuse_anchored_reports(
     // lookup of outfmt 0 too (`refuse_display_ids_of_queries`).
     if let (Some(ordinals), Some(reader)) = (report.database_ordinals, report.database_reader) {
         let oids = reader.oid_map();
+        let finds = crate::report::pairwise::ReportedFinds::new(
+            report.database_seen,
+            ordinals,
+            report.database_parsed,
+        );
         let mut pairwise_batches = None;
         for format in output_formats {
             if let BlastnOutputFormat::Pairwise(view) = format {
@@ -114,12 +118,12 @@ pub(super) fn refuse_anchored_reports(
                         let ranks = described(*view, q_idx)?;
                         // The pairwise report and the query-anchored formats (whose description
                         // tables are the pairwise report's) write the found query's record or
-                        // title (`found_records`), checked here as a shown title; the subjects
-                        // whose letters are another sequence's (`SubjectLetters::held`) stay
-                        // refused.
+                        // title (`found_records`), checked here as a shown title; a sequence
+                        // whose record is a holder's (`ReportedFinds::holds_other`, line DBID
+                        // hr2dl D-6, as every program's) stays refused.
                         crate::algorithm::common::database::pairwise_unshown_ranks(
                             ranks,
-                            |rank| report.subjects.held(rank as usize),
+                            |rank| finds.holds_other(rank as usize),
                             |rank| found.record(q_idx, rank).map(Arc::as_ref),
                             (false, reader.taxdb_found()),
                             |rank| oids.oid(ordinals[rank as usize]),
@@ -219,62 +223,35 @@ fn query_rows<'h>(
     })
 }
 
-/// The subjects of query `q_idx`'s final hit list (`hit_lists`), by rank or subject index.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported
 /// sequences of a database search of the final hit lists `hit_lists` (`report::pairwise::FoundRecords`,
-/// line RG item X7-3, as BLASTP's), by (the call's query, rank), ascending: the record of the
-/// query Bioseq that NCBI's scope finds by a sequence's Seq-align id
-/// (`report::query_bioseq::FoundFrom::of`, `pairwise::found_record`), or the sequence's own with
-/// the title of the query that its display id names (`FoundFrom::described_query`,
-/// `pairwise::described_record`; not where its letters are another sequence's,
-/// `SubjectLetters::held`). Empty for a subject set and where the scope finds none.
+/// line RG item X7-3), by (the call's query, rank), ascending: the pairs of the first HSP of
+/// each hit list, whose records `report::pairwise::ReportedFinds::records` makes, as for every
+/// program. Empty for a subject set and where the scope finds and describes none.
 pub(super) fn found_records(
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
 ) -> Vec<crate::report::pairwise::FoundRecord> {
-    // A run whose scope finds and describes no reported sequence walks no hit list.
-    let seen = report.database_seen;
-    let Some(ordinals) = report.database_ordinals.filter(|_| seen.shows_any()) else {
+    let Some(ordinals) = report.database_ordinals else {
         return Vec::new();
     };
-    let mut records = Vec::new();
-    for hsp_list in hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| &hit_list.hsplist_array)
-    {
-        let Some(hsp) = hsp_list.hsps.first() else {
-            continue;
-        };
-        let (q_idx, rank) = (hsp.q_idx as usize, hsp.s_idx as usize);
-        let Some(&ordinal) = ordinals.get(rank) else {
-            continue;
-        };
-        let record = match seen.shown_query(q_idx, ordinal) {
-            None => continue,
-            Some(ShownQuery::Found(bioseq)) => {
-                crate::report::pairwise::found_record(bioseq, report.show_gis)
-            }
-            Some(ShownQuery::Described(bioseq)) => {
-                let Some(subject) = report.database_parsed.get(rank).and_then(Option::as_deref)
-                else {
-                    continue;
-                };
-                if report.subjects.held(rank) {
-                    continue;
-                }
-                Arc::new(crate::report::pairwise::described_record(
-                    subject, bioseq, false,
-                ))
-            }
-        };
-        records.push(((hsp.q_idx, hsp.s_idx), record));
-    }
-    records.sort_unstable_by_key(|&(pair, _)| pair);
-    records.dedup_by_key(|&mut (pair, _)| pair);
-    records
+    crate::report::pairwise::ReportedFinds::new(
+        report.database_seen,
+        ordinals,
+        report.database_parsed,
+    )
+    .records(
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(|hit_list| &hit_list.hsplist_array)
+            .filter_map(|hsp_list| hsp_list.hsps.first())
+            .map(|hsp| (hsp.q_idx, hsp.s_idx)),
+        report.show_gis,
+        false,
+    )
 }
 
 fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u32> {

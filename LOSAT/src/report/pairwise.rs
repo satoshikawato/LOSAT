@@ -5236,6 +5236,117 @@ impl<'a> FoundRecords<'a> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The reported sequences of a `-db` search as its reports ask which of them NCBI's scope finds
+/// or describes as a query (line RG item X7-3): the finds of the call's queries (`seen`), the
+/// sequences' ordinal ids (`ordinals`) and the records that the reports write for them
+/// (`parsed`), by rank. The one owner, for BLASTN, BLASTX (with RPSTBLASTN) and TBLASTX, of the
+/// find of a (query, rank) pair ([`ReportedFinds::of`]), of whether a rank's record is a
+/// holder's ([`ReportedFinds::holds_other`]) and of the records that the pairwise report writes
+/// in the subjects' places ([`ReportedFinds::records`], [`FoundRecords`]); each program only says
+/// where its pairs come from. The default (a subject set's) finds nothing.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReportedFinds<'a> {
+    seen: crate::report::query_bioseq::FoundFrom<'a>,
+    ordinals: &'a [u32],
+    parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+}
+
+impl<'a> ReportedFinds<'a> {
+    /// The finds `seen` of the reported sequences of ordinal ids `ordinals`, whose records the
+    /// reports write as `parsed` (both by rank; `parsed` empty where none has parsed Seq-ids).
+    pub(crate) fn new(
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
+        ordinals: &'a [u32],
+        parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ) -> Self {
+        Self {
+            seen,
+            ordinals,
+            parsed,
+        }
+    }
+
+    /// Whether some reported sequence is found as a query by its Seq-align id (not only
+    /// described as one, `FoundFrom::any`).
+    #[inline]
+    pub(crate) fn any(self) -> bool {
+        self.seen.any()
+    }
+
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the sequence of rank
+    /// `rank` by its Seq-align id (`FoundFrom::of`).
+    #[inline]
+    pub(crate) fn of(
+        self,
+        q_idx: usize,
+        rank: usize,
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+        self.seen.of(q_idx, *self.ordinals.get(rank)?)
+    }
+
+    /// Whether the record that the reports write for the sequence of rank `rank` is another
+    /// sequence's, a holder's (`common::database::ShownHolders::shown`, line DBID hr-2): its
+    /// letters and display id are the holder's.
+    pub(crate) fn holds_other(self, rank: usize) -> bool {
+        self.parsed
+            .get(rank)
+            .and_then(Option::as_deref)
+            .and_then(crate::report::db_subject::ParsedSubject::database_sequence)
+            .is_some_and(|holder| Some(&holder.ordinal()) != self.ordinals.get(rank))
+    }
+
+    /// The records that the pairwise report writes in the places of the reported sequences of
+    /// the pairs `pairs` (the call's query, rank), by pair, ascending ([`FoundRecords::new`]):
+    /// the record of the query Bioseq that the scope finds by a sequence's Seq-align id
+    /// ([`found_record`], with its GIs under `-show_gis`, `show_gis`), or the sequence's own with
+    /// the title of the query that its display id names ([`described_record`], `protein` for a
+    /// protein query; not where the record written is a holder's, [`Self::holds_other`]). Empty,
+    /// without a walk of `pairs`, where the scope finds and describes none, which costs one test.
+    pub(crate) fn records(
+        self,
+        pairs: impl IntoIterator<Item = (u32, u32)>,
+        show_gis: bool,
+        protein: bool,
+    ) -> Vec<FoundRecord> {
+        use crate::report::query_bioseq::ShownQuery;
+        if !self.seen.shows_any() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        let mut previous = None;
+        for pair in pairs {
+            if previous.replace(pair) == Some(pair) {
+                continue;
+            }
+            let (q_idx, rank) = (pair.0 as usize, pair.1 as usize);
+            let Some(&ordinal) = self.ordinals.get(rank) else {
+                continue;
+            };
+            let record = match self.seen.shown_query(q_idx, ordinal) {
+                None => continue,
+                Some(ShownQuery::Found(bioseq)) => found_record(bioseq, show_gis),
+                Some(ShownQuery::Described(bioseq)) => {
+                    let Some(subject) = self
+                        .parsed
+                        .get(rank)
+                        .and_then(Option::as_deref)
+                        .filter(|_| !self.holds_other(rank))
+                    else {
+                        continue;
+                    };
+                    Arc::new(described_record(subject, bioseq, protein))
+                }
+            };
+            records.push((pair, record));
+        }
+        records.sort_unstable_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+}
+
 fn parsed_subject(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,

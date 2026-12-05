@@ -746,21 +746,26 @@ describe('the pressed control stays under the pointer until its click (line WQA,
   // A control outside the main area (the tabs) has no space above it that the hold makes: the page scrolls to its place,
   // which WebKit takes down to a whole px, and where that is more than half a px from it, once more to the nearest whole
   // px; the control is back within half a px of its place. What is left, up to half a px, stays counted, and a later move
-  // adds to it: lines that come one after another do not take the control further and further from its place.
-  it('keeps a pressed control outside the held element within half a px of its place as lines come above it, with a scroll to its place for each, and one more to the nearest whole px where the page landed further', () => {
-    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor', outside: true });
-    const before = p.shown();
-    p.press();
-    const off: number[] = [];
-    for (let lines = 1; lines <= 5; lines += 1) {
-      p.move(1300 + 35.75 * lines);
-      p.moveInFrame(1300 + 35.75 * lines);
-      off.push(p.shown() - before);
-    }
-    expect(off).toEqual([-0.25, 0.5, 0.25, 0, -0.25]);
-    expect(p.asked).toEqual([1035.75, 1036, 1071.5, 1107.25, 1143, 1178.75, 1179]);
-    expect(p.main.values.has('padding-top')).toBe(false);
-  });
+  // adds to it: lines that come one after another do not take the control further and further from its place. The same
+  // at a display scale (Playwright's emulation of one, where WebKit still lands on a whole px): a device px there (1178.67
+  // at 150 %) would be taken down to the same whole px again, and the page asked again at each frame.
+  for (const scale of [1, 1.5, 2]) {
+    it(`keeps a pressed control outside the held element within half a px of its place as lines come above it, with a scroll to its place for each, and one more to the nearest whole px where the page landed further (a page that scrolls as WebKit's, at ${scale * 100} %)`, () => {
+      const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor', scale, outside: true });
+      const before = p.shown();
+      p.press();
+      const off: number[] = [];
+      for (let lines = 1; lines <= 5; lines += 1) {
+        p.move(1300 + 35.75 * lines);
+        p.moveInFrame(1300 + 35.75 * lines);
+        p.moveInFrame(1300 + 35.75 * lines);
+        off.push(p.shown() - before);
+      }
+      expect(off).toEqual([-0.25, 0.5, 0.25, 0, -0.25]);
+      expect(p.asked).toEqual([1035.75, 1036, 1071.5, 1107.25, 1143, 1178.75, 1179]);
+      expect(p.main.values.has('padding-top')).toBe(false);
+    });
+  }
 
   // Review r1 of #1891's fix, N1: at the page's top, the page was asked at each frame to scroll above it, for a control
   // that no space above takes down.

@@ -755,7 +755,13 @@ pub(super) fn render(
                 |q_idx| Ok(described(view, q_idx)),
                 (parsed, &[]),
                 oid_of,
-                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
+                |q_idx| {
+                    crate::algorithm::common::database::display_id_scope_of(
+                        ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                        batches,
+                        q_idx,
+                    )
+                },
                 batches.generated(),
                 program,
             )?;

@@ -245,7 +245,13 @@ pub(crate) fn refuse_pairwise_reports(
         described,
         (&reported.parsed, &[]),
         oid_of,
-        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
+        |q_idx| {
+            crate::algorithm::common::database::display_id_scope_of(
+                run.query_scopes,
+                &scopes,
+                q_idx,
+            )
+        },
         scopes.generated(),
         program,
     )

@@ -774,8 +774,19 @@ pub(super) fn render_queries_with(
     }
     if options.pairwise_view().is_some() {
         return write_pairwise(
-            writer, stderr, options, queries, subjects, shown, batches, made_hits, probe,
-            first_hsp, pool, html_posts,
+            writer,
+            stderr,
+            options,
+            queries,
+            subjects,
+            shown,
+            batches,
+            made_hits,
+            probe,
+            first_hsp,
+            query_scopes,
+            pool,
+            html_posts,
         );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1444
@@ -859,6 +870,7 @@ fn write_pairwise(
     made_hits: Option<&[crate::report::pairwise::PairwiseHit]>,
     probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
     (report_index, html_posts): (usize, Option<&mut dyn Write>),
 ) -> Result<()> {
@@ -1069,7 +1081,13 @@ fn write_pairwise(
             described,
             (parsed, &[]),
             |rank| reported.oid(rank as usize),
-            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
+            |q_idx| {
+                crate::algorithm::common::database::display_id_scope_of(
+                    query_scopes,
+                    &scopes,
+                    q_idx,
+                )
+            },
             scopes.generated(),
             options.program().refusal,
         )?;

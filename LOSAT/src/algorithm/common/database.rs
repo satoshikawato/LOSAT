@@ -4863,6 +4863,24 @@ where
     Ok(unshown)
 }
 
+/// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN, TBLASTN, TBLASTX
+/// and BLASTX; BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
+/// the run's reader (`scopes`, made with `-parse_deflines` only), whose queries are every record
+/// of a batch, those that a `-query_loc` range skips too (NCBI's scope holds them: a sequence
+/// whose display id is a skipped record's shows that record's title, which LOSAT does not write,
+/// so the refusal is the same as for a searched query's); the generated local ids of the shown
+/// records (`shown`) where the run reads no Seq-ids (line RG item X7-3 b-6).
+pub(crate) fn display_id_scope_of<'s>(
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
+    shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    query: usize,
+) -> crate::seqid::relation::QueryFinds<'s> {
+    match scopes {
+        Some(scopes) => scopes.of_query(query),
+        None => crate::seqid::relation::QueryFinds::Index(shown.of_query(query)),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
 /// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range

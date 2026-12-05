@@ -1801,6 +1801,54 @@ fn loader_oid_keeps_the_lookups_first_oid_of_several_holders() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-425
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
+/// `loader_oid` and `KeptHeader::into_bioseq` of a sequence without parsed Seq-ids (line RG-KB
+/// item 12i-b, carried into the loader's front end by slice M5 of line RG item X7-2c):
+/// `multidb/pU`'s OID 1 (`ptitle 3 of the protein set`) for `gnl|BL_ORD_ID|1`, whose ordinal id
+/// compares equal. The loader keeps it and builds its Bioseq of its whole set, whose line holds
+/// the id (NCBI BLAST+ 2.17.0 shows it as `BL_ORD_ID:1` with that title for a dropped query of
+/// that id, probe `o1.15` of slice M5), so the dropped query's find serves it.
+#[test]
+fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
+    use crate::report::query_bioseq::{ScopeDatabase, Served, DATABASE_SEQUENCE};
+    let db = loader_test_db(&["multidb/pU"]);
+    let lookup = db.seqid_lookup().unwrap();
+    let header = match loader_test_answer(&db, &lookup, "gnl|BL_ORD_ID|1", false) {
+        LoaderOid::Kept(KeptOid {
+            oid: 1,
+            ordinal: 1,
+            header: header @ KeptHeader::Ordinal(_),
+        }) => header,
+        answer => panic!("{answer:?}"),
+    };
+    let id = loader_test_id("gnl|BL_ORD_ID|1");
+    let (set, read) = header.into_bioseq(&db, 1, &id).unwrap();
+    assert_eq!(set.deflines.len(), 1);
+    assert_eq!(set.deflines[0].ids, vec![id.clone()]);
+    assert_eq!(
+        set.deflines[0].title.as_deref(),
+        Some(&b"ptitle 3 of the protein set"[..])
+    );
+    assert_eq!(
+        (read.blob, read.bioseq, read.throws),
+        (Some(1), true, false)
+    );
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database.serves(&id, several_batches).unwrap(),
+            Served::Kept(1)
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
 /// `loader_oid` where the lookup's first OID is a sequence that `x_GetOid` does not keep and a
 /// later one holds the id (the layout of cell `s1.lcl.f15` of review 36 of line RG item X7-2c,

@@ -1861,9 +1861,12 @@ impl DroppedFind {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1004-1011
     /// The Bioseq of the sequence `oid` (the lookup's OID) of the protein database `database`
     /// for the Seq-id `query_id`, which its data loader keeps ([`Served::Kept`]): the definition
-    /// line that holds the handle's Seq-id (`db_subject::loader_seq_id`). Refused: a sequence
-    /// without parsed Seq-ids or without a definition line that holds the id, a title that NCBI
-    /// makes of the taxonomy database's name of its source
+    /// line that holds the handle's Seq-id (`db_subject::loader_seq_id`), of the lines that the
+    /// loader builds the Bioseq of (`common::database::bioseq_lines`: also an ordinal header's,
+    /// which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the sequence's title,
+    /// probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is refused where it is
+    /// read, `believed::refused_id`). Refused: a sequence without a definition line that holds
+    /// the id, a title that NCBI makes of the taxonomy database's name of its source
     /// (`defline::bioseq_title_from_source`), a title whose generation fails or reads past its
     /// end, and a letter outside NCBIstdaa; the refusal names the sequence with the database's
     /// words (`ScopeDatabase::sequence`).
@@ -1887,9 +1890,7 @@ impl DroppedFind {
         };
         let seqdb = database.seqdb;
         let ordinal = seqdb.ordinal_of(oid);
-        let crate::seqdb::SequenceHeader::Parsed(set) = seqdb.read_header(ordinal)? else {
-            return Err(refused("whose definition lines hold no parsed Seq-id"));
-        };
+        let set = crate::algorithm::common::database::bioseq_lines(seqdb, ordinal)?;
         let loader_id = crate::report::db_subject::loader_seq_id(query_id);
         let defline = set
             .bioseq_defline(&loader_id)

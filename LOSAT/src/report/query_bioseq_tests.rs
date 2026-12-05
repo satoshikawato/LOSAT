@@ -3995,12 +3995,17 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
 /// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{nodefl,several,
 /// taxname}.15` pin the line without the id, the several and the taxonomy name of a parsed
 /// record): a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
-/// `-parse_seqids`); the title of a record that NCBI's generator reads past the end of (`, ,` of
-/// `gnl|TEST|punct1` in `ids/refuse_v5`); the title that NCBI makes from the taxonomy database's
-/// name of the source (an empty title with a taxid: `emb|CAA55502.1|` of `ids/refuse_v5`,
-/// `gb|EEE00006.1|` of `ids/pdupe_t`); a letter outside NCBIstdaa (the first residue of a copy of
-/// `ids/refuse_v5` changed to the code 99). Each refuses with the query, the sequence's OID and
-/// the cause.
+/// `-parse_seqids`) for an id that its ordinal lines do not hold, while its sequence 1 is the
+/// Bioseq of `gnl|BL_ORD_ID|1` (`common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0
+/// shows as `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice
+/// M5 of line RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db
+/// multidb/pU -outfmt 15`; LOSAT refuses that query id where it reads it,
+/// `believed::refused_id`); the title of a record that NCBI's generator reads past the end of
+/// (`, ,` of `gnl|TEST|punct1` in `ids/refuse_v5`); the title that NCBI makes from the taxonomy
+/// database's name of the source (an empty title with a taxid: `emb|CAA55502.1|` of
+/// `ids/refuse_v5`, `gb|EEE00006.1|` of `ids/pdupe_t`); a letter outside NCBIstdaa (the first
+/// residue of a copy of `ids/refuse_v5` changed to the code 99). Each refuses with the query, the
+/// sequence's OID and the cause.
 #[test]
 fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
     let refusal = |db: &crate::seqdb::SeqDb, oid: u32, text: &str| {
@@ -4019,13 +4024,24 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
             "{message}"
         );
     };
-    // No parsed Seq-ids.
+    // No parsed Seq-ids: the Bioseq of the ordinal lines, which hold `gnl|BL_ORD_ID|1` alone.
     let unparsed = open_protein_db("multidb/pU");
     check(
         refusal(&unparsed, 0, "lcl|Query_1"),
         0,
         "lcl|Query_1",
-        "whose definition lines hold no parsed Seq-id",
+        "which no definition line of it holds",
+    );
+    let ordinal = DroppedFind::read(
+        &db_database(&unparsed),
+        1,
+        &id("gnl|BL_ORD_ID|1"),
+        "PSIBLAST",
+    )
+    .unwrap();
+    assert_eq!(
+        (ordinal.id.as_slice(), ordinal.title.as_slice()),
+        (&b"BL_ORD_ID:1"[..], &b"ptitle 3 of the protein set"[..])
     );
     let refuse = open_protein_db("ids/refuse_v5");
     // A title that NCBI's generator reads past the end of.

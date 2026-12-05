@@ -259,6 +259,29 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     ));
 }
 
+/// Review R-L2Q-4a H-1: a section with a self-hit (the query's own Bioseq is subject 0) and a
+/// nucleotide query row whose merge NCBI cannot finish (archive `bu5`, F3/tmp/rl2q4/a/probe: a
+/// nucleotide row against its protein query as the subject, starts 0,0 10,-1 11,10; NCBI BLAST+
+/// 2.17.0 crashes at -outfmt 1 to 4) gets the writer's refusal from the check before the
+/// object's first byte (`ncbi_aborts`), not an internal error.
+#[test]
+fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
+    let row = SeqKey::Row(1);
+    let mut hsps = Hsps::default();
+    let starts = [0, 0, 10, -1, 11, 10];
+    hsps.push_dense_seg(row, 0, &starts, &[10, 1, 10], 0, 0, HspStrands::default());
+    hsps.set_query_bioseq(0);
+    hsps.set_other_query_row(row, false);
+    let early = ncbi_aborts(&hsps).unwrap_err();
+    let refusal = early
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{early}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    let writer = refuse_other_row_merge(&hsps).unwrap_err();
+    assert_eq!(early.to_string(), writer.to_string());
+}
+
 #[test]
 fn empty_hsps_write_a_line_feed() {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2095

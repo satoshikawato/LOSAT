@@ -1443,14 +1443,21 @@ pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
             Ok(_) => {}
             Err(aln_mix::MixError::NcbiAborts) => return Ok(true),
             Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(false),
+            // A section with query rows of the other molecule than the subjects' (blast_formatter's
+            // `Hsps::set_other_query_row`; a search marks none): the writer's refusal of its
+            // merge (`merge_stop`), one text for this check and the writer.
+            Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
+                return Err(merge_stop(hsps, error))
+            }
             Err(aln_mix::MixError::NcbiFreesSegment) => {
                 return Err(internal(
                     "a match of length 0 in a section with the query's own Bioseq",
                 ))
             }
-            // Only a section that mixes the widths gets there, whose query rows are never one of
-            // the subjects' Bioseqs (another molecule; `write_unreadable_section`,
-            // `refuse_other_row_merge`).
+            // Past the arm above, the section's rows are of the programs' molecules, whose merge
+            // never fails so (a translated row's segments have their HSP's frame; a PSSM query of
+            // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
+            // that a search does not make.
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd

@@ -712,26 +712,16 @@ impl ScopeIndex {
     /// version: with a name or without, another release, `gb|` and `emb|` of an accession that
     /// does not pack), a local or general tag of a number (`id 123` and `str "123"`) and a patent
     /// (its `number` and its `app-number`). There one Bioseq of the key, with no other that a text
-    /// id's weak keys find, is the one NCBI finds by the handle or weakly, but for a patent or a
-    /// general tag below 0, whose forms NCBI does not link (`other_form_handle_key`); `Several`
+    /// id's weak keys find, is the one NCBI finds by the handle or weakly, but for a patent, a
+    /// general tag below 0 or a tag string of a number outside int, whose forms NCBI does not
+    /// link (`other_form_handle_key`); `Several`
     /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
     /// Bioseqs' ids (the one that holds the id's own handle, or none).
     pub(crate) fn finds_first_added(&self, id: &ParsedSeqId) -> Option<Finds> {
-        let mut own = [0u64; 2];
-        let mut own_len = 0;
-        scope_keys_with(id, |key| {
-            own[own_len] = key;
-            own_len += 1;
-        });
-        let (mut first, mut several) = (None, false);
-        for held in own[..own_len].iter().filter_map(|&key| self.get(key)) {
-            let item = (held >> 1) as usize;
-            match first {
-                Some(before) if before != item => return Some(Finds::Several),
-                _ => first = Some(item),
-            }
-            several |= held & 1 == 1;
-        }
+        // Where no Bioseq holds the id's own key: what it matches weakly (`finds`).
+        let Some(first) = self.first_holding(id) else {
+            return self.finds(id);
+        };
         let merged = match id {
             ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
                 object_id_number(tag).is_some()
@@ -739,29 +729,32 @@ impl ScopeIndex {
             ParsedSeqId::Patent(_) => true,
             _ => id.textseq().is_some_and(|text| text.accession.is_some()),
         };
-        let mut weak = Vec::new();
-        match first {
-            Some(item) if !merged => return Some(Finds::One(item)),
-            Some(_) if several => return Some(Finds::Several),
-            // One Bioseq of the key is the one NCBI finds only where `FindMatch` links the two
-            // forms (a local tag, a general tag of a number not below 0); else (a patent, a
-            // general tag below 0) only one that holds the id's own handle is found.
-            Some(item) if id.textseq().is_none() && other_form_handle_key(id).is_some() => {
-                return Some(Finds::One(item));
-            }
-            Some(_) if id.textseq().is_none() => return Some(Finds::Several),
-            Some(item) => {
-                weak_keys(id, &mut weak);
-                return match self.found(&weak) {
-                    None => Some(Finds::One(item)),
-                    Some(Finds::One(other)) if other == item => Some(Finds::One(item)),
-                    Some(_) => Some(Finds::Several),
-                };
-            }
-            None => {}
+        if !merged {
+            return Some(Finds::One(first));
         }
-        weak_keys(id, &mut weak);
-        self.found(&weak)
+        // `finds` by the own key: `Several` where the key holds more than `first`.
+        match self.finds(id) {
+            Some(Finds::One(_)) if id.textseq().is_none() => {
+                // One Bioseq of the key is the one NCBI finds only where `FindMatch` links the
+                // two forms (a local tag, a general tag of a number not below 0, each within
+                // int); else (a patent, a general tag below 0, a tag string of a number outside
+                // int) only one that holds the id's own handle is found.
+                Some(match other_form_handle_key(id) {
+                    Some(_) => Finds::One(first),
+                    None => Finds::Several,
+                })
+            }
+            Some(Finds::One(_)) => {
+                let mut weak = Vec::new();
+                weak_keys(id, &mut weak);
+                Some(match self.found(&weak) {
+                    None => Finds::One(first),
+                    Some(Finds::One(other)) if other == first => Finds::One(first),
+                    Some(_) => Finds::Several,
+                })
+            }
+            found => found,
+        }
     }
 
     /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
@@ -784,18 +777,11 @@ impl ScopeIndex {
     }
 }
 
-/// The key of the `CSeq_id_Handle` of `id` (`mask_handle_key`), apart from the keys of
-/// [`ScopeIndex`] by its label; `None` for an id without one (a text id with neither accession
-/// nor name, a `giim` id).
+/// The key of the `CSeq_id_Handle` of `id` (`mask_handle_key`, `hash_handle_bytes`: the own
+/// hash of [`mapper_handle_hashes`]); `None` for an id without one (a text id with neither
+/// accession nor name, a `giim` id).
 fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
-    with_handle_key(id, hashed_handle)
-}
-
-/// The hash of the bytes `handle` of a `CSeq_id_Handle`'s key ([`exact_handle_key`]).
-fn hashed_handle(handle: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (b"exact handle".as_slice(), handle).hash(&mut hasher);
-    hasher.finish()
+    with_handle_key(id, hash_handle_bytes)
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1845-1890, 1893-1909, 2038-2058
@@ -820,7 +806,7 @@ fn other_form_handle_key(id: &ParsedSeqId) -> Option<u64> {
         ObjectId::Id(_) => ObjectTagRef::Str(digits.as_bytes()),
         ObjectId::Str(_) => ObjectTagRef::Id(number),
     };
-    Some(with_object_handle_key(id, db, other, hashed_handle))
+    Some(with_object_handle_key(id, db, other, hash_handle_bytes))
 }
 
 /// The keys of the accession and the name of the text id `text` in upper case, one class each,
@@ -1123,7 +1109,7 @@ impl MapperHandleHashes {
 /// Computes `id`'s own `CSeq_id_Handle` hash and the handle hashes of its [`matching_ids`], using
 /// the same rules as [`mapper_synonyms`] without allocating `ParsedSeqId` or `Vec<u8>` copies.
 pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
-    let own = with_handle_key(id, hash_handle_bytes)?;
+    let own = exact_handle_key(id)?;
     let mut out = MapperHandleHashes {
         own,
         matching: [0; 7],

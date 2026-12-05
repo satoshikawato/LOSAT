@@ -2917,12 +2917,14 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
 /// The refusal of a query-anchored report (`view`) on which NCBI BLAST+ aborts or crashes, before
-/// the object's first byte, as the search programs refuse it (`pairwise::archive_section_aborts`,
-/// `pairwise::blastp_section_frees`): a section with a self-hit, whose merge leaves out the
-/// subject's rows, and an ungapped protein section whose HSP of length 0 the merge frees and
-/// reads. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits join as the report's;
-/// the HSPs are the writer's, its query rows of the other molecule `other_rows` marked (review
-/// R-L2Q-3a M-1: a protein query row's self-hit section at width 1 hid NCBI's abort).
+/// the object's first byte, as the search programs refuse theirs (`pairwise::section_aborts`,
+/// `pairwise::blastp_section_frees`) with the writer's HSPs (`pairwise::archive_section_aborts`):
+/// a section with a self-hit, whose merge leaves out the subject's rows, and an ungapped protein
+/// section whose HSP of length 0 the merge frees and reads. `parsed` holds the runs' subjects
+/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's, its query rows
+/// of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
+/// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
+/// writer's refusal (`query_anchored::ncbi_aborts`).
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,

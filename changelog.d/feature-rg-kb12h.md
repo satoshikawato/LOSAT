@@ -4,8 +4,9 @@
   a query's record: the pairwise and query-anchored reports (`-outfmt 0` to `4`) of tblastn and the
   query-anchored reports (`1` to `4`) of blastx, where LOSAT wrote other rows than NCBI BLAST+. As
   NCBI BLAST+ does, LOSAT reads such a subject from that query's record: tblastn translates the
-  query's protein letters as nucleotides, shows `-` past the end of the record and writes NCBI's
-  "no longer exists" line for an alignment whose row ends there without whole codons; a blastx
-  query-anchored report ends with NCBI's error ("Start iterator already exists for seq2") and exit
-  status 255 where NCBI BLAST+'s does. A query-anchored report on which NCBI BLAST+ aborts (the
-  query's own record as a subject, its alignment split on one diagonal) stays refused.
+  query's protein letters as nucleotides, shows `-` where a row runs past the end of the record
+  (on either strand, in every one of these formats) and writes NCBI's "no longer exists" line for
+  an alignment whose row ends there without whole codons; a blastx query-anchored report ends with
+  NCBI's error ("Start iterator already exists for seq2") and exit status 255 where NCBI BLAST+'s
+  does. A query-anchored report on which NCBI BLAST+ crashes because its merge leaves out the rows
+  of the query's own record stays refused.

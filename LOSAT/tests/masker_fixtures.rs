@@ -754,7 +754,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 44] = [
+const REFUSED_ROWS: [RefusedRow; 46] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -1118,6 +1118,25 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
     RefusedRow {
         program: "blast_formatter",
         name: "kb12h_tn_q6_db_1",
+        kind: "NotCovered",
+        ncbi_status: -6,
+        ncbi_err: "double free or corruption",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    // The same abort in p2's own section of TBLASTN archives whose database sequence p2 names the
+    // query p2's record (line RG-KB item 12h, review 1): HSPs wholly past the record's end
+    // (NCBI's crash there is a SIGSEGV) and minus-strand HSPs inside it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12h_tn_a700_db_1",
+        kind: "NotCovered",
+        ncbi_status: -11,
+        ncbi_err: "",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12h_tn_n900_db_1",
         kind: "NotCovered",
         ncbi_status: -6,
         ncbi_err: "double free or corruption",

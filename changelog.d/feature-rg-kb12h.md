@@ -5,7 +5,8 @@
   query-anchored reports (`1` to `4`) of blastx, where LOSAT wrote other rows than NCBI BLAST+. As
   NCBI BLAST+ does, LOSAT reads such a subject from that query's record: tblastn translates the
   query's protein letters as nucleotides, shows `-` where a row runs past the end of the record
-  (on either strand, in every one of these formats) and writes NCBI's "no longer exists" line for
+  (on the plus strand the letters past the end; on the minus strand the whole segment that reaches
+  past it; in every one of these formats) and writes NCBI's "no longer exists" line for
   an alignment whose row ends there without whole codons; a blastx query-anchored report ends with
   NCBI's error ("Start iterator already exists for seq2") and exit status 255 where NCBI BLAST+'s
   does. A query-anchored report on which NCBI BLAST+ crashes because its merge leaves out the rows

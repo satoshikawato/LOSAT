@@ -710,7 +710,7 @@ pub(crate) struct OfQuery<'a> {
     sequences: &'a dyn ReportSequences,
     q_idx: usize,
     /// `ReportSequences::subject_proteins`, read once for the section.
-    found: Option<&'a [bool]>,
+    subject_proteins: Option<&'a [bool]>,
 }
 
 impl<'a> OfQuery<'a> {
@@ -718,14 +718,14 @@ impl<'a> OfQuery<'a> {
         Self {
             sequences,
             q_idx,
-            found: sequences.subject_proteins(),
+            subject_proteins: sequences.subject_proteins(),
         }
     }
 
     /// Whether NCBI's scope finds each subject's Bioseq a protein, where the report's sequences
     /// tell (`ReportSequences::subject_proteins`).
-    pub(crate) fn found(&self) -> Option<&'a [bool]> {
-        self.found
+    pub(crate) fn subject_proteins(&self) -> Option<&'a [bool]> {
+        self.subject_proteins
     }
 }
 
@@ -750,7 +750,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => false,
             SeqKey::Subject(s_idx) => self
-                .found
+                .subject_proteins
                 .and_then(|found| found.get(s_idx as usize).copied())
                 .unwrap_or(false),
         }

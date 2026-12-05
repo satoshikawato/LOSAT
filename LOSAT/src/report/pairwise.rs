@@ -5980,7 +5980,7 @@ fn write_anchored_section<W: Write>(
     // the searches' HSPs keep the program's.
     let of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
     let mut hsps = hsps_of(sequences);
-    if let Some(found) = of_query.found() {
+    if let Some(found) = of_query.subject_proteins() {
         hsps.set_subject_proteins(found);
     }
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs

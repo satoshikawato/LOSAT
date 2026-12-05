@@ -242,7 +242,11 @@ fn one_block_of_letters_closed_on_its_words_reports_with_the_switch_are_the_repo
             split.stdout == one_block.stdout,
             "threads {threads}: in-build word-split report differs from one-block search"
         );
-        assert_eq!(split.searches(), 2, "threads {threads}: the two blocks' searches");
+        assert_eq!(
+            split.searches(),
+            2,
+            "threads {threads}: the two blocks' searches"
+        );
     }
 }
 

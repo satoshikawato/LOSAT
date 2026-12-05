@@ -173,6 +173,7 @@ fn x_words_upper_bound(
     query: &[u8],
     batch_locs: &[Vec<(i32, i32)>],
 ) -> f64 {
+    use crate::utils::glibc_fma_libm::GlibcLibm;
     let valid = |residue: u8| usize::from(words.compress_table[residue as usize]) < words.alphabet;
     let mut letters = [0usize; BLASTAA_SIZE];
     let mut offsets = 0usize;
@@ -198,9 +199,9 @@ fn x_words_upper_bound(
             .fold(f64::NEG_INFINITY, f64::max);
         top + row(residue)
             .iter()
-            .map(|&score| (lambda * f64::from(score) - top).exp())
+            .map(|&score| (lambda * f64::from(score) - top).glibc_exp())
             .sum::<f64>()
-            .ln()
+            .glibc_ln()
     };
     let used: Vec<usize> = (0..BLASTAA_SIZE)
         .filter(|&residue| letters[residue] != 0 && valid(residue as u8))
@@ -245,7 +246,7 @@ fn x_words_upper_bound(
         let _ = x_for_each_offset(word_size, query, locs, |_, word| {
             if word.iter().all(|&residue| valid(residue)) {
                 let exponent: f64 = word.iter().map(|&residue| logs[residue as usize]).sum();
-                total += (exponent - lambda * threshold).exp() + 1.0;
+                total += (exponent - lambda * threshold).glibc_exp() + 1.0;
             }
             true
         });
@@ -275,8 +276,8 @@ fn x_waved_cut(
     if !cut || batch_locs.len() <= 1 {
         return (usize::MAX, None);
     }
-    let k_most = k_most_override
-        .unwrap_or(COMPRESSED_HITS_PER_BACKBONE_CELL * (header.backbone_size - 1));
+    let k_most =
+        k_most_override.unwrap_or(COMPRESSED_HITS_PER_BACKBONE_CELL * (header.backbone_size - 1));
     if gate
         && x_words_upper_bound(words, word_size, query, &batch_locs[..batch_locs.len() - 1])
             <= k_most as f64
@@ -1051,27 +1052,24 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 if block_words <= k_most {
                     // Case A: prior words stay within `k_most`, so this batch fits regardless of size.
                     let slots: Vec<usize> = (total_runs..total_runs + cuts.len()).collect();
-                    let (added, added_words, stopped, starts) = x_record_uncapped_runs::<
-                        BLOCK,
-                        CHUNK,
-                        WAVED,
-                    >(
-                        words,
-                        word_size,
-                        query,
-                        &cuts,
-                        &slots,
-                        wave_letters,
-                        others,
-                        wave_buckets,
-                        block_appends,
-                        max_appends,
-                        parts,
-                        passes,
-                        first_cap,
-                        &worker_pool,
-                        &seg_pool,
-                    );
+                    let (added, added_words, stopped, starts) =
+                        x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+                            words,
+                            word_size,
+                            query,
+                            &cuts,
+                            &slots,
+                            wave_letters,
+                            others,
+                            wave_buckets,
+                            block_appends,
+                            max_appends,
+                            parts,
+                            passes,
+                            first_cap,
+                            &worker_pool,
+                            &seg_pool,
+                        );
                     if stopped || block_appends + added > max_appends {
                         block_appends += added;
                         overflow_max = true;
@@ -1424,10 +1422,8 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                                     break;
                                 }
                             }
-                            later_runs[part].fetch_add(
-                                state.worker.targets.len() - before,
-                                Ordering::Relaxed,
-                            );
+                            later_runs[part]
+                                .fetch_add(state.worker.targets.len() - before, Ordering::Relaxed);
                             state.finish(part, wave.buckets);
                         },
                     );

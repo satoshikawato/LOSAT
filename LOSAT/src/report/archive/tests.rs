@@ -306,6 +306,53 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+/// Line RG-F3 item TAG-D (review R-TAGD-1 H1, deltablast row `db.device.dl.apost.close2.11`): a
+/// post saved without being written again (`ArchiveHandle::post`: deltablast's 802.4 of a PSSM
+/// round whose `Close` alone failed) holds the words that standard error showed for it, NCBI's
+/// texts that name NCBI's C++ Toolkit in LOSAT's words, as `report::ostream` posts them; a post in
+/// LOSAT's words and the input's bytes that a post quotes stay as they are. A written post
+/// (`write_post`) is saved as its writer wrote it, not mapped a second time: a query's title that
+/// a warning quotes stays.
+#[test]
+fn a_saved_post_holds_the_words_that_standard_error_shows() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "deltablast",
+            service: "delta_blast",
+            algorithm: Vec::new(),
+            database: Some(b"in/db".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let ncbi = crate::report::ostream::cannot_close_post("deltablast");
+    let shown = crate::wording::internal_names_text(&ncbi).into_owned();
+    assert!(
+        shown.ends_with("Exception: output stream error\n"),
+        "{shown:?}"
+    );
+    handle.post(ERROR, ncbi.as_bytes());
+    handle.post(ERROR, shown.as_bytes());
+    let gap = b"Unknown gap-type: CFastaReader: x\n";
+    handle.post(WARNING, gap);
+    let title = b"Warning: [deltablast] Query_1 q basic_ios::clear: iostream error: a warning\n";
+    let mut seen = Vec::new();
+    handle.write_post(&mut seen, WARNING, title).unwrap();
+    assert_eq!(seen, title);
+    let close = crate::report::diag_log::sanitize(shown.as_bytes());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (ERROR, close.clone()),
+            (ERROR, close),
+            (WARNING, crate::report::diag_log::sanitize(gap)),
+            (WARNING, crate::report::diag_log::sanitize(title)),
+        ]
+    );
+}
+
 /// The writes kept by `RunDiagnostics::keeping` (psiblast's database handler, which NCBI's second
 /// `SetOptions` of a PHI-BLAST search with rounds runs again) are written again in their order,
 /// each as its kind: the post is saved again, the standard error line never (PS8b, probe
@@ -742,11 +789,12 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     .unwrap();
     let post2 = (ERROR, crate::report::diag_log::sanitize(&diag2));
     let post3 = (ERROR, crate::report::diag_log::sanitize(&diag3));
+    // 802.4 in the words that standard error shows for it (`ArchiveHandle::post`).
     let close_post = (
         ERROR,
-        crate::report::diag_log::sanitize(
+        crate::report::diag_log::sanitize(&crate::wording::internal_names_bytes(
             crate::report::ostream::cannot_close_post("deltablast").as_bytes(),
-        ),
+        )),
     );
     assert!(handle.has_messages());
     assert_eq!(

@@ -1,2 +1,2 @@
-- LOSAT Web: in WebKit, a press on a button or a tab no longer moves the page by a pixel now and then, as the control
-  takes its pressed look or as a line comes or goes above it before the release.
+- LOSAT Web: a pressed button or tab no longer moves by a pixel now and then before the release: in WebKit as it
+  takes its pressed look, and in WebKit and Chromium as a line comes or goes above it in the search form or the results.

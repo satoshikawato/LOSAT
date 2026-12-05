@@ -895,7 +895,9 @@ fn write_xml_of<const PHI: bool>(
                 kept.as_mut(),
             )?;
             if let Some(carries) = reports.xml2_carries {
-                carries.xml2.put(format_index, document.document_mut().take_carry());
+                carries
+                    .xml2
+                    .put(format_index, document.document_mut().take_carry());
                 carries.put_kept(format_index, kept.unwrap_or_default());
             }
         }

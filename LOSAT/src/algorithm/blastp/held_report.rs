@@ -68,13 +68,19 @@ pub(crate) struct HeldCarries {
 impl HeldCarries {
     /// The `Search`es that the calls before kept for the format at `format`, leaving none.
     pub(crate) fn take_kept(&self, format: usize) -> Vec<HeldSearch> {
-        let mut kept = self.kept.lock().expect("the kept Searches of the run's formats");
+        let mut kept = self
+            .kept
+            .lock()
+            .expect("the kept Searches of the run's formats");
         kept.get_mut(format).map(std::mem::take).unwrap_or_default()
     }
 
     /// Hands the kept `Search`es `searches` of the format at `format` on to the next call.
     pub(crate) fn put_kept(&self, format: usize, searches: Vec<HeldSearch>) {
-        let mut kept = self.kept.lock().expect("the kept Searches of the run's formats");
+        let mut kept = self
+            .kept
+            .lock()
+            .expect("the kept Searches of the run's formats");
         if kept.len() <= format {
             kept.resize_with(format + 1, Vec::new);
         }

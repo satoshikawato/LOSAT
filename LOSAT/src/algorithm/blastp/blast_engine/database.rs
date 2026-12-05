@@ -2258,6 +2258,16 @@ impl ListedTitles<'_> {
         self.seen().of(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// Whether the query Bioseq that the scope of the call's query `query` finds for the subject
+    /// of rank `rank` is that query's own (`FoundFrom::finds_own`): its query-anchored section
+    /// (outfmt 1 to 4) has that Bioseq on both rows (line RG item X7-3).
+    pub(super) fn found_is_own(&self, query: usize, rank: usize) -> bool {
+        self.listed
+            .ordinals
+            .get(rank)
+            .is_some_and(|&ordinal| self.seen().finds_own(query, ordinal))
+    }
+
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
     /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
     /// the subject's description line in the pairwise report writes (line RG item X7-3).

@@ -90,7 +90,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let end = (to as usize + 1 - shift).min(self.subjects.len(s_idx));
@@ -102,7 +102,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// (`SubjectLetters::held`, line DBID hr-2): its rows read what `GetSeqString` reads of the
     /// holder's vector (outfmt 0's `row_letters::shown_subject_row`). A subject's own letters
     /// hold every row.
-    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, _q_idx: usize, s_idx: u32) -> Option<u32> {
         let s_idx = s_idx as usize;
         self.subjects
             .held(s_idx)
@@ -113,7 +113,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         match self.names {
             SubjectNames::Database {

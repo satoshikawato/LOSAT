@@ -2194,6 +2194,10 @@ pub(super) struct HeldLetters {
     /// The found queries' records of the pairs of `found`, in its order: what the pairwise
     /// reports write in the subjects' places (line RG item X7-3, `report::pairwise::FoundRecords`).
     found_records: Vec<crate::report::pairwise::FoundRecord>,
+    /// The pairs of `found` whose found query is the call's query of the pair itself, ascending:
+    /// its query-anchored section (outfmt 1 to 4) has that one Bioseq on both rows (line RG item
+    /// X7-3, `report::query_bioseq::FoundShown::finds_own`).
+    own: Vec<(u32, u32)>,
 }
 
 /// The end (exclusive, 0-based) of the subject's positions that the rows and the recounts read
@@ -2234,8 +2238,9 @@ impl HeldLetters {
     /// (deltablast's domain sequences from the domain database, `domain`, and the domain
     /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
-    /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
-    /// subject, so that other calls pay one test; `described`: the records of the subjects whose
+    /// query, `database::ListedTitles::found_at`, with whether that query is the call's query
+    /// itself, `found_is_own`; `None` where the scope finds no reported subject, so that other
+    /// calls pay one test; `described`: the records of the subjects whose
     /// description lines write a found query's title, `database::ListedTitles::described_records`,
     /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
     /// (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc`
@@ -2265,10 +2270,10 @@ impl HeldLetters {
         ),
     ) -> Result<Self>
     where
-        F: Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+        F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
     {
         let program = args.app.name();
-        let (found, mut found_records) = found.map_or_else(Default::default, |found| {
+        let (found, mut found_records, own) = found.map_or_else(Default::default, |found| {
             Self::found_pairs(hit_lists, found, args.show_gis)
         });
         if !described.is_empty() {
@@ -2285,6 +2290,7 @@ impl HeldLetters {
         if database.is_none() && found.is_empty() {
             return Ok(Self {
                 found_records,
+                own,
                 ..Self::default()
             });
         }
@@ -2313,6 +2319,7 @@ impl HeldLetters {
             held,
             found,
             found_records,
+            own,
         };
         let letters = (
             ShownQueries::of_shown(query_records, args, phi_shown),
@@ -2401,15 +2408,20 @@ impl HeldLetters {
     /// `psiblast::pssm::ncbistdaa_letters`); and their records (`FoundBioseq::record`) in the same
     /// order, as the pairwise report of a run with or without `-show_gis` shows them
     /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
-    /// not a GI, line RG item X7-3).
+    /// not a GI, line RG item X7-3); and the pairs whose found query is the pair's query itself
+    /// (`HeldLetters::found_is_query`).
     #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],
-        found: &dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+        found: &dyn Fn(
+            usize,
+            usize,
+        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
         show_gis: bool,
     ) -> (
         Vec<((u32, u32), EncodedProtein)>,
         Vec<crate::report::pairwise::FoundRecord>,
+        Vec<(u32, u32)>,
     ) {
         let mut pairs = Vec::new();
         for (query, hit_list) in hit_lists.iter().enumerate() {
@@ -2421,7 +2433,7 @@ impl HeldLetters {
                 let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
                     continue;
                 };
-                let Some(bioseq) = found(query, rank) else {
+                let Some((bioseq, own)) = found(query, rank) else {
                     continue;
                 };
                 let end = hsp_list
@@ -2437,16 +2449,24 @@ impl HeldLetters {
                     (
                         shown_residues(&residues, end),
                         crate::report::pairwise::found_record(bioseq, show_gis),
+                        own,
                     ),
                 ));
             }
         }
         pairs.sort_unstable_by_key(|&(pair, _)| pair);
         pairs.dedup_by_key(|&mut (pair, _)| pair);
-        pairs
-            .into_iter()
-            .map(|(pair, (letters, record))| ((pair, letters), (pair, record)))
-            .unzip()
+        let mut letters = Vec::with_capacity(pairs.len());
+        let mut records = Vec::with_capacity(pairs.len());
+        let mut own_pairs = Vec::new();
+        for (pair, (residues, record, own)) in pairs {
+            letters.push((pair, residues));
+            records.push((pair, record));
+            if own {
+                own_pairs.push(pair);
+            }
+        }
+        (letters, records, own_pairs)
     }
 
     /// The residues (between two sentinels) and length that the reports of the call's query
@@ -2480,6 +2500,17 @@ impl HeldLetters {
     /// (`report::pairwise::FoundRecords`; empty where the scope finds no reported subject).
     pub(super) fn found_records(&self) -> crate::report::pairwise::FoundRecords<'_> {
         crate::report::pairwise::FoundRecords::new(&self.found_records)
+    }
+
+    /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject
+    /// `s_idx` is that query's own (`found_pairs`): the subject's rows in that query's
+    /// query-anchored section are the query's Bioseq (`query_anchored::Hsps::set_query_bioseq`).
+    pub(super) fn found_is_query(&self, q_idx: usize, s_idx: usize) -> bool {
+        !self.own.is_empty()
+            && self
+                .own
+                .binary_search(&(q_idx as u32, s_idx as u32))
+                .is_ok()
     }
 
     /// Whether the reports read no holder's or found query's letters.

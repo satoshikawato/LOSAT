@@ -852,6 +852,41 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
     assert!(tail_read.iter().copied().eq(cut as u32..entries as u32));
 }
 
+// No NCBI counterpart: memory only (line RG item X-bxmem-r). A tail cut from a record block
+// (`x_split_block_tail`) takes a whole block only where glibc maps one (`x_mapped_record_entries`
+// is not 0); elsewhere (wasm32, macOS, Windows, musl) a tail of 64 KiB or more takes its own length,
+// as a smaller tail does everywhere. The rule (`x_tail_capacity`) is checked for both kinds of
+// target on every target, and the record's own split on this one.
+#[test]
+fn a_carried_tail_takes_a_whole_block_only_where_glibc_maps_one() {
+    let mapped = X_MAPPED_BYTES / std::mem::size_of::<u32>();
+    let big = 64 * 1024 / std::mem::size_of::<u32>();
+    for (tail_len, block, mapped, want) in [
+        (big, X_RECORD_BLOCK, mapped, X_RECORD_BLOCK),
+        (big, X_RECORD_BLOCK, 0, big),
+        (big - 1, X_RECORD_BLOCK, mapped, big - 1),
+        (big, 16, mapped, big),
+        (big, 16, 0, big),
+    ] {
+        assert_eq!(
+            x_tail_capacity(tail_len, block, mapped),
+            want,
+            "tail {tail_len}, block {block}, mapped {mapped}"
+        );
+    }
+    let mut block = x_record_block(big + 8);
+    block.extend(0..(big + 8) as u32);
+    let tail = x_split_block_tail::<X_RECORD_BLOCK>(&mut block, 8);
+    assert!(tail.iter().copied().eq(8..(big + 8) as u32));
+    assert_eq!(block.len(), 8);
+    assert_eq!(
+        tail.capacity() >= X_RECORD_BLOCK,
+        x_mapped_record_entries() != 0,
+        "capacity {}",
+        tail.capacity()
+    );
+}
+
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is kept
 // off transparent huge pages (`x_no_huge_pages`), where the kernel has them: its mapping carries the
 // `nh` flag, so a block filled in part holds no page past the entries written.

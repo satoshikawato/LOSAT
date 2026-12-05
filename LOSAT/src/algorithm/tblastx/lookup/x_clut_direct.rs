@@ -1971,22 +1971,37 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     }
 }
 
-// No NCBI counterpart: splits `block[at..]` into a new `Vec<u32>` without poisoning glibc's
-// dynamic `mmap` threshold: tails below 64 KiB stay in the small heap (< 128 KiB initial threshold)
-// and tails >= 64 KiB allocate a full `BLOCK` (`X_MAPPED_BYTES` in production) so freeing them
-// unmaps cleanly and never traps memory in Rayon worker arenas.
+// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
+/// The capacity of a tail of `tail_len` entries cut from a record block of `block` entries
+/// (`x_split_block_tail`), where glibc maps blocks of `mapped` entries (`x_mapped_record_entries`, 0
+/// with another allocator): a tail below 64 KiB stays in the small heap (below glibc's initial
+/// mmap threshold of 128 KiB); a larger one takes a whole block where glibc maps one, so that its
+/// free unmaps it and moves no threshold, and its own length elsewhere (wasm32's memory, which
+/// never shrinks, and other allocators, which return large blocks on their own).
+const fn x_tail_capacity(tail_len: usize, block: usize, mapped: usize) -> usize {
+    if tail_len.saturating_mul(std::mem::size_of::<u32>()) >= 64 * 1024
+        && mapped != 0
+        && block >= mapped
+    {
+        if block > tail_len {
+            block
+        } else {
+            tail_len
+        }
+    } else {
+        tail_len
+    }
+}
+
+// No NCBI counterpart: splits `block[at..]` into a new `Vec<u32>` (of `x_tail_capacity`) without
+// poisoning glibc's dynamic `mmap` threshold, so that freeing it never traps memory in Rayon
+// worker arenas.
 fn x_split_block_tail<const BLOCK: usize>(block: &mut Vec<u32>, at: usize) -> Vec<u32> {
     let tail_len = block.len() - at;
     if tail_len == 0 {
         return Vec::new();
     }
-    let cap = if tail_len.saturating_mul(std::mem::size_of::<u32>()) >= 64 * 1024
-        && BLOCK >= x_mapped_record_entries()
-    {
-        BLOCK.max(tail_len)
-    } else {
-        tail_len
-    };
+    let cap = x_tail_capacity(tail_len, BLOCK, x_mapped_record_entries());
     let mut tail = x_record_block(cap);
     tail.extend_from_slice(&block[at..]);
     block.truncate(at);

@@ -158,7 +158,7 @@ describe('the Data worker while the storage opens', () => {
     const { client, described } = connect(startDataSession({ token: 'tab', locks, opfs }));
     const status = track(client.storageInfo());
     const life = track(client.lifeLock());
-    const saved = track(client.readExample('set', 'https://example.org/set.fa'));
+    const saved = track(client.readExample('pdbaa', 'https://example.org/pdbaa.fa'));
     const kept = track(client.listCounts());
 
     // The paste's reading (application/draft.ts: addSource, previewSource, indexSource) and what follows it before a run.
@@ -249,7 +249,7 @@ describe('the Data worker while the storage opens', () => {
       client.storageInfo(),
       client.openRun('run-1'),
       client.lifeLock(),
-      client.readExample('set', 'https://example.org/set.fa'),
+      client.readExample('pdbaa', 'https://example.org/pdbaa.fa'),
       client.readCounts(9606),
     ].map((call) => call.then(() => 'answered', (error: Error) => error.message));
     const source = await client.addSource(new File([THREE], 'three.fa'));

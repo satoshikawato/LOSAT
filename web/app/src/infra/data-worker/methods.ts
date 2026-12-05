@@ -88,7 +88,7 @@ const complete: [Missing] extends [never] ? true : Missing = true;
 void complete;
 
 /**
- * What a call of the Data worker waits for before the worker serves it (endpoint.ts), one entry per method:
+ * What a call of the Data worker waits for before the worker serves it (serve.ts), one entry per method:
  * - `nothing`: served at once. A source's reading needs nothing of the session's storage: the Data worker keeps a source
  *   as the File it was given and its record tables in memory (DataService). Nor do the engine's calls and the inflation
  *   of a downloaded Example set.

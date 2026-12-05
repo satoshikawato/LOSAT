@@ -538,6 +538,10 @@ pub(crate) enum XFlatBuild<H: XQueryOffset = i32> {
     Table(XFlatCompressedLookup<H>),
     /// More appends than the slices' `u32` offsets take: the reference builder runs instead.
     TooLarge,
+    /// The allocator refused a vector of the table or of its build's record (`XRefused`): the
+    /// search ends out of memory (`NativeError::out_of_memory`), as where the reference builder's
+    /// cells cannot grow; no other builder runs.
+    OutOfMemory,
 }
 
 impl XFlatBuild {
@@ -546,7 +550,106 @@ impl XFlatBuild {
         match self {
             XFlatBuild::Table(table) => XFlatBuild::Table(H::x_from_wide(table)),
             XFlatBuild::TooLarge => XFlatBuild::TooLarge,
+            XFlatBuild::OutOfMemory => XFlatBuild::OutOfMemory,
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1197-1235 (`finalize`'s
+// calloc of the backbone and the pv), :763-767 (a bank's malloc)
+// NCBI's release build writes through the null pointer of a refused calloc or malloc; LOSAT's
+// builders of the flat table take their vectors from these functions, and a refusal ends the build
+// with `XFlatBuild::OutOfMemory`. Each costs one check per allocation, none per append.
+/// The allocator's refusal of a vector of a flat table or of its build's record.
+#[derive(Debug)]
+pub(crate) struct XRefused;
+
+/// Integer types whose all-zero bytes are the value 0 (`x_try_zeroed`).
+///
+/// # Safety
+/// Every bit pattern of zeros must be a valid value of the type.
+pub(crate) unsafe trait XZeroed: Copy {}
+// SAFETY: all-zero bytes are 0 for each of these integer types.
+unsafe impl XZeroed for u16 {}
+// SAFETY: as above.
+unsafe impl XZeroed for u32 {}
+// SAFETY: as above.
+unsafe impl XZeroed for i32 {}
+
+/// `vec![0; n]` (calloc'd as that, so that a large one is mapped and its pages are touched only
+/// when written), or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_zeroed<T: XZeroed>(n: usize) -> Result<Vec<T>, XRefused> {
+    let layout = std::alloc::Layout::array::<T>(n).map_err(|_| XRefused)?;
+    if layout.size() == 0 {
+        return Ok(Vec::new());
+    }
+    #[cfg(test)]
+    x_test_refuses(layout.size())?;
+    // SAFETY: `layout` has a non-zero size (above).
+    let block = unsafe { std::alloc::alloc_zeroed(layout) };
+    if block.is_null() {
+        return Err(XRefused);
+    }
+    // SAFETY: `block` is the global allocator's block of `layout`: `n` entries of `T` at `T`'s
+    // alignment, each all-zero bytes, which is a value of `T` (`XZeroed`).
+    Ok(unsafe { Vec::from_raw_parts(block.cast::<T>(), n, n) })
+}
+
+/// `vector.reserve_exact(additional)`, or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_reserve_exact<T>(
+    vector: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), XRefused> {
+    #[cfg(test)]
+    if vector.capacity() - vector.len() < additional {
+        x_test_refuses(additional.saturating_mul(std::mem::size_of::<T>()))?;
+    }
+    vector.try_reserve_exact(additional).map_err(|_| XRefused)
+}
+
+/// `vector.reserve(additional)` (the same growth), or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_reserve<T>(vector: &mut Vec<T>, additional: usize) -> Result<(), XRefused> {
+    #[cfg(test)]
+    if vector.capacity() - vector.len() < additional {
+        x_test_refuses(additional.saturating_mul(std::mem::size_of::<T>()))?;
+    }
+    vector.try_reserve(additional).map_err(|_| XRefused)
+}
+
+/// `Vec::with_capacity(n)`, or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_with_capacity<T>(n: usize) -> Result<Vec<T>, XRefused> {
+    let mut vector = Vec::new();
+    x_try_reserve_exact(&mut vector, n)?;
+    Ok(vector)
+}
+
+/// `vector.push(value)` (the same growth); `false`, with nothing pushed, where the allocator
+/// refuses the room.
+#[inline(always)]
+pub(crate) fn x_try_push<T>(vector: &mut Vec<T>, value: T) -> bool {
+    if vector.len() == vector.capacity() && x_try_reserve(vector, 1).is_err() {
+        return false;
+    }
+    vector.push(value);
+    true
+}
+
+// No NCBI counterpart: a test's refusal of the flat builders' allocations made on its thread of
+// at least this many bytes (`usize::MAX`: none), so that a test on a 64-bit target meets the
+// allocator's refusal (`x_try_zeroed`, `x_try_reserve_exact`, `x_try_reserve`).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static X_TEST_REFUSED_BYTES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// `XRefused` where a test refuses an allocation of `bytes` (`X_TEST_REFUSED_BYTES`).
+#[cfg(test)]
+fn x_test_refuses(bytes: usize) -> Result<(), XRefused> {
+    if bytes >= X_TEST_REFUSED_BYTES.with(std::cell::Cell::get) {
+        Err(XRefused)
+    } else {
+        Ok(())
     }
 }
 
@@ -611,6 +714,55 @@ trait XSink {
         for &code in codes {
             self.one(partial + u32::from(code) * scale);
         }
+    }
+}
+
+// No NCBI counterpart: the count pass's record of the appends (`x_flat_of`), whose growth the
+// allocator may refuse.
+/// The cells of the appends, in order, and whether the allocator refused their room (`refused`:
+/// the appends after that are not recorded, and the build ends out of memory).
+pub(super) struct XFlatTargets {
+    pub(super) entries: Vec<u32>,
+    pub(super) refused: bool,
+}
+
+impl XFlatTargets {
+    /// Room for `n` more entries (`Vec::reserve`'s growth); `false` once the allocator refused it.
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, n: usize) -> bool {
+        self.refused = self.refused || x_try_reserve(&mut self.entries, n).is_err();
+        !self.refused
+    }
+}
+
+// No NCBI counterpart: the count pass's record of the appends; one check of the room per append
+// or neighbour list, as `Vec::push` and `Vec::extend` make.
+impl XSink for XFlatTargets {
+    #[inline(always)]
+    fn one(&mut self, index: u32) {
+        if self.entries.len() == self.entries.capacity() && !self.grow(1) {
+            return;
+        }
+        self.entries.push(index);
+    }
+
+    #[inline(always)]
+    fn many(&mut self, partial: u32, last: &[u32]) {
+        if self.entries.capacity() - self.entries.len() < last.len() && !self.grow(last.len()) {
+            return;
+        }
+        self.entries
+            .extend(last.iter().map(|&letter| partial + letter));
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
+        if self.entries.capacity() - self.entries.len() < codes.len() && !self.grow(codes.len()) {
+            return;
+        }
+        self.entries
+            .extend(codes.iter().map(|&code| partial + u32::from(code) * scale));
     }
 }
 
@@ -1670,7 +1822,7 @@ const X_COUNT_CHUNK: usize = 1 << 20;
 /// The count pass's state: the cell of each append in order, (query offset, appends) of each query
 /// offset with any, and each cell's count of the appends counted so far.
 struct XCount {
-    targets: Vec<u32>,
+    targets: XFlatTargets,
     per_offset: Vec<(i32, u32)>,
     counts: Vec<u32>,
     counted: usize,
@@ -1680,14 +1832,14 @@ impl XCount {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:787-849 (module header)
     /// Counts the appends recorded since the last call, in order.
     fn count_new(&mut self) {
-        let new = &self.targets[self.counted..];
+        let new = &self.targets.entries[self.counted..];
         for (k, &index) in new.iter().enumerate() {
             if let Some(&ahead) = new.get(k + X_COUNT_AHEAD) {
                 x_prefetch(self.counts.as_ptr().wrapping_add(ahead as usize));
             }
             self.counts[index as usize] += 1;
         }
-        self.counted = self.targets.len();
+        self.counted = self.targets.entries.len();
     }
 }
 
@@ -1760,34 +1912,48 @@ fn x_flat_of<S: CompressedScores>(
     // Count pass, over the segments in order.
     // With `appends` (the caller's count), the record is reserved once; an offset has at most one
     // entry of `per_offset`.
-    let mut st = XCount {
-        targets: Vec::with_capacity(appends.min(max_appends + 1)),
-        per_offset: Vec::with_capacity(if appends > 0 { query.len() } else { 0 }),
-        // One more entry: the counts become the slices' starts.
-        counts: vec![0u32; backbone_size + 1],
-        counted: 0,
+    let count = || -> Result<XCount, XRefused> {
+        Ok(XCount {
+            targets: XFlatTargets {
+                entries: x_try_with_capacity(appends.min(max_appends + 1))?,
+                refused: false,
+            },
+            per_offset: x_try_with_capacity(if appends > 0 { query.len() } else { 0 })?,
+            // One more entry: the counts become the slices' starts.
+            counts: x_try_zeroed(backbone_size + 1)?,
+            counted: 0,
+        })
+    };
+    let Ok(mut st) = count() else {
+        return Some(XFlatBuild::OutOfMemory);
     };
     let completed = x_for_each_offset(word_size, query, locations, |offset, word| {
-        let before = st.targets.len();
+        let before = st.targets.entries.len();
         words.for_each_word(word, &mut st.targets);
-        let appends = st.targets.len() - before;
-        if appends != 0 {
-            st.per_offset.push((offset, appends as u32));
+        let appends = st.targets.entries.len() - before;
+        if appends != 0 && !x_try_push(&mut st.per_offset, (offset, appends as u32)) {
+            st.targets.refused = true;
         }
-        if st.targets.len() > max_appends {
+        if st.targets.entries.len() > max_appends || st.targets.refused {
             return false;
         }
-        if st.targets.len() - st.counted >= count_chunk {
+        if st.targets.entries.len() - st.counted >= count_chunk {
             st.count_new();
         }
         true
     });
     if !completed {
-        return Some(XFlatBuild::TooLarge);
+        return Some(if st.targets.refused {
+            XFlatBuild::OutOfMemory
+        } else {
+            XFlatBuild::TooLarge
+        });
     }
     st.count_new();
     let XCount {
-        targets,
+        targets: XFlatTargets {
+            entries: targets, ..
+        },
         per_offset,
         counts: mut starts,
         ..
@@ -1806,7 +1972,9 @@ fn x_flat_of<S: CompressedScores>(
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
-    let mut pv = vec![0u32; (backbone_size >> pv_array_bts) + 1];
+    let Ok(mut pv) = x_try_zeroed::<u32>((backbone_size >> pv_array_bts) + 1) else {
+        return Some(XFlatBuild::OutOfMemory);
+    };
     let mut longest_chain = 0i32;
     // The cells whose scan order is not the order of their appends (more than 5 offsets).
     let mut overflowed: Vec<u32> = Vec::new();
@@ -1818,8 +1986,10 @@ fn x_flat_of<S: CompressedScores>(
         if count > 0 {
             compressed_pv_set(&mut pv, index, pv_array_bts);
             longest_chain = longest_chain.max(count as i32);
-            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                overflowed.push(index as u32);
+            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1
+                && !x_try_push(&mut overflowed, index as u32)
+            {
+                return Some(XFlatBuild::OutOfMemory);
             }
         }
         total += count;
@@ -1831,7 +2001,9 @@ fn x_flat_of<S: CompressedScores>(
     // start, so then entry `index` is cell `index`'s start and the last entry the number of hits. Then
     // each cell of more than 5 offsets puts o_k at `x_emission_position(k, n)` (cells of 5 or fewer:
     // position k).
-    let mut hits = vec![0i32; total as usize];
+    let Ok(mut hits) = x_try_zeroed::<i32>(total as usize) else {
+        return Some(XFlatBuild::OutOfMemory);
+    };
     let mut at = 0usize;
     for &(query_offset, appends) in &per_offset {
         let end = at + appends as usize;
@@ -4801,6 +4973,7 @@ pub(crate) fn x_bp_build_compressed_lookup(
         // builds its table itself (`XFlatArgs::x_ahead`).
         XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -4859,7 +5032,9 @@ pub(crate) fn x_bp_flat_ahead_table(
 ) -> Option<XFlatCompressedLookup> {
     match x_clut_par::x_flat_ahead_stripes_in_pool(matrix, appends, query, pool, spare, segments)? {
         XFlatBuild::Table(table) => Some(table),
-        XFlatBuild::TooLarge => None,
+        // A build ahead that the allocator refuses gives no table either: the block builds its
+        // own after its predecessor's table is freed (`blast_engine/x_lookup_ahead.rs`).
+        XFlatBuild::TooLarge | XFlatBuild::OutOfMemory => None,
     }
 }
 
@@ -4941,6 +5116,7 @@ pub(crate) fn x_tbn_build_compressed_lookup_of(
     match built? {
         XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5007,6 +5183,7 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
             return match built? {
                 XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
                 XFlatBuild::TooLarge => reference(),
+                XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
             };
         }
         XBucketBuild::Declined => x_flat_in_parts::<i32>(
@@ -5032,6 +5209,7 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
     match wide_built? {
         XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Wide(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5088,6 +5266,7 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
             // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
             // builds its table itself (`XFlatArgs::x_ahead`).
             XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
+            XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
             XFlatBuild::TooLarge => {
                 try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
                     .map(|built| built.map(XCompressedLookup::Reference))
@@ -5177,6 +5356,7 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
     match built? {
         XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5298,6 +5478,7 @@ fn x_build_compressed_on(
     match built? {
         XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 

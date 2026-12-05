@@ -45,6 +45,13 @@
 //!   first offset (a chunk's offsets lie within 2^16 of it): nothing is lost.
 //! - `TooLarge` (the reference builder runs) when the appends pass `x_max_appends`, as the serial
 //!   builder's bound; the reference builder then makes the table.
+//! - `OutOfMemory` (item X-wasmcell of line RG-X: the search ends out of memory, no other builder
+//!   runs) when the allocator refuses a vector whose size grows with the input or the backbone: the
+//!   record of a chunk's appends, its pieces and segments, the words' starts kept, the stripes'
+//!   scratch, the table's vectors (`x_try_zeroed`, `x_try_reserve` and the like, one check per
+//!   allocation and none per append). A task that meets the refusal stops its pass as `TooLarge`
+//!   does (`too_large`) and notes it (`refused`, read once after the pass; a stripe's result is
+//!   `None`), so that no task panics or writes past a refused vector, and the build ends.
 //!
 //! The cuts (chunks, stripes) depend on the thread count; by the above the table does not. The chunks'
 //! sizes are guided (item SC2d-2, `XChunkSizes::Guided`): a chunk takes the offsets left over
@@ -307,24 +314,31 @@ impl<'r> XSegmentOut<'r> {
     }
 
     /// `n` entries for one piece (each range is taken once; the piece writes every entry of it
-    /// before any is read): the segment's slot, the range's start, the range.
-    fn take(&mut self, n: usize) -> (usize, usize, &mut [u32]) {
+    /// before any is read): the segment's slot, the range's start, the range; `XRefused` where the
+    /// allocator refuses a new segment or its slot (the task then takes no more ranges: its pass
+    /// ends out of memory).
+    fn take(&mut self, n: usize) -> Result<(usize, usize, &mut [u32]), XRefused> {
         if self.segment.len() - self.used < n {
             self.finish();
+            // No segment (`finish` moved it to its slot) until a new one is made: after a refusal
+            // below, `finish` moves nothing over a slot and the next `take` reads no stale `used`.
+            self.index = usize::MAX;
+            self.used = 0;
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            self.index = registry.len();
-            registry.push(Vec::new());
+            if !x_try_push(&mut *registry, Vec::new()) {
+                return Err(XRefused);
+            }
+            self.index = registry.len() - 1;
             drop(registry);
             // A kept segment's values are not read: the range is written before it is read.
-            self.segment = self
-                .pool
-                .and_then(|pool| pool.take(n))
-                .unwrap_or_else(|| vec![0u32; n.max(self.size)]);
-            self.used = 0;
+            self.segment = match self.pool.and_then(|pool| pool.take(n)) {
+                Some(kept) => kept,
+                None => x_try_zeroed(n.max(self.size))?,
+            };
         }
         let at = self.used;
         self.used += n;
-        (self.index, at, &mut self.segment[at..at + n])
+        Ok((self.index, at, &mut self.segment[at..at + n]))
     }
 
     /// Moves the segment to its slot, cut to the entries the chunks took (item SC2d-2: a kept
@@ -347,7 +361,8 @@ impl Drop for XSegmentOut<'_> {
 /// A task's scratch in the appends pass: a chunk's targets and appends per offset, and the task's
 /// segment of packed appends.
 struct XAppendsScratch<'r> {
-    targets: Vec<u32>,
+    /// The record of the chunk's appends, whose growth the allocator may refuse (`x_flat_of`'s).
+    targets: XFlatTargets,
     per_offset: Vec<(i32, u32)>,
     out: XSegmentOut<'r>,
 }
@@ -359,7 +374,10 @@ impl<'r> XAppendsScratch<'r> {
         pool: Option<&'r XSegmentPool>,
     ) -> Self {
         Self {
-            targets: Vec::new(),
+            targets: XFlatTargets {
+                entries: Vec::new(),
+                refused: false,
+            },
             per_offset: Vec::new(),
             out: XSegmentOut::new(registry, segment, pool),
         }
@@ -539,9 +557,10 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
 /// of its block (`x_flat_args.x_ahead`, the switch's mode on): the one-latch appends pass with the
 /// extra tasks, on `pool`'s threads; the second part (`x_flat_ahead_stripes_in_pool`) runs once the
 /// block search's thread has made the table's vectors ready (module header). `None` where the build
-/// ends at the appends pass (`TooLarge`, or a backbone past the stripes, whose serial builder a build
-/// ahead does not run: it would allocate the table on a pool thread) or the mode is `Off`: the block
-/// then builds its table itself. `pool` has more than one thread.
+/// ends at the appends pass (`TooLarge`; `OutOfMemory`, item X-wasmcell of line RG-X; or a backbone
+/// past the stripes, whose serial builder a build ahead does not run: it would allocate the table on
+/// a pool thread) or the mode is `Off`: the block then builds its table itself, after its
+/// predecessor's table is freed (`blast_engine/x_lookup_ahead.rs`). `pool` has more than one thread.
 pub(super) fn x_flat_ahead_appends_in_pool(
     matrix: ScoringMatrix,
     word_size: usize,
@@ -700,27 +719,33 @@ impl<H> XFlatSpare<H> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1217-1219 (`finalize`)
-// Buffer reuse (LOSAT_X_BPLKPAHEAD): the PV array is zeroed as `calloc` zeroes NCBI's.
-/// `len` zeroed entries in `pv`'s buffer, which has the room (`XFlatSpare::x_room_for`).
-fn x_zeroed_in(mut pv: Vec<u32>, len: usize) -> Vec<u32> {
-    debug_assert!(pv.capacity() >= len);
+// Buffer reuse (LOSAT_X_BPLKPAHEAD, LOSAT_X_BXCLUTPOOL): the PV array is zeroed as `calloc` zeroes
+// NCBI's.
+/// `len` zeroed entries in `pv`'s buffer where it has the room (a build ahead's,
+/// `XFlatSpare::x_room_for`, or a lent set's), else in a fresh zeroed vector (`x_zeroed_on`'s);
+/// `XRefused` where the allocator refuses that one.
+fn x_zeroed_in(mut pv: Vec<u32>, len: usize) -> Result<Vec<u32>, XRefused> {
+    if pv.capacity() < len {
+        return x_try_zeroed(len);
+    }
     pv.clear();
     pv.resize(len, 0);
-    pv
+    Ok(pv)
 }
 
 // No NCBI counterpart: buffer reuse (LOSAT_X_BPLKPFLAT; module header: no entry is read before the
 // stripes write it). It changes no value NCBI computes.
 /// `len` entries in `spare`'s buffer when it has room for them (its values kept, new entries 0),
-/// else in a fresh zeroed vector; and whether `spare`'s buffer was used.
-fn x_reuse<T: Copy + Default>(spare: Vec<T>, len: usize) -> (Vec<T>, bool) {
+/// else in a fresh zeroed vector; and whether `spare`'s buffer was used. `XRefused` where the
+/// allocator refuses the fresh vector.
+fn x_reuse<T: XZeroed + Default>(spare: Vec<T>, len: usize) -> Result<(Vec<T>, bool), XRefused> {
     if spare.capacity() == 0 || spare.capacity() < len {
         drop(spare);
-        return (vec![T::default(); len], false);
+        return Ok((x_try_zeroed(len)?, false));
     }
     let mut reused = spare;
     reused.resize(len, T::default());
-    (reused, true)
+    Ok((reused, true))
 }
 
 // No NCBI counterpart: how a pass's items reach the pool's threads (LOSAT_X_BPLKPFLAT). Scheduling
@@ -1206,8 +1231,13 @@ impl XChunkSizes<'_> {
 }
 
 /// The lookup segments' offsets cut into chunks (module header) of the sizes of `sizes`, fewer
-/// where the offsets would pass `X_OFFSET_SPAN`.
-fn x_chunks(word_size: usize, locations: &[(i32, i32)], sizes: XChunkSizes<'_>) -> Vec<XChunk> {
+/// where the offsets would pass `X_OFFSET_SPAN`; `XRefused` where the allocator refuses the room
+/// of the chunks or of their ranges (one check per chunk or range, `x_try_push`).
+fn x_chunks(
+    word_size: usize,
+    locations: &[(i32, i32)],
+    sizes: XChunkSizes<'_>,
+) -> Result<Vec<XChunk>, XRefused> {
     let word = word_size as i64;
     let mut chunks: Vec<XChunk> = Vec::new();
     // The offsets in the chunks so far (the open one's included).
@@ -1224,7 +1254,9 @@ fn x_chunks(word_size: usize, locations: &[(i32, i32)], sizes: XChunkSizes<'_>) 
                     && from < i64::from(chunk.base) + X_OFFSET_SPAN);
             if !joins {
                 if let Some((chunk, _, _)) = open.take() {
-                    chunks.push(chunk);
+                    if !x_try_push(&mut chunks, chunk) {
+                        return Err(XRefused);
+                    }
                 }
                 open = Some((
                     XChunk {
@@ -1242,18 +1274,23 @@ fn x_chunks(word_size: usize, locations: &[(i32, i32)], sizes: XChunkSizes<'_>) 
                 .min(to - from + 1)
                 .min(i64::from(chunk.base) + X_OFFSET_SPAN - from);
             // Offsets from..=from + take - 1: the segment's right end less what follows them.
-            chunk
-                .pieces
-                .push((from as i32, (from + take - 1 + word - 1) as i32));
+            if !x_try_push(
+                &mut chunk.pieces,
+                (from as i32, (from + take - 1 + word - 1) as i32),
+            ) {
+                return Err(XRefused);
+            }
             *count += take as usize;
             placed += take as usize;
             from += take;
         }
     }
     if let Some((chunk, _, _)) = open.take() {
-        chunks.push(chunk);
+        if !x_try_push(&mut chunks, chunk) {
+            return Err(XRefused);
+        }
     }
-    chunks
+    Ok(chunks)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (`x_chunks`) and
@@ -1262,7 +1299,10 @@ fn x_chunks(word_size: usize, locations: &[(i32, i32)], sizes: XChunkSizes<'_>) 
 /// last one fewer; none for a chunk of no appends), each sorted by stripe into the task's segment as
 /// soon as it is full, so that the scratch holds at most a piece (item SC2d-2); the pieces in order
 /// hold the chunk's appends in order. None when the appends of all chunks pass `max_appends` (then
-/// `too_large`). The pieces' `chunk` is left 0 (the pass sets it).
+/// `too_large`), or where the allocator refuses the room of the record, of a piece (its stripes'
+/// starts, its range of a segment, its entry) or of an offset's entry (item X-wasmcell of line RG-X:
+/// then `refused`, and `too_large`, which stops the pass's other chunks as past `max_appends`). The
+/// pieces' `chunk` is left 0 (the pass sets it).
 ///
 /// Item SC9i of line NP: the words' starts (`XWords::word_start`) are read from `starts` where the
 /// chunk's are kept (the later waves), else made from the query; with `XStarts::Keep` (the first of
@@ -1278,6 +1318,7 @@ fn x_chunk_appends(
     piece_appends: usize,
     appended: &AtomicUsize,
     too_large: &AtomicBool,
+    refused: &AtomicBool,
     starts: XStarts<'_>,
     scratch: &mut XAppendsScratch<'_>,
 ) -> (Vec<XChunkAppends>, Vec<XWordStart>) {
@@ -1286,7 +1327,7 @@ fn x_chunk_appends(
         per_offset,
         out,
     } = scratch;
-    targets.clear();
+    targets.entries.clear();
     per_offset.clear();
     let mut pieces = Vec::new();
     let mut kept = Vec::new();
@@ -1302,21 +1343,37 @@ fn x_chunk_appends(
         }
         !too_large.load(Ordering::Relaxed)
     };
-    // The bookkeeping after an offset's appends (`targets[before..]`); `false` past `max_appends`.
-    let mut after = |offset: i32, before: usize, targets: &mut Vec<u32>| {
-        let appends = targets.len() - before;
-        if appends != 0 {
-            per_offset.push((offset, appends as u32));
+    // The allocator refused a vector of the chunk's: the pass ends out of memory, and its other
+    // chunks stop as past `max_appends`.
+    let refuse = || {
+        refused.store(true, Ordering::Relaxed);
+        too_large.store(true, Ordering::Relaxed);
+    };
+    // The bookkeeping after an offset's appends (`targets.entries[before..]`); `false` past
+    // `max_appends` or where the allocator refused a vector. The record's refusal is read here, once
+    // per offset, where the offset's other tests are: the record keeps no append after it, so the
+    // tests of the appends would not end the chunk.
+    let mut after = |offset: i32, before: usize, targets: &mut XFlatTargets| {
+        let appends = targets.entries.len() - before;
+        if appends != 0 && !x_try_push(per_offset, (offset, appends as u32)) {
+            targets.refused = true;
+        }
+        if targets.refused {
+            refuse();
+            return false;
         }
         unreported += appends;
         if unreported >= X_COUNT_CHUNK && !report(std::mem::take(&mut unreported)) {
             return false;
         }
-        if targets.len() >= piece_appends {
-            pieces.push(x_sorted_piece(
-                targets, per_offset, chunk.base, shift, wave, out,
-            ));
-            targets.clear();
+        if targets.entries.len() >= piece_appends {
+            if !x_sorted_piece(&targets.entries, per_offset, chunk.base, shift, wave, out)
+                .is_ok_and(|piece| x_try_push(&mut pieces, piece))
+            {
+                refuse();
+                return false;
+            }
+            targets.entries.clear();
             per_offset.clear();
         }
         true
@@ -1325,7 +1382,7 @@ fn x_chunk_appends(
         // One wave: every cell, as `XWords::for_each_word` gives them.
         XStarts::Make => {
             x_for_each_offset(words.word_length, query, &chunk.pieces, |offset, word| {
-                let before = targets.len();
+                let before = targets.entries.len();
                 words.for_each_word(word, targets);
                 after(offset, before, targets)
             });
@@ -1335,8 +1392,11 @@ fn x_chunk_appends(
                 let Some(start) = words.word_start(word, offset) else {
                     return true;
                 };
-                kept.push(start);
-                let before = targets.len();
+                // A refused room of the starts kept ends the chunk as the record's (`after`).
+                if !x_try_push(&mut kept, start) {
+                    targets.refused = true;
+                }
+                let before = targets.entries.len();
                 words.for_each_word_from(&start, word, &wave.letters, targets);
                 after(offset, before, targets)
             });
@@ -1344,7 +1404,7 @@ fn x_chunk_appends(
         XStarts::Kept(kept_starts) => {
             for start in kept_starts {
                 let at = start.offset as usize;
-                let before = targets.len();
+                let before = targets.entries.len();
                 words.for_each_word_from(
                     start,
                     &query[at..at + words.word_length],
@@ -1360,10 +1420,12 @@ fn x_chunk_appends(
     if !report(unreported) {
         return (Vec::new(), Vec::new());
     }
-    if !targets.is_empty() {
-        pieces.push(x_sorted_piece(
-            targets, per_offset, chunk.base, shift, wave, out,
-        ));
+    if !targets.entries.is_empty()
+        && !x_sorted_piece(&targets.entries, per_offset, chunk.base, shift, wave, out)
+            .is_ok_and(|piece| x_try_push(&mut pieces, piece))
+    {
+        refuse();
+        return (Vec::new(), Vec::new());
     }
     (pieces, kept)
 }
@@ -1389,7 +1451,8 @@ enum XStarts<'a> {
 /// The appends `targets` of the offsets `per_offset` (each offset with its number of appends, in
 /// order; offsets of a chunk whose first offset is `base`), sorted by stripe, stably (counting sort),
 /// into a range of the task's segment `out`. A target is its cell less the wave's first cell
-/// (`XWords::for_each_word_in`).
+/// (`XWords::for_each_word_in`). `XRefused` where the allocator refuses the room of the stripes'
+/// starts or cursors or of a new segment (item X-wasmcell of line RG-X).
 fn x_sorted_piece(
     targets: &[u32],
     per_offset: &[(i32, u32)],
@@ -1397,19 +1460,21 @@ fn x_sorted_piece(
     shift: usize,
     wave: &XWave,
     out: &mut XSegmentOut<'_>,
-) -> XChunkAppends {
+) -> Result<XChunkAppends, XRefused> {
     // The wave's stripes, from its first cell (the targets lie in its cells, from it).
     let stripes = wave.stripes;
-    let mut stripe_starts = vec![0u32; stripes + 1];
+    let mut stripe_starts = x_try_zeroed::<u32>(stripes + 1)?;
     for &index in targets {
         stripe_starts[(index >> shift) as usize + 1] += 1;
     }
     for j in 0..stripes {
         stripe_starts[j + 1] += stripe_starts[j];
     }
-    let mut cursors = stripe_starts[..stripes].to_vec();
+    // `stripe_starts[..stripes].to_vec()`.
+    let mut cursors = x_try_with_capacity::<u32>(stripes)?;
+    cursors.extend_from_slice(&stripe_starts[..stripes]);
     let len = targets.len();
-    let (segment, at_segment, packed) = out.take(len);
+    let (segment, at_segment, packed) = out.take(len)?;
     let mask = (1u32 << shift) - 1;
     let mut at = 0usize;
     for &(query_offset, appends) in per_offset {
@@ -1423,13 +1488,13 @@ fn x_sorted_piece(
         }
         at = end;
     }
-    XChunkAppends {
+    Ok(XChunkAppends {
         chunk: 0,
         segment,
         at: at_segment,
         len,
         stripe_starts,
-    }
+    })
 }
 
 /// One stripe's part of the table.
@@ -1468,12 +1533,13 @@ struct XStripeCounts {
 // module header of `x_clut_direct.rs`), :1197-1235 (`finalize`) and
 // c++/src/algo/blast/core/blast_aascan.c:348-396 (the scan order, module header of
 // `x_clut_direct.rs`)
-/// The count, layout and fill of one stripe (module header).
+/// The count, layout and fill of one stripe (module header); `None`, with no slot of the stripe's
+/// hits written, where the allocator refuses the room of its counts (item X-wasmcell of line RG-X).
 fn x_stripe_build<H: XQueryOffset>(
     part: XStripe<'_, H>,
     chunks: &[XChunk],
     appends: &XAppends,
-) -> XStripeCounts {
+) -> Option<XStripeCounts> {
     let XStripe {
         first,
         local,
@@ -1493,7 +1559,7 @@ fn x_stripe_build<H: XQueryOffset>(
     };
 
     // Count: each cell's appends in the serial order.
-    let mut counts = vec![0u32; starts.len()];
+    let mut counts = x_try_zeroed::<u32>(starts.len()).ok()?;
     for (_, part) in parts() {
         for &packed in part {
             counts[(packed >> 16) as usize] += 1;
@@ -1547,7 +1613,7 @@ fn x_stripe_build<H: XQueryOffset>(
         }
         begin = end;
     }
-    XStripeCounts { nonempty, longest }
+    Some(XStripeCounts { nonempty, longest })
 }
 
 /// LOSAT_X_BPSTRIPEFILL: a thread's scratch for `x_stripe_fill`: the copy of the stripe's parts,
@@ -1557,13 +1623,14 @@ type XFillScratch = (Vec<u32>, Vec<u32>, Vec<u32>);
 // NCBI reference (598d8ae6): as `x_stripe_build` (c++/src/algo/blast/core/blast_aalookup.c:787-849, :1197-1235)
 /// LOSAT_X_BPSTRIPEFILL: `x_stripe_build` with the stripe's parts of the chunks read once, in chunk
 /// order, into a copy while the cells are counted; the layout and the fill from the copy (module
-/// header).
+/// header). `None`, with no slot of the stripe's hits written, where the allocator refuses the
+/// room of the scratch's vectors (item X-wasmcell of line RG-X).
 fn x_stripe_fill<H: XQueryOffset>(
     part: XStripe<'_, H>,
     chunks: &[XChunk],
     appends: &XAppends,
     scratch: &mut XFillScratch,
-) -> XStripeCounts {
+) -> Option<XStripeCounts> {
     let XStripe {
         first,
         local,
@@ -1574,9 +1641,11 @@ fn x_stripe_fill<H: XQueryOffset>(
     } = part;
     let (copy, counts, overflowed) = scratch;
     counts.clear();
+    // The growth of `resize` and `reserve`.
+    x_try_reserve(counts, starts.len()).ok()?;
     counts.resize(starts.len(), 0);
     copy.clear();
-    copy.reserve(hits.len());
+    x_try_reserve(copy, hits.len()).ok()?;
     let part_of = |piece: &XChunkAppends| {
         piece.stripe_starts[local] as usize..piece.stripe_starts[local + 1] as usize
     };
@@ -1604,8 +1673,10 @@ fn x_stripe_fill<H: XQueryOffset>(
             if !pv.is_empty() {
                 pv[cell >> PV_ARRAY_BTS] |= 1u32 << ((first + cell) & PV_ARRAY_MASK);
             }
-            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                overflowed.push(cell as u32);
+            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1
+                && !x_try_push(overflowed, cell as u32)
+            {
+                return None;
             }
         }
         *cursor = slot;
@@ -1638,7 +1709,7 @@ fn x_stripe_fill<H: XQueryOffset>(
         let end = counts[cell] as usize;
         x_to_scan_order(&mut hits[begin..end]);
     }
-    XStripeCounts { nonempty, longest }
+    Some(XStripeCounts { nonempty, longest })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (the passes) and
@@ -1745,11 +1816,41 @@ fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
 )]
 enum XFlatStage<H: XQueryOffset = i32> {
     /// The build's outcome without a stripes pass: the serial builder's (a backbone past the
-    /// stripes), `TooLarge`, or none (no score matrix for the alphabet).
+    /// stripes), `TooLarge`, `OutOfMemory`, or none (no score matrix for the alphabet).
     Built(Option<XFlatBuild<H>>),
     /// The appends, for the stripes pass.
     Appends(XFlatAppends),
 }
+
+// No NCBI counterpart: why a pass of the parallel build ends without its result (item X-wasmcell
+// of line RG-X); it changes no value NCBI computes.
+/// The end of the build before its table: `XFlatBuild::TooLarge` or `XFlatBuild::OutOfMemory`.
+#[derive(Clone, Copy)]
+enum XFlatStop {
+    /// The appends pass `max_appends`.
+    TooLarge,
+    /// The allocator refused a vector (`XRefused`).
+    OutOfMemory,
+}
+
+impl From<XRefused> for XFlatStop {
+    fn from(_: XRefused) -> Self {
+        XFlatStop::OutOfMemory
+    }
+}
+
+impl XFlatStop {
+    /// The build's outcome.
+    fn x_built<H: XQueryOffset>(self) -> XFlatBuild<H> {
+        match self {
+            XFlatStop::TooLarge => XFlatBuild::TooLarge,
+            XFlatStop::OutOfMemory => XFlatBuild::OutOfMemory,
+        }
+    }
+}
+
+// SAFETY: all-zero bytes are 0 for `usize` (`x_try_zeroed` of the stripes' hits, `x_wave_appends`).
+unsafe impl XZeroed for usize {}
 
 // No NCBI counterpart: the values the build's first pass hands to its second (module header, item
 // SC2d); it changes no value NCBI computes.
@@ -1831,7 +1932,18 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     } else {
         XChunkSizes::List(cuts.chunk_sizes)
     };
-    let chunks = x_chunks(word_size, locations, sizes);
+    // LOSAT_X_BPLKPFLAT: where the build ends here, the reference builder makes this table
+    // (`TooLarge`) or the search ends (`OutOfMemory`); the spare's vectors are not kept beside it
+    // (module header).
+    let stop = |end: XFlatStop| {
+        if let Some(spare) = cuts.spare {
+            drop(spare.take());
+        }
+        XFlatStage::Built(Some(end.x_built()))
+    };
+    let Ok(chunks) = x_chunks(word_size, locations, sizes) else {
+        return stop(XFlatStop::OutOfMemory);
+    };
     // LOSAT_X_BPSTRIPEFILL (module header).
     let fill = cuts.stripe_fill && matches!(cuts.passes, XPasses::OneLatch(_));
     // Item SC9i of line NP: the waves (module header); one for a build ahead of its block, whose two
@@ -1862,7 +1974,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     // The first wave's appends, sorted by stripe.
     let appended = AtomicUsize::new(0);
     let wave = x_wave(0, wave_letters, &header, shift);
-    let Some((appends, stripe_hits, word_starts)) = x_wave_appends(
+    let (appends, stripe_hits, word_starts) = match x_wave_appends(
         &words,
         query,
         &chunks,
@@ -1877,13 +1989,9 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
         cuts.passes,
         waves > 1,
         None,
-    ) else {
-        // LOSAT_X_BPLKPFLAT: the reference builder makes this table; the spare's vectors are not
-        // kept beside it (module header).
-        if let Some(spare) = cuts.spare {
-            drop(spare.take());
-        }
-        return XFlatStage::Built(Some(XFlatBuild::TooLarge));
+    ) {
+        Ok(made) => made,
+        Err(end) => return stop(end),
     };
     XFlatStage::Appends(XFlatAppends {
         header,
@@ -1928,10 +2036,12 @@ fn x_wave(wave: usize, letters: usize, header: &XHeader, shift: usize) -> XWave 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (`x_chunks`)
 /// The appends pass of one wave: the chunks' appends to the wave's cells (`x_chunk_appends`), sorted
 /// by stripe, on `threads` tasks (`passes`: the extra tasks of the one-latch passes run in the first
-/// wave's pass), and each of the wave's stripes' hits. `None` when the appends of all chunks of all
-/// waves so far (`appended`) pass `max_appends`. The chunks' words' starts as `x_chunk_appends`
-/// takes them: from `kept` (each chunk's) where given, else from the query, and with `keep` returned
-/// (each chunk's; else none).
+/// wave's pass), and each of the wave's stripes' hits. `XFlatStop::TooLarge` when the appends of all
+/// chunks of all waves so far (`appended`) pass `max_appends`; `XFlatStop::OutOfMemory` where the
+/// allocator refuses a vector of the pass (a chunk's, `x_chunk_appends`, read once after the pass,
+/// or the wave's: one check per vector, item X-wasmcell of line RG-X). The chunks' words' starts as
+/// `x_chunk_appends` takes them: from `kept` (each chunk's) where given, else from the query, and
+/// with `keep` returned (each chunk's; else none).
 #[allow(clippy::too_many_arguments)]
 fn x_wave_appends(
     words: &XWords<'_>,
@@ -1948,8 +2058,9 @@ fn x_wave_appends(
     passes: XPasses<'_>,
     keep: bool,
     kept: Option<&[Vec<XWordStart>]>,
-) -> Option<(XAppends, Vec<usize>, Vec<Vec<XWordStart>>)> {
+) -> Result<(XAppends, Vec<usize>, Vec<Vec<XWordStart>>), XFlatStop> {
     let too_large = AtomicBool::new(false);
+    let refused = AtomicBool::new(false);
     let registry: Mutex<Vec<Vec<u32>>> = Mutex::new(Vec::new());
     let chunk_appends = |scratch: &mut XAppendsScratch<'_>, index: usize| {
         let starts = match (kept, keep) {
@@ -1967,6 +2078,7 @@ fn x_wave_appends(
             piece_appends,
             appended,
             &too_large,
+            &refused,
             starts,
             scratch,
         )
@@ -2000,14 +2112,20 @@ fn x_wave_appends(
         ),
     };
     if too_large.load(Ordering::Relaxed) {
-        return None;
+        return Err(if refused.load(Ordering::Relaxed) {
+            XFlatStop::OutOfMemory
+        } else {
+            XFlatStop::TooLarge
+        });
     }
 
     // Each stripe's hits: its appends in all chunks.
     // Every task has ended: its segments are in their slots.
-    let mut starts_kept = Vec::with_capacity(if keep { chunks.len() } else { 0 });
+    let mut starts_kept = x_try_with_capacity(if keep { chunks.len() } else { 0 })?;
     let mut pieces = Vec::new();
     for (index, (chunk_pieces, chunk_starts)) in chunk_list.into_iter().enumerate() {
+        // The room `extend` would make (the same growth).
+        x_try_reserve(&mut pieces, chunk_pieces.len())?;
         pieces.extend(chunk_pieces.into_iter().map(|mut piece| {
             piece.chunk = index;
             piece
@@ -2022,13 +2140,13 @@ fn x_wave_appends(
             .unwrap_or_else(PoisonError::into_inner),
         pieces,
     };
-    let mut stripe_hits = vec![0usize; wave.stripes];
+    let mut stripe_hits = x_try_zeroed::<usize>(wave.stripes)?;
     for piece in &appends.pieces {
         for (hits, bounds) in stripe_hits.iter_mut().zip(piece.stripe_starts.windows(2)) {
             *hits += (bounds[1] - bounds[0]) as usize;
         }
     }
-    Some((appends, stripe_hits, starts_kept))
+    Ok((appends, stripe_hits, starts_kept))
 }
 
 // The second pass of `x_flat_parallel_on` (module header): the stripes (count, layout and fill) of
@@ -2088,13 +2206,15 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         Some(lent) => (Some((lent.starts, lent.hits)), lent.pv),
         None => (None, Vec::new()),
     };
+    // Item X-wasmcell of line RG-X: a vector the allocator refuses (the PV array, the starts, the
+    // hits, a wave's) ends the build out of memory, one check per vector.
     let mut pv = if pv_in_stripes {
-        match x_ahead_pv.take() {
-            Some(buffer) => x_zeroed_in(buffer, (backbone_size >> PV_ARRAY_BTS) + 1),
-            None => x_zeroed_on(
-                std::mem::take(&mut lent_pv),
-                (backbone_size >> PV_ARRAY_BTS) + 1,
-            ),
+        let buffer = x_ahead_pv
+            .take()
+            .unwrap_or_else(|| std::mem::take(&mut lent_pv));
+        match x_zeroed_in(buffer, (backbone_size >> PV_ARRAY_BTS) + 1) {
+            Ok(pv) => pv,
+            Err(_) => return Some(XFlatBuild::OutOfMemory),
         }
     } else {
         Vec::new()
@@ -2103,7 +2223,9 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     let (spare_starts, spare_hits) = lent_kept
         .or_else(|| spare.map(XFlatSpare::take))
         .unwrap_or_default();
-    let (mut starts, starts_reused) = x_reuse(spare_starts, backbone_size + 1);
+    let Ok((mut starts, starts_reused)) = x_reuse(spare_starts, backbone_size + 1) else {
+        return Some(XFlatBuild::OutOfMemory);
+    };
     // The hits, written by the stripes in the vector's room past its length (each wave's slots once,
     // the length set after them): no slot is zeroed or read before its stripe writes it, and the
     // stripes, on the pool's threads, touch the pages first. A spare's vector is used when it has
@@ -2119,11 +2241,14 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         reused
     } else {
         drop(spare_hits);
-        Vec::with_capacity(if waves > 1 {
+        match x_try_with_capacity(if waves > 1 {
             first_total.max(x_mapped_entries::<H>())
         } else {
             first_total
-        })
+        }) {
+            Ok(fresh) => fresh,
+            Err(_) => return Some(XFlatBuild::OutOfMemory),
+        }
     };
     X_LKPFLAT_RECYCLED.fetch_add(u64::from(starts_reused), Ordering::Relaxed);
     X_LKPFLAT_RECYCLED_HITS.fetch_add(u64::from(hits_reused), Ordering::Relaxed);
@@ -2151,9 +2276,10 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // The hits of the waves before.
     let mut hits_base = 0usize;
     // The waves' stripes and later appends (`passes`: with more than one wave the one-latch passes are
-    // on a gang of the pool's threads, `XGang`, item SC9i of line NP); `false` when the appends pass
-    // `max_appends`.
-    let mut wave_passes = |passes: XPasses<'_>| -> bool {
+    // on a gang of the pool's threads, `XGang`, item SC9i of line NP); `XFlatStop::TooLarge` when the
+    // appends pass `max_appends`, `XFlatStop::OutOfMemory` where the allocator refuses a vector
+    // (item X-wasmcell of line RG-X: a stripe's, read once after the stripes pass).
+    let mut wave_passes = |passes: XPasses<'_>| -> Result<(), XFlatStop> {
         for wave_index in 0..waves {
             let wave = x_wave(wave_index, wave_letters, &header, shift);
             let (appends, stripe_hits) = match first_wave.take() {
@@ -2165,7 +2291,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
                         XPasses::OneLatch(_) => XPasses::OneLatch(None),
                         passes => passes,
                     };
-                    let Some((made, made_hits, _)) = x_wave_appends(
+                    let (made, made_hits, _) = x_wave_appends(
                         words,
                         query,
                         &chunks,
@@ -2180,12 +2306,10 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
                         passes,
                         false,
                         Some(&word_starts),
-                    ) else {
-                        return false;
-                    };
+                    )?;
                     // The room for the wave's hits after those of the waves before (the vector grown in
                     // place where the allocator can: glibc moves a mapped block's pages, `mremap`).
-                    hits.reserve_exact(made_hits.iter().sum());
+                    x_try_reserve_exact(&mut hits, made_hits.iter().sum())?;
                     (made, made_hits)
                 }
             };
@@ -2193,7 +2317,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
             debug_assert_eq!(hits.len(), hits_base);
 
             // The stripes: count, layout and fill.
-            let mut parts = Vec::with_capacity(stripe_hits.len());
+            let mut parts = x_try_with_capacity(stripe_hits.len())?;
             let mut starts_rest = &mut starts[wave.cells.start as usize..wave.cells.end as usize];
             let mut hits_rest = &mut hits.spare_capacity_mut()[..wave_total];
             let mut pv_rest = &mut pv[..];
@@ -2228,7 +2352,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
             }
             // The last pass of the gang (its helpers end after it).
             let last = wave_index + 1 == waves;
-            let wave_counts: Vec<XStripeCounts> = match (passes, fill) {
+            let wave_counts: Vec<Option<XStripeCounts>> = match (passes, fill) {
                 (XPasses::Rayon, _) => parts
                     .into_par_iter()
                     .map(|part| x_stripe_build(part, &chunks, &appends))
@@ -2275,7 +2399,13 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
                     )
                 }
             };
-            stripe_counts.extend(wave_counts);
+            // A stripe the allocator refused wrote no slot of its hits: the length is not set.
+            if wave_counts.iter().any(Option::is_none) {
+                return Err(XFlatStop::OutOfMemory);
+            }
+            // The room `extend` would make (the same growth).
+            x_try_reserve(&mut stripe_counts, wave_counts.len())?;
+            stripe_counts.extend(wave_counts.into_iter().flatten());
             // SAFETY: the wave's stripes split its slots (their lengths are the stripes' hits, which sum
             // to `wave_total`) and each wrote every slot of its own (`x_stripe_build`, `x_stripe_fill`).
             unsafe { hits.set_len(hits_base + wave_total) };
@@ -2288,19 +2418,19 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
             }
             hits_base += wave_total;
         }
-        true
+        Ok(())
     };
     // The gang serves a run of passes (its helpers wait between them). A build of one wave has one pass
     // after its first (its stripes), a one-latch pass of its own as each single pass is: a gang around
     // it held the pool's threads across the build (blastp-fast's maximum RssAnon at 8 threads +3.4 MB
     // over 30 rounds, item SC9i of line NP).
-    let fits = match (one_latch, waves > 1) {
+    let passed = match (one_latch, waves > 1) {
         (true, true) => x_with_gang(threads, |gang| wave_passes(XPasses::Gang(gang))),
         (true, false) => wave_passes(XPasses::OneLatch(None)),
         (false, _) => wave_passes(XPasses::Rayon),
     };
-    if !fits {
-        return Some(XFlatBuild::TooLarge);
+    if let Err(end) = passed {
+        return Some(end.x_built());
     }
     drop(between_waves);
     starts[backbone_size] = hits_base as u32;
@@ -2318,9 +2448,10 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     }
     if !pv_in_stripes {
         // LOSAT_X_BPLKPAHEAD: in the spare's buffer for a build ahead of its block (above).
-        pv = match x_ahead_pv.take() {
-            Some(buffer) => x_zeroed_in(buffer, (backbone_size >> pv_array_bts) + 1),
-            None => x_zeroed_on(lent_pv, (backbone_size >> pv_array_bts) + 1),
+        let buffer = x_ahead_pv.take().unwrap_or(lent_pv);
+        pv = match x_zeroed_in(buffer, (backbone_size >> pv_array_bts) + 1) {
+            Ok(made) => made,
+            Err(_) => return Some(XFlatBuild::OutOfMemory),
         };
         for (index, bounds) in starts.windows(2).enumerate() {
             if bounds[1] > bounds[0] {

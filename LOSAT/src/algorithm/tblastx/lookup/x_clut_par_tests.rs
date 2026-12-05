@@ -623,6 +623,7 @@ fn flat(build: Option<XFlatBuild>) -> XFlatCompressedLookup {
     match build.expect("word size 5") {
         XFlatBuild::Table(table) => table,
         XFlatBuild::TooLarge => panic!("too large"),
+        XFlatBuild::OutOfMemory => panic!("out of memory"),
     }
 }
 
@@ -1460,7 +1461,7 @@ fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
                 threads,
                 offsets: expected.len(),
             };
-            let chunks = x_chunks(5, &locations, sizes);
+            let chunks = x_chunks(5, &locations, sizes).expect("room");
             let got: Vec<i64> = chunks
                 .iter()
                 .flat_map(|chunk| {
@@ -1603,7 +1604,7 @@ fn a_task_writes_into_kept_segments_first() {
     {
         let mut out = XSegmentOut::new(&registry, 64, Some(&pool));
         let mut take = |n: usize, value: u32| {
-            let (segment, at, range) = out.take(n);
+            let (segment, at, range) = out.take(n).expect("room");
             assert_eq!(range.len(), n);
             range.fill(value);
             (segment, at)
@@ -1654,4 +1655,144 @@ fn a_task_writes_into_kept_segments_first() {
     assert_eq!(kept[0][..4], [8; 4]);
     assert_eq!(kept[0][4..], [7; 8]);
     assert_eq!(kept[1], [9; 5]);
+}
+
+/// The cuts of `build_refusing`'s builds: guided chunks, pieces of `X_PIECE_APPENDS`, no kept
+/// segments, lent vectors or extra tasks.
+fn refusal_cuts<'a>(
+    threads: usize,
+    (passes, stripe_fill): (XPasses<'a>, bool),
+    wave_cells: Option<usize>,
+    appends_segment: usize,
+    stripe_shift: Option<usize>,
+    spare: Option<&'a XFlatSpare>,
+) -> XParallelCuts<'a> {
+    XParallelCuts {
+        max_appends: None,
+        threads,
+        chunk_sizes: &[],
+        stripe_shift,
+        wave_cells,
+        appends_segment,
+        piece_appends: X_PIECE_APPENDS,
+        segments: None,
+        passes,
+        spare,
+        lent: None,
+        x_ahead: false,
+        stripe_fill,
+    }
+}
+
+/// The parallel build (BLOSUM62, word size 5) of `query` with `cuts` on a pool of `cuts.threads`
+/// threads, each of which refuses the flat builders' allocations of at least `limit` bytes
+/// (`X_TEST_REFUSED_BYTES`): the pool's start handler sets the seam on each of its threads, so
+/// that it holds on the thread `install` runs the build on and on each of the build's tasks, and
+/// it ends with them (the test's own thread never has it set, so there is nothing to reset).
+fn build_refusing(
+    limit: usize,
+    threshold: i32,
+    query: &[u8],
+    locations: &[(i32, i32)],
+    cuts: XParallelCuts<'_>,
+) -> XFlatBuild {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(cuts.threads)
+        .start_handler(move |_| X_TEST_REFUSED_BYTES.set(limit))
+        .build()
+        .expect("test pool")
+        .install(|| x_try_build_flat_parallel_with(5, threshold, query, locations, cuts))
+        .expect("word size 5")
+}
+
+// Item X-wasmcell of line RG-X: where the allocator refuses a vector of the parallel build, the
+// build ends `OutOfMemory` (no panic, no other builder runs). At each limit of the seam from 4
+// bytes to 64 MiB, with every pass form, one wave or many, at 1 and 3 threads, the outcome is
+// `OutOfMemory` or the serial table (`OutOfMemory` at 4 bytes, the table where nothing is
+// refused). A refusal in a task of the appends pass (its segment of 2^22 entries) and in the
+// stripes pass (a stripe's counts, 2^16 cells, after the table's vectors came from a spare with
+// their room) ends the build `OutOfMemory`, not `TooLarge`; with segments of 64 entries, or the
+// limit a byte above the counts, the same build is the serial table.
+#[test]
+fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
+    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let threshold = 2000;
+    let (query, locations, _) = queries(&mut rng, &[200, 40, 150], &LETTERS, 1);
+    let serial = flat(x_try_build_flat_compressed_lookup(
+        5, threshold, &query, &locations,
+    ));
+    // Appends, so that the tasks take segments; fewer than a spare's room for hits (`give_room`)
+    // and than a stripe of 2^16 cells has (each segment's range and each stripe's hits below the
+    // counts' 256 KiB).
+    let appends = serial.hits.len();
+    assert!((1..1 << 16).contains(&appends), "{appends} appends");
+    let (mut refused_seen, mut built_seen) = (0usize, 0usize);
+    for threads in [1, 3] {
+        for form in FORMS {
+            for wave_cells in [None, Some(1 << 12)] {
+                for segment in [64, 1 << 22] {
+                    for limit in (1..=13).map(|k| 1usize << (2 * k)).chain([usize::MAX]) {
+                        let what = format!(
+                            "n{threads} fill {} waves {wave_cells:?} segment {segment} limit {limit}",
+                            form.1
+                        );
+                        // Where the outcome is known: every vector refused, none refused, and
+                        // (one wave, so that the hits are below 16 MiB) only a task's segment.
+                        let refused = match limit {
+                            4 => Some(true),
+                            usize::MAX => Some(false),
+                            _ if limit == 4 << 22 && wave_cells.is_none() => {
+                                Some(segment == 1 << 22)
+                            }
+                            _ => None,
+                        };
+                        let built = build_refusing(
+                            limit,
+                            threshold,
+                            &query,
+                            &locations,
+                            refusal_cuts(threads, form, wave_cells, segment, None, None),
+                        );
+                        match built {
+                            XFlatBuild::Table(built) => {
+                                assert_ne!(refused, Some(true), "{what}: a table");
+                                x_assert_same_flat_tables_as(&what, &built, &serial);
+                                built_seen += 1;
+                            }
+                            XFlatBuild::OutOfMemory => {
+                                assert_ne!(refused, Some(false), "{what}: out of memory");
+                                refused_seen += 1;
+                            }
+                            XFlatBuild::TooLarge => panic!("{what}: too large"),
+                        }
+                    }
+                }
+            }
+        }
+        // The stripes pass: the widest stripes' counts refused (`x_stripe_build`,
+        // `x_stripe_fill`, on the pool's threads), no slot of the hits exposed.
+        for form in FORMS {
+            for (limit, refused) in [(4 << 16, true), ((4 << 16) + 1, false)] {
+                let what = format!("n{threads} fill {} stripes, limit {limit}", form.1);
+                let spare = garbage_spare(&mut rng);
+                give_room(&spare);
+                let built = build_refusing(
+                    limit,
+                    threshold,
+                    &query,
+                    &locations,
+                    refusal_cuts(threads, form, None, 64, Some(16), Some(&spare)),
+                );
+                match (built, refused) {
+                    (XFlatBuild::OutOfMemory, true) => refused_seen += 1,
+                    (XFlatBuild::Table(built), false) => {
+                        x_assert_same_flat_tables_as(&what, &built, &serial);
+                        built_seen += 1;
+                    }
+                    _ => panic!("{what}: the outcome"),
+                }
+            }
+        }
+    }
+    assert!(refused_seen > 0 && built_seen > 0);
 }

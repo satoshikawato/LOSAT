@@ -1664,3 +1664,19 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     merged.merge(right);
     assert_eq!(merged, right);
 }
+
+/// A lookup's error that the refusal of a Seq-align id's other holders quotes (`error_words`):
+/// NCBI's message in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12); LOSAT's
+/// own error as it is.
+#[test]
+fn a_lookups_error_is_quoted_in_losats_words() {
+    let mapped = SeqDbError::MemoryMap(
+        b"CMemoryFile: Cannot memory map file '/d/x.pin':Permission denied".to_vec(),
+    );
+    assert_eq!(
+        error_words(&mapped),
+        "Database memory map file error - Cannot memory map file '/d/x.pin':Permission denied"
+    );
+    let own = SeqDbError::Internal("a lookup file that ends early".to_owned());
+    assert_eq!(error_words(&own), "a lookup file that ends early");
+}

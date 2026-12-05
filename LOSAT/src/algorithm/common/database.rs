@@ -3643,11 +3643,11 @@ fn holds_handle(db: &SeqDb, ordinal: u32, handle: &[u8], lines: Lines) -> bool {
 }
 
 /// The words of a lookup's error `error` in LOSAT's own refusal texts: NCBI's message where it
-/// has one.
+/// has one, in LOSAT's words (`crate::wording::quoted_ncbi_message`).
 fn error_words(error: &SeqDbError) -> String {
     error.ncbi_message().map_or_else(
         || error.to_string(),
-        |text| String::from_utf8_lossy(&text).into_owned(),
+        |text| crate::wording::quoted_ncbi_message(&text),
     )
 }
 

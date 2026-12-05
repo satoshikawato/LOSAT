@@ -671,9 +671,6 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
     }
 }
 
-// The table is one-to-one and LOSAT's side names nothing of NCBI's Toolkit: no LOSAT text holds
-// an NCBI text or another LOSAT text, so `ncbi_hash_form` reads LOSAT's back; each NCBI text
-// maps to LOSAT's, and LOSAT's to itself.
 #[test]
 fn a_refusal_quotes_ncbis_message_in_losats_words_once() {
     // NCBI's message that a refusal quotes (an exception's `GetMsg()`, a posted error): its
@@ -699,6 +696,140 @@ fn a_refusal_quotes_ncbis_message_in_losats_words_once() {
     }
 }
 
+/// The calls that give NCBI's message as NCBI has it: an exception's `GetMsg()`, the text of a
+/// database error of NCBI's.
+const NCBI_MESSAGE_CALLS: [&str; 3] = [".get_msg()", ".ncbi_message()", ".ncbi_request_message()"];
+
+/// The files whose code takes NCBI's message as text without LOSAT's words
+/// (`from_utf8_lossy` of a call of [`NCBI_MESSAGE_CALLS`]), with the number of such calls: the
+/// messages that LOSAT drops or writes where NCBI's program writes them (blastdbcmd's number
+/// texts) and the `Display` texts of errors, which a refusal that formats one maps where it
+/// takes it (`seqdb::date::DateError` in the refusal of volumes of different dates); none holds
+/// a text of the table (review R-TAGD-2 L1, 2026-12-05).
+const RAW_NCBI_MESSAGE_QUOTES: &[(&str, usize)] = &[
+    ("LOSAT/src/blastdbcmd/args.rs", 1),
+    ("LOSAT/src/blastdbcmd/range.rs", 1),
+    ("LOSAT/src/report/blast_xml/mod.rs", 1),
+    ("LOSAT/src/report/serial/encoder.rs", 1),
+    ("LOSAT/src/seqdb/date.rs", 2),
+    ("LOSAT/src/seqdb/isam.rs", 1),
+    ("LOSAT/src/utils/winmask/mod.rs", 1),
+];
+
+/// The byte offset and the argument of each `from_utf8_lossy(` call in `code` (the parentheses
+/// of string literals are not counted).
+fn lossy_arguments(code: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for (at, call) in code.match_indices("from_utf8_lossy(") {
+        let start = at + call.len();
+        let (mut depth, mut in_string, mut escaped) = (1usize, false, false);
+        for (i, c) in code[start..].char_indices() {
+            if in_string {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_string = true,
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        out.push((at, &code[start..start + i]));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn lossy_arguments_are_the_balanced_call_arguments() {
+    let code =
+        "f(String::from_utf8_lossy(\n    e.get_msg(),\n));\nString::from_utf8_lossy(&g(\")\", x))";
+    assert_eq!(
+        lossy_arguments(code),
+        [(10, "\n    e.get_msg(),\n"), (56, "&g(\")\", x)")]
+    );
+}
+
+// A refusal of LOSAT's that quotes NCBI's message takes it through `quoted_ncbi_message`
+// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12; review R-TAGD-2 L1, 2026-12-05): a new
+// `from_utf8_lossy` of an exception's `get_msg()` or of a database error's `ncbi_message()` /
+// `ncbi_request_message()` outside [`RAW_NCBI_MESSAGE_QUOTES`] fails here, and so does a listed
+// file whose count falls. The guard sees the call that takes the message; a message that is
+// first held in a variable is not seen. Comment lines, test files and test modules are not read.
+#[test]
+fn ncbi_messages_are_quoted_in_losats_words() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut paths = Vec::new();
+    for dir in ["LOSAT/src", "web/adapter/src", "python/src"] {
+        rust_files(&repo.join(dir), &mut paths);
+    }
+    assert!(paths.len() > 100, "{} Rust files", paths.len());
+    let mut found = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for path in paths {
+        let relative = path.strip_prefix(repo).unwrap();
+        if test_file(relative) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut code = String::new();
+        let mut starts = Vec::new();
+        for (number, line) in code_lines(&text) {
+            starts.push((code.len(), number));
+            code.push_str(line);
+            code.push('\n');
+        }
+        for (at, argument) in lossy_arguments(&code) {
+            if NCBI_MESSAGE_CALLS
+                .iter()
+                .any(|call| argument.contains(call))
+                && !argument.contains("wording::")
+            {
+                let line = starts[starts.partition_point(|(start, _)| *start <= at) - 1].1;
+                found
+                    .entry(relative.to_string_lossy().replace('\\', "/"))
+                    .or_default()
+                    .push(line);
+            }
+        }
+    }
+    let mut offenders: Vec<String> = found
+        .iter()
+        .filter_map(|(file, lines)| {
+            let listed = RAW_NCBI_MESSAGE_QUOTES
+                .iter()
+                .find(|(listed, _)| listed == file)
+                .map_or(0, |(_, count)| *count);
+            (lines.len() != listed).then(|| format!("{file}: lines {lines:?}, {listed} listed"))
+        })
+        .collect();
+    offenders.extend(
+        RAW_NCBI_MESSAGE_QUOTES
+            .iter()
+            .filter(|(file, _)| !found.contains_key(*file))
+            .map(|(file, count)| format!("{file}: none, {count} listed")),
+    );
+    assert!(
+        offenders.is_empty(),
+        "quote NCBI's message in a refusal with crate::wording::quoted_ncbi_message \
+         (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12), or list a quote that no refusal \
+         takes in RAW_NCBI_MESSAGE_QUOTES:\n{}",
+        offenders.join("\n")
+    );
+}
+
+// The table is one-to-one and LOSAT's side names nothing of NCBI's Toolkit: no LOSAT text holds
+// an NCBI text or another LOSAT text, so `ncbi_hash_form` reads LOSAT's back; each NCBI text
+// maps to LOSAT's, and LOSAT's to itself.
 #[test]
 fn internal_names_are_one_to_one_and_losats_words() {
     let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();

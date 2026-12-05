@@ -948,7 +948,9 @@ BLAST+.
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
    `NCBI BLAST+` speak of NCBI's program and stay; where a refusal of LOSAT's quotes NCBI's message (an exception's
    message, a database error), the quote reads in LOSAT's words (`wording::quoted_ncbi_message`) and the refusal's other
-   words and the path, id or value it names stay as they are. One producer: `LOSAT/src/wording.rs`
+   words and the path, id or value it names stay as they are; a test of LOSAT's source fails on a new call that takes
+   NCBI's message as text without it (`from_utf8_lossy` of an exception's `get_msg()` or of a database error's text)
+   outside its list of messages that no refusal quotes unmapped. One producer: `LOSAT/src/wording.rs`
    (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).

@@ -18,7 +18,7 @@
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -69,7 +69,7 @@ use crate::seqid::mask_handle::{
     packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
-use crate::seqid::relation::{loaded_find, LoadedFind};
+use crate::seqid::relation::{loaded_find, LoadedFind, UNSURE_FIND};
 use crate::seqid::ParsedSeqId;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
@@ -1493,14 +1493,14 @@ impl<'r> QueryLookups<'r> {
 
     /// Whether NCBI's scope finds a loaded sequence whose Bioseq has the ids `held` for the id
     /// `id` (`seqid::relation::loaded_find`, with the handles of every loaded sequence's ids):
-    /// refused where the other handles of the run decide.
+    /// refused where the other handles of the run decide (`seqid::relation::UNSURE_FIND`).
     fn loaded_finds(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         held: &[ParsedSeqId],
         id: &ParsedSeqId,
-    ) -> std::result::Result<bool, &'static str> {
+    ) -> std::result::Result<bool, Cow<'static, str>> {
         let registered = || {
             self.loaded
                 .iter()
@@ -1509,11 +1509,9 @@ impl<'r> QueryLookups<'r> {
         match loaded_find(held, registered, id) {
             LoadedFind::Found => Ok(true),
             LoadedFind::NotFound => Ok(false),
-            LoadedFind::Unsure => Err(
-                "a query id that a loaded sequence holds only as a name alone, for a pir or prf \
-                 accession alone that packs, where NCBI BLAST+'s scope finds that sequence or not \
-                 by the other Seq-ids that the run holds",
-            ),
+            LoadedFind::Unsure => Err(Cow::Owned(format!(
+                "a query id and a loaded sequence {UNSURE_FIND}"
+            ))),
         }
     }
 
@@ -1647,7 +1645,7 @@ impl<'r> QueryLookups<'r> {
             Some(&at) => Some(LoadedFrom::Subject(at)),
             None => self
                 .loaded_sequence(scope, &subjects.sources, id)
-                .map_err(|what| refused_in(inputs.format, what))?,
+                .map_err(|what| refused_in(inputs.format, &what))?,
         };
         match loaded {
             Some(LoadedFrom::Query(at)) => return Ok(at),
@@ -1726,7 +1724,7 @@ impl<'r> QueryLookups<'r> {
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
-    ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
+    ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
         if let Some(at) = self.loaded_ids.first_holding(id) {
             return Ok(Some(self.loaded[at]));
         }
@@ -1746,10 +1744,10 @@ impl<'r> QueryLookups<'r> {
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
         {
-            return Err(
+            return Err(Cow::Borrowed(
                 "a query id that two loaded database sequences match, by an id that is \
                         not an accession without a version",
-            );
+            ));
         }
         // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
         // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
@@ -1789,11 +1787,11 @@ impl<'r> QueryLookups<'r> {
             .as_slice()
         {
             [(_, at)] => Ok(Some(self.loaded[*at])),
-            _ => Err(
+            _ => Err(Cow::Borrowed(
                 "a query id that two loaded database sequences of the same latest version match, \
                  by an accession without a version, where NCBI BLAST+'s choice between them \
                  depends on memory addresses",
-            ),
+            )),
         }
     }
 }

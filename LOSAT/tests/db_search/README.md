@@ -3605,8 +3605,9 @@ Each database is `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of 
 `pir|AB12`). Domain databases for `deltablast -show_domain_hits` (RPS files `.aux .freq .loo .obsr .rps .wcounts` copied
 from `tests/db_search/dlz/dg2`): `dpg`, whose third sequence is `lcl|AB12|gb||AB12 ^A pir|AB12` (the Bioseq of the
 local-form line; rows `db.kb12ic.deltablast.g*`, `qg1` with the query `qn.faa`, `gb|AB56|NAMEQ`, and `-parse_deflines`),
-and the control `dpa`, whose third is `lcl|AB12|pir||AB12 ^A pir|AB12.1` (the name in the `pir` tree; NCBI writes `-db`'s
-`pir|AB12`, as LOSAT: `db.kb12ic.deltablast.pa1.*`). Alias databases: `al1` (`aA`: `lcl|AB12|gb||AB12 ^A pir|AB12`; `aB`:
+and `dpa`, whose third is `lcl|AB12|pir||AB12 ^A pir|AB12.1`: NCBI BLAST+ 2.17.0 writes `-db`'s `pir|AB12` there, and LOSAT
+the same bytes (frozen rows `db.kb12ic.deltablast.pa1.*`); why NCBI does is not established, so these rows test no rule of
+the `pir` tree. Alias databases: `al1` (`aA`: `lcl|AB12|gb||AB12 ^A pir|AB12`; `aB`:
 `pir|AB12`), `al2` (`aA`, `aBx`: `gb|AB34|NAMEX` best, `pir|AB12`), `al3` and `al4` (`aAh`, the same lines as `aA` with
 letters that hit too, then `aB` or `aBx`). The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
 writes `-db`'s `pir|AB12`, Unknown or warns `Failed to retrieve sequence pir|AB12|`; where no handle blocks the name it

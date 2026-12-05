@@ -1770,17 +1770,22 @@ fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
             .collect(),
         utf8: false,
     };
-    let read = |bioseq: bool, unsure: bool, throws: bool| ScopeBioseq {
+    use crate::seqid::relation::LoadedFind::{self, Found, NotFound, Unsure};
+    let read = |bioseq: LoadedFind, throws: bool| ScopeBioseq {
         blob: Some(3),
         bioseq,
-        unsure,
         throws,
     };
     let pir = id("pir|AB12|");
     let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
     assert_eq!(
         kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir),
-        read(false, true, false)
+        read(Unsure, false)
+    );
+    // Its reader gets no sure answer, which it refuses (`scope_bioseq`).
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir).sure(),
+        None
     );
     assert_eq!(
         kept_bioseq(
@@ -1788,7 +1793,7 @@ fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
             3,
             &pir
         ),
-        read(false, false, false)
+        read(NotFound, false)
     );
     // An accession that does not pack: the weak match surely holds.
     let pirw = id("pir|PIRW1|");
@@ -1798,21 +1803,29 @@ fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
             3,
             &pirw
         ),
-        read(true, false, false)
+        read(Found, false)
     );
     // Its own handle on the first line that holds it.
     assert_eq!(
         kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")),
-        read(true, false, false)
+        read(Found, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")).sure(),
+        Some(ScopeBioseq {
+            blob: Some(3),
+            bioseq: true,
+            throws: false,
+        })
     );
     // A local form's line that holds no id the scope takes (`lcl|888 ^A gi|888`), and no line
     // that holds the id or its local form (the load throws).
     assert_eq!(
         kept_bioseq(&set(&[&["lcl|888"], &["gi|888"]]), 3, &id("gi|888")),
-        read(false, false, false)
+        read(NotFound, false)
     );
     assert_eq!(
         kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000002|")),
-        read(false, false, true)
+        read(NotFound, true)
     );
 }

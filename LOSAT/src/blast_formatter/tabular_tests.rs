@@ -589,3 +589,93 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
     assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
 }
+
+/// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by
+/// a weak key alone finds a load only where the exact rule of the pair takes it
+/// (`QueryLookups::loaded_sequence`, `seqid::relation::loaded_find`): `gb|KCW91010.1|` does not
+/// find a loaded `gb|KCW91010|` (the lookup goes on to the database), `gb|KCW91010|` finds a loaded
+/// `gb|KCW91010.1|`, and `pir|AB12|` finds a loaded `lcl|AB12 gb||AB12` or not by the other
+/// handles of the run, which LOSAT refuses (`UNSURE_FIND`), with one load or several that hold
+/// it; a loaded `gb|AB34|NAMEX` decides it (not found).
+#[test]
+fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let scope = ScopeBioseqs::new(&[], &[]);
+    let found = |loads: &[&[&str]], asked: &str| {
+        let mut lookups = QueryLookups::new();
+        for (at, texts) in loads.iter().enumerate() {
+            let ids: Vec<ParsedSeqId> = texts.iter().map(|&text| id(text)).collect();
+            let mut entry = QueryEntry::unresolved(&ids[0], false, false);
+            entry.located_ids.clone_from(&ids);
+            lookups.rows.push(entry);
+            lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));
+        }
+        lookups
+            .loaded_sequence(&scope, &[], &id(asked))
+            .map(|from| {
+                from.map(|from| match from {
+                    LoadedFrom::Row(at) => at,
+                    LoadedFrom::Query(_) | LoadedFrom::Subject(_) => usize::MAX,
+                })
+            })
+            .map_err(|what| what.into_owned())
+    };
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010.1|"), Ok(None));
+    assert_eq!(found(&[&["gb|KCW91010.1|"]], "gb|KCW91010|"), Ok(Some(0)));
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010|"), Ok(Some(0)));
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let unsure = Err(format!("a query id and a loaded sequence {UNSURE_FIND}"));
+    assert_eq!(found(&[name_alone], "pir|AB12|"), unsure);
+    assert_eq!(
+        found(&[name_alone, &["lcl|AB13", "gb||AB12"]], "pir|AB12|"),
+        unsure
+    );
+    assert_eq!(
+        found(&[name_alone, &["gb|AB34|NAMEX"]], "pir|AB12|"),
+        Ok(None)
+    );
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: a database sequence that the lookup of a Seq-align id
+/// gives, whose Bioseq's line holds the id only by a name alone (`pir|AB12|` of
+/// `lcl|AB12 gb||AB12 ^A pir|AB12`, `tests/db_search/kb12ic/aA`), is refused as one that the
+/// lookup may not give as it is (`database_sequence_of`, `LoadedFind::Unsure`); its own
+/// `lcl|AB12` is not.
+#[test]
+fn a_database_sequence_found_by_a_name_alone_is_refused() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12ic/aA");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    // No other condition of the refusal holds: the lookup gives the sequence itself, which the
+    // loader keeps and whose load does not throw.
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+    else {
+        panic!("aA has parsed Seq-ids");
+    };
+    assert!(subject.found().is_none());
+    assert!(!subject.unfetchable());
+    assert!(!subject.bioseq_load_throws());
+    assert!(!subject.scope_finds_none());
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format) else {
+        panic!("pir|AB12| of aA is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format).is_ok());
+}

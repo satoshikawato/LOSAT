@@ -288,8 +288,9 @@ pub enum GivenBuild {
     /// writers write ([`ParsedSubject::lookup_gives_holder`]).
     Bioseq,
     /// A Bioseq that NCBI's scope gets for the Seq-align id or not by the Seq-id handles that
-    /// the run holds besides that sequence's own (`scope_bioseq`'s `unsure`, line RG-KB item
-    /// 12i-c), which LOSAT does not know: refused ([`ParsedSubject::scope_unsure_reason`]).
+    /// the run holds besides that sequence's own (`kept_bioseq`'s `LoadedFind::Unsure`, line
+    /// RG-KB item 12i-c), which LOSAT does not know: refused
+    /// ([`ParsedSubject::scope_unsure_reason`]).
     Unsure,
     /// The build throws (none of its definition lines holds the Seq-align id as the load reads
     /// the ids, `scope_bioseq`'s `throws`; `ParsedSubject::bioseq_load_throws`): that sequence's
@@ -5252,8 +5253,9 @@ impl ParsedSubject {
     /// `seqid::relation::LoadedFind::Unsure`; line RG-KB item 12i-c).
     pub fn scope_unsure_reason(&self, other: DbSequence) -> String {
         format!(
-            "has the Seq-align id {}, by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope gets for that id only by a name alone on the line of the Bioseq: NCBI BLAST+ 2.17.0 gets it or not by the other Seq-ids that the run holds (writing that sequence, or Unknown or the id's accession, or another sequence), which LOSAT does not know",
-            String::from_utf8_lossy(&self.alignment_fasta())
+            "has the Seq-align id {}, by which NCBI BLAST+'s lookup gives database sequence {other} first, {}",
+            String::from_utf8_lossy(&self.alignment_fasta()),
+            crate::seqid::relation::UNSURE_FIND
         )
     }
 

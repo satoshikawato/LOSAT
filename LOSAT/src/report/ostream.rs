@@ -249,10 +249,41 @@ pub(crate) fn caught_failure() -> std::io::Error {
 /// Whether the failed write `error` is one that ends NCBI's process by SIGPIPE: a closed pipe,
 /// outside Windows (exit status 141, no text). LOSAT's runtime ignores the signal: a tool's stream
 /// (`ReportStream::tool_file`) returns the error from that write, and the tool ends at once with
-/// exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). On Windows NCBI's
-/// write fails without a signal, as any failed write.
+/// LOSAT's text of a failed write, exit status 6, as the search programs end
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A). On Windows
+/// NCBI's write fails without a signal, as any failed write.
 pub(crate) fn ends_like_sigpipe(error: &std::io::Error) -> bool {
     cfg!(not(windows)) && error.kind() == std::io::ErrorKind::BrokenPipe
+}
+
+/// How a tool's output ended (`ReportStream::finish_tool`, `report::run_files::OpenFiles::
+/// finish_streams`), which decides the end of its run (`ncbi_app::run_app_target`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamEnd {
+    /// Every write was made.
+    Written,
+    /// A write met a pipe whose reader has closed it (`ends_like_sigpipe`), where NCBI's process
+    /// ended (SIGPIPE, exit status 141): the run ends as `Failed` ends it, the status of the run
+    /// after that write aside (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04
+    /// Q-RGT-PIPE=A, which replaced the exit status 0 of Q-KD-1=A).
+    Closed,
+    /// A write failed otherwise (a full disk, a file size limit; NCBI's `badbit`, which NCBI's
+    /// tools never read, exit status 0): the run ends with "BLAST failed to write output", exit
+    /// status 6 (`cli::NativeError::write_failure`; line RG's RGCUT-1, Owner 2026-12-04
+    /// Q-RGCUT=A: a failed run ends with an exit status other than 0).
+    Failed,
+}
+
+impl StreamEnd {
+    /// The end of two outputs of one run: a failed write wins, so that a closed pipe elsewhere
+    /// does not hide it; then a closed pipe.
+    pub(crate) fn and(self, other: StreamEnd) -> StreamEnd {
+        match (self, other) {
+            (StreamEnd::Failed, _) | (_, StreamEnd::Failed) => StreamEnd::Failed,
+            (StreamEnd::Closed, _) | (_, StreamEnd::Closed) => StreamEnd::Closed,
+            _ => StreamEnd::Written,
+        }
+    }
 }
 
 /// The error of an operation of a tool's stream that met a closed pipe (`Core::closed`).
@@ -1084,6 +1115,17 @@ impl Core {
             Err(closed_pipe())
         } else {
             Ok(())
+        }
+    }
+
+    /// How the stream's writes so far ended (`ReportStream::finish_tool`).
+    fn stream_end(&self) -> StreamEnd {
+        if self.closed {
+            StreamEnd::Closed
+        } else if self.bad {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Written
         }
     }
 
@@ -1965,25 +2007,27 @@ impl ReportStream {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1124-1131 (the arguments, with the
     // `-out` stream, are destroyed after `Run` and its reports)
     /// The end of a tool's stream after the run and its texts: the `-out` file's buffer is written
-    /// as the stream closes, standard output's at the exit. `Err` where a write met a closed pipe
-    /// (`ends_like_sigpipe`): NCBI's process ended at that write.
-    pub(crate) fn finish_tool(&self) -> std::io::Result<()> {
+    /// as the stream closes, standard output's at the exit. How the stream's writes ended
+    /// ([`StreamEnd`]): one met a closed pipe (`ends_like_sigpipe`), where NCBI's process ended
+    /// at that write; or one failed otherwise (`badbit`).
+    pub(crate) fn finish_tool(&self) -> StreamEnd {
         let mut core = lock(&self.0);
-        core.sync()?;
-        if core.bad {
-            return Ok(());
+        if !core.bad {
+            // A failed write marks the stream (`failed_ncbi_write`), which the end reads.
+            let _ = core.flush_buffer(Tie::No);
         }
-        core.flush_buffer(Tie::No)?;
-        core.sync()
+        core.stream_end()
     }
 
     /// The end of a tool's stream where the run ended at a write elsewhere that met a closed pipe
     /// (a post to the file of `-logfile`, `ncbi_app::Diag::closed`), which ends NCBI's process by
     /// SIGPIPE: NCBI's writes so far are made, and what NCBI's buffer holds is dropped, as the
     /// ended process loses it (the stream's drop writes nothing more).
-    pub(crate) fn end_at_closed_pipe(&self) {
+    pub(crate) fn end_at_closed_pipe(&self) -> StreamEnd {
         // NCBI's writes so far were made where NCBI made them (`Core::emit`).
-        lock(&self.0).held.clear();
+        let mut core = lock(&self.0);
+        core.held.clear();
+        core.stream_end()
     }
 
     /// The handle by which a formatter that writes into the stream declares NCBI's regions and

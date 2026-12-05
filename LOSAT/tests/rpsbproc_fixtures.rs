@@ -267,6 +267,27 @@ fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// LOSAT's standard error `err` and exit status `status` of a case whose report could not be
+/// written (`-o /dev/full`, standard output on `/dev/full`) and that NCBI's rpsbproc 0.5.1 ends
+/// with exit status 0, read as NCBI's: LOSAT's run ends with "BLAST failed to write output" on
+/// standard error, exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends
+/// with an exit status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version
+/// 1.50), which is taken off, the rest compared with NCBI's.
+fn without_failed_write_end<'a>(case: &str, err: &'a [u8], status: i32) -> (&'a [u8], i32) {
+    assert_eq!(status, 6, "{case}: exit status of a failed write");
+    let rest = err
+        .strip_suffix(b"BLAST failed to write output\n".as_slice())
+        .unwrap_or_else(|| {
+            panic!(
+                "{case}: no text of a failed write at the end of stderr:\n{}",
+                String::from_utf8_lossy(err)
+            )
+        });
+    (rest, 0)
+}
+
 /// The exit status of `<dir>/<case>.rc`.
 fn frozen_status(dir: &Path, case: &str) -> i32 {
     fs::read_to_string(dir.join(format!("{case}.rc")))
@@ -325,7 +346,14 @@ fn compare_rows(stem: &str, usage: &str, expected: &str) -> usize {
         let stdin = (stdin != "-").then(|| dir.join(&stdin));
         let words: Vec<&str> = arguments.split(' ').collect();
         let (out, err, status) = rpsbproc(dir, &words, stdin.as_deref());
-        assert_same(&oracle, &case, &out, &err, status);
+        let (err, status) = if words.windows(2).any(|pair| pair == ["-o", "/dev/full"])
+            && frozen_status(&oracle, &case) == 0
+        {
+            without_failed_write_end(&case, &err, status)
+        } else {
+            (&err[..], status)
+        };
+        assert_same(&oracle, &case, &out, err, status);
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));
             let got = fs::read(dir.join(made)).ok();
@@ -709,7 +737,7 @@ fn widened_rows_are_their_nearby_rows_moved_back() {
 // standard output, where the report's part of a line that NCBI's `cout` keeps in glibc's buffer
 // (of `st_blksize`, 4096 for a pipe on Linux) comes after them (`cli::NcbiBuffer`); `-o /dev/full`
 // fails every write of the report, which NCBI's stream drops as the run goes on (line RG item
-// T8b). NCBI's builds are Linux builds; the other platforms' buffers are not NCBI's.
+// T8b), to exit status 0, where LOSAT's run ends with exit status 6 (`without_failed_write_end`). NCBI's builds are Linux builds; the other platforms' buffers are not NCBI's.
 #[cfg(target_os = "linux")]
 #[test]
 fn rpsbproc_gives_ncbis_bytes_through_a_pipe_on_linux() {
@@ -948,7 +976,8 @@ fn rpsbproc_refuses_reader_variables() {
 // whose reader closed it before the start), `errclosed` (standard error so), `errfull` (standard
 // error on `/dev/full`), `merged` (standard error into the pipe of standard output). NCBI's
 // rpsbproc 0.5.1 never reads its streams' state: a failed write drops the later writes of that
-// stream and the run goes on to its exit status. A write that meets a closed pipe ends NCBI's
+// stream and the run goes on to its exit status (where it is 0 after a failed write of the report,
+// LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
 // before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
 // exception 10), also where the write is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`,
@@ -1012,12 +1041,25 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
             }
             mode => panic!("{case}: no mode {mode}"),
         };
-        assert_same_streams(&oracle, &case, &out, &err);
+        let code = status
+            .code()
+            .unwrap_or_else(|| panic!("{case}: ended by a signal ({status:?})"));
+        // A report on a full standard output; `-help`, `-xmlhelp` and `-version` there end as
+        // NCBI's (line RG-T item W2f).
+        let (err, status) = if case.starts_with("full.")
+            && !matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"])
+            && frozen_status(&oracle, &case) == 0
+        {
+            without_failed_write_end(&case, &err, code)
+        } else {
+            (&err[..], code)
+        };
+        assert_same_streams(&oracle, &case, &out, err);
         let expected = match frozen_status(&oracle, &case) {
             -13 => 0,
             frozen => frozen,
         };
-        assert_eq!(status.code(), Some(expected), "{case}: exit status");
+        assert_eq!(status, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));
             let got = fs::read(dir.join(made)).ok();

@@ -1785,12 +1785,73 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
     assert!(lock(&expected.0).len() > 1);
     for program in [Some("BLASTN"), None] {
         let side = Kinds::default();
-        write_side_document(&mut side.clone(), &document, pieces, true, program).unwrap();
+        write_side_document(&mut side.clone(), &document, pieces, true, program, || None).unwrap();
         assert_eq!(*lock(&side.0), *lock(&expected.0), "{program:?}");
     }
     let side = Kinds::default();
-    write_side_document(&mut side.clone(), &document, pieces, false, None).unwrap();
+    write_side_document(&mut side.clone(), &document, pieces, false, None, || None).unwrap();
     assert_eq!(*lock(&side.0), [(false, document.len())]);
+}
+
+/// A side file of the search whose write fails (`write_side_document`) ends the run with "BLAST
+/// failed to write output" once, exit status 6: the write fault's error holds NCBI's post and the
+/// text, and the run's report stream ends a run that ends with it with that error alone; a run
+/// whose error dropped it (blastx's held side files, `SideState`'s drop) and ends well or silently
+/// ends with the text (`note_side_failure`, `Core::end`); a side file written whole leaves the
+/// run's end as it was.
+#[test]
+fn a_side_files_write_fault_ends_the_run_with_one_text_where_its_error_is_dropped_too() {
+    let text = "BLAST failed to write output\n";
+    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let pieces = || -> Vec<BufferPiece> {
+        [4_096, 4_096, 4_096, 3_219]
+            .iter()
+            .map(|&n| BufferPiece::new(n, 0))
+            .collect()
+    };
+    let stream = || {
+        ReportStream::file(
+            Box::new(Writes2(Default::default())),
+            "blastn",
+            Site::Report,
+        )
+    };
+    let fails = |report: &ReportStream| {
+        let failed = write_side_document(
+            &mut FailAt(0),
+            &document,
+            pieces,
+            true,
+            Some("BLASTN"),
+            || Some(report.0.clone()),
+        );
+        failed.expect_err("the side file fails")
+    };
+    let mut report = stream();
+    let fault = fails(&report);
+    let (exit, message) = native(report.end(Err(fault)));
+    assert_eq!(exit, 6);
+    assert!(message.starts_with("Error: (802.5) "), "{message}");
+    assert!(message.contains("error at byte 8192: "), "{message}");
+    assert!(message.ends_with(text), "{message}");
+    assert_eq!(message.matches(text).count(), 1, "{message}");
+    let ends: [anyhow::Result<()>; 2] = [Ok(()), Err(crate::cli::NativeError::silent_end().into())];
+    for result in ends {
+        let mut report = stream();
+        drop(fails(&report));
+        assert_eq!(native(report.end(result)), (6, text.to_string()));
+    }
+    let mut report = stream();
+    let written = write_side_document(
+        &mut std::io::sink(),
+        &document,
+        pieces,
+        true,
+        Some("BLASTN"),
+        || Some(report.0.clone()),
+    );
+    assert!(written.is_ok());
+    assert!(report.end(Ok(())).is_ok());
 }
 
 /// `Core::insert_write_ends` (direct LEB128 walk) and `Core::insert_cut_run` (with `room` skip)

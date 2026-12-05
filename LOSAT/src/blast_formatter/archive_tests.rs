@@ -519,7 +519,7 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
 /// there; LOSAT finds that throw (`json_throw`) from an encoding handed on as it is written, in
 /// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines, the encoder holding
 /// as little: the same throw (its position, line and frames) as that of the plain encoding, which
-/// holds every byte before the value (some 12 MB here). Before, that encoding held them all.
+/// holds every byte before the value (megabytes here). Before, that encoding held them all.
 #[test]
 fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
     use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};

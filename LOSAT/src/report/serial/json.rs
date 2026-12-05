@@ -239,7 +239,7 @@ impl WrittenScan {
     }
 
     /// The throw `error` where the scan stands, in the document of type `root`.
-    fn thrown(&mut self, root: &str, error: super::real::JsonDoubleError) -> JsonThrow {
+    fn at_value(&mut self, root: &str, error: super::real::JsonDoubleError) -> JsonThrow {
         self.stack.set_root(root);
         JsonThrow {
             error,
@@ -313,7 +313,7 @@ impl<'b> JsonEncoder<'b> {
             .take()
             .unwrap_or_else(|| Box::new(WrittenScan::new(!self.array_element)));
         scan.feed(&self.out[self.start..]);
-        self.thrown = Some(Box::new(scan.thrown(&self.root, error)));
+        self.thrown = Some(Box::new(scan.at_value(&self.root, error)));
     }
 
     /// The first `count` bytes of `out` handed on: those of the document scanned (`scanning`),

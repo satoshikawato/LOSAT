@@ -362,6 +362,11 @@ impl DeltaRun {
         {
             return None;
         }
+        self.opened_side()
+    }
+
+    /// The domain search's side, where the run's first query opened it (`side`).
+    pub(super) fn opened_side(&self) -> Option<Arc<DomainSide>> {
         self.side
             .lock()
             .expect("deltablast's domain database")

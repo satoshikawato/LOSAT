@@ -777,14 +777,19 @@ pub(super) fn prefetch_reported_subjects(
     // refusal (`SeenRun::loads_found`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
     // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held_hits`), which every
-    // call of `-db` whose reports are held takes and hands on, in the order NCBI's formatter
-    // receives their results: psiblast's rounds, deltablast's results of round 1 and its later
-    // rounds. Not a domain section of deltablast's `-show_domain_hits`, whose `Hit`s are the domain
-    // database's: the `-db` report held before it is made at the arrival of its query's round 1,
-    // after the same prefetch (`PsiRoundIo::follows_section`).
-    let held_carry = reports
-        .xml2_carries
-        .filter(|_| held && reports.domain_results.is_none());
+    // call whose reports are held takes and hands on, in the order NCBI's formatter receives their
+    // results: psiblast's rounds, deltablast's results of round 1 and its later rounds (`-db`'s
+    // `Hit`s), and deltablast's domain sections of `-show_domain_hits` (the domain database's,
+    // which the domain database's walk loads: NCBI makes them with their query's `-db` results,
+    // before them, at the next query's first arrival, a domain section's or the epilog; the `-db`
+    // part, after them, at the next `-db` call's arrival, which no load comes between).
+    let held_of = if reports.domain_results.is_some() {
+        crate::algorithm::blastp::held_report::HeldOf::Domain
+    } else {
+        crate::algorithm::blastp::held_report::HeldOf::Db
+    };
+    let held_carry = reports.xml2_carries.filter(|_| held);
+    refuse_others_section(args, reports, held_carry)?;
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -812,9 +817,11 @@ pub(super) fn prefetch_reported_subjects(
         // epilog (`psi_round::write_round_epilogs`).
         epilog: reports.epilog && reports.xml2_carries.is_none(),
         later: reports.xml2_carries.is_some() || !reports.last_call,
+        // deltablast's batch's first result of round 1 after its domain sections, with rounds.
+        before_prefetch: reports.psi_round.is_some_and(|io| io.after_sections),
         // The `Hit`s of the held report that the calls before handed on (`held_carry`).
         held_in: held_carry
-            .map(|carries| carries.take_held_hits().hits)
+            .map(|carries| carries.take_held_hits(held_of).hits)
             .unwrap_or_default(),
     };
     if let Some(titles) = &listed_titles {
@@ -849,6 +856,7 @@ pub(super) fn prefetch_reported_subjects(
     if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
         database.check_held_in(&call_reads.held_in, &hit_loads)?;
     }
+    refuse_thrown_domain_section(args, held_of, &hit_loads)?;
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -887,10 +895,13 @@ pub(super) fn prefetch_reported_subjects(
     // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
     if let Some(carries) = held_carry {
         let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
-        carries.put_held_hits(crate::report::db_subject::HeldCarry {
-            hits,
-            run: after_throw,
-        });
+        carries.put_held_hits(
+            held_of,
+            crate::report::db_subject::HeldCarry {
+                hits,
+                run: after_throw,
+            },
+        );
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `db_subject::RunLoads`)
@@ -1590,6 +1601,62 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
+/// With rounds and a batch of several queries, the batch's last domain section is another query's
+/// than round 1's first result, whose arrival makes it after round 1's prefetch: the `-db` walk
+/// does not load the domain database's `Hit`s there (`PsiRoundIo::after_others_section`), so
+/// LOSAT refuses a section there that has any.
+fn refuse_others_section(
+    args: &ResolvedBlastpArgs,
+    reports: &BlastpReports<'_>,
+    held_carry: Option<&crate::algorithm::blastp::held_report::HeldCarries>,
+) -> Result<()> {
+    let Some(carries) =
+        held_carry.filter(|_| reports.psi_round.is_some_and(|io| io.after_others_section))
+    else {
+        return Ok(());
+    };
+    let domain = carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Domain);
+    if domain.hits.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "-outfmt 13 to 16 with -show_domain_hits, -num_iterations other than 1 and a query batch \
+         of several queries whose last query's domain section has hits: NCBI BLAST+ loads that \
+         section's database sequences where the batch's first query's round 1 arrives, after \
+         round 1's prefetch; this is not supported by LOSAT's {}",
+        args.app.name()
+    )
+}
+
+/// A domain section's `Hit` that the calls before handed on (`held_of`: the domain database's)
+/// and whose load throws where this call makes their report (`loads`) fails NCBI's report there,
+/// which then loads none of its `-db` `Hit`s; with one round the `-db` calls of the batch made
+/// them before (their prefetch comes first), so LOSAT refuses it.
+fn refuse_thrown_domain_section(
+    args: &ResolvedBlastpArgs,
+    held_of: crate::algorithm::blastp::held_report::HeldOf,
+    loads: &crate::report::db_subject::HitLoads,
+) -> Result<()> {
+    let thrown = loads.made().iter().any(|made| {
+        made.thrown.is_some_and(|thrown| {
+            matches!(
+                made.hits.get(thrown),
+                Some(crate::report::db_subject::HeldKey::Carried(_))
+            )
+        })
+    });
+    if held_of != crate::algorithm::blastp::held_report::HeldOf::Domain || !thrown {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's load fails in \
+         the report that NCBI BLAST+ makes at the next query's domain section: NCBI BLAST+ then \
+         loads none of that report's database sequences; this is not supported by LOSAT's {}",
+        args.app.name()
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389

@@ -311,6 +311,18 @@ pub(crate) struct PsiRoundIo {
     /// (the section's `Hit`s are the domain database's): this call's walk makes that report at its
     /// arrival, after the batch's prefetch as the section's arrival was with one round.
     pub(crate) follows_section: bool,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
+    /// deltablast's rounds with `-show_domain_hits`: this call's result is its batch's first of
+    /// round 1, which NCBI's formatter receives after the batch's domain sections, formatted
+    /// before round 1's prefetch. The first section's arrival made the `-db` report held before
+    /// the batch there, so this call's walk makes it ahead of the batch's prefetch
+    /// (`CallReads::before_prefetch`).
+    pub(crate) after_sections: bool,
+    /// `after_sections` in a batch of several queries: the batch's last domain section is another
+    /// query's, whose report this call's arrival makes, after round 1's prefetch, in the `-db`
+    /// walk, which does not load the domain database's `Hit`s (LOSAT's refusal where it holds
+    /// any, `report_prep::prefetch_reported_subjects`).
+    pub(crate) after_others_section: bool,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

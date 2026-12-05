@@ -6853,16 +6853,20 @@ fn blastp_xml_failing_query(
 /// Seq-id, after that query's search and prefetch, or at the epilog: LOSAT's refusals before the
 /// search.
 ///
-/// - deltablast's with `-show_domain_hits` (the domain database in the scope, `domain`) and
-///   rounds (`-num_iterations` other than 1), against a database whose loads write texts or throw
-///   (a damaged taxonomy database on the search path, `BlastpDatabase::loads_write_texts`): NCBI
-///   formats a batch's domain sections before round 1's prefetch (`deltablast_app.cpp:404-416`),
-///   so the arrival of the first section makes the `-db` report that the batch before held, and
-///   writes the texts of its loads, before that prefetch's texts; LOSAT makes it at the arrival
-///   of the batch's round 1, after the prefetch (`PsiRoundIo::follows_section`). Elsewhere every
-///   call of `-db` takes the held report's `Hit`s and hands its own on (psiblast's rounds,
-///   deltablast's results of round 1 and its later rounds: `held_report::HeldCarries`), and the
-///   report's loads write their texts where NCBI makes it (`BlastpDatabase::held_arrival`).
+/// - deltablast's with `-show_domain_hits` (the domain database in the scope, `domain`) where
+///   loads write texts or throw (a damaged taxonomy database on the search path,
+///   `BlastpDatabase::loads_write_texts`): the domain database's (its domain sections' `Hit`s,
+///   which the domain database's walk makes where NCBI makes their report, at the next domain
+///   section's arrival or the epilog, but whose texts LOSAT does not write there), and with
+///   rounds (`-num_iterations` other than 1) `-db`'s: NCBI formats a batch's domain sections
+///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
+///   section makes the `-db` report that the batch before held, and writes the texts of its
+///   loads, before that prefetch's texts; LOSAT's walk makes those loads there
+///   (`PsiRoundIo::after_sections`) and writes their texts after the prefetch's. Elsewhere every
+///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
+///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
+///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
+///   (`BlastpDatabase::held_arrival`).
 /// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
 ///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id the
 ///   database holds (`report::query_bioseq::refuse_found_dropped_query`); the reports before it
@@ -6907,17 +6911,18 @@ fn refuse_held_xml2_reports(
         .as_ref()
         .is_some_and(|plan| plan.num_iterations != 1);
     if args.app == BlastpApp::Deltablast
-        && domain.is_some()
-        && rounds
-        && database.loads_write_texts()
+        && domain.is_some_and(|domain| {
+            domain.loads_write_texts() || rounds && database.loads_write_texts()
+        })
     {
         anyhow::bail!(
-            "-outfmt 13 to 16 with -show_domain_hits and -num_iterations other than 1 against a \
-             database with a damaged taxonomy database on the search path (its lookups write \
-             messages or fail): NCBI BLAST+ makes the XML2 and JSON report that the query batch \
-             before holds when the batch's first domain section arrives, before the batch's \
-             prefetch, and writes those messages as it loads the report's sequences there; this \
-             is not supported by LOSAT's {}",
+            "-outfmt 13 to 16 with -show_domain_hits and a damaged taxonomy database on the \
+             search path whose lookups write messages or fail, for the domain database's \
+             sequences or, with -num_iterations other than 1, for the database's: NCBI BLAST+ \
+             writes those messages as it loads the sequences of the XML2 and JSON report that \
+             the next query makes (a domain section's report with its query's results; with \
+             rounds, the batch's first domain section makes the report held before it, before \
+             the batch's prefetch); this is not supported by LOSAT's {}",
             args.app.name()
         );
     }

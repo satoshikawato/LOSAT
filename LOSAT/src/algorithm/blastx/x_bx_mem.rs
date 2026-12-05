@@ -70,10 +70,10 @@
 //!   919 MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to
 //!   1.33 times the time (+0.08 s) and half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead
 //!   of 0.39 s and 59 MiB, NCBI 94 MiB at one thread). With the small-batch stalls removed in the
-//!   same change (build c7c5485fe9 against 4e1795d9e4, ws node 1, 5 rounds, reports equal in every
-//!   arm and to NCBI's), those runs take 0.52 to 1.00 times the time before it: cDNAs x scer_pep
-//!   0.50 s and 37 MiB at 8 threads instead of 0.50 s and 59 MiB (NCBI 98 MiB), cDNAs x 8 yeast
-//!   proteins (`-subject`) 0.12 s instead of 0.23 s at 32 threads. `LOSAT_X_BXCLUTCAP` went with
+//!   same change (0d2d2defde against 7602de283d, ws, final run, 5 rounds, reports equal in every
+//!   arm and to NCBI's), those runs take 0.50 to 1.11 times the time before it: cDNAs x scer_pep
+//!   0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs x 8 yeast
+//!   proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads. `LOSAT_X_BXCLUTCAP` went with
 //!   that rule: `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K. The batch flow
 //!   keeps K units live with these tables as with the others (`native.rs` `x_flow`), not K more in
 //!   their batch ends: with 2K live at K = 1 (a form of #1893, 2026-12-04) the next unit built its

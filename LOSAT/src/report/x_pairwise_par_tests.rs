@@ -1068,3 +1068,58 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// After a sort, NCBI groups the flattened Seq-aligns again by the ids of those that follow each
+// other: the hits A, B, A' (A' of an id that matches A's) sorted to A, A', B are two hits, A' in
+// A's (`sort_group`'s `rejoins`); without that match three.
+#[test]
+fn sort_group_rejoins_the_hits_that_the_sort_puts_next_to_each_other() {
+    let scores = |bits: f64, evalue: f64| super::super::hit_sort::HspScores {
+        bits,
+        evalue,
+        num_ident: 10,
+        length: 10,
+        query_from: 0,
+        query_to: 9,
+        query_sort_start: 0,
+        subject_from: 0,
+        unconverted: false,
+        untranslated: false,
+        unread_rows: [false; 2],
+    };
+    // Subjects 0 (id A), 1 (id B) and 2 (id A'), one HSP each.
+    let hits: HashMap<u32, Vec<(char, super::super::hit_sort::HspScores)>> = [
+        (0, vec![('A', scores(100.0, 1e-30))]),
+        (1, vec![('B', scores(50.0, 1e-5))]),
+        (2, vec![('A', scores(90.0, 1e-20))]),
+    ]
+    .into_iter()
+    .collect();
+    let sort = super::super::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    let sorted = |rejoins: &dyn Fn(char, char) -> bool| {
+        sort_group(
+            &[0, 1, 2],
+            &hits,
+            |hit| hit.1,
+            |earlier, later| rejoins(earlier.0, later.0),
+            sort,
+            false,
+        )
+        .expect("a sort")
+        .hits
+    };
+    assert_eq!(
+        sorted(&|a, b| a == b),
+        vec![vec![(0, 0), (2, 0)], vec![(1, 0)]]
+    );
+    assert_eq!(
+        sorted(&|_, _| false),
+        vec![vec![(0, 0)], vec![(2, 0)], vec![(1, 0)]]
+    );
+    let unsorted = super::super::hit_sort::ReportSort::default();
+    assert!(sort_group(&[0, 1, 2], &hits, |hit| hit.1, |_, _| true, unsorted, false).is_none());
+}

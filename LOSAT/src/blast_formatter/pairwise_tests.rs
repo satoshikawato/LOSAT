@@ -237,6 +237,7 @@ fn plan_of(
         runs,
         hits,
         hits_by_runs,
+        hit_ids: Vec::new(),
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
@@ -322,23 +323,10 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
 }
 
 #[test]
-fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
-    use crate::report::hit_sort::ReportSort;
+fn one_bioseq_in_two_hits_is_found_by_its_sources() {
     assert!(bioseq_in_hits(&[0, 2, 0]));
     assert!(bioseq_in_hits(&[1, 1]));
     assert!(!bioseq_in_hits(&[0, 1, 2]));
-    let anchored = PairwiseView::QueryAnchored {
-        identity: true,
-        anchored: true,
-    };
-    assert!(refuse_bioseq_in_hits(anchored, ReportSort::default()).is_err());
-    assert!(refuse_bioseq_in_hits(PairwiseView::Pairwise, ReportSort::default()).is_ok());
-    let sorted = ReportSort {
-        hits: Some(4),
-        ..ReportSort::default()
-    };
-    assert!(sorted.sorts());
-    assert!(refuse_bioseq_in_hits(PairwiseView::Pairwise, sorted).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

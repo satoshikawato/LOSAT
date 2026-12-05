@@ -655,8 +655,10 @@ pub(super) fn print_object(
             // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
             // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
-            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+            // review 1 S1 of line DBID s7wk), a database's records alike (NCBI BLAST+ 2.17.0
+            // shows the HSPs of `gb||LOCN` in the hit of `gb|AB000001.1|LOCN` with the letters
+            // of its own record, review 4 S1 of line DBID s7wk-a11).
+            let subject_id = if same_hit && runs[s_idx] != source_at {
                 joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]

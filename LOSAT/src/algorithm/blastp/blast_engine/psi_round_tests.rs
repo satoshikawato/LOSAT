@@ -118,7 +118,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
         if pssm {
-            reads.add_pssm_reads(&hit_lists, one_by_one, 0.002);
+            reads.add_pssm_reads(&hit_lists, one_by_one, (0.002, true));
         }
         cut(&mut hit_lists);
         reads.add_report_reads(&hit_lists, one_by_one, [rows]);
@@ -129,13 +129,13 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
     };
     let loads = |reads: &RecordReads, queries| reads.format_loads(queries, None).collect();
-    let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries).collect();
+    let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, false).collect();
     // What the first format's run holds after the queries (`FormatRecordHits`): its loads and
     // the PSSM's reads.
     let held = |reads: &RecordReads, queries: std::ops::Range<usize>| {
         reads
             .format_loads(queries.clone(), None)
-            .chain(reads.pssm_reads(queries))
+            .chain(reads.pssm_reads(queries, false))
             .collect()
     };
     // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
@@ -144,6 +144,20 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let with_pssm = reads(true, SubjectFetch::Every);
     assert_eq!(all(&with_pssm, loads), [vec![2, 0], vec![1], vec![2, 0, 1]]);
     assert_eq!(all(&with_pssm, pssm), [vec![], vec![1, 0], vec![1, 0]]);
+    // The archive's check takes the reads of a PSSM that reaches a file (`-out_pssm`, the next
+    // round's with the rounds' files); one that reaches only the next round's search, whose
+    // archive NCBI does not write (x.ps.i2.{B,C}: round 1's archive, then exit 3), it leaves out,
+    // while the run holds its reads as before.
+    let archive_pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, true).collect();
+    assert_eq!(all(&with_pssm, archive_pssm), all(&with_pssm, pssm));
+    let unfiled = {
+        let hit_lists = uncut();
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
+        reads.add_pssm_reads(&hit_lists, one_by_one, (0.002, false));
+        reads
+    };
+    assert_eq!(all(&unfiled, archive_pssm), [vec![], vec![], vec![]]);
+    assert_eq!(all(&unfiled, pssm), all(&with_pssm, pssm));
     assert_eq!(
         all(&with_pssm, held),
         [vec![2, 0], vec![1, 1, 0], vec![2, 0, 1, 1, 0]]

@@ -12348,7 +12348,8 @@ fn prefetch_call<'a>(
     // before the formatter's cut and one whose prefetch is off reads for its reports and then for
     // its PSSM, whatever the format (each format's reports by its own rows,
     // `report_prep::format_report_rows`; `db_subject::refuse_weak_reads`: the PSSM's reads are
-    // refused in every format's run, also one whose reports look nothing up, such as outfmt 8). A
+    // refused in every format's run, also one whose reports look nothing up, such as outfmt 8, and
+    // in the archive's where the PSSM reaches a file, `RecordReads::pssm_reads`). A
     // refusal comes before any byte of the call, in a run of one call the whole run's: the block
     // search, whose later blocks would refuse after the bytes of the earlier ones, does not run
     // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of
@@ -12403,14 +12404,11 @@ fn prefetch_call<'a>(
                 args.sort,
                 crate::blastinput::app::Program::Blastp,
             );
+            let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_reads(
-                    if lookups == Some(crate::report::db_subject::RecordLookups::Archive) {
-                        call_believed
-                    } else {
-                        believed
-                    },
+                    if archive { call_believed } else { believed },
                     lookups,
                     held.format(index),
                     batches.report_batches().map(|(batch, one_by_one)| {
@@ -12419,7 +12417,7 @@ fn prefetch_call<'a>(
                             crate::report::db_subject::SeqAlignReads::of_report(
                                 reads.format_loads(batch.clone(), rows),
                             ),
-                            reads.pssm_reads(batch),
+                            reads.pssm_reads(batch, archive),
                         )
                     }),
                     args.app.name(),
@@ -12429,7 +12427,7 @@ fn prefetch_call<'a>(
             held.format(index).add(
                 reads
                     .format_loads(queries.clone(), rows)
-                    .chain(reads.pssm_reads(queries)),
+                    .chain(reads.pssm_reads(queries, false)),
             );
         }
     }

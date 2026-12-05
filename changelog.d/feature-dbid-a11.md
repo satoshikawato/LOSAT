@@ -11,9 +11,9 @@
   `gb|X|`, or two accessions of one name with equal versions before the name alone), `psiblast`'s archive at
   `PRE_FETCH_SEQS_LIMIT=2147483647` where its prefetch, which loads the records with hits before the archive, makes
   NCBI BLAST+ list a loaded record as itself or in the place of one before it, and `psiblast`'s archive
-  where a PSSM made after it (the next round's, with `-num_iterations`, or the last round's, with
-  `-save_pssm_after_last_round`) reads a record that the archive lists as another (NCBI BLAST+'s PSSM takes that
-  one's letters).
+  where a PSSM made after it and written to `-out_pssm` or `-out_ascii_pssm` (the next round's, with
+  `-num_iterations`, or the last round's, with `-save_pssm_after_last_round`) reads a record that the archive
+  lists as another (NCBI BLAST+'s PSSM takes that one's letters).
 - LOSAT Web reads such subject records as the command line does: only for a run that writes the archive. A run that
   writes a search strategy (`-export_search_strategy`) without the archive refuses them by name, as there NCBI
   BLAST+'s pairwise report and XML (`-outfmt 0` and `5`) list only the first of them.

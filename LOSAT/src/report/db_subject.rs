@@ -7537,11 +7537,16 @@ struct ArchiveCheck {
 ///   that an earlier call loaded is loaded as that one, which is refused with it: answering it
 ///   needs the records that a prefetching batch's PSSM includes, whose reads would find that one
 ///   too;
-/// - a PSSM made after the archive (the next round's, where `-num_iterations` makes one, or the
-///   last round's, `-save_pssm_after_last_round`; `batches` as `refuse_weak_reads`'s, the PSSM's
-///   reads in a batch that reads one by one), whose read of each subject that it includes finds,
-///   for a record that the archive lists as another, that record and takes its letters: refused.
-///   Its reads change no later archive's listing. deltablast writes its archive after a PSSM of
+/// - a PSSM made after the archive and written to a file (the next round's, where
+///   `-num_iterations` makes one and `-out_pssm` or `-out_ascii_pssm` takes it at the top of that
+///   round, or the last round's, `-save_pssm_after_last_round`; `batches` as `refuse_weak_reads`'s,
+///   the PSSM's reads in a batch that reads one by one), whose read of each subject that it
+///   includes finds, for a record that the archive lists as another, that record and takes its
+///   letters: refused. Its reads change no later archive's listing. A next round's PSSM without a
+///   file reaches only that round's search, whose archive NCBI does not write with `-subject`
+///   (round 1's archive, then exit 3, `Empty reference for CSearchDatabase`): its reads are not
+///   given (`RecordReads::pssm_reads` of blastp's report preparation; probes x.ps.i2.B and
+///   x.ps.i2.C, `blastdb-ids-20261021/R/ad77/s7dl/p/`, `run_x.sh`: NCBI's bytes and exit 3). deltablast writes its archive after a PSSM of
 ///   subjects only
 ///   where `-num_iterations` is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s
 ///   empty reference), so its later calls' one record (`records`) never meets such a read.
@@ -7836,7 +7841,7 @@ const PREFETCH_BEFORE_ARCHIVE: &str = "where the prefetch of a query batch (PRE_
 const EARLIER_BEFORE_ARCHIVE: &str = "where the reads of an earlier query batch (its reports, prefetch or PSSM) load either before the archive (-outfmt 11) looks them up, the archive lists each loaded one as itself and may list";
 
 /// Where NCBI's PSSM made after the archive takes a record found weakly (`refuse_archive_reads`).
-const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as the other and a PSSM made after it (the next round's, -num_iterations, or the last round's, -save_pssm_after_last_round) reads that one, the PSSM takes the letters of";
+const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as the other and a PSSM made after it and written to -out_pssm or -out_ascii_pssm (the next round's, -num_iterations, or the last round's, -save_pssm_after_last_round) reads that one, the PSSM takes the letters of";
 
 /// `PREFETCH_OFF_SHOWN` of a pairwise report that sorts its hits
 /// (`RecordLookups::PrefetchOffSorted`).

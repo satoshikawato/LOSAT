@@ -2833,8 +2833,8 @@ pub(super) struct ReportValues<'a> {
 /// `-save_pssm_after_last_round`), the records that the PSSM, made after the reports, reads by
 /// their Seq-align ids, every subject with a Seq-align below `-inclusion_ethresh`, in their order
 /// (`database::pssm_included`), each a lookup that can find a record held before it weakly
-/// (`db_subject::refuse_weak_reads`). Probes of line DBID item s7wk-pscut
-/// (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
+/// (`db_subject::refuse_weak_reads`); whether that PSSM reaches a file (`pssm_filed`). Probes of
+/// line DBID item s7wk-pscut (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
 /// beyond the cut, which a later batch that reads one by one finds), psi2off (the PSSM of such a
 /// batch reads one), psw2 (the PSSM takes a weakly found record's letters); review 1
 /// (`R/ad71/pscutrv1/work/p/`): p1 (a record that the PSSM alone reads comes after the reports'),
@@ -2845,6 +2845,13 @@ pub(super) struct RecordReads {
     loads: Vec<Vec<usize>>,
     reports: Vec<(crate::report::tabular::SubjectFetch, Vec<Vec<usize>>)>,
     pssm: Vec<Vec<usize>>,
+    /// Whether the PSSM of `pssm` reaches a file (`-out_pssm`, `-out_ascii_pssm`): the last
+    /// round's (`-save_pssm_after_last_round`), or the next round's, which NCBI writes at the top
+    /// of that round (`SavePssmToFile`), before the round's archive ends a run of `-subject`
+    /// (exit 3, `Empty reference for CSearchDatabase`). Without a file the PSSM reaches only the
+    /// next round's search, whose archive NCBI does not write: the archive's check leaves its reads
+    /// out (`pssm_reads`).
+    pssm_filed: bool,
 }
 
 /// Pushes the records `subjects` onto `reads`, each once where it follows itself (a subject's
@@ -2890,18 +2897,20 @@ impl RecordReads {
                 .collect(),
             reports: Vec::new(),
             pssm: Vec::new(),
+            pssm_filed: false,
         }
     }
 
     /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query whose
     /// batch reads one by one: its subjects with a Seq-align below `inclusion_ethresh`, in their
-    /// order.
+    /// order; `filed`: whether the PSSM reaches a file (`pssm_filed`).
     pub(super) fn add_pssm_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         one_by_one: impl Fn(usize) -> bool,
-        inclusion_ethresh: f64,
+        (inclusion_ethresh, filed): (f64, bool),
     ) {
+        self.pssm_filed = filed;
         self.pssm = (0..self.loads.len())
             .map(|query| match hit_lists[query].as_ref() {
                 Some(hit_list) if one_by_one(query) => {
@@ -2987,10 +2996,16 @@ impl RecordReads {
         self
     }
 
-    /// The PSSM's reads of the queries `queries` (a query batch), in their order.
-    pub(super) fn pssm_reads(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+    /// The PSSM's reads of the queries `queries` (a query batch), in their order; for the archive's
+    /// check (`archive`), none where the PSSM reaches no file (`pssm_filed`).
+    pub(super) fn pssm_reads(
+        &self,
+        queries: Range<usize>,
+        archive: bool,
+    ) -> impl Iterator<Item = usize> + '_ {
         self.pssm
             .get(queries)
+            .filter(|_| !archive || self.pssm_filed)
             .into_iter()
             .flatten()
             .flatten()
@@ -3049,14 +3064,10 @@ impl FormatReads {
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         call: &BatchPrefetch,
-        inclusion_ethresh: f64,
+        pssm: (f64, bool),
     ) {
         for (batches, reads) in self.reads_mut(call) {
-            reads.add_pssm_reads(
-                hit_lists,
-                |query| batches.loads_one_by_one(query),
-                inclusion_ethresh,
-            );
+            reads.add_pssm_reads(hit_lists, |query| batches.loads_one_by_one(query), pssm);
         }
     }
 
@@ -3461,10 +3472,19 @@ pub(super) fn report_values<'a>(
         parsed,
         made: pssm_made,
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
     // A PSSM reads its subjects from the lists as they stand here (XML's cut, the others' not
-    // yet), after the reports, which read them after the cut.
+    // yet), after the reports, which read them after the cut. It reaches a file where it is
+    // `-out_pssm`'s (`psi_pssm`) or where the rounds write their PSSMs (the next round's, made
+    // here, at the top of that round).
     if pssm_made {
-        record_reads.add_pssm_reads(hit_lists, &batch_prefetch, args.inclusion_ethresh);
+        let filed = args.psi_pssm.is_some()
+            || args
+                .psi_rounds
+                .as_deref()
+                .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
+                .is_some();
+        record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
     }
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);

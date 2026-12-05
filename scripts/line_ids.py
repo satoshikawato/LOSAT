@@ -18,8 +18,8 @@ Usage:
 Not counted: families with a registry of their own in the tree (DW-n and TD-n in
 docs/losat_web_gui_plan.md, REQ-nn in docs/web/requirements_trace.tsv, PD-* in docs/product_decisions/,
 LIB-n in docs/losat_library_surface_plan.md).
-A sub-line of a line ("line PS-SW", "line `LIB-O`") is its own ID where LINE_IDS.md has its row, and its
-parent line's otherwise.
+A sub-line of a line ("line PS-SW", "line `LIB-O`") is its own ID where LINE_IDS.md or LINE_IDS.d/ has
+its row, and its parent line's otherwise.
 """
 from __future__ import annotations
 
@@ -167,8 +167,8 @@ def main() -> int:
     missing = sorted(set(found) - rows)
     for cid in missing:
         path, line = found[cid][0].rsplit(":", 1)
-        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md; "
-              "a new row goes into docs/decisions/LINE_IDS.d/<pull request number>.md")
+        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md or "
+              "LINE_IDS.d/; a new row goes into docs/decisions/LINE_IDS.d/<pull request number>.md")
     print(f"{len(found)} line IDs cited in CHANGELOG.md, changelog.d/ and docs/; {len(missing)} without a row")
     return 1 if missing and args.strict else 0
 

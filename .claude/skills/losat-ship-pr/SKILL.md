@@ -72,7 +72,9 @@ row of `OWNER_DECISIONS.md`, `LINE_IDS.md` or `SWITCH_APPROVALS.md` into
 exception is `exception #<PR number>,` and is cited by that number from the first commit, so no
 merge renumbers it. The main files take no new entry or row: CI's `Decision fragments` step
 (`LOSAT/tests/check_decision_fragments.py`) fails a PR that adds one, or that adds a fragment named
-for another PR.
+for another PR. Run it before the push as CI does,
+`python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <PR number>`;
+without `--base` it checks only the fragments' names and form.
 
 ## Watch CI
 

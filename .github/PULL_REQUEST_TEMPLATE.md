@@ -38,7 +38,7 @@ If it does, the NCBI C/C++ reference (file path and line numbers) and the fixtur
 
 ## Decision records
 
-- [ ] New Product Decision entries and new rows of `docs/decisions/` are in `<record>.d/<this pull request's number>.md` (`docs/product_decisions/README.md`, `docs/decisions/README.md`) and `python3 -I LOSAT/tests/check_decision_fragments.py --root .` passes.
+- [ ] New Product Decision entries and new rows of `docs/decisions/` are in `<record>.d/<this pull request's number>.md` (`docs/product_decisions/README.md`, `docs/decisions/README.md`) and `python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <this pull request's number>` passes (without `--base` it checks only the fragments' names and form).
 - [ ] No new decision entry or row.
 
 ## Owner-delegated decisions

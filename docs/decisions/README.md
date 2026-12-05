@@ -39,7 +39,14 @@ Example, `OWNER_DECISIONS.d/<n>.md`:
 | 2026-12-06 | <the rule, in one line> | Owner | 「<the Owner's words, as written>」 | <what was decided, and the options not taken> | <what it covers> | <the first citing lines> | <where the words are recorded> |
 ```
 
-`python3 -I LOSAT/tests/check_decision_fragments.py --root .` (CI) checks the names of the fragments;
-on a pull request into dev it also fails when a registry's file takes a new table row, or when a
-fragment the pull request adds is named for another one. `python3 scripts/line_ids.py check` reads the
-rows of `LINE_IDS.md` and of `LINE_IDS.d/`.
+`LOSAT/tests/check_decision_fragments.py` (CI) checks the names of the fragments. On a pull request
+into dev it also fails when a registry's file takes a new table row, or when a fragment the pull
+request adds is named for another one. Run it on a branch as CI does, with the number of its pull
+request:
+
+```sh
+python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <n>
+```
+
+Without `--base` it checks only the fragments' names and the form of the Product Decision
+fragments. `python3 scripts/line_ids.py check` reads the rows of `LINE_IDS.md` and of `LINE_IDS.d/`.

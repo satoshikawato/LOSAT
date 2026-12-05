@@ -4,5 +4,5 @@
   longer conflict in a record or renumber an entry. A new entry and a new exception take the pull request's number
   (`PD-LOSAT-NCBI-DEFECTS exception #<n>`); versions and exception numbers given before stay as they are. CI's
   `check_decision_fragments.py` checks the names and first lines of the fragments, and on a pull request into dev
-  fails when a record's file takes a new version entry, exception or table row. `scripts/line_ids.py` and the
-  fast-regression tooling tests read the fragments. No change in behavior.
+  fails when a record's file takes a new version entry, exception, section, list item or table row.
+  `scripts/line_ids.py` and the fast-regression tooling tests read the fragments. No change in behavior.

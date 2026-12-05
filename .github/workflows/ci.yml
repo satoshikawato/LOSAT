@@ -276,7 +276,8 @@ jobs:
       # number. Every run checks the fragments' names and the first lines of the Product Decision
       # fragments. A pull request into dev is compared, as in the owner-site ratchet, with the dev
       # that GitHub merged it with (the first parent of the merge commit): the fragments it adds are
-      # named by its number, and the records' files take no new version entry, exception or table row.
+      # named by its number, and the records' files take no new version entry, exception, section,
+      # list item or table row.
       - name: Decision fragments
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -297,7 +298,8 @@ jobs:
       - name: Decision fragment check tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_decision_fragments.py'
       # No NCBI counterpart: maintainer bookkeeping. Line and stage IDs cited in CHANGELOG.md,
-      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md, as warnings only.
+      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md or LINE_IDS.d/, as
+      # warnings only.
       - name: Line IDs
         run: python3 scripts/line_ids.py check
       - run: cd LOSAT && cargo fmt --check

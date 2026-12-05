@@ -24,7 +24,8 @@ sys.modules[SPEC.name] = fragments
 SPEC.loader.exec_module(fragments)
 
 
-# A record in the form of PD-LOSAT-NCBI-DEFECTS: a version list with an exception introduced.
+# A record in the form of PD-LOSAT-NCBI-DEFECTS: a version list with an exception introduced, the
+# exception's section, and a list of rule 3.
 PD = """# Product Decision: example
 
 New entries go into `PD-EXAMPLE.d/<pull request number>.md`.
@@ -38,6 +39,12 @@ New entries go into `PD-EXAMPLE.d/<pull request number>.md`.
 ## Approved exception 1 (version 1.1)
 
 exception 1, the body may repeat this form.
+
+## Kept as NCBI writes it (rule 3)
+
+- BLASTN: the first item
+  (version 1.0)
+- BLASTP: the second item
 """
 
 TABLE = """# Registry
@@ -213,7 +220,8 @@ class FragmentTests(unittest.TestCase):
 
     def test_the_parser_is_check_pd_numbers(self) -> None:
         self.assertEqual(Path(fragments.pd_numbers.__file__).name, "check_pd_numbers.py")
-        self.assertEqual(fragments.date_field_counts(PD), (2, 1, 2, 7))
+        entries, introductions, field, first_line = fragments.date_field_counts(PD)
+        self.assertEqual((entries, introductions, len(field), first_line), (2, 1, 2, 7))
 
     # b: against a base
 
@@ -235,7 +243,9 @@ class FragmentTests(unittest.TestCase):
         code, text = self.check("--base", base, "--pr", "1960")
         self.assertEqual(code, 1, text)
         self.assertIn("file=docs/decisions/SWITCH_APPROVALS.d/1959.md::this pull request adds the "
-                      "fragment 1959.md; its fragments are named 1960.md", text)
+                      "fragment 1959.md; its fragments are named 1960.md (docs/decisions/README.md); "
+                      "if it is the fragment of a pull request this one is built on, merge that one "
+                      "first", text)
         code, text = self.check()  # without a base the name is not compared
         self.assertEqual(code, 0, text)
 
@@ -248,27 +258,109 @@ class FragmentTests(unittest.TestCase):
         self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", "- Version: 1.2", "- Version: 1.3")
         code, text = self.check("--base", base, "--pr", "1960")
         self.assertEqual(code, 1, text)
-        self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=7::the version list (`- Date:`) "
+        self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=8::the version list (`- Date:`) "
                       f"grew from the base {base[:10]}: version entries 2 -> 3, exception introductions "
                       "1 -> 2, lines 2 -> 3; the main file takes no new entry: write it into "
                       "docs/product_decisions/PD-EXAMPLE.d/1960.md (docs/product_decisions/README.md)", text)
 
     def test_each_measure_of_the_version_list_counts(self) -> None:
+        new_entry = ("the main file takes no new entry: write it into "
+                     "docs/product_decisions/PD-EXAMPLE.d/1960.md")
+        correction = ("a correction of an entry there keeps the field's number of lines, and added text "
+                      "goes into docs/product_decisions/PD-EXAMPLE.d/1960.md")
         changes = {
             "an entry": ("(exception 1 also for blastx)", "(exception 1 also for blastx); 1.3 2026-12-06 (x)",
-                         "version entries 2 -> 3"),
+                         "version entries 2 -> 3", new_entry),
             "an exception": ("(exception 1 also for blastx)", "(exception 2, also for blastx)",
-                             "exception introductions 1 -> 2"),
-            "a line": ("(exception 1 also for blastx)", "(exception 1 also\n  for blastx)", "lines 2 -> 3"),
+                             "exception introductions 1 -> 2", new_entry),
+            "a line": ("(exception 1 also for blastx)", "(exception 1 also\n  for blastx)", "lines 2 -> 3",
+                       correction),
         }
-        for what, (old, new, said) in changes.items():
+        for what, (old, new, said, where) in changes.items():
             with self.subTest(what=what):
                 base = self.tree.commit()
                 self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", old, new)
                 code, text = self.check("--base", base, "--pr", "1960")
                 self.assertEqual(code, 1, text)
-                self.assertIn(f"grew from the base {base[:10]}: {said};", text)
+                self.assertIn(f"grew from the base {base[:10]}: {said}; {where} (", text)
+                self.assertEqual(text.count("::error"), 1, text)
                 self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", new, old)
+
+    def test_a_version_list_finding_names_the_first_line_that_differs(self) -> None:
+        base = self.tree.commit()
+        # The lines of the file move (the pointer line is gone); the field's own first line stays.
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md",
+                       "New entries go into `PD-EXAMPLE.d/<pull request number>.md`.\n\n", "")
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md",
+                       "  1.2 2026-10-03 (exception 1 also for blastx)\n",
+                       "  1.2 2026-10-03 (exception 1 also for blastx); 1.3 2026-12-06\n  (blastp)\n")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 1, text)
+        self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=6::the version list", text)
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", "; 1.3 2026-12-06\n  (blastp)\n", "; 1.3\n")
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", "- Status:",
+                       "  2026-12-06 (blastp)\n- Status:")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 1, text)
+        self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=6::the version list", text)
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", "; 1.3\n  2026-12-06 (blastp)\n",
+                       "\n  1.3 2026-12-06 (blastp)\n")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 1, text)
+        self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=7::the version list", text)
+
+    def test_a_new_section_or_list_item_in_a_main_file_fails(self) -> None:
+        said = ("; the main file takes no new section or list item (a correction keeps their number): new "
+                "exception sections and rule 2, 3 and 4 items go into "
+                "docs/product_decisions/PD-EXAMPLE.d/1960.md (docs/product_decisions/README.md)")
+        changes = {
+            "an exception section": (
+                "exception 1, the body may repeat this form.\n",
+                "exception 1, the body may repeat this form.\n\n## Approved exception 2 (version 1.3)\n\n"
+                "what NCBI does\n",
+                "line=15::the body grew from the base {base}: headings 2 -> 3"),
+            "a rule 3 item": (
+                "- BLASTP: the second item\n",
+                "- BLASTP: the second item\n- TBLASTN: a third item\n",
+                "line=20::the body grew from the base {base}: top-level list items 2 -> 3"),
+            "both, the item first": (
+                "- BLASTN: the first item\n",
+                "- BLASTN: the first item\n- BLASTX: a new item\n\n### A subsection\n\n",
+                "line=18::the body grew from the base {base}: headings 2 -> 3, top-level list items 2 -> 3"),
+        }
+        for what, (old, new, where) in changes.items():
+            with self.subTest(what=what):
+                base = self.tree.commit()
+                self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", old, new)
+                code, text = self.check("--base", base, "--pr", "1960")
+                self.assertEqual(code, 1, text)
+                shown = where.format(base=base[:10])
+                self.assertIn(f"file=docs/product_decisions/PD-EXAMPLE.md,{shown}{said}", text)
+                self.assertEqual(text.count("::error"), 1, text)
+                self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", new, old)
+
+    def test_an_edit_of_an_existing_section_or_item_passes(self) -> None:
+        base = self.tree.commit()
+        record = "docs/product_decisions/PD-EXAMPLE.md"
+        self.tree.edit(record, "- BLASTN: the first item\n  (version 1.0)\n",
+                       "- BLASTN: the first item, corrected\n  (version 1.0; it goes on\n  over more lines)\n"
+                       "  - a nested item\n")
+        self.tree.edit(record, "## Approved exception 1 (version 1.1)",
+                       "## Approved exception 1 (versions 1.1, 1.2)")
+        self.tree.edit(record, "exception 1, the body may repeat this form.\n",
+                       "exception 1, the body may repeat this form.\nA new paragraph of the section.\n")
+        # The header's fields come before the body.
+        self.tree.edit(record, "- Status: Accepted\n", "- Status: Accepted\n- Superseded by: none\n")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 0, text)
+
+    def test_a_second_copy_of_an_item_is_a_new_item(self) -> None:
+        base = self.tree.commit()
+        self.tree.edit("docs/product_decisions/PD-EXAMPLE.md", "- BLASTP: the second item\n",
+                       "- BLASTP: the second item\n- BLASTP: the second item\n")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 1, text)
+        self.assertIn("PD-EXAMPLE.md,line=20::the body grew", text)
 
     def test_a_new_table_row_in_a_main_file_fails(self) -> None:
         for name in fragments.TABLE_RECORDS:

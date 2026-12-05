@@ -24,17 +24,21 @@ Checks:
   and the main files take no new entry. For each Product Decision record at the base, the header's
   `- Date:` field (its version list) may not hold more version entries, more exception
   introductions (`exception N,`) or more lines than at the base; check_pd_numbers.py's functions
-  read it. For OWNER_DECISIONS.md, LINE_IDS.md and SWITCH_APPROVALS.md, the table body rows (lines
-  that start with `| `, other than a header row and its `| ---` line) may not be more than at the
-  base. A record that is not at the base is not compared.
+  read it. Its body, from its first `## ` or `### ` heading on, may not hold more such headings or
+  more top-level list items (lines that start with `- `) than at the base: a new exception section
+  or rule 2, 3 or 4 item goes into the fragment. For OWNER_DECISIONS.md, LINE_IDS.md and
+  SWITCH_APPROVALS.md, the table body rows (lines that start with `| `, other than a header row and
+  its `| ---` line) may not be more than at the base. A record that is not at the base is not
+  compared. A finding names the first line that is not at the base.
 - c. A Product Decision fragment `N.md` starts with a block of `- Date: YYYY-MM-DD` and
   `- Entry: <text>` lines (an entry goes on over lines that start with two spaces; the block ends
   at the first empty line). An exception that the block introduces is `exception #N,` (a further
   one of the same pull request `exception #N-2,`), with the fragment's own number, and none is in
   the form of the main files (`exception 42,`).
 
-Without `--base` (a push to dev, a local run) only a and c run. The check reads the base with
-`git ls-tree` and `git show` and never fetches.
+Without `--base` (a push to dev, a plain local run) only a and c run; on a branch,
+`--base "$(git merge-base HEAD origin/dev)" --pr <number>` runs b as CI does. The check reads the
+base with `git ls-tree` and `git show` and never fetches.
 
 Usage: check_decision_fragments.py [--root DIR] [--base COMMIT --pr NUMBER]
 Exit status 0 when every check passes, 1 otherwise (one `::error` line per finding).
@@ -47,6 +51,7 @@ import importlib.util
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +79,7 @@ DATE_LINE_RE = re.compile(r"- Date: \d{4}-\d{2}-\d{2}")
 ENTRY_LINE_RE = re.compile(r"- Entry: \S")
 NEW_EXCEPTION_RE = re.compile(r"\bexception #(\d+)(?:-(\d+))?,")
 SEPARATOR_RE = re.compile(r"\|\s*:?-{3,}")
+HEADING_RE = re.compile(r"#{2,3} ")
 
 
 @dataclass(frozen=True)
@@ -238,16 +244,47 @@ class Base:
         return shown.stdout.decode("utf-8")
 
 
-def date_field_counts(text: str) -> tuple[int, int, int, int]:
+def date_field_counts(text: str) -> tuple[int, int, list[str], int]:
     """Version entries, exception introductions and lines of the `- Date:` field, and its first line."""
     lines = text.splitlines()
     date = pd_numbers.header_field(lines, "Date")
     if date is None:
-        return 0, 0, 0, 0
+        return 0, 0, [], 0
     first_line, field = date
     entries, _ = pd_numbers.depth_zero_entries(field, first_line)
     introductions = sum(len(pd_numbers.EXCEPTION_RE.findall(line)) for line in field)
-    return len(entries), introductions, len(field), first_line
+    return len(entries), introductions, field, first_line
+
+
+def first_difference(lines: list[str], base_lines: list[str]) -> int:
+    """The 0-based index of the first of `lines` that differs from `base_lines` at that index."""
+    for index, (line, base_line) in enumerate(zip(lines, base_lines)):
+        if line != base_line:
+            return index
+    return min(len(lines), len(base_lines))
+
+
+def first_new(items: list[tuple[int, str]], base_items: list[tuple[int, str]]) -> int | None:
+    """The line of the first of `items` (line, text) that the base does not hold (as often)."""
+    left = Counter(text for _, text in base_items)
+    for line, text in items:
+        if left[text] == 0:
+            return line
+        left[text] -= 1
+    return None
+
+
+def body_items(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """(1-based line, text) of the `## ` and `### ` headings and of the top-level list items (lines
+    that start with `- `) of a record's body: the file from its first such heading on."""
+    headings: list[tuple[int, str]] = []
+    items: list[tuple[int, str]] = []
+    for index, line in enumerate(text.splitlines()):
+        if HEADING_RE.match(line):
+            headings.append((index + 1, line))
+        elif headings and line.startswith("- "):
+            items.append((index + 1, line))
+    return headings, items
 
 
 def is_separator(line: str) -> bool:
@@ -282,7 +319,8 @@ def check_base(
                     display,
                     None,
                     f"this pull request adds the fragment {display.name}; its fragments are named "
-                    f"{own} ({README[directory]})",
+                    f"{own} ({README[directory]}); if it is the fragment of a pull request this one "
+                    f"is built on, merge that one first",
                 )
             )
 
@@ -291,25 +329,57 @@ def check_base(
         record = path.relative_to(root)
         if record.as_posix() not in at_base:
             continue
-        entries, introductions, lines, first_line = date_field_counts(path.read_text(encoding="utf-8"))
-        b_entries, b_introductions, b_lines, _ = date_field_counts(base.text(record))
+        fragment = f"{PD_DIR / (path.stem + '.d')}/{own}"
+        text = path.read_text(encoding="utf-8")
+        b_text = base.text(record)
+        entries, introductions, field, first_line = date_field_counts(text)
+        b_entries, b_introductions, b_field, _ = date_field_counts(b_text)
         rises = [
             f"{what} {before} -> {after}"
             for what, before, after in (
                 ("version entries", b_entries, entries),
                 ("exception introductions", b_introductions, introductions),
-                ("lines", b_lines, lines),
+                ("lines", len(b_field), len(field)),
             )
             if after > before
         ]
         if rises:
+            if entries > b_entries or introductions > b_introductions:
+                where = f"the main file takes no new entry: write it into {fragment}"
+            else:
+                where = (
+                    f"a correction of an entry there keeps the field's number of lines, and added "
+                    f"text goes into {fragment}"
+                )
             findings.append(
                 Finding(
                     record,
-                    first_line,
+                    first_line + first_difference(field, b_field),
                     f"the version list (`- Date:`) grew from the base {short}: {', '.join(rises)}; "
-                    f"the main file takes no new entry: write it into "
-                    f"{PD_DIR / (path.stem + '.d')}/{own} ({README[PD_DIR]})",
+                    f"{where} ({README[PD_DIR]})",
+                )
+            )
+
+        headings, items = body_items(text)
+        b_headings, b_items = body_items(b_text)
+        grown = [
+            (what, now, before)
+            for what, now, before in (
+                ("headings", headings, b_headings),
+                ("top-level list items", items, b_items),
+            )
+            if len(now) > len(before)
+        ]
+        if grown:
+            new_lines = [first_new(now, before) for _, now, before in grown]
+            counts = ", ".join(f"{what} {len(before)} -> {len(now)}" for what, now, before in grown)
+            findings.append(
+                Finding(
+                    record,
+                    min((line for line in new_lines if line is not None), default=None),
+                    f"the body grew from the base {short}: {counts}; the main file takes no new "
+                    f"section or list item (a correction keeps their number): new exception "
+                    f"sections and rule 2, 3 and 4 items go into {fragment} ({README[PD_DIR]})",
                 )
             )
 
@@ -320,12 +390,10 @@ def check_base(
         rows = table_rows((root / record).read_text(encoding="utf-8"))
         b_rows = table_rows(base.text(record))
         if len(rows) > len(b_rows):
-            known = {text for _, text in b_rows}
-            line = next((line for line, text in rows if text not in known), None)
             findings.append(
                 Finding(
                     record,
-                    line,
+                    first_new(rows, b_rows),
                     f"the table rows grew from the base {short}: {len(b_rows)} -> {len(rows)}; the "
                     f"main file takes no new row: write it into {DECISIONS_DIR / (name + '.d')}/{own} "
                     f"({README[DECISIONS_DIR]})",

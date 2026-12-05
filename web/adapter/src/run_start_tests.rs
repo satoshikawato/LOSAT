@@ -393,6 +393,48 @@ fn the_logfile_is_a_file_of_the_run() {
             assert_eq!(messages_place(&streams), Some(place), "{program} {value:?}");
             assert_eq!(streams.get(&6), plain.get(&6), "{program} {value:?}");
         }
+        // `/dev/full`: the command line's file of it fails its writes (`run_files::LogName::Full`).
+        // TBLASTX's warning goes there and fails: the run ends with LOSAT's error of a failed
+        // write, once, as the command line's run ends with exit status 6 and the outputs it wrote
+        // (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i); a run that posts nothing
+        // there (the other programs, whose warning is on stream 3, and TBLASTX without it)
+        // completes as before. No file of the run, and the messages' place is the file of
+        // `-logfile`, as the library's on disk.
+        let mut words = plain_words.clone();
+        words.extend(["-logfile", "/dev/full"]);
+        validate(&words).unwrap();
+        let (result, streams) = run_of(&words);
+        assert_eq!(run_files(&streams), None, "{program} /dev/full");
+        assert_eq!(streams.get(&6), plain.get(&6), "{program} /dev/full");
+        assert_eq!(messages_place(&streams), Some(place), "{program} /dev/full");
+        if to_log {
+            let failure = losat::web_adapter::losat_text("BLAST failed to write output\n");
+            assert_eq!(
+                result.unwrap_err().trim_end(),
+                failure.trim_end(),
+                "{program} /dev/full"
+            );
+            assert_eq!(
+                stream_text(&streams, STREAM_DIAGNOSTICS),
+                "",
+                "{program} /dev/full"
+            );
+            let quiet = argv(program, &["-outfmt", "6", "-logfile", "/dev/full"]);
+            let (result, streams) = run_of(&quiet);
+            result.unwrap();
+            assert_eq!(
+                stream_text(&streams, STREAM_DIAGNOSTICS),
+                "",
+                "{program} /dev/full no post"
+            );
+        } else {
+            result.unwrap();
+            assert_eq!(
+                stream_text(&streams, STREAM_DIAGNOSTICS),
+                warning,
+                "{program} /dev/full"
+            );
+        }
         // The command line opens the file of `-logfile` before it prints its help and its
         // version: a name in a folder present in the run's directory (`-query d/q.fa`) makes that
         // file empty, while one in a missing folder makes none (line WQA's D14 and D19).

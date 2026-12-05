@@ -1499,6 +1499,58 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
+// A search that ends without a post (`NativeError::silent_end`, the status 0 of `CATCH_ALL`:
+// psiblast's `-in_pssm` file that ends after its header) after a post to its `-logfile` (the
+// configuration load's post of a malformed `.ncbirc`): a failed write of the log ends it as it
+// ends a run that ends well (`cli::log_end`): "BLAST failed to write output", exit status 6
+// (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i), as the library ends it (`api::run`);
+// before, LOSAT's command line ended with 0. A log in a file is the control (exit status 0, the
+// post in the file), and the run that posts nothing to a failing log ends with 0 as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let whole = fs::read(tests.join("fixtures/pssm/ps9_ber_base.asnb")).expect("read the PSSM");
+    let cut = TempPath::new(temp_path("search_logfile_cut", "asnb"));
+    fs::write(&*cut, &whole[..whole.len() - 1]).expect("write the PSSM without its last byte");
+    let config = TempPath::new(temp_path("search_logfile_silent", "d"));
+    fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
+    fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
+    fs::write(config.join("malformed/.ncbirc"), "[BLAST]\ngarbage\n").expect("write .ncbirc");
+    let out = TempPath::new(temp_path("search_logfile_silent_out", "tsv"));
+    let log = TempPath::new(temp_path("search_logfile_silent_control", "log"));
+    let run = |rc: bool, logfile: &std::path::Path| {
+        let home = config.join(if rc { "malformed" } else { "plain" });
+        clean_losat_command()
+            .arg("psiblast")
+            .arg("-in_pssm")
+            .arg(&*cut)
+            .arg("-subject")
+            .arg(tests.join("fasta/outfmt11/arch_bp_s.faa"))
+            .args(["-outfmt", "6", "-out"])
+            .arg(&*out)
+            .arg("-logfile")
+            .arg(logfile)
+            .env("HOME", &home)
+            .env("NCBI_CONFIG_PATH", &home)
+            .env_remove("BLASTDB")
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .output()
+            .expect("run LOSAT")
+    };
+    let control = run(true, &log);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    assert!(control.stderr.is_empty(), "{control:?}");
+    let posted = fs::read_to_string(&*log).expect("read the control's log");
+    assert!(posted.contains("garbage"), "the load's post: {posted:?}");
+    let full = run(true, std::path::Path::new("/dev/full"));
+    assert_failed_write_ends_with_6(&full, "psiblast cut -in_pssm .ncbirc -logfile /dev/full");
+    let quiet = run(false, std::path::Path::new("/dev/full"));
+    assert_eq!(quiet.status.code(), Some(0), "no post: {quiet:?}");
+    assert!(quiet.stderr.is_empty(), "no post: {quiet:?}");
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
 // A search whose standard output is on `/dev/full`, after a warning (`-max_target_seqs 1`):
 // with standard error on `/dev/full` too, `cerr` is bad before the report fails, and a bad

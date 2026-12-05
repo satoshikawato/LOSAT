@@ -318,9 +318,11 @@ impl RunFiles {
         match log_name(name, Some(&made)) {
             LogName::File { name, .. } => Some(name),
             LogName::Stdout => Some(b"/dev/stdout".to_vec()),
-            LogName::Unopened | LogName::StandardError | LogName::Nowhere | LogName::Existing => {
-                None
-            }
+            LogName::Unopened
+            | LogName::StandardError
+            | LogName::Nowhere
+            | LogName::Full
+            | LogName::Existing => None,
         }
     }
 
@@ -492,6 +494,10 @@ fn received_log_target<T>(
                 LogName::Unopened => Ok(direct(DiagTarget::Stderr)),
                 LogName::StandardError => Ok(direct(DiagTarget::StderrFile)),
                 LogName::Nowhere => Ok(direct(DiagTarget::Discard)),
+                // The writes of the command line's file of `/dev/full` fail for want of space
+                // (`OpenedFile::Full`, as an output of that name, `OpenFiles::create`): a post to it
+                // ends the run as a failed write (`DiagTarget::write_failed`).
+                LogName::Full => Ok(direct(DiagTarget::stream(Box::new(OpenedFile::Full)))),
                 LogName::Stdout => Ok(stdout()),
                 LogName::Existing => {
                     match log_key(bytes).and_then(|key| Some((written_here(&key)?, key))) {
@@ -2525,6 +2531,9 @@ enum LogName {
     /// No message: the null device written otherwise than NCBI's special `/dev/null`, or a file
     /// system that reports no free space.
     Nowhere,
+    /// `/dev/full`, whose writes fail for want of space, as on the command line (no file of the
+    /// run: `OpenedFile::Full`, which an output of that name opens too, `OpenFiles::create`).
+    Full,
     /// A file of the run's working directory (refused by LOSAT Web).
     Existing,
     /// A new file made at this host name (`host_file_name`) and file-table key (`file_key`).
@@ -2753,7 +2762,9 @@ const NO_FREE_SPACE: [&[u8]; 4] = [b"/proc", b"/sys", b"/dev/pts", b"/dev/mqueue
 /// `/dev/urandom`, and a new terminal's master (`/dev/ptmx`), FUSE's device (`/dev/fuse`) and the
 /// TUN device (`/dev/net/tun`), whose writes fail or no one reads (line WQA's D11 round 3,
 /// 2026-11-20: NCBI BLAST+ 2.17.0 and LOSAT's command line write no message there). `/dev/tty`
-/// is a device too, which a run without a terminal does not open.
+/// is a device too, which a run without a terminal does not open. A `-logfile` of `/dev/full`
+/// fails its writes as the command line's file of it (`LogName::Full`): a post to it ends a run
+/// as a failed write (line RG-T item W2i).
 const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/null",
     b"/dev/full",
@@ -3296,10 +3307,11 @@ thread_local! {
 /// (`NO_FREE_SPACE`) gets no message (`/dev/fd/2`, `/dev/fd/1`, `/proc/self/fd/1`,
 /// `/proc/self/fd/2`, `/proc/self/comm`, `/dev/mqueue/q`, `/dev/fd/../stderr`). Otherwise
 /// `/dev/stderr` (also `//dev/stderr`) is `StandardError`; `/dev/stdout` (also `//dev/stdout`) is
-/// `Stdout`; `/dev/stdin` and `LOST_DEVICES` are `Nowhere`; inside the working directory,
-/// `Entry::Directory` is `Unopened`, `Entry::File` is `Existing` (refused by LOSAT Web), and
-/// `Entry::Missing` is `File` named relative to the working directory (`host_file_name`); outside
-/// it, `File` is named by the path that NCBI opens (`LogFileName::path`).
+/// `Stdout`; `/dev/full` is `Full`; `/dev/stdin` and the other `LOST_DEVICES` are `Nowhere`;
+/// inside the working directory, `Entry::Directory` is `Unopened`, `Entry::File` is `Existing`
+/// (refused by LOSAT Web), and `Entry::Missing` is `File` named relative to the working directory
+/// (`host_file_name`); outside it, `File` is named by the path that NCBI opens
+/// (`LogFileName::path`).
 fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     let (cwd, file) = log_file(name);
     // The directories that the walk of the checked directory passes, each a directory of the
@@ -3353,6 +3365,9 @@ fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     }
     if stream(b"/fd/1".as_slice()) {
         return LogName::Stdout;
+    }
+    if path == b"/dev/full" {
+        return LogName::Full;
     }
     if stream(b"/fd/0".as_slice()) || LOST_DEVICES.contains(&path.as_slice()) {
         return LogName::Nowhere;

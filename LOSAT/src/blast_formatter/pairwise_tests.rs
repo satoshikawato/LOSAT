@@ -534,7 +534,8 @@ fn the_values_of_a_converted_hsp_are_its_rows() {
             let handed = core.sort_scores();
             let context = HitContext {
                 nucleotide,
-                rows_nucleotide: nucleotide,
+                // As object_rows: translated rows are protein rows.
+                rows_nucleotide: nucleotide && translated.is_none(),
                 matrix: ScoringMatrix::Blosum62,
                 query_length,
                 subject_length,

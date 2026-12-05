@@ -56,6 +56,9 @@ pub struct PsiblastPssmOptions {
     /// `-phi_pattern`: the pattern file of a PHI-BLAST round 1 (`algorithm::phi_search`), read
     /// with the options (`BlastpArgs::check_options`).
     pub phi_pattern: Option<std::path::PathBuf>,
+    /// The library API's pattern (`api::Inputs::phi_pattern`, item PS8b): the bytes of the
+    /// pattern file, read in place of `phi_pattern`'s file (the parser's name for it).
+    pub phi_pattern_bytes: Option<std::sync::Arc<[u8]>>,
 }
 
 impl PartialEq for PsiblastPssmOptions {
@@ -71,6 +74,7 @@ impl PartialEq for PsiblastPssmOptions {
             && self.check_scope == other.check_scope
             && self.rounds == other.rounds
             && self.phi_pattern == other.phi_pattern
+            && self.phi_pattern_bytes == other.phi_pattern_bytes
     }
 }
 
@@ -451,14 +455,15 @@ impl PssmSeqAligns {
 /// the PSI blocks are copies of the standard ones (`kbp_psi` and `kbp_gap_psi` of the search's
 /// score block are its standard blocks, blast_setup.c:114-120); in a round that searched a PSSM
 /// they are the PSSM's, and `kbp_gap` is `kbp_gap_psi` (blast_setup.c:113-126, cited at
-/// `algorithm::pssm_search`).
+/// `algorithm::pssm_search`). After PHI-BLAST's round 1 there are no PSI blocks (`None`, item
+/// PS8b: `psi_round::next_pssm`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:99-111
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PssmAncillary {
     pub(crate) ungapped: KarlinBlk,
     pub(crate) gapped: KarlinBlk,
-    pub(crate) psi_ungapped: KarlinBlk,
-    pub(crate) psi_gapped: KarlinBlk,
+    pub(crate) psi_ungapped: Option<KarlinBlk>,
+    pub(crate) psi_gapped: Option<KarlinBlk>,
 }
 
 /// The query of a PSSM: its letters (the whole record, without masks), its Seq-align id
@@ -560,7 +565,9 @@ pub(crate) fn query_pssm(
     app: BlastpApp,
 ) -> Result<QueryPssm> {
     let mut sbp = score_block(scoring.matrix, gapped)?;
-    sbp.set_ungapped_statistical_params(ancillary.psi_gapped);
+    if let Some(psi_gapped) = ancillary.psi_gapped {
+        sbp.set_ungapped_statistical_params(psi_gapped);
+    }
     let encoded = crate::algorithm::blastp::encoding::encode_protein_sequence(query.letters);
     let letters = &encoded.aa_seq[1..=encoded.aa_len];
     let msa = input_msa(
@@ -1089,12 +1096,13 @@ pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAnci
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:296-326
 pub(crate) fn ancillary_blocks(ancillary: &PssmAncillary) -> Vec<(&'static str, KarlinBlk)> {
     [
-        ("Standard Ungapped    ", ancillary.ungapped),
-        ("Standard Gapped      ", ancillary.gapped),
+        ("Standard Ungapped    ", Some(ancillary.ungapped)),
+        ("Standard Gapped      ", Some(ancillary.gapped)),
         ("PSI Ungapped         ", ancillary.psi_ungapped),
         ("PSI Gapped           ", ancillary.psi_gapped),
     ]
     .into_iter()
+    .filter_map(|(label, block)| Some((label, block?)))
     .filter(|(_, block)| crate::stats::tables::ancillary_kept(block.lambda))
     .collect()
 }
@@ -1491,6 +1499,9 @@ pub(crate) struct PssmFiles {
     /// query in the order of the queries: NCBI writes them when it writes the file, after the
     /// query's read messages.
     file_posts: Vec<(usize, Posts)>,
+    /// The files of the queries before a PSSM's stop (`stopped`): the run ends with the stop's
+    /// error after them, which a failed ASCII file does not replace (`commit`).
+    stopped: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at
@@ -1584,7 +1595,17 @@ impl PssmFiles {
             staging_count: 0,
             read_warnings: Vec::new(),
             file_posts: Vec::new(),
+            stopped: false,
         }
+    }
+
+    /// The files of the queries before the PSSM that stops the run (`PssmStop`), written after
+    /// the reports of the queries up to it; the run then ends with the stop's error, also where
+    /// one of their ASCII files failed (`commit`), as a stop error comes before them in the
+    /// rounds (`psi_round::search_rounds`).
+    pub(crate) fn stopped(mut self) -> Self {
+        self.stopped = true;
+        self
     }
 
     /// The warnings of the reads of the searched query `query`'s PSSM (`read_warnings`), made in
@@ -1799,9 +1820,12 @@ impl PssmFiles {
     }
 
     /// After the reports: each query's ASN.1 file (`GetStream` on the target, then the staged
-    /// bytes), then its ASCII file (not checked, as NCBI's `ofstream`). `Err`: an ASN.1 file that
-    /// `add` found writable failed, after the reports (see `PssmFiles`).
+    /// bytes), then its ASCII file (`AsciiWrites`). `Err`: an ASN.1 file that `add` found writable
+    /// failed, after the reports (see `PssmFiles`); or, after every query's files, an ASCII file
+    /// that could not be opened or written (`AsciiWrites::end`), unless a PSSM's stop follows
+    /// these files (`stopped`), whose error ends the run.
     pub(crate) fn commit(mut self) -> Result<()> {
+        let mut ascii_writes = AsciiWrites::default();
         for index in 0..self.pending.len() {
             if let Some((file, staged)) = self.pending[index].asn.as_mut() {
                 let commit_err = |error: std::io::Error| {
@@ -1838,26 +1862,66 @@ impl PssmFiles {
                 (self.ascii.as_mut(), self.pending[index].ascii.take())
             {
                 let file = stream.next_file();
-                match &self.run_files {
-                    crate::report::run_files::RunFiles::Receiver(_) => {
-                        if let crate::report::run_files::PssmTarget::File(target) = self
-                            .run_files
-                            .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
-                        {
-                            if let Ok(mut out) =
-                                file.open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
-                            {
-                                let _ = out.write_all(&ascii);
-                            }
-                        }
-                    }
-                    crate::report::run_files::RunFiles::Disk => {
-                        if let Ok(mut out) = file.open() {
-                            let _ = out.write_all(&ascii);
-                        }
-                    }
+                ascii_writes.write(&self.run_files, &file, &ascii)?;
+            }
+        }
+        if self.stopped {
+            return Ok(());
+        }
+        ascii_writes.end()
+    }
+}
+
+/// The `-out_ascii_pssm` files of a run (`PssmFiles::commit`, `rounds::RoundFiles::write`). NCBI
+/// writes each through an `ofstream` that it never checks: a file that cannot be opened or
+/// written gets nothing, and the run goes on and ends with exit status 0. LOSAT writes the same
+/// bytes at the same points and goes on too, but a run in which one of these files failed ends,
+/// after its reports and other files, with the failed write's error (`end`), unless an error of
+/// its own ends it (a PSSM's stop, `PssmFiles::stopped`; in the rounds, the stopping batch's):
+/// a failed run ends with a status other than 0 (Owner decision RGCUT-1, 2026-12-04).
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407 (cited at `PssmFiles`)
+#[derive(Debug, Default)]
+pub(crate) struct AsciiWrites {
+    failed: bool,
+}
+
+impl AsciiWrites {
+    /// Writes `bytes` to `file`: the command line's file, or in LOSAT Web's run the run's file of
+    /// its name (`RunFiles::pssm_target`), where the null device takes them and `/dev/full` or a
+    /// name that the command line cannot open fails. `Err`: LOSAT Web's refusal of the name
+    /// (also before the search, `check_pssm_files`); a failed open or write is noted for `end`.
+    pub(crate) fn write(
+        &mut self,
+        run_files: &crate::report::run_files::RunFiles,
+        file: &PssmFile,
+        bytes: &[u8],
+    ) -> Result<()> {
+        use crate::report::run_files::{PssmTarget, RunFiles};
+        let written = match run_files {
+            RunFiles::Receiver(_) => {
+                match run_files
+                    .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
+                {
+                    PssmTarget::File(target) => file
+                        .open_in(run_files, &target, RunFileOption::OutAsciiPssm)
+                        .and_then(|mut out| out.write_all(bytes))
+                        .is_ok(),
+                    PssmTarget::Discard => true,
+                    PssmTarget::Full | PssmTarget::Unopened(_) => false,
+                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
                 }
             }
+            RunFiles::Disk => file.open().and_then(|mut out| out.write_all(bytes)).is_ok(),
+        };
+        self.failed |= !written;
+        Ok(())
+    }
+
+    /// The end of a run whose reports and other files are written: `Err` (`BLAST failed to write
+    /// output`, exit status 6: `cli::NativeError::write_failure`) when a file failed.
+    pub(crate) fn end(&self) -> Result<()> {
+        if self.failed {
+            return Err(crate::cli::NativeError::write_failure().into());
         }
         Ok(())
     }

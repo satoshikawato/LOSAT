@@ -300,8 +300,10 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
 /// What a run of `words` (program name first) prints in place of a search (`STREAM_PRINTED`), as the
 /// command line does: `"version"` for a version word (`-version` or a full version), which NCBI's
 /// application reads before the arguments, `"help"` where the arguments' reader stops at a help
-/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read without the
-/// configuration, which does not change it.
+/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read from the words alone:
+/// the start cannot see the run's files, and a run whose configuration fails to load (a `-conffile`
+/// that it does not find or cannot read) ends with that error before the arguments' reader, where
+/// this says `"help"` (as `losat::web_adapter::tool_prints`).
 pub fn prints(words: &[&str]) -> Option<&'static str> {
     use losat::web_adapter::Preparsed;
     match losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])) {
@@ -688,7 +690,8 @@ struct SearchRunFiles {
 /// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
-///   BLASTN's `-filtering_db` even with `-subject`) and taxonomy lookup files, kept apart from
+///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
+///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
 ///   `registered` so a missing file does not make its parent folders present.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
@@ -952,9 +955,16 @@ impl losat::web_adapter::FileReceiver for NoFiles {
 /// prints a text in place of a search (`prints`: `"help"` or `"version"`, `STREAM_PRINTED`), which
 /// needs no inputs, and whether it searches the database of `-db` (`searches_database`: its `run`
 /// takes no subject handle, and the engine opens the database from the run's files, line WQA
-/// D12a). An unknown program is an error.
+/// D12a). A tool's argv (a name of `tool::TOOLS`) has the tool's *start* (`tool::start_json`: its
+/// `-conffile`, dry run and `prints`; line WQA WSR-B2, 2026-12-01). An unknown program is an error.
 pub fn start_json(words: &[&str]) -> Result<String, String> {
     use losat::web_adapter::Preparsed;
+    if words
+        .first()
+        .is_some_and(|name| crate::tool::TOOLS.contains(name))
+    {
+        return crate::tool::start_json(words);
+    }
     Program::parse(words.first().copied().unwrap_or(""))?;
     let arguments = &words[1..];
     let (conffile, dryrun) = match losat::web_adapter::preparse(arguments) {
@@ -1662,9 +1672,11 @@ impl Failed {
             + std::fmt::Display
             + std::fmt::Debug,
     {
+        // The engine's report as the command line writes it: in LOSAT's words
+        // (`NativeError::text`), on stream 3, in the file of `-logfile` and in `message`.
         let native = error
             .downcast_ref::<losat::web_adapter::NativeError>()
-            .map(|native| native.message.clone());
+            .map(|native| native.text().into_owned());
         let cli_stderr = match &native {
             Some(native) => native.clone(),
             None => format!("Error: {error:?}\n").into_bytes(),
@@ -2908,6 +2920,10 @@ mod import_tests;
 mod strategy_tests;
 
 #[cfg(test)]
+#[path = "run_psiblast_xml2_tests.rs"]
+mod psiblast_xml2_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3531,8 +3547,9 @@ mod tests {
         assert_eq!(
             error("6", dup, good),
             "two query records have the Seq-id lcl|a under -parse_deflines in one query batch, or \
-             in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the \
-             letters of the first for both); this is not supported by LOSAT's BLASTN"
+             in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s \
+             scope holds both and searches the letters of the first for both); this is not \
+             supported by LOSAT's BLASTN"
         );
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);
@@ -3654,8 +3671,9 @@ mod tests {
         );
         // Two records of one id in batch 1 end the run there, before the reading of batch 2 meets
         // the refused database-ordinal id, as on the CLI.
+        // The second `q1` has another defline: a record repeated as written is searched as read.
         let mut dup_names = names.clone();
-        dup_names[1] = "q1";
+        dup_names[1] = "q1 other";
         let mut dup = fasta(&dup_names);
         dup.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1"]));
         let (result, _) = registered_run(&parse, &dup, &subject).unwrap();
@@ -6688,7 +6706,7 @@ mod tests {
             "-threshold",
             "2",
         ];
-        let exception = "CSeq_align::GetSeqRange(): Row is empty";
+        let exception = ncbi_in_losat_words("CSeq_align::GetSeqRange(): Row is empty");
         let warning = "Warning: [blastx] Error pre-fetching sequence data\n";
         for (argv, stream, ncbi) in [
             (
@@ -6712,10 +6730,10 @@ mod tests {
             let error = text(&written[&3]);
             assert!(error.starts_with(warning), "{argv}: {error}");
             assert_eq!(error.matches(warning).count(), 1, "{argv}: {error}");
-            assert_eq!(error.matches(exception).count(), 1, "{argv}: {error}");
+            assert_eq!(error.matches(&exception).count(), 1, "{argv}: {error}");
         }
         let error = run(&words, &query, &losat::api::QueryEnd::Input, &subject).unwrap_err();
-        assert!(error.contains(exception), "{error}");
+        assert!(error.contains(&exception), "{error}");
     }
 
     // Line RG item T7-W (decision T7-4, review 3 N5 of line RG T7): BLASTX writes its formats
@@ -6962,7 +6980,7 @@ mod tests {
             &query,
             &subject,
             "Warning: [blastx] Error pre-fetching sequence data\n",
-            "CSeq_align::GetSeqRange(): Row is empty",
+            &ncbi_in_losat_words("CSeq_align::GetSeqRange(): Row is empty"),
         );
     }
 
@@ -7505,10 +7523,14 @@ mod tests {
         // leaves out, in LOSAT's words), then what outfmt 6 adds (the warning and its refusal;
         // outfmt 7 adds the same two lines, which stream 3 holds) and what outfmt 0 adds (its
         // refusal).
-        let own = "Error: [blastx] Failed s_BlastXMLAddIteration Q(0/1: CreateDensegFromStdseg(): \
-                   Std-seg segment lengths not accurate!\n\n";
-        let tabular = "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n";
-        let pairwise = "Error: CSeq_align::GetSeqRange(): Row is empty\n\n";
+        let own = ncbi_in_losat_words(
+            "Error: [blastx] Cannot write a query to the XML report: CreateDensegFromStdseg(): \
+             Std-seg segment lengths not accurate!\n\n",
+        );
+        let tabular = ncbi_in_losat_words(
+            "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n",
+        );
+        let pairwise = ncbi_in_losat_words("Error: CSeq_align::GetSeqRange(): Row is empty\n\n");
         assert_eq!(
             diagnostics_of(&written),
             format!("{own}{warning}{tabular}{pairwise}")

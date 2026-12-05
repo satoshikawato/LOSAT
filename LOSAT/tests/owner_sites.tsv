@@ -2,8 +2,11 @@
 # LOSAT/tests/check_owner_sites.py (CI `rust lint`; its docstring says how sites are found and what
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
-# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4;
-# it only falls), case (optional free text; a row may end after frozen).
+# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4,
+# batch-driver's 82190b2a97, scope's at its fold into this list; never above count, and it only
+# falls, except for a site that moves to another file and at the flip below), case (optional free
+# text; a row may end after frozen; a row above frozen needs a case that starts with its pull
+# request, `#<number>`, or its branch, `<prefix>/<name>` such as `feature/...`).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
 # - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
@@ -14,32 +17,160 @@
 #   does; the case says why text is right there (NCBI's own lossy text, or text never written).
 # - direct-io: owners LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs,
 #   LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs (line WQA's D48 adds
-#   it). Write through ReportStream or ncbi_app::files (open_output_file) and judge a closed pipe
+#   it), which own every key but print. Write through ReportStream or ncbi_app::files
+#   (open_output_file), NCBI's post with report::ostream::cerr_post, a line of LOSAT's own with
+#   report::ostream::diag_line! (key print counts print!, println!, eprint! and eprintln!, which
+#   panic when the write fails, in the owners too; line RG-T item W2h), and judge a closed pipe
 #   with report::ostream; the case names the pull request that moves the site onto an owner, or
 #   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
 #   u64 or with u32::try_from; a cast that copies NCBI's own Int4 truncation may rise with the case
-#   "NCBI Int4" and the NCBI source.
+#   `#<pr> NCBI Int4` and the NCBI source.
 # - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
 #   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
 #   settled(page, ...), settle/until); the case says why no state can be waited for.
+# - batch-driver: owner LOSAT/src/blastinput/batch_run.rs, the one batch driver
+#   (for reader and loop also the reader's own module, LOSAT/src/blastinput/query_batch.rs and
+#   seq_range.rs); its rows were frozen at origin/dev 82190b2a97 (#1829). Keys: wrap (a
+#   construction of ErrorAfterBatchReports, a call of a helper that makes it), reader (the
+#   query-batch reader, the planner's `.batches(n)`), prolog (a program's prolog writer), loop (a
+#   loop over the query batches). NCBI has one loop over the batches per application
+#   (check_owner_sites.py's docstring has the reference). Move the code onto the driver; until
+#   the v0.2.0 cut a fix of a v0.2.0 defect in its own program may raise its row with the case.
+# - scope: owner LOSAT/src/scope/ (one Scope with one resolve(), line DBID; LOSAT/src/scope.rs
+#   too), for lookup and query_index_new also LOSAT/src/seqid/relation.rs, for query_index_new
+#   LOSAT/src/blastinput/query_batch.rs. Keys: the kinds of LOSAT/tests/check_scope_sites.py, the
+#   places that decide which holder a Seq-id resolves to or whether a query of the batch takes a
+#   subject: lookup (the calls of the methods that the owners in LOSAT/tests/scope_owners.tsv
+#   define, and scope_finds), subject_keys, query_refusal, scope_walk, scope_index,
+#   query_index_new. scope_owners.tsv is the family's data: under --base its rows are compared
+#   with its copy at the base too (an added row that takes sites out of the count names its case).
+#   Decide it at a listed site or in LOSAT/src/scope/.
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
-# Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
-# flips the families that have an owner to shrink-only.
+# Until v0.2.0's cut (C5, which has no fixed date) every family is reasons; after it a pull request
+# flips the families that have an owner to shrink-only. That pull request runs --list on its base,
+# which gives each row the count found there, and then sets frozen to count by hand in each row of
+# the families it flips: the one time frozen rises, and --base accepts it only in the pull request
+# that flips that family, and only to the count found (never above the base's count; --list keeps
+# a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
+# for a pull request that has not merged by then falls back to the count found, and that pull
+# request goes through the owner. Under --base, a family that is shrink-only here or at the base
+# may not have more sites per key, summed over the files, nor an exemption more matches, than the
+# tree at the base has, so a row or an exemption left above what is found (STALE) gives no room
+# for a new site.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
-# hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
-# frozen, lowered to the count; a new row gets frozen 0), then name the pull request in the case of
-# each new or raised row:
+# hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's
+# by the same count by hand; --list does not move it) or at the flip above: keep these `#` lines
+# and put the --list output below them (a row keeps its case and its frozen, lowered to the count;
+# a new row gets frozen 0), then name the pull request in the case of each new or raised row:
 # { grep '^#' LOSAT/tests/owner_sites.tsv; python3 LOSAT/tests/check_owner_sites.py --root . --list; } > owner_sites.new && mv owner_sites.new LOSAT/tests/owner_sites.tsv
 #policy	ncbi-env	reasons
 #policy	os-text	reasons
 #policy	direct-io	reasons
 #policy	db-u32	reasons
 #policy	web-wait	reasons
+#policy	batch-driver	reasons
+#policy	scope	reasons
+# Exemptions, one `#exempt` line each below the policy lines, family, file, detail, count, reason:
+# the first count sites of the family in the file whose detail is the one given (batch-driver: a
+# loop's iterated expression with its spaces collapsed, as its site shows it) are matches that
+# are not sites, reviewed with their reason; they are not counted. An exemption that takes fewer
+# sites is STALE (lower its count, or remove the line); a site beyond its count is counted.
+# batch-driver's were reviewed 2026-12-01 (#1829): every other loop under a `batches` name
+# iterates a query batch, its range or its results and stays counted until its program is on
+# the driver.
+#exempt	batch-driver	LOSAT/src/algorithm/blastp/x_seed_fused.rs	&mut batches	4	`hits.chunks_exact(X_DIAG_LANES)`: register-wide chunks of one query's seed hits in the SIMD kernels, not query batches
+#exempt	batch-driver	LOSAT/src/report/archive/mod.rs	&search.before_batches	1	the archive's parameters set before the first batch (`Vec<options::Param>`), not batches
+#exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.list.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
+#exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.taxid2offsets.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
 family	file	key	count	frozen	case
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	prolog	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	5	4	#1865 line PS-SW (psiblast -use_sw_tback): adds `sw_list_without_hsps`, the refusal of PD 1.152's list without HSPs, which fails the round's batch after the reports before it as `sw_batch_failed` does: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	5	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch; feature/dbid-dlz deltablast -show_domain_hits' main report: the first batch that asks the domain loader posts the domain alias id-list lines no domain section took (delta_hooks::ScopeLines, NCBI seqdbimpl.cpp:229-262), the same loop shape in the same function
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: write_phi_tax_report walks PhiTaxBatches to build and emit one PrintPhiResult organism report per occurrence with QueryWarnings::phi_batch, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
+batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/anchored.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/archive.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/args.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/args.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/database.rs	loop	8	8	
+batch-driver	LOSAT/src/algorithm/blastx/empty_rows.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/input_source.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/kappa.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	reader	4	4	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
+batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	prolog	5	5	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	reader	6	6	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	prolog	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/subject_loop.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/extension/query_batch.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/report_stream.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/tabular.rs	prolog	1	1	
+batch-driver	LOSAT/src/api/batches.rs	reader	1	1	
+batch-driver	LOSAT/src/report/db_subject.rs	loop	1	0	#1918 (-subject records found weakly across query batches, line DBID S7: refuse_weak_batches walks, after they ran, the records with hits of a run's or a call's query batches with each batch's prefetch state, to carry NCBI's scope across batches (in a batch that reads its records one by one, a record new to the run finds those of earlier batches weakly, and one with hits in an earlier batch finds itself by its own id); it reads, runs or wraps no batch, and each program's run state holds the hits (RecordHits) and calls it; c++/src/app/blast/blast_app_util.cpp:728-753)
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
@@ -51,8 +182,8 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	9	9	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	7	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	10	9	feature/rg-ff3-5c: NCBI Int4 query length of a translated HSP's frame, the Bioseq length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147; blastxml2_format.cpp:109, 135)
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
@@ -69,13 +200,13 @@ db-u32	LOSAT/src/dbindex/stream.rs	as i32	1	1
 db-u32	LOSAT/src/dbindex/stream.rs	as u32	2	2	
 db-u32	LOSAT/src/report/query_bioseq.rs	as i32	1	1	
 db-u32	LOSAT/src/seqdb/alias.rs	as i32	4	4	
-db-u32	LOSAT/src/seqdb/alias.rs	as u32	4	4	
+db-u32	LOSAT/src/seqdb/alias.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/column.rs	as i32	2	2	
 db-u32	LOSAT/src/seqdb/date.rs	as u32	5	5	
 db-u32	LOSAT/src/seqdb/filter.rs	as i32	3	3	
 db-u32	LOSAT/src/seqdb/filter.rs	as u32	6	6	
 db-u32	LOSAT/src/seqdb/gi_mask.rs	as i32	4	4	
-db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	2	2	
+db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	1	1	
 db-u32	LOSAT/src/seqdb/id_list.rs	as i32	5	5	
 db-u32	LOSAT/src/seqdb/id_list.rs	as u32	1	1	
 db-u32	LOSAT/src/seqdb/index.rs	as i32	1	1	
@@ -84,7 +215,7 @@ db-u32	LOSAT/src/seqdb/isam_num.rs	as i32	2	2
 db-u32	LOSAT/src/seqdb/isam_num.rs	as u32	4	4	
 db-u32	LOSAT/src/seqdb/lookup.rs	as i32	3	3	
 db-u32	LOSAT/src/seqdb/mod.rs	as i32	8	8	
-db-u32	LOSAT/src/seqdb/mod.rs	as u32	6	6	
+db-u32	LOSAT/src/seqdb/mod.rs	as u32	2	2	
 db-u32	LOSAT/src/seqdb/rps.rs	as i32	1	1	
 db-u32	LOSAT/src/seqdb/rps.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/rps/cd_data.rs	as i32	1	1	
@@ -98,6 +229,8 @@ db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2
 db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	
 db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
 db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_defline.rs	as i32	2	0	#1675: NCBI Int4 Object-id.id truncation (c++/src/objmgr/seq_annot_info.cpp:1234-1241)
+db-u32	LOSAT/src/writedb/asn_defline.rs	as u32	7	0	#1675: NCBI Int4/TSeqPos 32-bit wrap and truncation in coverage, seq_loc_extreme, zero_frame, lagged_end (c++/src/objmgr/util/seq_loc_util.cpp:117-247, c++/src/objects/seqloc/Seq_interval.cpp:230-241, c++/src/objmgr/seq_map_ci.cpp:344-352)
 db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
 db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
 db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	
@@ -166,18 +299,18 @@ direct-io	LOSAT/src/report/archive/strategy.rs	file-create	1	1
 direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4	
 direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
 direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
-direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	2	2	
+direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	3	2	fix/rg-t-tool-own-output-write-failure (rpsbproc's `closed_end`: LOSAT's text of a failed write on standard error itself, without `cerr`'s tie, whose buffers a closed pipe loses as NCBI's process ended by SIGPIPE loses them; `write_stderr_bytes` would tie first and meet the closed pipe again; Owner 2026-12-04 Q-RGT-PIPE=A)
+direct-io	LOSAT/src/seqdb/alias.rs	file-create	1	0	#1761: run_creates opens an existing regular file to write, without creating or emptying it, to learn whether the run's own write would open it (a -logfile that names a file the run reads); ncbi_app::files::open_output_file only creates or empties, so no owner can open it
 direct-io	LOSAT/src/seqmasks_io/run.rs	closed-pipe	3	3	
 direct-io	LOSAT/src/seqmasks_io/writer.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/utils/same_file.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/threading.rs	file-create	1	1	
-direct-io	LOSAT/src/utils/threading.rs	stderr	1	1	
 direct-io	LOSAT/src/utils/x_xdrop_capture.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/xreach.rs	file-create	1	1	
 direct-io	LOSAT/src/web_api/v1_blastn.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_blastp.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_tblastx.rs	stderr	1	1	
-direct-io	LOSAT/src/writedb/alias_file.rs	file-create	5	5	
+direct-io	LOSAT/src/writedb/alias_file.rs	file-create	4	4	
 direct-io	LOSAT/src/writedb/build_db.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/cout.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/makeblastdb.rs	closed-pipe	6	6	
@@ -266,6 +399,93 @@ os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1
 os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	25	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); feature/dbid-dlz `hit_loads.reaches` and `hit_loads.found_in` in the main report's first domain-loader ask (a subject not found as a query asks the domain loader, scope_impl.cpp:3288-3297, review 2 S2 of item dlz)
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
+scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	6	4	#1841 (PS8b: write_phi_tax_report and the PHI tabular rows read `seen.of_occurrences`, `seen.of` and `loads.thrown` per occurrence, the answers of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
+scope	LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/blastx/database.rs	lookup	13	12	#1868 BLASTX ReportedSubjects::note_loaded passes HitLoads::held_loads to TaxdbRun::note_loaded_with (same form as blastn, tblastx, and psiblast; NCBI 598d8ae6 c++/src/objtools/blast/blastdb_format/bdbloader.cpp:379-424)
+scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	18	15	#1853 blastx attaches the query IdScope to QueryScopes on -subject runs and prescan (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes); plus #1855 rpstblastn rps_scope_reads
+scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
+scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/report.rs	lookup	5	5	
+scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/common/database.rs	lookup	18	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/common/database.rs	query_refusal	10	10	
+scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	
+scope	LOSAT/src/algorithm/common/tabular.rs	lookup	5	5	
+scope	LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	2	
+scope	LOSAT/src/algorithm/tblastn/database.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	7	
+scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	33	28	#1851 scope step 0: pass FoundFrom to batch prefetch, reports, and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	4	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
+scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
+scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	3	1	#1887 reads FoundFrom::any and FoundFrom::of to translate found query letters for TBLASTX tabular rows (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/api/batches.rs	lookup	4	4	
+scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	2	1	#1876 scope.display_holding(subject) in described_by_query (NCBI showdefline.cpp:432-433, 497-498); LOSAT/src/scope/ is not on dev yet, moves to Scope::find_display
+scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
+scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
+scope	LOSAT/src/blast_formatter/tabular.rs	lookup	27	12	#1854 blast_formatter tabular row/query scope and unresolved local-id checks before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785, c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-449)
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	11	7	#1854 blast_formatter tabular ScopeBioseqs/QueryLookups ScopeIndex fields before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785); #1853 ScopeBioseqs::add_query_bioseq skips equal repeated query Bioseqs in blast_formatter (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219; LOSAT/src/scope/ does not yet own archive scopes)
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
+scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
+scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
+scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
+scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
+scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5	
+scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
+scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
+scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
+scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
+scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)
+scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
+scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
+scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
+scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
+scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	

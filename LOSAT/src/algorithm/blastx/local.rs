@@ -197,6 +197,9 @@ fn search_records(
                             args.app().name(),
                         ))?;
                 }
+                format
+                    .refusal
+                    .check(report::refuse_archived_records(&subjects, options))?;
             }
             Ok(())
         })?
@@ -382,6 +385,7 @@ fn scan_xml_titles(
         holds_back,
         xml_matrix.is_none(),
         query_scopes,
+        Some(query_records),
         &mut |deliver| {
             reader_batches(
                 query_records,
@@ -819,7 +823,8 @@ fn write_run(
         search_subjects,
         search_error,
         database.is_none().then_some(subjects),
-    );
+    )
+    .with_prior_queries(Some(query_records));
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
@@ -849,7 +854,17 @@ fn write_run(
                 asks,
                 (&mut *diagnostics, archive),
             )?,
-            None => None,
+            // `-subject`: the remap of the batch's Seq-aligns may stop the run here
+            // (`native::subject_remap_stop`).
+            None => {
+                super::native::subject_remap_stop(
+                    queries,
+                    subjects,
+                    results,
+                    search_options.gapped,
+                )?;
+                None
+            }
         };
         app::check_prefetch_environment(only_archive)?;
         // A database: the batch's reported sequences, and its hit lists named by their ranks.
@@ -867,7 +882,7 @@ fn write_run(
                     .borrow()
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
-                &crate::algorithm::common::database::PrefetchQueries::new(0, &scope),
+                &scope,
                 &mut *diagnostics,
             )?),
             None => None,
@@ -1102,6 +1117,9 @@ fn write_run(
         search_error,
         &mut render,
         &mut take,
+        &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+            batch_take.search_started(diagnostics, results)
+        },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs.
@@ -1227,9 +1245,8 @@ fn search_database(
         &settings,
         list.as_ref(),
         args.db_mask.option().as_ref(),
-        &mut *outputs.diagnostics,
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
         args.program(),
-        args.app(),
     )?
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
@@ -1354,10 +1371,11 @@ fn search_database(
     let stream = opened.map(|(longest, scan_count)| {
         super::x_db_stream::XStreamDb::with_scan_count_long(
             database.x_seqdb(),
+            database.statistics(),
             longest,
             scan_count,
             allow_long,
-            database.app.name(),
+            database.program,
         )
     });
     let unreadable = std::cell::RefCell::new(unreadable);

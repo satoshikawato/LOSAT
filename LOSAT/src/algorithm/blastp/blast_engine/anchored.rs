@@ -32,6 +32,10 @@ pub(super) struct AnchoredSequences<'a> {
     /// The encoded subjects by subject index (a database's by rank), with their sentinels.
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) shown_subjects: ShownSubjects<'a>,
+    /// The holders' letters of the subjects whose Seq-align ids NCBI's places give another
+    /// sequence for (`report_prep::HeldLetters`): a section's row of such a subject shows the
+    /// holder's letters (CAlnVec reads the Bioseq of the Seq-align id), line DBID hr2dl.
+    pub(super) held: &'a super::report_prep::HeldLetters,
     pub(super) subject_placements: &'a Placements,
     /// The subjects as the report names them: the records of a `-subject` set, or a `-db`
     /// search's ordinal ids with their OIDs and parsed Seq-ids by rank
@@ -84,11 +88,19 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
-        let encoded = &self.subjects[s_idx as usize].aa_seq;
+        // Outfmt 1-4 refuses found queries (X7-2c); only DBID holders are in `self.held`.
+        let encoded = &self
+            .held
+            .subject(usize::MAX, s_idx as usize)
+            .unwrap_or(&self.subjects[s_idx as usize])
+            .aa_seq;
         let letters = encoded
             .get(1..encoded.len().saturating_sub(1))
             .unwrap_or_default();
-        let input = self.shown_subjects.letters(s_idx as usize);
+        let input = self
+            .held
+            .letters(usize::MAX, s_idx as usize)
+            .or_else(|| self.shown_subjects.letters(s_idx as usize));
         for position in from as usize - shift..=to as usize - shift {
             let Some(&residue) = letters.get(position) else {
                 break;
@@ -96,6 +108,18 @@ impl ReportSequences for AnchoredSequences<'_> {
             let shown = input.and_then(|input| input.get(position));
             out.push(displayed_letter(ncbistdaa_to_ascii(residue), shown) as u8);
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The holder's length of a database subject whose letters are another sequence's
+    /// (`report_prep::HeldLetters`, line DBID hr-2): its rows read what `GetSeqString` reads of
+    /// the holder's vector, none of the gap residues that `HeldLetters` keeps past the holder's end
+    /// for the pairwise rows (`row_letters::shown_subject_row`), so a row's inserted letters past
+    /// that end show none (BLASTN's `subject_size`). A subject's own letters hold every row.
+    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+        self.held
+            .subject(usize::MAX, s_idx as usize)
+            .map(|held| u32::try_from(held.aa_len).unwrap_or(u32::MAX))
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

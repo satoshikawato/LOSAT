@@ -2,6 +2,7 @@
 // -xmlhelp loading, archive file / paste / session -outfmt 11 shortcut ("Format archive…"),
 // local -db archive with run directory folder, byte-for-byte parity against native
 // `losat blast_formatter` for every -outfmt choice the tab offers (each exits 0 on the engine) and -out,
+// an organism report (-outfmt 18) with a taxonomy database in the run directory against NCBI's bytes,
 // validateTool refusal of -rid, responsive layout at 1280 px & 390 px (no orphaned `?` help tips, no
 // horizontal overflow, also of the Outputs with "Format archive…"), and zero external network requests.
 import { spawnSync } from 'node:child_process';
@@ -35,6 +36,14 @@ function runNativeBf(
   });
   if (result.error) throw result.error;
   return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+}
+
+/**
+ * SAM (`-outfmt 17`) of the command line without its `@PG` line's `CL:` tag: the command line writes the
+ * process's own command line there (NCBI's `CL:`, before `PN:`) and a run of LOSAT Web has none.
+ */
+function withoutSamCommandLine(bytes: Buffer): Buffer {
+  return Buffer.from(bytes.toString('latin1').replace(/^(@PG\t[^\n]*?)\tCL:[^\n]*?(\tPN:)/m, '$1$2'), 'latin1');
 }
 
 function trackNet(page: Page): string[] {
@@ -226,7 +235,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     const webBytes = await downloadActiveToolOutput(page);
     const native = runNativeBf(['-archive', 'in/bn.asn', '-outfmt', outfmt], BF_DIR);
     expect(native.status).toBe(0);
-    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(native.stdout));
+    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(outfmt === '17' ? withoutSamCommandLine(native.stdout) : native.stdout));
   }
 
   // Capture results view screenshot at 1280 px and 390 px if requested.
@@ -252,20 +261,27 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
       buffer: readFileSync(join(dbDir, name)),
     }));
   // Inject relative-path files into the run-files input via DataTransfer so webkitRelativePath is preserved.
-  await page.evaluate(
+  // `files` holds every File until the change event has been handled (it is read after the event): WebKit drops
+  // the JS object of a File that nothing references at a garbage collection, and `input.files` then gives a new
+  // one without the webkitRelativePath defined here, so the run directory got `s3.nin` for `in/db/s3.nin`
+  // (#1869 and #1887 on webkit 1/3, 2026-12-03; reproduced locally with JSC_collectContinuously=1).
+  const injected = await page.evaluate(
     (items) => {
       const input = document.querySelector<HTMLInputElement>('[data-testid="bf-run-files-input"]')!;
-      const dt = new DataTransfer();
-      for (const item of items) {
+      const files = items.map((item) => {
         const file = new File([new Uint8Array(item.bytes)], item.base);
         Object.defineProperty(file, 'webkitRelativePath', { value: item.rel });
-        dt.items.add(file);
-      }
+        return file;
+      });
+      const dt = new DataTransfer();
+      for (const file of files) dt.items.add(file);
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
+      return files.length;
     },
     dbFiles.map((f) => ({ rel: f.name, base: f.name.split('/').at(-1)!, bytes: [...f.buffer] })),
   );
+  expect(injected).toBe(dbFiles.length);
   await expect(page.getByTestId('bf-run-files-list')).toContainText('in/db/s3.nin');
   await page.getByTestId('bf-outfmt-select').selectOption('12');
   await page.getByTestId('bf-out').fill('report.json');
@@ -275,6 +291,34 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   const dbNative = runNativeBf(['-archive', 'in/db.asn', '-outfmt', '12'], BF_DIR);
   expect(dbNative.status).toBe(0);
   expect(sha256(dbWebBytes), 'db.asn outfmt 12').toBe(sha256(dbNative.stdout));
+
+  // 2b. The organism report (-outfmt 18) of a -db archive with a taxonomy database in the run directory: in/t5b_vn.asn
+  // names the database nmv, whose files (../db_search/t5b) and the taxonomy database ../seqdb/taxdb/good open as files at
+  // the run directory's top, the working directory that NCBI's search path reads first. The report is NCBI's bytes
+  // (row of18_t5b_good of cases.tsv), with the organism names.
+  await clickBfTab(page);
+  await page.getByTestId('bf-archive-file-input').setInputFiles(join(BF_DIR, 'in/t5b_vn.asn'));
+  const t5bDir = join(BF_DIR, '../db_search/t5b');
+  const taxDir = join(BF_DIR, '../seqdb/taxdb/good');
+  await page
+    .getByTestId('bf-run-files-input')
+    .setInputFiles([
+      ...readdirSync(t5bDir)
+        .filter((name) => name.startsWith('nm'))
+        .sort()
+        .map((name) => join(t5bDir, name)),
+      join(taxDir, 'taxdb.btd'),
+      join(taxDir, 'taxdb.bti'),
+    ]);
+  await expect(page.getByTestId('bf-run-files-list')).toContainText('taxdb.bti');
+  await page.getByTestId('bf-outfmt-select').selectOption('18');
+  await page.getByTestId('bf-out').fill('');
+  await runBfAndWait(page, ++run);
+  await expectTextOutputVisible(page);
+  const taxWebBytes = await downloadActiveToolOutput(page);
+  expect(sha256(taxWebBytes), 't5b_vn.asn outfmt 18 with a taxonomy database').toBe(
+    sha256(readFileSync(join(BF_DIR, 'ncbi/of18_t5b_good.out'))),
+  );
 
   // 3. End-to-end Search (-outfmt 11) -> "Format archive…" button -> Format Archive -> byte parity!
   await page.getByTestId('tab-search').click();

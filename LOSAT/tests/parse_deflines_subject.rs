@@ -4,8 +4,9 @@
 //!
 //! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
 //! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and an accession with a version and the same accession without one are
-//! one sequence (probe `DI7/ws/pd_sub.py`, 2026-11-01). A record given as both query and subject is
+//! with the query's title, and a subject's accession without a version is one sequence with the
+//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
 //! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
@@ -246,15 +247,64 @@ fn blastp_formats_1_to_4_refuse_a_query_with_a_subject_s_id_after_outfmt_0_s_pro
     }
 }
 
+// NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
+// fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
+// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`); BLASTX and TBLASTN stop with a C++
+// exception (rc 255) either way.
 #[test]
-fn a_query_and_a_subject_with_one_accession_with_and_without_a_version_are_refused() {
+fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
     refused(
         "qver",
-        &["NP_000001 a"],
-        &["NP_000001.1 x"],
+        &["NP_000001.1 a"],
+        &["NP_000001 x"],
         "6",
         "a query and a subject record have the Seq-id",
     );
+}
+
+// The other way, a subject `NP_000001.1` beside a query `NP_000001` is shown as itself: NCBI's
+// bytes in BLASTN, BLASTP and TBLASTX; in BLASTX and TBLASTN NCBI's stop where it makes the
+// Seq-align of two ids that match (rc 255, nothing on stdout; fix round 2 of X7-1w, probe mq).
+#[test]
+fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "qunv",
+            program,
+            query_letters,
+            subject_letters,
+            &["NP_000001 a"],
+            &["NP_000001.1 x"],
+            "6",
+        );
+        let expected: &str = match program {
+            "blastn" => "NP_000001\tNP_000001.1\t100.000\t78\t0\t0\t1\t78\t1\t78\t1.01e-40\t145\n",
+            "blastp" => "NP_000001\tNP_000001.1\t100.000\t50\t0\t0\t1\t50\t1\t50\t1.86e-39\t108\n",
+            "tblastx" => concat!(
+                "NP_000001\tNP_000001.1\t100.000\t26\t0\t0\t1\t78\t1\t78\t2.02e-18\t68.4\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t2\t76\t2\t76\t9.89e-18\t66.1\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t76\t2\t76\t2\t2.56e-17\t64.8\n",
+                "NP_000001\tNP_000001.1\t100.000\t26\t0\t0\t78\t1\t78\t1\t3.52e-17\t64.3\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t77\t3\t77\t3\t4.13e-15\t57.4\n",
+                "NP_000001\tNP_000001.1\t100.000\t8\t0\t0\t3\t26\t3\t26\t9.14e-05\t23.1\n",
+            ),
+            _ => {
+                assert_eq!(status, 255, "{program}: {stderr}");
+                assert!(stdout.is_empty(), "{program}: stdout");
+                // NCBI's `CAnnotMapperException::eBadAlignment` report in LOSAT's words.
+                assert_eq!(
+                    stderr,
+                    "Error: Segment lengths in std-seg alignment are inconsistent with sequence \
+                     types\n\n",
+                    "{program}"
+                );
+                continue;
+            }
+        };
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&stdout), expected, "{program}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+    }
 }
 
 #[test]
@@ -329,7 +379,10 @@ fn blastx_and_tblastn_refuse_one_id_after_the_records_messages() {
     let (nucleotides, protein) = (hyphen(NUCLEOTIDES), hyphen(PROTEIN));
     let nucleotide_title = "same1 x ACGTACGTACGTACGTACGTACGT";
     let protein_title = "same1 t ACDEFGHIKLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYACDEFGHIKLMN";
-    let hyphens = "CFastaReader: Hyphens are invalid and will be ignored around line 2\n";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let hyphens = losat::wording::losat_text(
+        "CFastaReader: Hyphens are invalid and will be ignored around line 2\n",
+    );
     let nucleotide_warning = "FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?\n";
     let protein_warning = "FASTA-Reader: Title ends with at least 50 valid amino acid characters.  Was the sequence accidentally put in the title line?\n";
     for (program, query, subject) in [
@@ -547,14 +600,17 @@ fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs()
             }
         }
         let got = search(&bad_query, &clean_subject, "6", "1");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             got,
             (
                 1,
                 String::new(),
-                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
-                 around line 1\n"
-                    .to_string()
+                losat::wording::losat_text(
+                    "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                     around line 1\n"
+                )
+                .into_owned()
             ),
             "{program} query"
         );
@@ -711,10 +767,12 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
     };
     for threads in ["1", "4"] {
         for (query, line) in &no_defline {
-            let message = format!(
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let message = losat::wording::losat_text(&format!(
                 "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
                  around line {line}\n"
-            );
+            ))
+            .into_owned();
             for outfmt in ["5", "11", "15", "16"] {
                 let (status, stdout, stderr) = search(query, outfmt, threads, None);
                 assert_eq!(

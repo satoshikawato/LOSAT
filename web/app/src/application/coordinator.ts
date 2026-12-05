@@ -12,6 +12,7 @@
 // gets a record table (a dataset revision), and the run snapshot holds the bytes of the
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
+  failureText,
   CUSTOM_OUTPUT,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
@@ -65,7 +66,7 @@ import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo } from '../ports/data';
 import type { Downloader } from '../ports/download';
-import { failureText } from './availability';
+import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
@@ -185,6 +186,8 @@ export interface MadeDatabase {
    * runs, as `-db` and as `-filtering_db` of one search, never share a name in its run directory.
    */
   readonly names: readonly string[];
+  /** The number of the run that made the database (`run2` -> 2): the search's Run details name it ("made by run 2"). */
+  readonly runNumber: number;
 }
 
 /** The folder of a search's run directory that holds the database made by run `number` (`run2`). */
@@ -458,7 +461,7 @@ export class Coordinator {
           extra: request.extra ?? [],
         });
       } catch (error) {
-        return { ok: false, reason: 'argv', message: errorMessage(error) };
+        return { ok: false, reason: 'argv', message: failureText(error).message };
       }
       // NCBI's application start first: the name of the registry file that the argv reads, and
       // whether the run is a dry run (line RG E1w-3b).
@@ -542,7 +545,7 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: failureText(error) };
+        return { ok: false, reason: 'argv', message: failureSentence(error) };
       }
       const title = request.title?.trim();
       // The run reads the file under the name that its argv gives the option.
@@ -781,6 +784,7 @@ export class Coordinator {
         kind: primary.kind,
         files,
         names: handed.map((name) => `${folder}/${name}`),
+        runNumber: view.snapshot.number,
       }));
       this.madeDatabases.set(runId, made);
       made.catch(() => this.madeDatabases.delete(runId));
@@ -959,7 +963,7 @@ export class Coordinator {
     } catch (error) {
       // A part of LOSAT that could not be loaded or stopped is no fault of the input (line WQA's sweep, D1).
       if (isUnavailable(error)) throw error;
-      throw new Error(`${role} FASTA: ${errorMessage(error)}`, { cause: error });
+      throw new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
     }
   }
 
@@ -1044,11 +1048,8 @@ export class Coordinator {
       this.update(runId, { status: 'preparing', record: { startedAt } });
       const output = await stageOutputs(this.deps.data.openRun(runId, runOutputs(snapshot.argv)), stopped, () => this.deps.data.discardRun(runId));
       staged = true;
-      // A stop that came with the port found no search to end: the engine has not started it, and does not.
-      if (stop !== undefined) {
-        output.close();
-        throw stop;
-      }
+      // A stop that came with the sink found no search to end: the engine has not started it, and does not.
+      if (stop !== undefined) throw stop;
       const search = this.deps.engine.run(
         {
           runId,
@@ -1121,7 +1122,7 @@ export class Coordinator {
         ...(kept?.result === undefined ? {} : { result: kept.result }),
         record: {
           endedAt: this.deps.now(),
-          ...(cancelled ? {} : { error: failureText(error) }),
+          ...(cancelled ? {} : { error: failureSentence(error) }),
           ...(cancelled || runFiles === undefined ? {} : { runFiles }),
           ...(cancelled || !kept?.diagnostics ? {} : { diagnostics: kept.diagnostics }),
         },
@@ -1158,14 +1159,11 @@ export class Coordinator {
     let sink: ToolStorageSink | undefined;
     try {
       this.updateTool(runId, { status: 'preparing', record: { startedAt, phaseTimes: { preparing: startedAt } } });
-      // As a search's outputs: a stop ends the wait at once, and a port that comes later is closed and its run deleted.
-      const port = await stageOutputs(this.deps.data.openToolRun(runId), stopped, () => this.deps.data.deleteRun(runId));
+      // As a search's outputs: a stop ends the wait at once, and a run staged later is deleted.
+      await stageOutputs(this.deps.data.openToolRun(runId), stopped, () => this.deps.data.deleteRun(runId));
       staged = true;
-      if (stop !== undefined) {
-        port.close();
-        throw stop;
-      }
-      sink = new ToolStorageSink(port);
+      if (stop !== undefined) throw stop;
+      sink = new ToolStorageSink((command) => this.deps.data.toolOutput(runId, command));
       const runningAt = this.deps.now();
       this.updateTool(runId, { status: 'running', record: { phaseTimes: { preparing: startedAt, running: runningAt } } });
       const runTool = this.deps.engine.runTool;
@@ -1229,7 +1227,7 @@ export class Coordinator {
         status: cancelled ? 'cancelled' : 'failed',
         record: {
           endedAt: this.deps.now(),
-          ...(cancelled ? {} : { error: failureText(error) }),
+          ...(cancelled ? {} : { error: failureSentence(error) }),
         },
       });
     } finally {
@@ -1357,31 +1355,22 @@ function engineInput(input: InputSnapshot): EngineInput {
 }
 
 /**
- * The port of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
+ * The sink of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
  * end of the Data worker). A stop ends the wait at once: the Data worker may answer seconds later, behind the index scan
  * of an input, or never, and the run stayed "Preparing" until then with a Cancel that did nothing (line WQA's D30,
- * 2026-11-27). A port that comes after the stop is closed and its run dropped (`drop`), which the Data worker can do only
- * once it has staged the run; a refusal that comes after it is ignored.
+ * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; a
+ * refusal that comes after it is ignored.
  */
-function stageOutputs(open: Promise<MessagePort>, stopped: Promise<never>, drop: () => Promise<void>): Promise<MessagePort> {
+function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => Promise<void>): Promise<T> {
   return Promise.race([open, stopped]).catch((error: unknown) => {
-    void open
-      .then((port) => {
-        port.close();
-        return drop();
-      })
-      .catch(() => undefined);
+    void open.then(drop).catch(() => undefined);
     throw error;
   });
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
 function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureText(error) : `The options could not be checked: ${errorMessage(error)}`;
+  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
 }
 
 /**

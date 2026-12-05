@@ -308,6 +308,12 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
         let block = db.read_sequence(entry.ordinal).expect("read sequence");
         assert_eq!(block.len(), 1);
         check_sequence(&block, 0, &entry.seq, &what);
+        // PS8a-3c: pooled single-sequence reads match `read_sequence`.
+        let pooled = db
+            .x_read_sequence_pooled(entry.ordinal)
+            .expect("read sequence into the pool");
+        assert_eq!(pooled.len(), 1);
+        check_sequence(&pooled, 0, &entry.seq, &format!("{what}, pooled read"));
     }
     assert!(matches!(
         db.deflines(db.num_seqs()),
@@ -319,6 +325,10 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
     ));
     assert!(matches!(
         db.read_sequence(db.num_seqs()),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_sequence_pooled(db.num_seqs()),
         Err(SeqDbError::Range(_))
     ));
 }
@@ -400,7 +410,7 @@ fn check_info(db: &SeqDb, name: &str) {
         "{name}: letters"
     );
     assert_eq!(
-        db.max_length().to_string(),
+        db.max_length().unwrap().to_string(),
         info["longest"],
         "{name}: longest"
     );
@@ -639,8 +649,8 @@ fn the_first_header_check_reads_the_stored_lines() {
     let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![
         b"NOSUCH_1".to_vec()
     ]));
-    for (volume, &start) in db.volumes.iter_mut().zip(&db.volume_starts) {
-        volume.set_defline_rule(rule.clone(), start);
+    for (volume, range) in db.volumes.iter_mut().zip(&db.volume_ranges) {
+        volume.set_defline_rule(rule.clone(), range.start());
     }
     assert!(db.deflines(0).is_err());
     assert!(!db.has_parsed_seqids().unwrap());
@@ -653,13 +663,13 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     // so a list's `gnl|BL_ORD_ID|n` keeps the line of OID n, not that of the n-th sequence of a
     // later volume (prot_mv: six volumes, each record's stored tag its number in the volume).
     let mut db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
-    let later = db.volume_starts[1];
+    let later = db.volume_ranges[1].first();
     assert!(later > 0);
     let with_rule = |db: &mut SeqDb, id: String| {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![id.into_bytes()]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_rule(&mut db, format!("BL_ORD_ID:{later}"));
@@ -673,9 +683,9 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::NegativeSeqids(vec![
             id.into_bytes()
         ]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_negative(&mut db, format!("BL_ORD_ID:{later}"));
@@ -684,6 +694,76 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     with_negative(&mut db, "BL_ORD_ID:0".to_string());
     assert!(db.deflines(0).is_err());
     assert_eq!(db.deflines(later).unwrap()[0].bl_ord_id, later);
+}
+
+#[test]
+fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
+    // Line RG item T8m-MIX: NCBI's `int` counts (a stored count of 2^31 or more is negative)
+    // give each volume `[start, start + count)`, iterated `0..` the sum of the counts; LOSAT's
+    // ranges are those OIDs, and a volume whose OIDs meet those of a volume before it is named.
+    let range = |start: i32, first: u32, end: u32| VolumeRange {
+        start,
+        first,
+        end,
+        skip: if end > first {
+            (i64::from(first) - i64::from(start)) as u32
+        } else {
+            0
+        },
+    };
+    let locals_of =
+        |ranges: &[VolumeRange]| -> Vec<_> { ranges.iter().map(|range| range.locals()).collect() };
+    // -1 first: the next volume starts at OID -1, so that its first sequence has none.
+    let ranges = VolumeRange::partition(&[-1, 2, 2]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 0), range(-1, 0, 1), range(1, 1, 3)]);
+    assert_eq!(locals_of(&ranges), [0..0, 1..2, 0..2]);
+    assert_eq!((ranges[1].oid(1), ranges[1].local(0)), (0, 1));
+    assert_eq!((ranges[2].oid(0), ranges[2].local(2)), (1, 1));
+    assert_eq!(ranges[1].found_oid(0), None);
+    assert_eq!(ranges[1].found_oid(1), Some(0));
+    // -1 last: the sum ends the volume before it one sequence short.
+    let ranges = VolumeRange::partition(&[2, 2, -1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 2), range(2, 2, 3), range(4, 3, 3)]);
+    assert_eq!(locals_of(&ranges), [0..2, 0..1, 0..0]);
+    assert_eq!(ranges[2].found_oid(0), Some(4));
+    // 2^31 first: the sum is negative and the database holds no OID.
+    let ranges = VolumeRange::partition(&[i32::MIN, 2, 2]).unwrap();
+    assert_eq!(
+        ranges,
+        [
+            range(0, 0, 0),
+            range(i32::MIN, 0, 0),
+            range(i32::MIN + 2, 0, 0)
+        ]
+    );
+    assert!(ranges.iter().all(|range| range.is_empty()));
+    // -1 in the middle: the third volume starts at the second OID of the first.
+    assert_eq!(VolumeRange::partition(&[2, -1, 2]), Err(2));
+    assert_eq!(VolumeRange::partition(&[5, -3, 5]), Err(2));
+    // Plain counts: one range after the other.
+    let ranges = VolumeRange::partition(&[3, 0, 1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 3), range(3, 3, 3), range(3, 3, 4)]);
+    // `VolumeRange::locate` resolves every OID across single, empty, negative-adjacent, and
+    // multi-volume layouts, matching `local` and inverting `oid`.
+    for counts in [
+        &[4][..],
+        &[-1, 2, 2][..],
+        &[2, 2, -1][..],
+        &[3, 0, 1][..],
+        &[-2, 4, 0, 2, 1, 0, 3, 2, 1, 4, 2, -1][..],
+    ] {
+        let ranges = VolumeRange::partition(counts).unwrap();
+        let num_oids = ranges.last().map_or(0, |r| r.end());
+        for oid in 0..num_oids {
+            let (vol, local) = VolumeRange::locate(&ranges, oid);
+            assert!(
+                oid >= ranges[vol].first() && oid < ranges[vol].end(),
+                "counts={counts:?} oid={oid} vol={vol}"
+            );
+            assert_eq!(local, ranges[vol].local(oid), "counts={counts:?} oid={oid}");
+            assert_eq!(ranges[vol].oid(local), oid, "counts={counts:?} oid={oid}");
+        }
+    }
 }
 
 #[test]
@@ -726,7 +806,7 @@ fn databases_that_need_unread_data_are_rejected() {
     let db = SeqDb::open(&db_name("alias_twice"), SeqType::Protein).unwrap();
     assert_eq!((db.num_seqs(), db.num_oids()), (20, 20));
     assert_eq!((db.ncbi_num_seqs(), db.printed_num_seqs()), (30, 30));
-    assert_eq!(db.statistics_numbers(), (2403, 30));
+    assert_eq!(db.statistics_numbers().unwrap(), (2403, 30));
 }
 
 #[test]
@@ -788,7 +868,7 @@ fn alias_nseq_and_length_are_ncbis_walks() {
             "{name}: the reports' counts"
         );
         assert_eq!(
-            db.statistics_numbers(),
+            db.statistics_numbers().unwrap(),
             (counts.1 as i64, counts.0),
             "{name}"
         );
@@ -850,20 +930,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     both("DBLIST prot_v4\nSTATS_NSEQ 40\nSTATS_TOTLEN 4000\n");
     let db = open("DBLIST inner prot_v4\n").unwrap();
     assert_eq!((db.num_seqs_stats(), db.total_length_stats()), (40, 4000));
-    assert_eq!(db.statistics_numbers(), (4000, 40));
+    assert_eq!(db.statistics_numbers().unwrap(), (4000, 40));
     assert_eq!(
         (db.printed_num_seqs(), db.printed_total_length()),
         (20, 1602)
     );
     let db = open("DBLIST prot_v4\nSTATS_NSEQ 0\nSTATS_TOTLEN 0\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, 10));
     let db = open("DBLIST prot_v4\nSTATS_TOTLEN 5000\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (5000, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (5000, 10));
     // NSEQ 0: NCBI warns that the database is empty and searches its sequences; the statistics
     // count no sequence.
     let db = open("DBLIST prot_v4\nNSEQ 0\n").unwrap();
     assert!(db.filtered_empty());
-    assert_eq!((db.num_seqs(), db.statistics_numbers()), (10, (801, 0)));
+    assert_eq!(
+        (db.num_seqs(), db.statistics_numbers().unwrap()),
+        (10, (801, 0))
+    );
     // The average length reads no STATS_* key and divides by at least one.
     assert_eq!(db.average_length(), 801);
     // A repeated key takes the later value (seqdbalias.cpp:446-449).
@@ -873,23 +956,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     // 2^31 (INT_MIN), a LENGTH of 2^63 or more (negative: the setup reads OID 0's length and one
     // sequence, the Gumbel block the negative total, and the results are not sorted).
     let db = open("DBLIST prot_v4\nNSEQ -1\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, -1));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, -1));
     assert_eq!((db.printed_num_seqs(), db.average_length()), (-1, 801));
     let db = open("DBLIST prot_v4\nNSEQ 2147483648\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, i32::MIN));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, i32::MIN));
     let db = open("DBLIST prot_v4\nLENGTH 9223372036854775809\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert_eq!(statistics.setup_count, 1);
     assert_eq!(statistics.gumbel_db_length, i64::MIN + 1);
     assert_eq!(statistics.engine_db_length, i64::MIN + 1);
     assert!(!statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(db.printed_total_length(), 9_223_372_036_854_775_809);
     let db = open("DBLIST prot_v4\nLENGTH 4294967296000000000\n").unwrap();
-    assert!(db.statistics().sorts_results());
+    assert!(db.statistics().unwrap().sorts_results());
     // `LENGTH 0` over sequences: NCBI's statistics of each subject (line RG D1a-3 part 2), with the
     // setup's fallback to OID 0 and one sequence; no sort of the results.
     let db = open("DBLIST prot_v4\nLENGTH 0\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert!(statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(
         (statistics.setup_count, statistics.gumbel_db_length),
@@ -1182,6 +1265,41 @@ fn alias_oid_lists_select_ncbis_oids() {
     ));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+/// A nucleotide alias file whose `OIDLIST` is missing, with `NSEQ` and a `LENGTH` of 0 (line RG
+/// T8n, review B1): a search's statistics read the length of OID 0 as NCBI's setup does
+/// (`GetSeqLength`, which builds no OID list), also after the open gave the search's reads the
+/// list's failure; the search's first read of a sequence meets that failure (NCBI BLAST+ 2.17.0:
+/// `BLAST engine error: Database memory map file error`, exit status 3, after the outfmt 0
+/// prolog; `tests/db_statistics_first_oid.rs` runs the programs).
+#[test]
+fn a_failing_oid_list_does_not_fail_the_statistics_read_of_oid_0() {
+    let dir = temp_dir("ol0");
+    copy_database("nucl_v4", &["nin", "nhr", "nsq"], &dir);
+    std::fs::write(
+        dir.join("ol0.nal"),
+        b"DBLIST nucl_v4\nOIDLIST missing.msk\nNSEQ 3\nLENGTH 0\n",
+    )
+    .unwrap();
+    let first = SeqDb::open(dir.join("nucl_v4").to_str().unwrap(), SeqType::Nucleotide)
+        .unwrap()
+        .nucleotide_length_i64(0)
+        .unwrap();
+    assert!(first > 0);
+    let path = SearchPath::new(&dir, None, None);
+    let mut db = SeqDb::open_search_in(b"ol0", SeqType::Nucleotide, &path).unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, 0));
+    db.fail_search_reads_with_oid_list();
+    assert_eq!(db.statistics_numbers().unwrap(), (first, 1));
+    let error = db.volumes()[0].open_sequence_file().unwrap_err();
+    assert_eq!(
+        error.ncbi_preliminary_message().as_deref(),
+        Some(b"Database memory map file error".as_slice()),
+        "{error}"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:191-294
 // (cited at `alias::OidSet::intersect_with`): an OID list over sub-nodes whose union is a bit
 // array that starts at another OID or has other bytes than the list's keeps the union's OIDs up
@@ -1380,7 +1498,7 @@ fn index_file_errors() {
     let index = IndexFile::parse(&bytes, SeqType::Protein, &path).unwrap();
     assert_eq!(index.num_oids, 10);
     assert_eq!(index.volume_length, 801);
-    assert_eq!(index.max_length, 300);
+    assert_eq!(index.max_length().unwrap(), 300);
     assert_eq!(index.title, b"LOSAT seqdb fixture, protein, version 4");
     assert_eq!(index.sequence_range(0).unwrap(), (1, 63));
     assert_eq!(index.ambiguity_range(0).unwrap(), None);
@@ -1976,7 +2094,10 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     )
     .unwrap();
     assert_eq!(
-        SeqDb::open(&name, SeqType::Protein).unwrap().max_length(),
+        SeqDb::open(&name, SeqType::Protein)
+            .unwrap()
+            .max_length()
+            .unwrap(),
         300
     );
 
@@ -2839,7 +2960,12 @@ fn full_databases_match_their_fasta() {
         }
         assert_eq!(next, db.num_seqs());
         assert_eq!(db.total_length(), letters, "{}: letters", parts[1]);
-        assert_eq!(db.max_length() as usize, longest, "{}: longest", parts[1]);
+        assert_eq!(
+            db.max_length().unwrap() as usize,
+            longest,
+            "{}: longest",
+            parts[1]
+        );
         println!(
             "{}: {} sequences, {} letters, longest {}, {} volumes, {} blocks, {} sequences with ambiguity data, title {:?}, date {:?}: all equal to {}",
             parts[1],

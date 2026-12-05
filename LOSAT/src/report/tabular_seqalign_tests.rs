@@ -49,6 +49,7 @@ fn blastn_context(spec: &TabularSpec) -> RowContext<'_> {
         subject_length: 20,
         nucleotide: [true, true],
         codes: &BLASTN_CODES,
+        query_found: true,
     }
 }
 
@@ -69,22 +70,18 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
     let scores = row_scores(&read[0], &spec).unwrap();
     let plan = row_plan(&read[0], scores, &ctx).unwrap();
     assert_eq!(plan.subject_range(&ctx), Some((10, 19)));
-    // The rows' strands as `CAlnVec` reads them (the Dense-seg reversed: the query plus).
-    let [query_plus, subject_plus] = plan.rows_plus().expect("a Dense-seg");
     let letters = RowLetters {
         query: RowSequence {
             letters: RowSource::Held(b"ACGTACGTAC", 0),
             size: 10,
-            minus: !query_plus,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"AAAAAAAAAA", 10),
             size: 20,
-            minus: !subject_plus,
             protein: false,
         },
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -108,7 +105,7 @@ fn a_row_without_counted_fields_reads_no_letters() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
@@ -160,6 +157,7 @@ fn translated_context<'s>(
         subject_length,
         nucleotide,
         codes,
+        query_found: true,
     }
 }
 
@@ -179,16 +177,14 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"ATGGCCTTTAAA", 0),
             size: 12,
-            minus: false,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -218,16 +214,14 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"CCCAAAGGCCAT", 0),
             size: 12,
-            minus: true,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -255,7 +249,7 @@ fn a_query_row_without_letters_ends_the_row_at_the_query_block() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &codes,
+        codes: [None; 2],
     };
     let row = row_hsp(&plan, &ctx, &empty, &mut buffers).unwrap();
     assert_eq!((row.q_start, row.length, row.qcovhsp), (0, 0, -1));
@@ -357,16 +351,14 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
             query: RowSequence {
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
                 size: query_len as u32,
-                minus: true,
                 protein: false,
             },
             subject: RowSequence {
                 letters: RowSource::Held(b"MAF", 0),
                 size: 3,
-                minus: false,
                 protein: false,
             },
-            codes: &codes,
+            codes: codes.display_for_widths([3, 1]),
         };
         let mut buffers = RowBuffers::default();
         let row = row_hsp(&plan, &ctx, &letters, &mut buffers).unwrap();

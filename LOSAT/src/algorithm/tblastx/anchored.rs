@@ -159,11 +159,12 @@ pub(crate) fn refuse_pairwise_reports(
     if run.database.is_none() && records.is_empty() {
         return Ok(());
     }
-    // The report joins no hits of `-subject` records (those with one id are refused before it).
+    // The subjects that the report shows in one hit (`db_subject::joins_in_hit`): the reported
+    // database sequences', or the `-subject` records'.
     let joined: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] =
         match run.database {
             Some(database) => &database.reported.parsed,
-            None => &[],
+            None => records,
         };
     let query_hits = |q_idx: usize| {
         let from = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < q_idx);
@@ -199,7 +200,7 @@ pub(crate) fn refuse_pairwise_reports(
             &indexed,
             &[],
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
+                crate::report::db_subject::rank_joins_in_hit(
                     joined,
                     previous as usize,
                     s_idx as usize,
@@ -239,10 +240,10 @@ pub(crate) fn refuse_pairwise_reports(
         run.archive_spans.to_vec(),
     );
     crate::algorithm::common::database::refuse_display_ids_of_queries(
-        run.queries.len(),
+        0..run.queries.len(),
         reported_ranks,
         described,
-        &reported.parsed,
+        (&reported.parsed, &[]),
         oid_of,
         |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
         scopes.generated(),

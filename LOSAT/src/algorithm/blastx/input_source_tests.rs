@@ -337,7 +337,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
         .into_iter()
-        .map(|(_, length, place)| (length, place))
+        .map(|(record, place)| (record.length, place))
         .collect();
     assert_eq!(order, [(10, Some(0)), (3, None), (8, Some(1))]);
 }
@@ -623,9 +623,10 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
         let mut stream = settings(true, false).stream(file(&dir, "gap", data), false);
         let error = read_all(&mut stream, 100).unwrap_err().to_string();
         assert!(
-            error.contains(&format!(
+            // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+            error.contains(&*crate::wording::losat_text(&format!(
                 "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment around line {line}"
-            )),
+            ))),
             "{}: {error}",
             String::from_utf8_lossy(data)
         );

@@ -57,7 +57,7 @@ function stubEngine(base: FakeEngine, overrides: Partial<EngineGateway & ToolEng
   return {
     describe: (p) => base.describe(p),
     describeTool: (t) => base.describeTool(t),
-    start: () => base.start(),
+    start: (a) => base.start(a),
     validate: (a) => base.validate(a),
     validateTool: async () => ({ ok: true }),
     cancel: (id) => base.cancel(id),
@@ -333,9 +333,13 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     expect(draft.runCount()).toBe(2);
     for (const word of ['-version', '-h', '-help', '-version-full']) {
       draft.setExtra(word);
+      // The check waits for the engine's answer for the word, which the count reads: before it the count is one whatever the
+      // answer (review of WSR-B2, F6), so a word answered as a run would count two here.
+      await draft.runValidationNow();
       expect(draft.runCount(), word).toBe(1);
     }
     draft.setExtra('');
+    await draft.runValidationNow();
     expect(draft.runCount()).toBe(2);
     draft.setExtra('-version');
     expect((await draft.submit()).ok).toBe(true);
@@ -352,10 +356,11 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     draft.setFastaMode('separate');
     for (const [words, count] of [['-xyz a\0b', 2], ['-version a\0b', 1]] as const) {
       draft.setExtra(words);
+      // The check asks the engine's answer for the words first (one round trip: line WQA WSR-B2), which the count then reads; no
+      // number (one run) until it comes, so the count is read after it (review of WSR-B2, F6).
+      await draft.runValidationNow();
       expect(draft.runCount(), JSON.stringify(words)).toBe(count);
-      await vi.waitFor(() =>
-        expect(draft.state.get().validation, JSON.stringify(words)).toMatchObject({ state: 'invalid', message: expect.stringContaining('NUL') }),
-      );
+      expect(draft.state.get().validation, JSON.stringify(words)).toMatchObject({ state: 'invalid', message: expect.stringContaining('NUL') });
       expect((await draft.submit()).ok, JSON.stringify(words)).toBe(false);
     }
     expect(submitted).toHaveLength(0);
@@ -902,13 +907,9 @@ describe('Coordinator single queue and DataService tool storage', () => {
 
   it('supports POSIX writeAt/truncate on tool output files and OPFS-backed session inflation', async () => {
     const { data, store } = makeData();
-    const port = await data.openToolRun('tool-posix');
+    await data.openToolRun('tool-posix');
     const enc = new TextEncoder();
-    const call = (msg: object) =>
-      new Promise<{ ok: boolean; summary?: { files: Array<{ key: string; size: number }> } }>((resolve) => {
-        port.onmessage = (event) => resolve(event.data);
-        port.postMessage(msg);
-      });
+    const call = (msg: Parameters<typeof data.toolOutput>[1]) => data.toolOutput('tool-posix', msg);
     expect((await call({ id: 1, op: 'open', key: 'file:0', name: 'both.txt' })).ok).toBe(true);
     expect((await call({ id: 2, op: 'write', key: 'file:0', offset: 0, bytes: enc.encode('log-line\n') })).ok).toBe(true);
     expect((await call({ id: 3, op: 'truncate', key: 'file:0', length: 0 })).ok).toBe(true);
@@ -917,7 +918,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect((await call({ id: 6, op: 'close', key: 'file:0' })).ok).toBe(true);
     const committed = await call({ id: 7, op: 'commit' });
     expect(committed.ok).toBe(true);
-    expect(committed.summary?.files[0]?.size).toBe(11);
+    expect(committed.ok ? committed.summary?.files[0]?.size : undefined).toBe(11);
     const bytes = await data.readToolOutputRange('tool-posix', 'file:0', 0, 11);
     expect([...bytes]).toEqual([...enc.encode('COUNTS'), 0, 0, ...enc.encode('END')]);
     const file = await data.getToolOutputFile('tool-posix', 'file:0', 'both.txt');
@@ -1181,8 +1182,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect(baseStore.usage()).toBe(0);
     await expect(data.readToolOutputRange(prepId, 'stdout', 0, 0)).rejects.toThrow();
     // Re-opening the same runId succeeds only when DataService holds 0 entries for it.
-    const probe1 = await origOpenToolRun(prepId);
-    probe1.close();
+    await origOpenToolRun(prepId);
     await data.deleteRun(prepId);
 
     // Case 2: Cancel during finalizing (delayed commit seal).
@@ -1210,8 +1210,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect(deletedDuringFinalizing).toEqual([finId]);
     expect(baseStore.usage()).toBe(0);
     await expect(data.readToolOutputRange(finId, 'stdout', 0, 0)).rejects.toThrow();
-    const probe2 = await origOpenToolRun(finId);
-    probe2.close();
+    await origOpenToolRun(finId);
     await origDeleteRun(finId);
   });
 

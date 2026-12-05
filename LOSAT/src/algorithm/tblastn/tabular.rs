@@ -101,6 +101,10 @@ pub(super) struct TabularInputs {
     /// `-html` (`TblastnArgs::html`, NCBI's `m_IsHTML`): the HTML form of the outfmt 0 to 4 and
     /// 18 reports (the organism report takes no links).
     pub is_html: bool,
+    /// `-db`: NCBI's posts of each read of a reported sequence's definition line by a table's
+    /// rows, by rank (`TblastnDatabase::title_decodes`, `QueryWarnings::title_read`); empty where
+    /// no field reads it.
+    pub title_decodes: crate::report::query_warnings::TitleDecodes,
 }
 
 /// One custom tabular report of a run: `render`'s inputs that it reads.
@@ -377,7 +381,31 @@ pub(super) fn write_tblastn_tabular(
         }
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
-        for list in hitlist.lists() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); their query intervals in residues, which a
+        // `-query_loc` shift moves alike.
+        let lists = hitlist.lists();
+        let coverage = if needs.qcovs {
+            let parsed = subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| {
+                    (!list.hsps.hsps.is_empty())
+                        .then(|| usize::try_from(list.oid).ok())
+                        .flatten()
+                },
+                |previous, oid| crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid),
+                |previous, oid| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
+        for (list_index, list) in lists.iter().enumerate() {
             if list.hsps.hsps.is_empty() {
                 continue;
             }
@@ -387,21 +415,22 @@ pub(super) fn write_tblastn_tabular(
                 "TBLASTN report payload count mismatch"
             );
             let values = subjects.values_for(q_idx, oid, spec, PROGRAM)?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once); their query intervals in residues, which a `-query_loc` shift moves
-            // alike.
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                query_ranges.extend(list.hsps.hsps.iter().map(|linked| {
-                    (
-                        linked.hsp.q_start as u64,
-                        (linked.hsp.q_end as u64).saturating_sub(1),
-                    )
-                }));
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    query_ranges.extend(lists[range.clone()].iter().flat_map(|list| {
+                        list.hsps.hsps.iter().map(|linked| {
+                            (
+                                linked.hsp.q_start as u64,
+                                (linked.hsp.q_end as u64).saturating_sub(1),
+                            )
+                        })
+                    }));
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             // `qcovus` is inserted for BLASTN alone (`eQueryCovPerUniqSubj`): `N/A`.
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:917,1061-1067
@@ -462,6 +491,15 @@ pub(super) fn write_tblastn_tabular(
                             warnings.end_run();
                         }
                     }));
+                }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                // The row's read of the subject's definition line posts for the bytes of its
+                // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
+                // row's lookups.
+                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
+                    table.title_posts(&subject, warnings.title_decodes(), oid as u32)
+                }) {
+                    warnings.title_read(oid as u32, &mut *writer)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.

@@ -18,8 +18,10 @@
 // Engine worker sees the mark and does not call into the instance.
 //
 // The buffer holds no part of the engine's shared memory: the main thread must not hold that
-// memory (memory-keeper.ts).
+// memory (memory-keeper.ts). After the count it holds the words on which the thread workers and the keeper and the
+// Gateway signal each other (signals.ts).
 import { SLOT_RUNNING } from './protocol.js';
+import { SIGNAL_BYTES } from './signals.js';
 
 /** The bit that the Gateway sets when it ends the generation; the count of uses is below it. */
 export const USE_RETIRING = 0x4000_0000;
@@ -35,9 +37,9 @@ export class InstanceUse {
     this.word = new Int32Array(buffer, 0, 1);
   }
 
-  /** A new buffer for a generation: zero uses, not retiring. */
+  /** A new buffer for a generation: zero uses, not retiring, and the words of signals.ts after the count. */
   static create(): InstanceUse {
-    return new InstanceUse(new SharedArrayBuffer(4));
+    return new InstanceUse(new SharedArrayBuffer(SIGNAL_BYTES));
   }
 
   /**

@@ -22,17 +22,19 @@
 //! flag (`ListedSubjects::x_recounted`).
 //! The block that the read returns holds the sentinel bytes of the sequence file on both sides of
 //! the residues, where the copy holds `NCBISTDAA_GAP`; the redo reads the residues only, and SEG
-//! makes its own copy of a range (`build_subject_range_data`). After the redo,
+//! makes its own copy of a range (`build_subject_range_data`); PHI-BLAST's traceback reads the
+//! residues and the sentinel after them (`XRedoSubjects::residues_and_sentinel`). After the redo,
 //! `ListedSubjects::x_read_shown` reads the subjects of the final hit lists again for the reports
 //! (NCBI reads them again when it formats the Seq-aligns): their lengths are kept for every listed
-//! subject, and their residues where a report reads them: where every report is tabular rows of the
-//! default fields or Seq-aligns, which read the letters only to recount the HSPs whose query has an
-//! O or whose subject has an O or a gap character (`recount_shown_identities`), a subject with a
-//! pyrrolysine (O) or a gap character and every subject of an HSP whose query has an O (the others
-//! are not read again: the redo of a match reads its subject before the subject can reach a final
-//! hit list, so the flags of those subjects are set); every subject of the final hit lists when a
-//! report renders the alignments (outfmt 0, XML, tabular fields other than the default ones, the
-//! hits of the library API); every listed
+//! subject, and their residues where a report reads them: where every report is Seq-aligns or
+//! tabular rows that show no alignment letters (the default fields, or a field list without the
+//! fields of the rows, `tabular::needs_rows`), which read the letters only to recount the HSPs
+//! whose query has an O or whose subject has an O or a gap character (`recount_shown_identities`),
+//! a subject with a pyrrolysine (O) or a gap character and every subject of an HSP whose query has
+//! an O (the others are not read again: the redo of a match reads its subject before the subject
+//! can reach a final hit list, so the flags of those subjects are set); every subject of the final
+//! hit lists when a report renders the alignments (outfmt 0, XML, a field list with a field of the
+//! rows, the hits of the library API); every listed
 //! subject when the reports make records (`ListedSubjects::read_titles`: `LOSAT_X_BPLISTEDLEAN=0`).
 //! No report reads the letters of a subject left without residues.
 //!
@@ -53,7 +55,7 @@ use anyhow::Result;
 
 use super::encoding::EncodedProtein;
 use crate::algorithm::common::db_mask_search::{mask_protein_letters, SubjectMasks};
-use crate::seqdb::{SeqDb, SequenceBlock};
+use crate::seqdb::{SeqDb, SequenceBlock, XPooledBlock};
 
 /// The stored residues of pyrrolysine (O) and of the gap character (`blast_engine.rs` `STORED_O`,
 /// `STORED_GAP`).
@@ -92,8 +94,9 @@ pub(crate) struct XDbSubjects<'a> {
 /// A subject as the redo reads it: its residues, without the sentinels.
 pub(crate) enum XRedoSubject<'a> {
     Encoded(&'a [u8]),
-    /// The sequence read from the database.
-    Read(SequenceBlock),
+    /// The sequence read from the database (`XDbSubjects::read`; returns a pooled buffer to
+    /// `utils::x_mapped::X_BYTES` on drop).
+    Read(XPooledBlock),
 }
 
 impl XRedoSubject<'_> {
@@ -157,6 +160,33 @@ impl<'a> XRedoSubjects<'a> {
             Self::Database(subjects) => subjects.read(s_idx).map(XRedoSubject::Read),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1803
+    // NCBI's traceback reads a database subject in place: its letters and the file's byte after
+    // them.
+    /// The subject `s_idx` in place, as PHI-BLAST's traceback reads it: its residues followed by
+    /// the sentinel byte after them, from `read` (what [`XRedoSubjects::read`] gave for `s_idx`).
+    /// For an encoded subject, the trailing sentinel of its `aa_seq`; for a database subject, the
+    /// byte that follows the letters in the sequence file (NUL in a well-formed volume; the byte
+    /// that the preliminary stage read after them in its block). `psiblast` has no
+    /// `-db_hard_mask`, so the letters are the file's, as NCBI's traceback reads them. A database
+    /// subject has a byte before it in the file: the preliminary stage refuses a protein at offset
+    /// 0 of the file (`Volume::x_protein_read_range`), and the traceback reads only the subjects
+    /// that stage kept, so `protein_with_sentinels` has the byte it needs. `XRedoSubject` stays the
+    /// residues alone, as blastp's redo reads them.
+    pub(crate) fn residues_and_sentinel<'r>(
+        &self,
+        s_idx: u32,
+        read: &'r XRedoSubject<'a>,
+    ) -> &'r [u8] {
+        match (self, read) {
+            (Self::Encoded(subjects), _) => &subjects[s_idx as usize].aa_seq[1..],
+            (Self::Database(_), XRedoSubject::Read(block)) => &block.protein_with_sentinels(0)[1..],
+            (Self::Database(_), XRedoSubject::Encoded(_)) => {
+                unreachable!("a database subject reads as a block")
+            }
+        }
+    }
 }
 
 impl XDbSubjects<'_> {
@@ -164,9 +194,13 @@ impl XDbSubjects<'_> {
     // `ListedSubjects::read`: the redo fetches each match's sequence from the database.
     /// Reads the subject of rank `rank`.
     #[inline(never)]
-    fn read(&self, rank: u32) -> Result<SequenceBlock> {
+    fn read(&self, rank: u32) -> Result<XPooledBlock> {
         let ordinal = self.ordinals[rank as usize];
-        let mut block = self.db.read_sequence(ordinal).map_err(|error| {
+        // No NCBI counterpart (only where the bytes are kept; NCBI reads the subject in its
+        // mapping of the volume): a long sequence reuses an idle resident buffer of `X_BYTES`
+        // (`SeqDb::x_read_sequence_pooled`) and returns it when the `XPooledBlock` drops (including
+        // on a `mask_hard` error); a smaller sequence is read into a new buffer.
+        let mut block = self.db.x_read_sequence_pooled(ordinal).map_err(|error| {
             crate::algorithm::common::database::database_error(error, self.program)
         })?;
         if x_has_recounted_residue(block.protein(0)) {

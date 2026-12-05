@@ -94,7 +94,7 @@ pub(crate) fn write_psiblast_round_report(
     round: ReportRound<'_>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
@@ -201,7 +201,7 @@ impl<'a> RoundSections<'a> {
         writer: &mut W,
         group: &QueryGroup<'_>,
         found_before: &[bool],
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let [repeated, new] = crate::report::x_pairwise_par::two_part_lines(
             group.hsps(),
@@ -238,11 +238,11 @@ impl<'a> RoundSections<'a> {
         group: &QueryGroup<'_>,
         part: &[(u32, Vec<&PairwiseHit>)],
         repeat_pass: bool,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let html = self.html_rows();
         if html.is_some() {
-            place(
+            place.at(
                 ReportPlace::Html(crate::report::html_ids::HtmlPost::Ncbirc),
                 writer,
             )?;
@@ -294,7 +294,7 @@ impl<'a> RoundSections<'a> {
         let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
         for (index, (s_idx, best, _)) in rows.iter().enumerate() {
             // Each line loads its subject (`write_description_table`).
-            place(ReportPlace::Load(*s_idx), writer)?;
+            place.load(*s_idx, writer)?;
             crate::report::x_pairwise_par::end_here(end, index)?;
             let (bits, e_value) = table_scores(*best);
             let bits = format_bitscore_ncbi(bits);
@@ -320,10 +320,11 @@ impl<'a> RoundSections<'a> {
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
         s_idx: u32,
+        place: ReportHook<'_, '_, W>,
         decoration: &D,
     ) -> io::Result<()> {
-        // PHI-BLAST refuses `-html` (`phi_hooks::phi_limits`): the rows have no spans, and
-        // `phi_round` places the subject's load posts itself.
+        // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
+        // itself (`x_pairwise_par::alignment_start`).
         write_blastp_subject_part(
             writer,
             probe,
@@ -336,7 +337,48 @@ impl<'a> RoundSections<'a> {
             s_idx,
             0..group.subject_hits[&s_idx].len(),
             HtmlRowMasks::new(None, 0),
-            &mut |_, _| Ok(()),
+            place,
+            decoration,
+        )
+    }
+
+    /// The query-anchored section of the aligned subjects of a PHI-BLAST occurrence (`group`,
+    /// outfmt 1 to 4, `phi_round`): `alignments`' section with the occurrence's `pattern` row
+    /// (`query_anchored::write_decorated_section`). PHI-BLAST's query is a FASTA record, which the
+    /// display reads.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2161-2186
+    #[cold]
+    fn phi_alignments<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
+        &self,
+        writer: &mut W,
+        q_idx: usize,
+        group: &QueryGroup<'_>,
+        decoration: &D,
+    ) -> io::Result<()> {
+        let (PairwiseView::QueryAnchored { identity, anchored }, Some(sequences)) =
+            (self.config.view, self.anchored)
+        else {
+            return Err(io::Error::other(
+                "LOSAT internal error: a query-anchored report without its sequences",
+            ));
+        };
+        let hsps = super::blastp_section_hsps(
+            self.report.num_alignments,
+            group,
+            (self.parsed_subjects, Some(self.loads)),
+            |s_idx| sequences.subject_is_query(q_idx, s_idx),
+            false,
+        );
+        crate::report::query_anchored::write_decorated_section(
+            writer,
+            crate::report::query_anchored::View {
+                identity,
+                anchored,
+                html: self.config.html.is_some(),
+            },
+            self.config.line_length,
+            &hsps,
+            &crate::report::query_anchored::OfQuery { sequences, q_idx },
             decoration,
         )
     }
@@ -368,12 +410,11 @@ impl QuerySections for RoundSections<'_> {
 
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        self.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                self.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            self.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
@@ -385,7 +426,7 @@ impl QuerySections for RoundSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&QueryGroup<'_>>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
         let query_title = self
@@ -450,7 +491,7 @@ impl QuerySections for RoundSections<'_> {
         group: &QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         write_blastp_subject_part(
             writer,
@@ -486,6 +527,19 @@ impl QuerySections for RoundSections<'_> {
         super::thrown_load(self.loads, self.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    /// `BlastpSections::alignment_id_texts`.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
     /// The query-anchored section of the query's aligned subjects (`BlastpSections::alignments`);
     /// nothing for outfmt 0, whose subjects' alignments `subject` writes.
@@ -504,6 +558,7 @@ impl QuerySections for RoundSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                false,
             )
         })
     }
@@ -539,7 +594,7 @@ pub(crate) fn write_psiblast_epilog(
     database: Option<&PairwiseDatabase>,
     html: bool,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     // The blank lines before the epilog (blast_format.cpp:2249), each a flush.
     crate::report::ostream::ncbi_endl(writer)?;

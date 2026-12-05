@@ -44,21 +44,21 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
 }
 
-/// A list's rule for the definition lines of a volume's sequences, with the volume's first OID in
+/// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
 /// reads the Seq-ids (`Volume::line_mask`).
 #[derive(Debug)]
 struct LineRule {
     rule: std::sync::Arc<DeflineRule>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
-/// The alias files' id lists attached to a volume, with the volume's first OID in the database,
+/// The alias files' id lists attached to a volume, with the volume's `OIDStart` in the database,
 /// which NCBI adds to the tag of each `BL_ORD_ID` before the lists read the Seq-ids.
 #[derive(Debug)]
 struct AliasLines {
     lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
 /// File name of `base` with the three-letter extension `{p|n}{ext}`.
@@ -258,9 +258,10 @@ impl Volume {
         self.lazy_file(&self.seq, "sq")
     }
 
-    /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence, or no read fail where
-    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    /// Makes every read of a sequence fail with `failure`, the failure of NCBI's OID list of the
+    /// database, before which a search reads no sequence, or no read fail where the list is
+    /// built (`None`; `SeqDb::fail_search_reads_with_oid_list`). The read of a length
+    /// (`nucleotide_length_i64`, NCBI's `GetSeqLength`) builds no list and meets no failure.
     pub(super) fn set_sequence_read_failure(
         &mut self,
         failure: Option<super::oid_list::OidListError>,
@@ -304,6 +305,17 @@ impl Volume {
             SeqType::Protein => 1,
             SeqType::Nucleotide => 0,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+    /// The first byte of the sequence file that a block or a retrieval reads for a first
+    /// sequence that starts at `start`: `start - lead()`, or 0 where the protein's residues start
+    /// the file (`start` 0, no byte before them; NCBI's copying readers, `GetBioseq`,
+    /// `GetSequenceAsString` and blastdbcheck's, read the residues only, so its letters are the
+    /// file's first bytes, the leading NUL included). The one owner of that byte; a search refuses
+    /// a protein at `start` 0 (`x_protein_read_range`).
+    fn block_start(&self, start: u64) -> u64 {
+        start.saturating_sub(self.lead())
     }
 
     /// The number of residues of protein `oid` (volume-relative), read
@@ -359,17 +371,18 @@ impl Volume {
         Err(self.x_empty_file_crash())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
-    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:755-758
-    /// The bytes of `file` that NCBI's consumer reads for protein `named` (its OID in the
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-380
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4281-4287
+    /// The bytes of `file` that NCBI's search reads in place for protein `named` (its OID in the
     /// messages) of positive NCBI length `len` that starts at offset `start`: the residues with
-    /// the sentinel bytes around them, `start - 1 .. start + len + 1`. NCBI crashes where the file
-    /// has no bytes (`x_empty_file_crash`) and where `start` is 0 (the leading sentinel lies
-    /// before the mapping). NCBI reads no byte of a protein whose length is not positive. Read
-    /// as source, the cited lines return -1 for a protein whose leading sentinel is the null
-    /// pointer (start offset 1 of a file of no bytes, the first protein of a volume), but the
-    /// NCBI BLAST+ 2.17.0 binary has that test compiled away and crashes there (the frozen row
-    /// `p2_emptyv1_skipfirst_t2` of `nonasc_xprog`, `SIGSEGV`); LOSAT follows the binary.
+    /// the sentinel bytes around them, `start - 1 .. start + len + 1` (the preliminary stage's
+    /// left extension reads the leading sentinel, `B[-1]`, where its band reaches the first
+    /// residue). The copying readers' refusals hold (`x_protein_copy_range`). At `start` 0 the
+    /// file has no byte before the residues for the leading sentinel that LOSAT's search block
+    /// holds, refused here in LOSAT's words alone: what NCBI BLAST+ 2.17.0 does there depends on
+    /// the search (in blastp, blastx and psiblast its read of the byte before the mapping ends by
+    /// `SIGSEGV` where the extension reaches it, and the search completes where none does; its
+    /// rpstblastn completes; probe of line RG item T8p).
     fn x_protein_read_range(
         &self,
         file: &DbFile,
@@ -377,19 +390,17 @@ impl Volume {
         len: i32,
         named: u64,
     ) -> Result<(u64, u64), SeqDbError> {
-        if file.is_empty() {
-            return Err(self.x_empty_file_crash());
-        }
+        let (_, read_end) = self.x_protein_copy_range(file, start, len)?;
         let Some(lead_start) = start.checked_sub(1) else {
-            return Err(SeqDbError::NcbiCrashes {
+            return Err(SeqDbError::Unsupported {
                 path: file.path().to_path_buf(),
                 message: format!(
-                    "sequence {named}: start offset 0 causes NCBI to read before the start of the \
-                     sequence file mapping"
+                    "sequence {named}: start offset 0 leaves no byte before the sequence for the \
+                     leading sentinel of LOSAT's search"
                 ),
             });
         };
-        Ok((lead_start, start + len as u64 + 1))
+        Ok((lead_start, read_end))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
@@ -503,9 +514,9 @@ impl Volume {
     /// Opens `.psq` and returns NCBI's `x_GetSequence` signed 32-bit length for protein `oid`
     /// (volume-relative). When `length <= 0`, NCBI performs only pointer arithmetic without
     /// dereferencing `.psq` (also where the file has no bytes); when `length > 0`, the bytes that
-    /// NCBI's consumer reads (`x_protein_read_range`: refused where the file has no bytes, as the
-    /// 2.17.0 binary crashes there also at start offset 1, or `start == 0`) are checked against
-    /// the mapped 4 KiB page.
+    /// NCBI's copying readers read (`x_protein_copy_range`: refused where the file has no bytes,
+    /// as the 2.17.0 binary crashes there also at start offset 1) are checked against the mapped
+    /// 4 KiB page. Its reader is blastdbcheck's `GetSequence` and `GetBioseq`.
     pub fn protein_sequence_len_i32(&self, oid: u32) -> Result<i32, SeqDbError> {
         assert!(
             self.index.seqtype == SeqType::Protein,
@@ -517,9 +528,31 @@ impl Volume {
         if len <= 0 {
             return Ok(len);
         }
-        let (lead_start, read_end) = self.x_protein_read_range(file, start, len, u64::from(oid))?;
-        file.x_check_range(lead_start, read_end)?;
+        let (first, read_end) = self.x_protein_copy_range(file, start, len)?;
+        file.x_check_range(first, read_end)?;
         Ok(len)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+    /// The bytes of `file` that a copying reader of NCBI's (`GetBioseq`, `GetSequenceAsString`,
+    /// blastdbcheck) reads for a protein of positive NCBI length `len` that starts at offset
+    /// `start`, with the sentinel bytes that LOSAT's block holds around them where the file has
+    /// them: `block_start(start) .. start + len + 1`. NCBI crashes where the file has no bytes
+    /// (`x_empty_file_crash`) and reads no byte of a protein whose length is not positive. Read as
+    /// source, the cited lines return -1 for a protein whose leading sentinel is the null pointer
+    /// (start offset 1 of a file of no bytes, the first protein of a volume), but the NCBI BLAST+
+    /// 2.17.0 binary has that test compiled away and crashes there (the frozen row
+    /// `p2_emptyv1_skipfirst_t2` of `nonasc_xprog`, `SIGSEGV`); LOSAT follows the binary.
+    fn x_protein_copy_range(
+        &self,
+        file: &DbFile,
+        start: u64,
+        len: i32,
+    ) -> Result<(u64, u64), SeqDbError> {
+        if file.is_empty() {
+            return Err(self.x_empty_file_crash());
+        }
+        Ok((self.block_start(start), start + len as u64 + 1))
     }
 
     fn checked_protein_range(&self, oid: u32) -> Result<(&DbFile, u64, u64), SeqDbError> {
@@ -529,11 +562,11 @@ impl Volume {
         );
         self.check_range(oid, oid.saturating_add(1))?;
         let (start, end) = self.index.sequence_range(oid)?;
-        if start < 1 || end <= start {
+        if end <= start {
             return Err(self.index.sequence_changed(oid, 2));
         }
         let file = self.seq_file()?;
-        file.x_check_range(start - 1, end)?;
+        file.x_check_range(self.block_start(start), end)?;
         Ok((file, start, end))
     }
 
@@ -569,6 +602,31 @@ impl Volume {
                 ))
             })?;
         file.read_range(start + offset, start + slice_end)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `oid` (volume-relative; all of them where it has fewer) between two `sentinel` bytes, in a
+    /// new buffer of exactly those bytes, or of `least` residues and the two bytes where that is
+    /// more, with the protein's number of residues. The checks of `protein_length`, then those of
+    /// the whole protein's range in `.psq` (`read_protein_slice`'s, as `x_GetSequence` makes
+    /// them), before the buffer is allocated; then the read of those residues alone.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        oid: u32,
+        end: usize,
+        (sentinel, least): (u8, usize),
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let residues = self.protein_length(oid)? as usize;
+        let (file, start, _) = self.checked_protein_range(oid)?;
+        let read = residues.min(end);
+        let mut bytes = Vec::new();
+        bytes.reserve_exact(read.max(least) + 2);
+        bytes.push(sentinel);
+        bytes.resize(read + 1, 0);
+        file.read_exact_at(&mut bytes[1..], start)?;
+        bytes.push(sentinel);
+        Ok((bytes, residues))
     }
 
     /// Bytes of the sequence file that a block of the sequences `first..end`
@@ -709,7 +767,9 @@ impl Volume {
     // NCBI points into the mapped file one sequence at a time; LOSAT copies
     // the bytes of a contiguous range of sequences with one positioned read.
     // The protein range starts one byte early, so every sequence of the block
-    // has its sentinel byte on both sides as in NCBI's buffer.
+    // has its sentinel byte on both sides as in NCBI's buffer, except a first
+    // protein at offset 0 of the file, which has no byte before it
+    // (`block_start`; the searches read `read_protein_search_block`).
     /// Reads the sequences `first..end` (volume-relative, non-empty) as one
     /// block. `first_ordinal` is the database ordinal id of `first`, `first_oid` its OID in the
     /// database, which the block's messages name (the sequences of a block have consecutive OIDs).
@@ -769,8 +829,10 @@ impl Volume {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_block` with the bytes in a buffer of
-    /// `File::x_read_range_mapped`.
+    /// No NCBI counterpart (only where the bytes are kept): `read_block` with the bytes in a
+    /// buffer of `DbFile::x_read_range_mapped` (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_block_mapped(
         &self,
         first: u32,
@@ -783,7 +845,7 @@ impl Volume {
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_block` with the bytes in the
     /// worker's buffer `kept` (`File::x_read_range_into`; `SequenceBlock::x_into_kept` gives the
-    /// buffer back).
+    /// buffer back). Also `SeqDb::x_read_sequence_into`'s read.
     pub fn x_read_block_into(
         &self,
         first: u32,
@@ -895,8 +957,8 @@ impl Volume {
         // only computes pointer arithmetic without dereferencing `.psq`; negative lengths end
         // iteration in multithreaded DB-split mode (`seqdbimpl.cpp:699-707`), length 0 is skipped
         // in both single-thread and multithreaded modes, and a positive length is refused where
-        // the consumer's read crashes NCBI (`x_protein_read_range`: a file of no bytes, or
-        // `start == 0`, where the leading sentinel lies before the mapping).
+        // the file has no bytes (NCBI crashes) or no byte before it (`start == 0`: no leading
+        // sentinel) (`x_protein_read_range`).
         let count = seq_offsets.len() - 1;
         let mut data = vec![0u8];
         let mut packed_offsets = Vec::with_capacity(seq_offsets.len());
@@ -1180,9 +1242,7 @@ impl Volume {
     ) -> Result<SequenceBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
         let valid_seq = match seqtype {
-            SeqType::Protein => {
-                seq_offsets[0] >= 1 && seq_offsets.windows(2).all(|pair| pair[0] < pair[1])
-            }
+            SeqType::Protein => seq_offsets.windows(2).all(|pair| pair[0] < pair[1]),
             SeqType::Nucleotide => seq_offsets.windows(2).all(|pair| pair[0] <= pair[1]),
         };
         if !valid_seq {
@@ -1221,7 +1281,7 @@ impl Volume {
         buffer: BlockBuffer<'_>,
     ) -> Result<SequenceBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
-        let data_start = u64::from(seq_offsets[0]) - self.lead();
+        let data_start = self.block_start(u64::from(seq_offsets[0]));
         let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
         let file = self.seq_file()?;
         let data = match buffer {
@@ -1518,12 +1578,12 @@ impl Volume {
     }
 
     /// Restricts the definition lines that the reads of this volume give to those `rule`
-    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's first
-    /// OID in the database.
+    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's
+    /// `OIDStart` in the database (`VolumeRange::start`).
     pub(super) fn set_defline_rule(
         &mut self,
         rule: std::sync::Arc<DeflineRule>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.defline_rule = Some(LineRule { rule, volume_start });
     }
@@ -1556,11 +1616,12 @@ impl Volume {
     }
 
     /// Attaches the alias files' id lists that reach this volume (`SeqDb::read_alias_tree`), or
-    /// clears them when `lists` is empty; `volume_start` is the volume's first OID in the database.
+    /// clears them when `lists` is empty; `volume_start` is the volume's `OIDStart` in the
+    /// database (`VolumeRange::start`).
     pub(super) fn set_alias_lists(
         &mut self,
         lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.alias_lines = (!lists.is_empty()).then_some(AliasLines {
             lists,
@@ -1660,7 +1721,7 @@ impl Volume {
         };
         let reads_seqids = alias.is_some() || user.is_some_and(|rule| rule.rule.reads_seqids());
         let adjusted;
-        let set = if volume_start > 0 && super::has_ordinal_tag(set) {
+        let set = if volume_start != 0 && super::has_ordinal_tag(set) {
             let mut copy = set.clone();
             match super::adjust_ordinal_tags(&mut copy, volume_start) {
                 Ok(_) => {
@@ -1671,7 +1732,10 @@ impl Volume {
                 // exception and changes none of its tests, and the reports adjust the kept lines
                 // again where they read them.
                 Err(super::OrdinalTagError::PastSigned32) if !reads_seqids => set,
-                Err(error) => return Err(error.error(&self.base, volume_start + oid)),
+                Err(error) => {
+                    let named = i64::from(volume_start) + i64::from(oid);
+                    return Err(error.error(&self.base, named));
+                }
             }
         } else {
             set
@@ -1993,15 +2057,23 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+    // `GetSeqLength` finds the volume and reads the length; it builds no OID list, so a list that
+    // fails to build (an alias file's missing `OIDLIST`) does not fail it: a search's setup reads
+    // OID 0's length there, and the search fails at its first read of a sequence (line RG T8n,
+    // review B1).
     /// The exact length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
     /// NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's `-outfmt %l` and
     /// `-exact_length`, the first OID's length of a search), without the overflow of its 32-bit
     /// product (`ncbi_nucleotide_length`). It copies the byte before the ambiguity offset
     /// (`end_offset - 1`) out of the file, which crashes NCBI on a file of no bytes at any offset
-    /// (`x_empty_file_crash`) and for an ambiguity offset of 0.
+    /// (`x_empty_file_crash`); for an ambiguity offset of 0 that byte lies before the mapping, an
+    /// undefined read (what NCBI gives there depends on the memory before the mapping), refused. It
+    /// opens the sequence file without the failure of the search's OID list
+    /// (`set_sequence_read_failure`), which NCBI's read of a length does not meet.
     pub fn nucleotide_length_i64(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
-        let file = self.seq_file()?;
+        let file = self.lazy_file(&self.seq, "sq")?;
         if file.is_empty() {
             return Err(self.x_empty_file_crash());
         }
@@ -2050,12 +2122,14 @@ impl Volume {
             .map(Some)
     }
 
-    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative).
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative), read
+    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::nucleotide_words`]): the sequence
+    /// offset, then the ambiguity offset, so an offset past the index file's mapping is refused
+    /// at the first one NCBI reads there.
     fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
-        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
-        let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        Ok((seq[0], amb[0]))
+        self.index.nucleotide_words(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323
@@ -2064,7 +2138,8 @@ impl Volume {
     /// ambiguity data starts at `amb_start`, where NCBI reads the byte of the bases' count at
     /// `at` (`GetSeqLengthExact`: `amb_start - 1`; `x_GetSequence`: `start + whole_bytes`):
     /// [`ncbi_nucleotide_length`] of the whole bytes and that byte. Refuses an `at` before the
-    /// sequence file mapping (e.g. `amb_start == 0`) or past its end, where NCBI crashes.
+    /// sequence file mapping (e.g. `amb_start == 0`), an undefined read in NCBI (a crash or
+    /// not, from the memory before the mapping), or past its end, where NCBI crashes.
     fn x_nucleotide_length_from_byte(
         &self,
         file: &DbFile,
@@ -2577,7 +2652,8 @@ pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: 
 enum BlockBuffer<'a> {
     /// A new buffer (`read_block`).
     New,
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `File::x_read_range_mapped`'s buffer.
+    /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise).
     Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
@@ -3292,7 +3368,7 @@ impl SequenceBlock {
     /// buffer of `File::x_read_range_mapped` of 1 MiB or more; smaller ones are dropped). No NCBI
     /// counterpart: only where the bytes go.
     pub fn x_recycle(mut self) {
-        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
+        self.x_give_back();
     }
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): gives the buffer of a block of
@@ -3301,6 +3377,40 @@ impl SequenceBlock {
     /// the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
         crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one
+    /// protein between two `sentinel` bytes, in the block's own buffer, without a copy: the byte
+    /// before the residues and the one after them (the file's sentinels, NUL in a well-formed
+    /// volume) are set to `sentinel`. Where the residues start the sequence file (no byte before
+    /// them, `Volume::block_start`; a search refuses such a protein) the buffer moves them one
+    /// byte up, in place when its capacity holds one byte more (a buffer of
+    /// `SeqDb::x_read_sequence_into` with room for the residues and two bytes), else growing as
+    /// `x_reserve_mapped` grows a buffer.
+    pub(crate) fn x_into_protein_between(mut self, sentinel: u8) -> Vec<u8> {
+        self.expect(SeqType::Protein);
+        assert_eq!(self.len(), 1, "the residues of a block of one protein");
+        let start = u64::from(self.seq_offsets[0]);
+        let residues = (u64::from(self.seq_offsets[1]) - 1 - start) as usize;
+        // `[lead][residues][sentinel]`: the block reads its last protein's sentinel byte.
+        let mut bytes = std::mem::take(&mut self.data);
+        if self.data_start == start {
+            crate::utils::x_mapped::x_reserve_mapped(&mut bytes, 1);
+            bytes.insert(0, sentinel);
+        }
+        debug_assert_eq!(bytes.len(), residues + 2);
+        bytes[0] = sentinel;
+        bytes[residues + 1] = sentinel;
+        bytes
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to
+    /// `utils::x_mapped::X_BYTES` when its capacity is `X_MAPPED_FROM` bytes or more
+    /// (`XPool::give`; the block is left without bytes). Must only be called on a block read with
+    /// `BlockBuffer::Mapped` or `BlockBuffer::Given` (whose long buffer was mapped with
+    /// `x_mapped_capacity`), never on a cloned or `read_sequence` block.
+    fn x_give_back(&mut self) {
+        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
 
     /// The bytes of a block of one nucleotide cut to its 2-bit
@@ -3430,7 +3540,13 @@ impl SequenceBlock {
     }
 
     /// Protein `i` with the sentinel byte (NUL in a well-formed volume)
-    /// before and after its residues, as NCBI's buffer has them.
+    /// before and after its residues, as NCBI's buffer has them. A block of a
+    /// search has them for every protein (`Volume::read_protein_search_block`
+    /// refuses a protein at offset 0 of the file, which has no byte before it).
+    ///
+    /// # Panics
+    /// For protein 0 of a block of `read_block` whose first protein starts the
+    /// sequence file (no byte before it, `Volume::block_start`).
     pub fn protein_with_sentinels(&self, i: usize) -> &[u8] {
         self.expect(SeqType::Protein);
         self.slice(
@@ -3443,7 +3559,8 @@ impl SequenceBlock {
     // NCBI's search reads these bytes in place, and so does LOSAT's (a block
     // is a private copy of them in the layout of the file).
     /// The bytes of a protein block as read: the sentinel byte before the
-    /// first sequence, then every sequence followed by its sentinel byte
+    /// first sequence (none where `read_block` read a first sequence at offset 0
+    /// of the file), then every sequence followed by its sentinel byte
     /// (`protein_with_sentinels(i)` is a window of them).
     pub fn protein_bytes(&self) -> &[u8] {
         self.expect(SeqType::Protein);
@@ -3759,6 +3876,44 @@ impl SequenceBlock {
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
         buffer
+    }
+}
+
+/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
+/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
+/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
+/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
+/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
+/// unpadded copy cannot enter `X_BYTES`.
+#[derive(Debug)]
+pub(crate) struct XPooledBlock(SequenceBlock);
+
+impl XPooledBlock {
+    /// Wraps a block produced by `Volume::x_read_block_mapped`.
+    pub(super) fn new(block: SequenceBlock) -> Self {
+        Self(block)
+    }
+}
+
+impl std::ops::Deref for XPooledBlock {
+    type Target = SequenceBlock;
+
+    #[inline]
+    fn deref(&self) -> &SequenceBlock {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XPooledBlock {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SequenceBlock {
+        &mut self.0
+    }
+}
+
+impl Drop for XPooledBlock {
+    fn drop(&mut self) {
+        self.0.x_give_back();
     }
 }
 

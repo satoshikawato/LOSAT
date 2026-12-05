@@ -96,6 +96,8 @@ pub(super) struct PreparedXml {
     db_num: i64,
     db_len: i64,
     db_len_overflow: bool,
+    /// `XmlRun::db_lines`.
+    db_lines: Vec<Vec<u8>>,
     /// By query, the texts of the queries whose reports the documents write: every query, or
     /// all but the last of a run that stops when the documents hold that report back
     /// (`written_queries`).
@@ -105,9 +107,9 @@ pub(super) struct PreparedXml {
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
     subject_lengths: Vec<i32>,
-    /// By rank: the reported database sequences with parsed Seq-ids (empty for `-subject` and
-    /// without them), whose copies of one record are shown in one `Hit`
-    /// (`db_subject::joins_as_copy`).
+    /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
+    /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
+    /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
     parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
     /// By query: whether NCBI searched the query's batch (it has a valid context in it).
     /// Only XML2 shows it.
@@ -332,13 +334,14 @@ pub(super) fn prepare(
         subject_lengths[s_idx] =
             i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
     }
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.clone(),
         ),
     };
     let xml2_run = Xml2Run {
@@ -355,6 +358,8 @@ pub(super) fn prepare(
         db_gencode: Some(values.db_gencode),
         // PSI-TBLASTN is an iterative search (`ProgramType::is_iterative`): one round.
         program_type: super::in_pssm::program_type(values.pssm),
+        // The PSSM's query of `-in_pssm` stays in NCBI's scope (`queries_dropped`).
+        query_dropped: false,
     };
     Ok(PreparedXml {
         values,
@@ -370,14 +375,12 @@ pub(super) fn prepare(
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         texts,
         stats,
         subject_names,
         subject_lengths,
-        parsed: match shown {
-            ShownSubjects::Fasta { .. } => Vec::new(),
-            ShownSubjects::Database { reported, .. } => reported.parsed.clone(),
-        },
+        parsed: shown.parsed_subjects().to_vec(),
         searched: query_batch_skipped
             .iter()
             .map(|&skipped| !skipped)
@@ -385,7 +388,11 @@ pub(super) fn prepare(
         all_masks: xml2,
         xml2: xml2_run,
         taxa_notes: taxa.notes,
-        query_bioseq: pssm.and_then(|psi| psi.bioseq_letters.clone()),
+        query_bioseq: pssm.and_then(|psi| {
+            psi.bioseq_letters
+                .as_ref()
+                .map(crate::algorithm::pssm_search::BioseqLetters::shared)
+        }),
         query_other_coding: pssm.and_then(|psi| psi.query_other_coding),
     })
 }
@@ -486,6 +493,7 @@ impl PreparedXml {
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
+            db_lines: &self.db_lines,
             positives: Some(positives),
         });
         // The document's start (`StructuredXml::start`), before the first query's warnings, after
@@ -586,7 +594,7 @@ impl PreparedXml {
                 stats: self.stats[q_idx],
                 message: text.message.as_deref(),
                 // Read by XML2 alone.
-                searched: self.searched[q_idx],
+                result: crate::report::blast_xml::ResultSet::of_batch(self.searched[q_idx]),
                 masks: &masks,
                 joins_held: show.joins_held,
             };
@@ -599,6 +607,10 @@ impl PreparedXml {
                     .is_some_and(|warnings| warnings.reads_with_texts(q_idx)),
             );
             let posting = warnings.is_some();
+            // NCBI's posts of the formatter's read of each `Hit`'s definition line.
+            let titles = warnings
+                .as_deref()
+                .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
                 let lists = hitlist.lists();
                 ensure!(
@@ -607,12 +619,12 @@ impl PreparedXml {
                         .all(|list| list.hsps.hsps.is_empty() || list.oid >= 0),
                     "negative TBLASTN subject OID"
                 );
-                // A copy of one record that follows another is shown in its `Hit`.
+                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
                     |previous, rank| {
-                        crate::report::db_subject::rank_joins_as_copy(&self.parsed, previous, rank)
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
                     },
                 );
                 for range in hits {
@@ -626,7 +638,7 @@ impl PreparedXml {
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
-                    posts.hit(sink.position(), &hit, first as u32, |texts| {
+                    posts.hit(sink.position(), &hit, first as u32, titles, |texts| {
                         if posting {
                             taxdb_printer.at_names(names, texts)
                         } else {
@@ -779,6 +791,7 @@ impl PreparedXml {
                                         hit_to,
                                         record_length,
                                     ),
+                                    framed: [false, true],
                                     qrow: qrow.as_bytes(),
                                     srow: srow.as_bytes(),
                                     ops: Some(&payload.edit_script),

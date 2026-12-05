@@ -373,7 +373,7 @@ pub(super) fn sort_and_reap_after_first_link(
     prelinked_ungapped_hits.retain(|h| !(h.e_value > evalue_threshold));
     x_lap.lap(XStage::Reap);
     if diag_enabled && prelim_linked_count != prelinked_ungapped_hits.len() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG PRELIM_REAP] linked_before={} kept={} filtered_by_prelim_evalue={} threshold={}",
             prelim_linked_count,
             prelinked_ungapped_hits.len(),

@@ -12,6 +12,7 @@ use super::names::{self, Refusal};
 use super::records::HitTaxonomy;
 
 /// The subjects of a search, indexed by the subject number of its HSPs.
+#[derive(Clone, Copy)]
 pub enum XmlSubjects<'a> {
     /// A `-subject` set: the records as searched (`records[s_idx]`), named `Subject_N` with
     /// their titles; `length(s_idx)` is the record's own length (the whole record under
@@ -506,13 +507,28 @@ impl XmlSubjects<'_> {
     }
 
     /// Whether the HSPs of subject `s_idx`, which follows subject `previous` in a hit list, are
-    /// shown in `previous`'s `Hit`: copies of one record of a database
-    /// (`db_subject::joins_as_copy`).
+    /// shown in `previous`'s `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
+    /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
+    /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
+    /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
+    /// letters and the hit the names and length of the first record (probes of line DBID item S7,
+    /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by
+    /// one, `db_subject::refuse_weak_records`).
     pub fn joins(&self, previous: usize, s_idx: usize) -> bool {
         match self {
-            XmlSubjects::Records { .. } => false,
+            XmlSubjects::Records { records, .. } => {
+                match (
+                    records.get(previous).and_then(FastaRecord::believed),
+                    records.get(s_idx).and_then(FastaRecord::believed),
+                ) {
+                    (Some(earlier), Some(later)) => {
+                        crate::report::db_subject::joined_in_reports(&earlier.best, &later.best)
+                    }
+                    _ => false,
+                }
+            }
             XmlSubjects::Database { parsed, .. } => {
-                crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
             }
         }
     }
@@ -521,8 +537,8 @@ impl XmlSubjects<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
-/// `Hit` each, in order: ranges of the lists, each of a subject and the copies that follow it
-/// (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
+/// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
+/// whose hits it shows (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
 /// `Hit`, as an id matches itself). `subject_of` gives the subject of a list, `None` for a list
 /// without HSPs, which shows nothing (it can lie inside a range).
 pub fn hit_ranges<T>(
@@ -555,11 +571,39 @@ pub struct SubjectNameCache<'s, 'a> {
     names: Vec<Option<HitNames>>,
 }
 
+/// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
+/// later report call of the run over the same subjects (`SubjectNameCache::resume`).
+#[derive(Default)]
+pub struct MadeNames(Vec<Option<HitNames>>);
+
 impl<'s, 'a> SubjectNameCache<'s, 'a> {
     pub fn new(subjects: &'s XmlSubjects<'a>) -> Self {
-        let mut names = Vec::new();
+        Self::resume(subjects, MadeNames::default())
+    }
+
+    // No NCBI counterpart: LOSAT makes each name once (NCBI makes a `Hit`'s names in each report).
+    /// A cache over `subjects` that starts with the names `made` by the cache of the run's report
+    /// call before (`into_made`), where several calls write a run's reports (BLASTN's report
+    /// stream): the names of a subject set's records are made of the record alone, so the calls
+    /// make each once, as the one call of a run does, and hold no more names than it. A database's
+    /// are not taken: they follow what its batch's reports load (`HitNames::of`, `HitLoads`), and
+    /// its subjects are numbered within the batch.
+    pub fn resume(subjects: &'s XmlSubjects<'a>, made: MadeNames) -> Self {
+        let mut names = match subjects {
+            XmlSubjects::Records { .. } => made.0,
+            XmlSubjects::Database { .. } => Vec::new(),
+        };
+        debug_assert!(names.is_empty() || names.len() == subjects.count());
         names.resize_with(subjects.count(), || None);
         Self { subjects, names }
+    }
+
+    /// The names made so far, for the cache of the run's next report call (`resume`).
+    pub fn into_made(self) -> MadeNames {
+        match self.subjects {
+            XmlSubjects::Records { .. } => MadeNames(self.names),
+            XmlSubjects::Database { .. } => MadeNames::default(),
+        }
     }
 
     /// `XmlSubjects::hit_names` of subject `s_idx`, made on first use (a refusal is the error;

@@ -14,6 +14,21 @@ fn fresh_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// The absolute `path` named from the process's folder: `..` up to the folder that both share,
+/// then down to `path`.
+#[cfg(unix)]
+fn named_from_cwd(path: &std::path::Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    let shared = cwd
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut named: PathBuf = cwd.components().skip(shared).map(|_| "..").collect();
+    named.extend(path.components().skip(shared));
+    named
+}
+
 #[test]
 fn skips_option_values_that_look_like_input_flags() {
     let dir = fresh_dir("opt-value");
@@ -176,14 +191,50 @@ fn detects_database_component_files() {
     let db = dir.join("mydb");
     let words: Vec<OsString> = vec!["-db".into(), db.as_os_str().to_os_string()];
     let start = blastn_start(&words);
-    for refused in [&nhr, &naa, &shd, &idx00] {
+    assert!(
+        check_disk_logfile("blastn", &words, &start, Some(nhr.as_os_str())).is_err(),
+        "expected blastn refusal for {}",
+        nhr.display()
+    );
+    // The mask column is opened with a mask option only (line WQA D26 round 1): without one it
+    // is the run's log; with one it is refused.
+    let masked_words: Vec<OsString> = vec![
+        "-db".into(),
+        db.as_os_str().to_os_string(),
+        "-db_soft_mask".into(),
+        "0".into(),
+    ];
+    let masked_start = blastn_start(&masked_words);
+    assert!(check_disk_logfile("blastn", &words, &start, Some(naa.as_os_str())).is_ok());
+    assert!(check_disk_logfile(
+        "blastn",
+        &masked_words,
+        &masked_start,
+        Some(naa.as_os_str())
+    )
+    .is_err());
+    // The MegaBLAST index files are read with `-use_index true` only (line WQA D26).
+    let index_words: Vec<OsString> = vec![
+        "-db".into(),
+        db.as_os_str().to_os_string(),
+        "-use_index".into(),
+        "true".into(),
+    ];
+    let index_start = blastn_start(&index_words);
+    for refused in [&shd, &idx00] {
         assert!(
-            check_disk_logfile("blastn", &words, &start, Some(refused.as_os_str())).is_err(),
-            "expected blastn refusal for {}",
+            check_disk_logfile(
+                "blastn",
+                &index_words,
+                &index_start,
+                Some(refused.as_os_str())
+            )
+            .is_err(),
+            "expected blastn -use_index true refusal for {}",
             refused.display()
         );
     }
-    for allowed in [&other, &bogus_nma] {
+    for allowed in [&other, &bogus_nma, &shd, &idx00] {
         assert!(
             check_disk_logfile("blastn", &words, &start, Some(allowed.as_os_str())).is_ok(),
             "expected blastn to allow {}",
@@ -192,11 +243,12 @@ fn detects_database_component_files() {
     }
     // Non-blastn nucleotide search (tblastx) does not read MegaBLAST index files.
     let tbx_start = ApplicationStart::of_process("tblastx", &words);
-    assert!(check_disk_logfile("tblastx", &words, &tbx_start, Some(naa.as_os_str())).is_err());
+    assert!(check_disk_logfile("tblastx", &words, &tbx_start, Some(nhr.as_os_str())).is_err());
     assert!(check_disk_logfile("tblastx", &words, &tbx_start, Some(shd.as_os_str())).is_ok());
     assert!(check_disk_logfile("tblastx", &words, &tbx_start, Some(idx00.as_os_str())).is_ok());
 
-    // Protein volume: PIG ISAM (.ppi/.ppd), mask column (.paa), RPS (.rps), and bogus .pma allowed.
+    // Protein volume: PIG ISAM (.ppi/.ppd, with an IPG list), mask column (.paa, with a mask
+    // option), RPS (.rps, for the RPS searches), and bogus .pma allowed.
     let pin = dir.join("protdb.pin");
     let ppi = dir.join("protdb.ppi");
     let paa = dir.join("protdb.paa");
@@ -208,11 +260,26 @@ fn detects_database_component_files() {
     let prot_words: Vec<OsString> =
         vec!["-db".into(), dir.join("protdb").as_os_str().to_os_string()];
     let bp_start = ApplicationStart::of_process("blastp", &prot_words);
-    for refused in [&ppi, &paa, &rps] {
+    for (option, refused, program) in [
+        ("-ipglist", &ppi, "blastp"),
+        ("-db_hard_mask", &paa, "blastp"),
+        ("-db", &rps, "rpsblast"),
+    ] {
+        let mut words = prot_words.clone();
+        if option != "-db" {
+            words.extend([option.into(), "x".into()]);
+        }
+        let start = ApplicationStart::of_process(program, &words);
         assert!(
-            check_disk_logfile("blastp", &prot_words, &bp_start, Some(refused.as_os_str()))
-                .is_err(),
-            "expected blastp refusal for {}",
+            check_disk_logfile(program, &words, &start, Some(refused.as_os_str())).is_err(),
+            "expected {program} {option} refusal for {}",
+            refused.display()
+        );
+        // The same name, not asked for, is the run's log.
+        let start = ApplicationStart::of_process("blastp", &prot_words);
+        assert!(
+            check_disk_logfile("blastp", &prot_words, &start, Some(refused.as_os_str())).is_ok(),
+            "expected plain blastp to allow {}",
             refused.display()
         );
     }
@@ -225,8 +292,9 @@ fn detects_database_component_files() {
     .is_ok());
 
     // Alias pointing via DBLIST to a differently named volume, with GILIST, OIDLIST, and MASKLIST:
-    // alias file, target volume components, list files, GI-mask files, and old-style `<alias>.00.idx`
-    // (when `-index_name` is absent) must all be refused.
+    // alias file, target volume components, list files, GI-mask files (an index of one data
+    // volume), and with `-use_index true` the old-style `<alias>.00.idx` (when `-index_name` is
+    // absent) must all be refused.
     let real_nin = dir.join("real_db.nin");
     let real_nhr = dir.join("real_db.nhr");
     let gi_file = dir.join("alias_gis.txt");
@@ -236,10 +304,11 @@ fn detects_database_component_files() {
     let alias_idx = dir.join("myalias.00.idx");
     let alias_nal = dir.join("myalias.nal");
     for f in [
-        &real_nin, &real_nhr, &gi_file, &oid_file, &mask_gni, &mask_gnd, &alias_idx,
+        &real_nin, &real_nhr, &gi_file, &oid_file, &mask_gnd, &alias_idx,
     ] {
         std::fs::write(f, b"x").unwrap();
     }
+    std::fs::write(&mask_gni, gi_mask_index_header(1)).unwrap();
     std::fs::write(
         &alias_nal,
         format!(
@@ -249,11 +318,44 @@ fn detects_database_component_files() {
     )
     .unwrap();
     let alias_db = dir.join("myalias");
-    let alias_words: Vec<OsString> = vec!["-db".into(), alias_db.as_os_str().to_os_string()];
+    let alias_words: Vec<OsString> = vec![
+        "-db".into(),
+        alias_db.as_os_str().to_os_string(),
+        "-use_index".into(),
+        "true".into(),
+    ];
     let alias_start = blastn_start(&alias_words);
-    for refused in [
-        &real_nhr, &alias_nal, &gi_file, &oid_file, &mask_gni, &mask_gnd, &alias_idx,
-    ] {
+    // The GI-mask files are opened with a mask option only (line WQA D26 round 1).
+    for allowed in [&mask_gni, &mask_gnd] {
+        assert!(
+            check_disk_logfile(
+                "blastn",
+                &alias_words,
+                &alias_start,
+                Some(allowed.as_os_str())
+            )
+            .is_ok(),
+            "expected alias blastn to allow {} without a mask option",
+            allowed.display()
+        );
+    }
+    let mut mask_words = alias_words.clone();
+    mask_words.extend(["-db_soft_mask".into(), "0".into()]);
+    let mask_start = blastn_start(&mask_words);
+    for refused in [&mask_gni, &mask_gnd] {
+        assert!(
+            check_disk_logfile(
+                "blastn",
+                &mask_words,
+                &mask_start,
+                Some(refused.as_os_str())
+            )
+            .is_err(),
+            "expected alias blastn -db_soft_mask refusal for {}",
+            refused.display()
+        );
+    }
+    for refused in [&real_nhr, &alias_nal, &gi_file, &oid_file, &alias_idx] {
         assert!(
             check_disk_logfile(
                 "blastn",
@@ -295,7 +397,8 @@ fn detects_database_component_files() {
     )
     .is_err());
 
-    // Unresolvable (missing) database is not refused by log_inputs (the run stops opening the DB).
+    // A database that does not resolve: only the files its resolution checks are refused (line
+    // WQA D26: `-logfile` would create them and the run then read them), not its volume files.
     let missing_nhr = dir.join("no_such_db.nhr");
     std::fs::write(&missing_nhr, b"stale").unwrap();
     let missing_words: Vec<OsString> = vec![
@@ -310,7 +413,1155 @@ fn detects_database_component_files() {
         Some(missing_nhr.as_os_str())
     )
     .is_ok());
+    for probed in ["no_such_db.nal", "no_such_db.nin", "index.alx"] {
+        assert!(
+            check_disk_logfile(
+                "blastn",
+                &missing_words,
+                &missing_start,
+                Some(dir.join(probed).as_os_str())
+            )
+            .is_err(),
+            "expected refusal of the probed {probed}"
+        );
+    }
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first 8 bytes of a version-1 GI-mask index naming `num_vols` data volumes.
+fn gi_mask_index_header(num_vols: i32) -> Vec<u8> {
+    [1i32.to_be_bytes(), num_vols.to_be_bytes()].concat()
+}
+
+fn refused(program: &str, words: &[OsString], log: &std::path::Path) -> bool {
+    let start = ApplicationStart::of_process(program, words);
+    check_disk_logfile(program, words, &start, Some(log.as_os_str())).is_err()
+}
+
+fn db_words(db: &std::path::Path, extra: &[&str]) -> Vec<OsString> {
+    let mut words: Vec<OsString> = vec!["-db".into(), db.as_os_str().to_os_string()];
+    words.extend(extra.iter().map(OsString::from));
+    words
+}
+
+fn write_volume_files(dir: &std::path::Path, stem: &str, exts: &[&str]) {
+    for ext in exts {
+        std::fs::write(dir.join(format!("{stem}.{ext}")), b"x").unwrap();
+    }
+}
+
+fn assert_blastn_refused(words: &[OsString], dir: &std::path::Path, names: &[&str]) {
+    for name in names {
+        assert!(refused("blastn", words, &dir.join(name)), "{name}");
+    }
+}
+
+fn assert_blastn_allowed(words: &[OsString], dir: &std::path::Path, names: &[&str]) {
+    for name in names {
+        assert!(!refused("blastn", words, &dir.join(name)), "{name}");
+    }
+}
+
+// Line WQA D26 item 1: the `OIDLIST` path beside the first volume is read only where the path
+// beside the alias file is not a file (`compute_masks`), so it is refused only then.
+#[test]
+fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
+    let dir = fresh_dir("d26-oidlist");
+    let alias_dir = dir.join("al");
+    let vol_dir = dir.join("vols");
+    std::fs::create_dir_all(&alias_dir).unwrap();
+    std::fs::create_dir_all(&vol_dir).unwrap();
+    write_volume_files(&vol_dir, "v1", &["nin", "nhr", "nsq"]);
+    std::fs::write(
+        alias_dir.join("m.nal"),
+        b"TITLE m\nDBLIST v1\nOIDLIST o.msk\n",
+    )
+    .unwrap();
+    let conf = dir.join("blastdb.ini");
+    std::fs::write(&conf, format!("[BLAST]\nBLASTDB={}\n", vol_dir.display())).unwrap();
+    let words = db_words(&alias_dir.join("m"), &["-conffile", conf.to_str().unwrap()]);
+    let primary = alias_dir.join("o.msk");
+    let fallback = vol_dir.join("o.msk");
+    // The primary path is missing: the run reads the fallback, and `-logfile` naming the primary
+    // would create it and make the run read it instead.
+    assert!(refused("blastn", &words, &primary), "missing primary");
+    assert!(refused("blastn", &words, &fallback), "fallback");
+    // The primary path is a file: the run never looks beside the volume.
+    std::fs::write(&primary, b"x").unwrap();
+    assert!(refused("blastn", &words, &primary), "existing primary");
+    assert!(
+        !refused("blastn", &words, &fallback),
+        "the fallback beside the volume is not read when the primary exists"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 item 2: the lookup candidates that the resolution checks before the one found
+// (the group alias file, the alias file beside a volume found by its index file) are refused
+// as LOSAT Web refuses them, since `-logfile` would create them and the run then read them.
+#[test]
+fn lookup_candidates_of_a_resolved_database_are_refused() {
+    let dir = fresh_dir("d26-lookup");
+    write_volume_files(&dir, "x", &["nin", "nhr", "nsq"]);
+    let words = db_words(&dir.join("x"), &[]);
+    assert_blastn_refused(&words, &dir, &["index.alx", "x.nal", "x.nsq"]);
+    // The mask columns are opened with a mask option only (round 1); a database without a
+    // MASKLIST keeps its masks in its columns and opens no GI of each OID (`MaskUse::files`).
+    assert!(!refused("blastn", &words, &dir.join("x.naa")));
+    let masked = db_words(&dir.join("x"), &["-db_hard_mask", "0"]);
+    assert!(refused("blastn", &masked, &dir.join("x.naa")));
+    assert!(!refused("blastn", &masked, &dir.join("x.nog")));
+    assert!(!refused("blastn", &words, &dir.join("x.log")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 item 3: `-index_name base,,first,last` reads the volumes of the whole range.
+#[test]
+fn old_style_index_range_is_refused_whole() {
+    let dir = fresh_dir("d26-index-range");
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
+    let db = dir.join("db");
+    let range = format!("{},,0,150", db.display());
+    let words = db_words(&db, &["-use_index", "true", "-index_name", &range]);
+    assert_blastn_refused(
+        &words,
+        &dir,
+        &["db.00.idx", "db.99.idx", "db.120.idx", "db.150.idx"],
+    );
+    assert!(!refused("blastn", &words, &dir.join("db.151.idx")));
+    // With `-index_name` the loader looks for no new-style index of the `-db` volumes.
+    assert!(!refused("blastn", &words, &dir.join("db.shd")));
+    // A first volume past the last reads no volume; a range NCBI's loop never finishes stops the
+    // loader before it reads one.
+    for (range, name) in [(",,5,2", "db.03.idx"), (",,0,-1", "db.00.idx")] {
+        let index = format!("{}{range}", db.display());
+        let words = db_words(&db, &["-use_index", "true", "-index_name", &index]);
+        assert!(!refused("blastn", &words, &dir.join(name)), "{range}");
+    }
+    // Without `-use_index true`, with another task, or with a template, no index is read.
+    for extra in [
+        &["-index_name", &range][..],
+        &["-use_index", "false", "-index_name", &range],
+        &[
+            "-use_index",
+            "true",
+            "-task",
+            "blastn",
+            "-index_name",
+            &range,
+        ],
+        &[
+            "-use_index",
+            "true",
+            "-index_name",
+            &range,
+            "-template_type",
+            "coding",
+            "-template_length",
+            "16",
+        ],
+    ] {
+        let words = db_words(&db, extra);
+        assert!(
+            !refused("blastn", &words, &dir.join("db.120.idx")),
+            "{extra:?}"
+        );
+        assert!(
+            !refused("blastn", &words, &dir.join("db.00.idx")),
+            "{extra:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PR #1761 review GXR#2: the index of `-index_name` is the one that the engine and the import
+// read (`MbIndexRequest::of`), its value as given: `-` names the old-style volumes `-.NN.idx`, and
+// an empty value names none; neither falls back to the `-db` value's index.
+#[test]
+fn index_name_dash_and_empty_are_read_as_the_engine_reads_them() {
+    let dir = fresh_dir("d26-index-name-dash");
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
+    let db = dir.join("db");
+    let dash = db_words(&db, &["-use_index", "true", "-index_name", "-"]);
+    assert!(refused("blastn", &dash, std::path::Path::new("-.00.idx")));
+    assert!(refused("blastn", &dash, std::path::Path::new("-.99.idx")));
+    assert_blastn_allowed(&dash, &dir, &["db.shd", "db.00.idx"]);
+    let empty = db_words(&db, &["-use_index", "true", "-index_name", ""]);
+    assert_blastn_allowed(&empty, &dir, &["db.shd", "db.00.idx"]);
+    // The database itself is read either way.
+    assert_blastn_refused(&empty, &dir, &["db.nin", "db.nsq"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PR #1761 review GXR#2: one template rule for both kinds of run. A strategy's discontiguous
+// template (`MBTemplateType`, `MBTemplateLength`) makes the run read no index, as the command
+// line's `-template_type`/`-template_length` does without a strategy; the import drops the
+// command line's template, so with a strategy only the strategy's counts.
+#[test]
+fn a_strategy_template_reads_no_index_and_the_command_line_template_is_dropped() {
+    let dir = fresh_dir("d26-strategy-template");
+    write_volume_files(&dir, "x", &["nin", "nhr", "nsq"]);
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let forced = std::fs::read_to_string(
+        manifest.join("tests/fixtures/strategy/import/ss/blastn.useidx_force.ss"),
+    )
+    .unwrap()
+    .replace(
+        "\"tests/db_search/arch_snucl\"",
+        &format!("\"{}\"", dir.join("x").display()),
+    );
+    let last = "        name \"HitlistSize\",\n        value integer 500\n      }";
+    assert!(forced.contains(last));
+    let templated = forced.replace(
+        last,
+        &format!(
+            "{last},\n      {{\n        name \"MBTemplateType\",\n        value integer 0\n      }},\n      \
+             {{\n        name \"MBTemplateLength\",\n        value integer 18\n      }}"
+        ),
+    );
+    let forced_path = dir.join("forced.ss");
+    let templated_path = dir.join("templated.ss");
+    std::fs::write(&forced_path, &forced).unwrap();
+    std::fs::write(&templated_path, &templated).unwrap();
+    let import = |path: &std::path::Path, extra: &[&str]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-import_search_strategy".into(), path.into()];
+        words.extend(extra.iter().map(OsString::from));
+        words
+    };
+    let templated_words = import(&templated_path, &[]);
+    assert_blastn_allowed(&templated_words, &dir, &["x.shd", "x.00.idx"]);
+    assert_blastn_refused(&templated_words, &dir, &["x.nin", "x.nsq"]);
+    // The command line's index and template: the strategy's template still reads no index of
+    // `-index_name`; the command line's template does not stop the strategy's forced index.
+    let named = import(&templated_path, &["-use_index", "true", "-index_name", "n"]);
+    assert!(!refused("blastn", &named, std::path::Path::new("n.00.idx")));
+    let cli_template = import(
+        &forced_path,
+        &["-template_type", "coding", "-template_length", "16"],
+    );
+    assert_blastn_refused(&cli_template, &dir, &["x.shd", "x.00.idx"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 item 4: the new-style index volumes of a database volume are read only where its
+// super header loads, up to the first one not found; the old-style names of the `-db` value stay.
+#[test]
+fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
+    use crate::dbindex::format::SuperHeader;
+    let dir = fresh_dir("d26-new-style");
+    for volume in ["v1", "v2"] {
+        for ext in ["nin", "nhr", "nsq"] {
+            std::fs::write(dir.join(format!("{volume}.{ext}")), b"x").unwrap();
+        }
+    }
+    std::fs::write(dir.join("al.nal"), b"TITLE al\nDBLIST v1 v2\n").unwrap();
+    let shd = dir.join("v1.shd");
+    assert_eq!(
+        SuperHeader {
+            num_seq: 1,
+            num_vol: 3
+        }
+        .save(shd.as_os_str().as_encoded_bytes()),
+        crate::report::ostream::StreamEnd::Written
+    );
+    std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();
+    let words = db_words(&dir.join("al"), &["-use_index", "true"]);
+    assert_blastn_refused(
+        &words,
+        &dir,
+        &[
+            "v1.shd",
+            "v1.00.idx",
+            "v1.01.idx",
+            "v2.shd",
+            "al.00.idx",
+            "al.99.idx",
+        ],
+    );
+    // The loader stops at the first index volume not found (v1.01.idx), and a volume without a
+    // super header (v2) has no index volume that it reads.
+    assert_blastn_allowed(
+        &words,
+        &dir,
+        &["v1.02.idx", "v1.03.idx", "v2.00.idx", "v2.99.idx"],
+    );
+    // `-filtering_db` is no index database.
+    let filtering: Vec<OsString> = vec![
+        "-subject".into(),
+        dir.join("s.fa").into_os_string(),
+        "-filtering_db".into(),
+        dir.join("v1").into_os_string(),
+        "-use_index".into(),
+        "true".into(),
+    ];
+    assert!(refused("blastn", &filtering, &dir.join("v1.nsq")));
+    assert!(!refused("blastn", &filtering, &dir.join("v1.shd")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 item 5: the GI-mask data files are read only after an index that reads, up to the
+// first one not found; the GI-mask files are opened only with a mask option (round 1).
+#[test]
+fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
+    let dir = fresh_dir("d26-gi-mask");
+    write_volume_files(&dir, "v", &["nin", "nhr", "nsq"]);
+    let mask = dir.join("mk");
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", mask.display()),
+    )
+    .unwrap();
+    let plain = db_words(&dir.join("m"), &[]);
+    assert_blastn_allowed(&plain, &dir, &["mk.gni", "mk.gno", "mk.gnd"]);
+    let words = db_words(&dir.join("m"), &["-db_soft_mask", "0"]);
+    // No index: its name and the offset file's are refused, no data file.
+    assert_blastn_refused(&words, &dir, &["mk.gni", "mk.gno"]);
+    assert!(!refused("blastn", &words, &dir.join("mk.gnd")));
+    // An index of one data volume reads `mk.gnd`.
+    let gni = dir.join("mk.gni");
+    std::fs::write(&gni, gi_mask_index_header(1)).unwrap();
+    assert!(refused("blastn", &words, &dir.join("mk.gnd")));
+    assert!(!refused("blastn", &words, &dir.join("mk.00.gnd")));
+    // An index of three: `mk.00.gnd`, then the first missing one, `mk.01.gnd`.
+    std::fs::write(&gni, gi_mask_index_header(3)).unwrap();
+    std::fs::write(dir.join("mk.00.gnd"), b"x").unwrap();
+    assert_blastn_refused(&words, &dir, &["mk.00.gnd", "mk.01.gnd"]);
+    assert_blastn_allowed(&words, &dir, &["mk.02.gnd", "mk.gnd"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 (merge of WW4c, which runs dustmasker and segmasker in LOSAT Web): a tool refuses
+// the files of its database that it reads. dustmasker, segmasker, windowmasker and makembindex
+// read the sequences in OID order (the alias, index, header, sequence and LMDB files);
+// makeblastdb's copy of a database and makembindex's `-db_mask` also read its masks; the string
+// index, the GI index, the id-lookup files and the masks that such a run never opens are its log.
+// blastdbcmd refuses what its mode reads: `-entry all` the sequences, `-info` the alias files,
+// the index files and the GI masks' descriptions.
+#[test]
+fn tools_refuse_the_database_files_that_they_read() {
+    let dir = fresh_dir("d26-tools");
+    write_volume_files(
+        &dir,
+        "v",
+        &[
+            "nin", "nhr", "nsq", "nsi", "nsd", "nog", "naa", "nni", "nhd",
+        ],
+    );
+    for ext in ["pin", "phr", "psq", "psi", "psd", "pog"] {
+        std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", dir.join("mk").display()),
+    )
+    .unwrap();
+    std::fs::write(dir.join("mk.gni"), gi_mask_index_header(1)).unwrap();
+    let nucl = dir.join("m");
+    let prot = dir.join("w");
+    let words = |db: &std::path::Path, before: &[&str], after: &[&str]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = before.iter().map(OsString::from).collect();
+        words.push(db.as_os_str().to_os_string());
+        words.extend(after.iter().map(OsString::from));
+        words
+    };
+    let assert_refused = |program: &str, argv: &[OsString], names: &[&str]| {
+        for name in names {
+            assert!(
+                refused(program, argv, &dir.join(name)),
+                "{program} {name} {argv:?}"
+            );
+        }
+    };
+    let assert_allowed = |program: &str, argv: &[OsString], names: &[&str]| {
+        for name in names {
+            assert!(
+                !refused(program, argv, &dir.join(name)),
+                "{program} {name} {argv:?}"
+            );
+        }
+    };
+    let sequences = ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"];
+    let masks = ["v.naa", "v.nab", "v.nba", "v.nog", "mk.gni", "mk.gnd"];
+    let unread = ["v.nsi", "v.nsd", "v.nni", "v.nhd", "v.njs", "m.njs"];
+    let non_sequences: Vec<&str> = masks.iter().chain(&unread).copied().collect();
+    let seq_and_masks: Vec<&str> = sequences.iter().chain(&masks).copied().collect();
+    let prot_core = ["w.pin", "w.phr", "w.psq", "w.pdb"];
+    let prot_unread = ["w.psi", "w.psd", "w.pog"];
+    let readers = [
+        ("dustmasker", words(&nucl, &["-in"], &["-infmt", "blastdb"])),
+        (
+            "windowmasker",
+            words(&nucl, &["-mk_counts", "-in"], &["-infmt", "blastdb"]),
+        ),
+        (
+            "windowmasker",
+            words(
+                &nucl,
+                &["-ustat", "u.counts", "-in"],
+                &["-infmt", "blastdb"],
+            ),
+        ),
+        (
+            "makembindex",
+            words(&nucl, &["-input"], &["-iformat", "blastdb"]),
+        ),
+    ];
+    for (program, argv) in &readers {
+        assert_refused(program, argv, &sequences);
+        assert_allowed(program, argv, &non_sequences);
+    }
+    let copies = [
+        (
+            "makeblastdb",
+            words(
+                &nucl,
+                &["-in"],
+                &["-input_type", "blastdb", "-dbtype", "nucl", "-out", "x"],
+            ),
+        ),
+        (
+            "makembindex",
+            words(
+                &nucl,
+                &["-input"],
+                &["-iformat", "blastdb", "-db_mask", "1"],
+            ),
+        ),
+    ];
+    for (program, argv) in &copies {
+        assert_refused(program, argv, &seq_and_masks);
+        assert_allowed(program, argv, &unread);
+    }
+    let segmasker = words(&prot, &["-in"], &["-infmt", "blastdb"]);
+    assert_refused("segmasker", &segmasker, &prot_core);
+    assert_allowed("segmasker", &segmasker, &prot_unread);
+    let blastdbcmd = words(&nucl, &["-db"], &["-entry", "all"]);
+    assert_refused("blastdbcmd", &blastdbcmd, &sequences);
+    assert_allowed("blastdbcmd", &blastdbcmd, &non_sequences);
+    let info = words(&nucl, &["-db"], &["-info"]);
+    assert_refused("blastdbcmd", &info, &["m.nal", "v.nin", "mk.gni"]);
+    assert_allowed("blastdbcmd", &info, &["v.nhr", "v.nsq", "v.naa", "v.nog"]);
+    // The discovery options answer before a database is opened (with `-db`, a usage error).
+    let dir_name = dir.to_str().unwrap();
+    for discovery in [
+        &["-show_blastdb_search_path"][..],
+        &["-list", dir_name],
+        &["-list", dir_name, "-recursive"],
+        &["-list", dir_name, "-list_outfmt", "%f"],
+    ] {
+        let argv = words(&nucl, &["-db"], discovery);
+        assert_allowed("blastdbcmd", &argv, &sequences);
+    }
+    // blastdb_aliastool opens `-dblist` as `-dbtype` says (`-dblist` and `-dblist_file` require
+    // `-dbtype` and `-title`), and `-seqid_db` as `-seqid_dbtype` says, a protein then a
+    // nucleotide one without it.
+    let aliastool = |db_option: &str, db: &std::path::Path, after: &[&str]| -> Vec<OsString> {
+        let mut argv: Vec<OsString> = vec![db_option.into(), db.as_os_str().to_os_string()];
+        argv.extend(after.iter().map(OsString::from));
+        argv
+    };
+    let out = ["-out", "made", "-title", "t"];
+    let prot_out = [&out[..], &["-dbtype", "prot"]].concat();
+    let as_prot = aliastool("-dblist", &nucl, &prot_out);
+    assert_allowed("blastdb_aliastool", &as_prot, &["m.nal", "v.nin"]);
+    assert_refused(
+        "blastdb_aliastool",
+        &aliastool("-dblist", &prot, &prot_out),
+        &["w.pin"],
+    );
+    let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
+    assert_refused("blastdb_aliastool", &typed, &["m.nal", "v.nin"]);
+    // `-dblist_file` names them one a line (the white space around a name and the blank lines do
+    // not count): the run opens them as a `-dblist`, once the alias file that names them, each one
+    // in quotes, is made. Standard input names none here.
+    let list = dir.join("list.txt");
+    let listed = |list: &std::path::Path, dbtype: &[&str]| {
+        aliastool("-dblist_file", list, &[&out[..], dbtype].concat())
+    };
+    std::fs::write(&list, format!("\n \t{}\r\n\n", nucl.display())).unwrap();
+    let nucl_list = listed(&list, &["-dbtype", "nucl"]);
+    assert_refused(
+        "blastdb_aliastool",
+        &nucl_list,
+        &["list.txt", "m.nal", "v.nin"],
+    );
+    for name in sequences.iter().chain(&non_sequences) {
+        let log = dir.join(name);
+        assert_eq!(
+            refused("blastdb_aliastool", &nucl_list, &log),
+            refused("blastdb_aliastool", &typed, &log),
+            "-dblist_file as -dblist: {name}"
+        );
+    }
+    assert_allowed(
+        "blastdb_aliastool",
+        &listed(&list, &["-dbtype", "prot"]),
+        &["m.nal", "v.nin"],
+    );
+    let stdin = listed(std::path::Path::new("-"), &["-dbtype", "nucl"]);
+    assert_allowed("blastdb_aliastool", &stdin, &["m.nal", "v.nin"]);
+    // Review r5 M1: the run writes and opens the alias file whatever its list names. A list that
+    // it reads once (the standard input, a pipe) names databases that are not checked, and a
+    // folder names none (on Linux it opens and reads nothing); a list file that does not open
+    // stops the run before it writes the alias file.
+    let made_here = dir.join("made");
+    let made_out = [
+        "-out",
+        made_here.to_str().unwrap(),
+        "-dbtype",
+        "nucl",
+        "-title",
+        "t",
+    ];
+    let piped = |list: &std::path::Path| aliastool("-dblist_file", list, &made_out);
+    let from_stdin = piped(std::path::Path::new("-"));
+    assert_refused("blastdb_aliastool", &from_stdin, &["made.nal"]);
+    assert_allowed("blastdb_aliastool", &from_stdin, &["v.nin"]);
+    let unopened = piped(&dir.join("none.txt"));
+    assert_allowed("blastdb_aliastool", &unopened, &["made.nal"]);
+    #[cfg(unix)]
+    assert_refused("blastdb_aliastool", &piped(&dir), &["made.nal"]);
+    #[cfg(target_os = "linux")]
+    {
+        let fifo = dir.join("list.fifo");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR).unwrap();
+        let from_fifo = piped(&fifo);
+        assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
+        assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);
+    }
+    // Review r5 L1: `-seqidlist` and `-taxidlist` restrict `-db` alone; with `-dblist` or
+    // `-dblist_file` the run reads neither the list nor the lookups of its ids.
+    let ids = dir.join("ids.txt");
+    std::fs::write(&ids, "x\n").unwrap();
+    for option in ["-seqidlist", "-taxidlist"] {
+        let id_list = [option, ids.to_str().unwrap()];
+        let listed_ids = aliastool("-dblist_file", &list, &[&made_out[..], &id_list].concat());
+        let named_ids = aliastool("-dblist", &nucl, &[&made_out[..], &id_list].concat());
+        for argv in [&listed_ids, &named_ids] {
+            assert_allowed(
+                "blastdb_aliastool",
+                argv,
+                &["ids.txt", "v.nsi", "v.nsd", "v.nsq"],
+            );
+            assert_refused("blastdb_aliastool", argv, &["v.nin"]);
+        }
+        assert_refused("blastdb_aliastool", &listed_ids, &["made.nal"]);
+        // `-dblist` is opened first, and `m` does not open here: the run stops before it writes
+        // the alias file.
+        assert_allowed("blastdb_aliastool", &named_ids, &["made.nal"]);
+        let restricted = aliastool("-db", &nucl, &[&made_out[..], &id_list].concat());
+        assert_refused("blastdb_aliastool", &restricted, &["ids.txt"]);
+    }
+    // Review r5 M2: the other modes of the run make an alias file too. (a) `-db` with a list: the
+    // new alias file names `-db` and the list, the text GI list converted first.
+    let gis = dir.join("g.txt");
+    std::fs::write(&gis, "1001\n").unwrap();
+    let limited = aliastool(
+        "-db",
+        &dir.join("v"),
+        &[&made_out[..], &["-gilist", gis.to_str().unwrap()]].concat(),
+    );
+    assert_refused(
+        "blastdb_aliastool",
+        &limited,
+        &["made.nal", "made.n.gil", "v.nin", "g.txt"],
+    );
+    // Review r6 M1: the run reads that converted list back when it opens the new alias file,
+    // whatever the databases of its list, also those of a list that it reads once (not checked).
+    let gi_list = ["-gilist", gis.to_str().unwrap()];
+    let fifo = cfg!(target_os = "linux").then(|| dir.join("list.fifo"));
+    for list in [std::path::PathBuf::from("-")].into_iter().chain(fifo) {
+        let converted = aliastool("-dblist_file", &list, &[&made_out[..], &gi_list].concat());
+        assert_refused(
+            "blastdb_aliastool",
+            &converted,
+            &["made.n.gil", "made.nal", "g.txt"],
+        );
+        assert_allowed("blastdb_aliastool", &converted, &["v.nin"]);
+    }
+    // Review r8 M1 (WQA DECISIONS 111): every other spelling of the list that the run reads back
+    // is refused too: through a symbolic link, an `-out` through `.`, a hard link.
+    let made_gil = dir.join("made.n.gil");
+    let dotted = dir.join(".").join("made");
+    let dotted_out = [
+        "-out",
+        dotted.to_str().unwrap(),
+        "-dbtype",
+        "nucl",
+        "-title",
+        "t",
+    ];
+    let dotted_gis = [&dotted_out[..], &gi_list].concat();
+    let dotted_limited = aliastool("-db", &dir.join("v"), &dotted_gis);
+    assert!(refused("blastdb_aliastool", &dotted_limited, &made_gil));
+    #[cfg(unix)]
+    {
+        let symlink = dir.join("lg");
+        std::os::unix::fs::symlink(&made_gil, &symlink).unwrap();
+        assert!(refused("blastdb_aliastool", &limited, &symlink));
+        std::fs::write(&made_gil, b"").unwrap();
+        let hard_link = dir.join("hl");
+        std::fs::hard_link(&made_gil, &hard_link).unwrap();
+        assert!(refused("blastdb_aliastool", &limited, &hard_link));
+        for path in [&symlink, &hard_link, &made_gil] {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    // Review r7 M1, r8 M1 (WQA DECISIONS 111): the run writes the converted list first, whatever
+    // it does after, and reads it back only when it opens the new alias file, from the file's
+    // folder. A run that only writes it is not refused (its `-logfile` gets NCBI's bytes, the
+    // run's line posted before the list's stream closes): with databases or a list file that do
+    // not open, without a list, and with an `-out` in a folder, whose list the run reads back
+    // from that folder (another file).
+    let bad = dir.join("bad.txt");
+    std::fs::write(&bad, "nosuch\n").unwrap();
+    let (nosuch, none) = (dir.join("nosuch"), dir.join("none.txt"));
+    let made_gis = [&made_out[..], &gi_list].concat();
+    // An `-out` in a folder, named from the run's folder (`..` up to the folder that both share,
+    // then down): the run writes `<out>.n.gil` there and reads back the name in the alias file
+    // from the file's folder. That folder is deeper than the run's, so the name read back is
+    // another file on every layout (its `..` do not stop at the root).
+    #[cfg(unix)]
+    let in_sub = {
+        let depth = std::env::current_dir().unwrap().components().count();
+        // Not `sub`, which a later row makes.
+        let sub = (0..depth).fold(dir.join("deep"), |sub, _| sub.join("d"));
+        std::fs::create_dir_all(&sub).unwrap();
+        let sub_made = named_from_cwd(&sub.join("made"));
+        let sub_out = [
+            "-out",
+            sub_made.to_str().unwrap(),
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+        ];
+        let stdin = std::path::Path::new("-");
+        let in_sub = aliastool("-dblist_file", stdin, &[&sub_out[..], &gi_list].concat());
+        Some((in_sub, sub.join("made.n.gil")))
+    };
+    #[cfg(not(unix))]
+    let in_sub = None;
+    let written: Vec<(Vec<OsString>, PathBuf)> = [
+        aliastool("-dblist", &nosuch, &made_gis),
+        aliastool("-dblist_file", &none, &made_gis),
+        aliastool("-dblist_file", &bad, &made_gis),
+        aliastool("-db", &nosuch, &made_gis),
+        made_gis.iter().map(OsString::from).collect(),
+    ]
+    .into_iter()
+    .map(|argv| (argv, made_gil.clone()))
+    .chain(in_sub)
+    .collect();
+    let refused_rows: Vec<_> = written
+        .iter()
+        .filter(|(argv, gil)| refused("blastdb_aliastool", argv, gil))
+        .collect();
+    assert!(
+        refused_rows.is_empty(),
+        "converted GI list that the run does not read refused: {refused_rows:?}"
+    );
+    // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then
+    // read as one database; the alias file is written after.
+    write_volume_files(&dir, "x.00", &["nin", "nhr", "nsq"]);
+    let x_out = dir.join("x");
+    let volumes = |count: &str| -> Vec<OsString> {
+        let x = x_out.to_str().unwrap();
+        let words = [
+            "-num_volumes",
+            count,
+            "-out",
+            x,
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+        ];
+        words.iter().map(OsString::from).collect()
+    };
+    assert_refused("blastdb_aliastool", &volumes("1"), &["x.00.nin"]);
+    assert_allowed("blastdb_aliastool", &volumes("1"), &["x.nal"]);
+    // A volume that opens (a protein one here) is read as a database: its index file only, as in
+    // NCBI 2.17.0's run (no header or sequence file is opened for the counts).
+    for ext in ["pin", "phr", "psq"] {
+        let from = idlist_fixtures().join(format!("g4.{ext}"));
+        std::fs::copy(from, dir.join(format!("y.00.{ext}"))).unwrap();
+    }
+    let y_out = dir.join("y");
+    let y = y_out.to_str().unwrap();
+    let protein_volume: Vec<OsString> = [
+        "-num_volumes",
+        "1",
+        "-out",
+        y,
+        "-dbtype",
+        "prot",
+        "-title",
+        "t",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    assert_refused("blastdb_aliastool", &protein_volume, &["y.00.pin"]);
+    assert_allowed(
+        "blastdb_aliastool",
+        &protein_volume,
+        &["y.00.phr", "y.00.psq", "y.pal"],
+    );
+    assert_refused(
+        "blastdb_aliastool",
+        &volumes("2"),
+        &["x.00.nin", "x.01.nin"],
+    );
+    assert_allowed("blastdb_aliastool", &volumes("2"), &["x.00.nsq", "x.nal"]);
+    // (c) `-oid_masks`: the input database is opened, then the new alias file that names it.
+    let masked = aliastool(
+        "-db",
+        &dir.join("v"),
+        &[&made_out[..], &["-oid_masks", "0"]].concat(),
+    );
+    assert_refused("blastdb_aliastool", &masked, &["made.nal", "v.nin"]);
+    // Review r6 L1: `-db` without a list stops the run before it reads `-db` or writes an alias
+    // file (`-dblist`, `-dblist_file` and `-num_volumes` exclude `-db`).
+    write_volume_files(&dir, "u", &["nin", "nhr", "nsq"]);
+    let unlisted = aliastool("-db", &dir.join("u"), &made_out);
+    assert_allowed("blastdb_aliastool", &unlisted, &["u.nin", "made.nal"]);
+    // Review r5 L3: the GI list that the new alias file of `-dblist` names, converted from text.
+    let g4_list = aliastool(
+        "-dblist",
+        &idlist_fixtures().join("g4"),
+        &[
+            "-out",
+            made_here.to_str().unwrap(),
+            "-title",
+            "t",
+            "-dbtype",
+            "prot",
+            "-gilist",
+            gis.to_str().unwrap(),
+        ],
+    );
+    assert_refused("blastdb_aliastool", &g4_list, &["made.p.gil", "made.pal"]);
+    // Review r5 L4: an alias file that the run cannot write is read as it is on the disk.
+    let old = dir.join("made3.nal");
+    std::fs::write(&old, "TITLE old\nDBLIST u\n").unwrap();
+    let mut permissions = std::fs::metadata(&old).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&old, permissions.clone()).unwrap();
+    // As root the write succeeds.
+    if std::fs::OpenOptions::new().write(true).open(&old).is_err() {
+        let made3 = dir.join("made3");
+        let kept = aliastool(
+            "-dblist_file",
+            &list,
+            &[
+                "-out",
+                made3.to_str().unwrap(),
+                "-dbtype",
+                "nucl",
+                "-title",
+                "t",
+            ],
+        );
+        assert_refused("blastdb_aliastool", &kept, &["made3.nal", "u.nin"]);
+        assert_allowed("blastdb_aliastool", &kept, &["v.nin"]);
+    }
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&old, permissions).unwrap();
+    write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
+    let spaced = dir.join("s p");
+    std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();
+    assert_refused(
+        "blastdb_aliastool",
+        &listed(&list, &["-dbtype", "prot"]),
+        &["w.pin", "s p.pin"],
+    );
+    // The new alias file names its databases from its own folder, where the run finds `v2` (none
+    // in the current folder), and the log file cannot be the alias file that the run writes.
+    let sub = dir.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    write_volume_files(&sub, "v2", &["nin", "nhr", "nsq"]);
+    std::fs::write(&list, "v2\n").unwrap();
+    let made = sub.join("made");
+    let sub_out = [
+        "-out",
+        made.to_str().unwrap(),
+        "-title",
+        "t",
+        "-dbtype",
+        "nucl",
+    ];
+    let sub_list = aliastool("-dblist_file", &list, &sub_out);
+    assert_refused(
+        "blastdb_aliastool",
+        &sub_list,
+        &["sub/v2.nin", "sub/made.nal"],
+    );
+    // `-dblist` is opened first, so it names a database that opens (protein).
+    let cv0 = idlist_fixtures().join("cv0");
+    let sub_dblist = aliastool(
+        "-dblist",
+        &cv0,
+        &[&sub_out[..4], &["-dbtype", "prot"]].concat(),
+    );
+    assert_refused("blastdb_aliastool", &sub_dblist, &["sub/made.pal"]);
+    let cv0_index = idlist_fixtures().join("cv0.pin");
+    assert!(refused("blastdb_aliastool", &sub_dblist, &cv0_index));
+    let seqid = |db: &std::path::Path, dbtype: &[&str]| {
+        aliastool(
+            "-seqid_db",
+            db,
+            &[&["-seqid_file_in", "ids.txt"][..], dbtype].concat(),
+        )
+    };
+    assert_refused("blastdb_aliastool", &seqid(&nucl, &[]), &["m.nal", "v.nin"]);
+    assert_refused("blastdb_aliastool", &seqid(&prot, &[]), &["w.pin"]);
+    let nucl_seqid = seqid(&nucl, &["-seqid_dbtype", "nucl"]);
+    assert_refused("blastdb_aliastool", &nucl_seqid, &["m.nal", "v.nin"]);
+    let prot_seqid = seqid(&nucl, &["-seqid_dbtype", "prot"]);
+    assert_allowed("blastdb_aliastool", &prot_seqid, &["m.nal", "v.nin"]);
+    // LOSAT Web's tool runs read the same files (`FileReceiver::read_files`); dustmasker opens
+    // `-out` before its database, which then counts the files that the resolution looks up only.
+    let has = |files: &[Vec<u8>], name: &str| {
+        let want = dir.join(name);
+        files
+            .iter()
+            .any(|file| file.as_slice() == want.as_os_str().as_encoded_bytes())
+    };
+    let (dust_log, dust_out) = crate::dustmasker::read_files(&readers[0].1);
+    let (wm_log, _) = crate::windowmasker::read_files(&readers[1].1);
+    for name in sequences {
+        assert!(has(&dust_log, name), "dustmasker {name} in {dust_log:?}");
+        assert!(has(&wm_log, name), "windowmasker {name} in {wm_log:?}");
+    }
+    for name in &non_sequences {
+        assert!(!has(&dust_log, name), "dustmasker {name} in {dust_log:?}");
+        assert!(!has(&wm_log, name), "windowmasker {name} in {wm_log:?}");
+    }
+    for name in ["m.nal", "v.nin"] {
+        assert!(has(&dust_out, name), "dustmasker {name} in {dust_out:?}");
+    }
+    for name in non_sequences
+        .iter()
+        .copied()
+        .chain(["v.nhr", "v.nsq", "v.ndb"])
+    {
+        assert!(!has(&dust_out, name), "dustmasker {name} in {dust_out:?}");
+    }
+    let (seg_log, seg_out) = crate::segmasker::read_files(&segmasker);
+    for name in prot_core {
+        assert!(has(&seg_log, name), "segmasker {name} in {seg_log:?}");
+    }
+    for name in prot_unread {
+        assert!(!has(&seg_log, name), "segmasker {name} in {seg_log:?}");
+    }
+    assert!(
+        seg_out.is_empty(),
+        "segmasker opens -in before -out: {seg_out:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The databases of `tests/db_search/idlist` (version 4 and 5 protein volumes with GIs, trace ids
+/// and taxids, and alias files with each kind of id list).
+fn idlist_fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist")
+}
+
+// Line WQA D26 review r2 (H1, M1), part 2 (R4): a search looks its hits up in the id indexes that
+// the volumes have (makeblastdb writes one for each kind of id that a volume holds), whatever its
+// options, so `-logfile` refuses those of a database that holds such ids; the id lists of an alias
+// file add the files that look their ids up, also for a tool that reads the sequences in order. A
+// version 4 volume has no LMDB file.
+#[test]
+fn searches_and_alias_lists_refuse_the_id_indexes() {
+    let dir = idlist_fixtures();
+    let db = |name: &str| dir.join(name);
+    let search = db_words(&db("g4"), &["-query", "q.fa"]);
+    for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd", "g4.pti", "g4.ptd"] {
+        assert!(refused("blastp", &search, &db(name)), "blastp {name}");
+    }
+    for name in ["g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
+        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
+    }
+    let v5 = db_words(&db("g"), &["-query", "q.fa"]);
+    for name in ["g.pdb", "g.pni", "g.pnd"] {
+        assert!(refused("blastp", &v5, &db(name)), "blastp v5 {name}");
+    }
+    for name in ["g.ptf", "g.pto", "g.pot", "g.pos"] {
+        assert!(!refused("blastp", &v5, &db(name)), "blastp v5 {name}");
+    }
+    let taxids = db_words(&db("g"), &["-query", "q.fa", "-taxids", "9606"]);
+    for name in ["g.ptf", "g.pto", "g.pot"] {
+        assert!(
+            refused("blastp", &taxids, &db(name)),
+            "blastp -taxids {name}"
+        );
+    }
+    let segmasker = |name: &str| -> Vec<OsString> {
+        vec![
+            "-in".into(),
+            db(name).into_os_string(),
+            "-infmt".into(),
+            "blastdb".into(),
+        ]
+    };
+    for (alias, read, unread) in [
+        ("g4", &[][..], &["g4.pni", "g4.psi", "g4.pti", "g4.pdb"][..]),
+        ("g4_gi", &["g4.pni", "g4.pnd"], &["g4.psi", "g4.pti"]),
+        ("g4_sq", &["g4.psi", "g4.psd", "g4.pni"], &["g4.ptf"]),
+        ("gt_ti", &["gt.pti", "gt.ptd"], &["gt.psi", "gt.pni"]),
+        ("g", &["g.pdb"], &["g.pni", "g.ptf", "g.pos"]),
+        (
+            "g_tx",
+            &["g.pdb", "g.ptf", "g.pto", "g.pot"],
+            &["g.pos", "g.pni"],
+        ),
+        ("g_sq", &["g.pdb", "g.pos"], &["g.ptf"]),
+    ] {
+        let words = segmasker(alias);
+        for name in read {
+            assert!(refused("segmasker", &words, &db(name)), "{alias}: {name}");
+        }
+        for name in unread {
+            assert!(!refused("segmasker", &words, &db(name)), "{alias}: {name}");
+        }
+        // LOSAT Web's segmasker run reads the same files.
+        let (for_log, _) = crate::segmasker::read_files(&words);
+        let has = |name: &str| {
+            let want = db(name);
+            for_log
+                .iter()
+                .any(|file| same_file_target(&crate::utils::os_bytes::path_of_bytes(file), &want))
+        };
+        for name in read {
+            assert!(has(name), "Web {alias}: {name} in {for_log:?}");
+        }
+        for name in unread {
+            assert!(!has(name), "Web {alias}: {name} in {for_log:?}");
+        }
+    }
+}
+
+// Line WQA D26 review r2 (M3): a version 5 volume opens the LMDB file that its index file names,
+// which is the database's for a volume of a database that makeblastdb split (`-max_file_sz`):
+// `-db big.00` opens `big.ndb`, not `big.00.ndb`.
+#[test]
+fn a_version_5_volume_refuses_the_lmdb_file_that_its_index_names() {
+    let dir = fresh_dir("d26-v5-lmdb");
+    let fixtures = idlist_fixtures();
+    for ext in ["pin", "phr", "psq"] {
+        std::fs::copy(
+            fixtures.join(format!("g.{ext}")),
+            dir.join(format!("big.00.{ext}")),
+        )
+        .unwrap();
+    }
+    for ext in ["pdb", "pos", "pot", "ptf", "pto"] {
+        std::fs::copy(
+            fixtures.join(format!("g.{ext}")),
+            dir.join(format!("g.{ext}")),
+        )
+        .unwrap();
+    }
+    let volume = dir.join("big.00");
+    let search = db_words(&volume, &["-query", "q.fa"]);
+    assert!(refused("blastp", &search, &dir.join("g.pdb")));
+    assert!(!refused("blastp", &search, &dir.join("big.00.pdb")));
+    assert!(!refused("blastp", &search, &dir.join("g.ptf")));
+    let taxids = db_words(&volume, &["-query", "q.fa", "-taxids", "9606"]);
+    for name in ["g.pdb", "g.ptf", "g.pto", "g.pot"] {
+        assert!(refused("blastp", &taxids, &dir.join(name)), "{name}");
+    }
+    let copy: Vec<OsString> = vec![
+        "-in".into(),
+        volume.clone().into_os_string(),
+        "-input_type".into(),
+        "blastdb".into(),
+        "-dbtype".into(),
+        "prot".into(),
+        "-out".into(),
+        dir.join("copy").into_os_string(),
+    ];
+    assert!(refused("makeblastdb", &copy, &dir.join("g.pdb")));
+    assert!(!refused("makeblastdb", &copy, &dir.join("big.00.pdb")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 review r2 (M2, L1): blastdbcheck's `-cdd_delta` (a flag) reads the RPS files and the
+// two files of the CDD delta search; BLASTN's `-filtering_db` is read with the search's own use,
+// without the options that filter or mask `-db`.
+#[test]
+fn cdd_delta_and_filtering_db_refuse_what_they_read() {
+    let dir = fresh_dir("d26-cdd-fdb");
+    write_volume_files(&dir, "w", &["pin", "phr", "psq"]);
+    for base in ["v", "f"] {
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "naa"]);
+    }
+    // The repeat search looks the ids of its hits up in the id indexes that `f` has (traced).
+    write_volume_files(&dir, "f", &["nni", "nsi"]);
+    let check = |extra: &[&str]| -> Vec<OsString> {
+        let mut args = vec!["-dbtype", "prot"];
+        args.extend_from_slice(extra);
+        db_words(&dir.join("w"), &args)
+    };
+    for name in ["w.rps", "w.loo", "w.aux", "w.freq", "w.wcounts", "w.obsr"] {
+        assert!(
+            refused("blastdbcheck", &check(&["-cdd_delta"]), &dir.join(name)),
+            "{name}"
+        );
+        assert!(
+            !refused("blastdbcheck", &check(&[]), &dir.join(name)),
+            "{name}"
+        );
+    }
+    let masked = db_words(
+        &dir.join("v"),
+        &[
+            "-query",
+            "q.fa",
+            "-filtering_db",
+            dir.join("f").to_str().unwrap(),
+            "-db_soft_mask",
+            "11",
+            "-gilist",
+            "gis.txt",
+        ],
+    );
+    for name in ["v.naa", "v.nni", "f.nin", "f.nsq", "f.nni", "f.nsi"] {
+        assert!(refused("blastn", &masked, &dir.join(name)), "{name}");
+    }
+    for name in ["f.naa", "f.nab", "f.nog"] {
+        assert!(!refused("blastn", &masked, &dir.join(name)), "{name}");
+    }
+    // LOSAT Web's search reads the same files of `-filtering_db`.
+    let arguments: Vec<&str> = masked.iter().map(|word| word.to_str().unwrap()).collect();
+    let read = crate::web_adapter::search_database_read_files(
+        crate::api::Program::Blastn,
+        &arguments,
+        &crate::blastinput::ncbi_environment::FileSystem,
+        crate::web_adapter::SearchDatabases {
+            dbs: &[dir.join("v").to_str().unwrap()],
+            filtering_dbs: &[dir.join("f").to_str().unwrap()],
+            strategy: None,
+        },
+        "0",
+        false,
+    );
+    let has = |name: &str| {
+        read.iter()
+            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
+    };
+    for name in ["v.naa", "f.nin", "f.nni"] {
+        assert!(has(name), "Web {name} in {read:?}");
+    }
+    for name in ["f.naa", "f.nog"] {
+        assert!(!has(name), "Web {name} in {read:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 review r2 (M4): the database that a search strategy names, and those of the
+// objects of blast_formatter's archive, are read by the run: the run's own import of the strategy
+// and reading of the archive give their names.
+#[test]
+fn strategy_and_archive_databases_are_refused() {
+    let dir = fresh_dir("d26-strategy-archive");
+    for base in ["s", "o", "bn"] {
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni"]);
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let strategy =
+        std::fs::read_to_string(manifest.join("tests/fixtures/strategy/import/ss/blastn.db.ss"))
+            .unwrap()
+            .replace(
+                "\"tests/db_search/arch_snucl\"",
+                &format!("\"{}\"", dir.join("s").display()),
+            );
+    let strategy_path = dir.join("s.ss");
+    std::fs::write(&strategy_path, strategy).unwrap();
+    let imported: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        strategy_path.clone().into_os_string(),
+    ];
+    for name in ["s.nin", "s.nsq", "s.nni"] {
+        assert!(refused("blastn", &imported, &dir.join(name)), "{name}");
+    }
+    assert!(!refused("blastn", &imported, &dir.join("o.nsq")));
+    // The command line's `-db` overrides the strategy's database.
+    let mut overridden = imported.clone();
+    overridden.extend(["-db".into(), dir.join("o").into_os_string()]);
+    assert!(refused("blastn", &overridden, &dir.join("o.nsq")));
+    assert!(!refused("blastn", &overridden, &dir.join("s.nsq")));
+    // A strategy that does not import opens no database.
+    std::fs::write(dir.join("bad.ss"), b"not a strategy").unwrap();
+    let bad: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        dir.join("bad.ss").into_os_string(),
+    ];
+    assert!(!refused("blastn", &bad, &dir.join("s.nsq")));
+    let archive =
+        std::fs::read_to_string(manifest.join("tests/fixtures/archive_read/blastn_multi.asn"))
+            .unwrap()
+            .replace("\"db/bn\"", &format!("\"{}\"", dir.join("bn").display()));
+    let archive_path = dir.join("a.asn");
+    std::fs::write(&archive_path, archive).unwrap();
+    let formatter = |outfmt: &str| -> Vec<OsString> {
+        vec![
+            "-archive".into(),
+            archive_path.clone().into_os_string(),
+            "-outfmt".into(),
+            outfmt.into(),
+        ]
+    };
+    // LOSAT Web's blast_formatter run reads the same files.
+    let web_reads = |argv: &[OsString], name: &str| {
+        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        for_log
+            .iter()
+            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
+    };
+    // The pairwise report shows the subjects and looks the ids of its alignments up in the id
+    // indexes that the volume has.
+    let pairwise = formatter("0");
+    for name in ["bn.nin", "bn.nsq", "bn.nhr", "bn.nni"] {
+        assert!(
+            refused("blast_formatter", &pairwise, &dir.join(name)),
+            "{name}"
+        );
+    }
+    for name in ["bn.pin", "bn.nsi", "bn.nti"] {
+        assert!(
+            !refused("blast_formatter", &pairwise, &dir.join(name)),
+            "{name}"
+        );
+    }
+    for name in ["a.asn", "bn.nin", "bn.nsq", "bn.nni"] {
+        assert!(web_reads(&pairwise, name), "Web {name}");
+    }
+    // The Seq-align report opens the database without its sequences.
+    let seqalign = formatter("8");
+    assert!(refused("blast_formatter", &seqalign, &dir.join("bn.nin")));
+    for name in ["bn.nsq", "bn.nhr", "bn.nni"] {
+        assert!(
+            !refused("blast_formatter", &seqalign, &dir.join(name)),
+            "{name}"
+        );
+        assert!(!web_reads(&seqalign, name), "Web {name}");
+    }
+    assert!(web_reads(&seqalign, "bn.nin"));
+    // A format that the formatter refuses ends the run before it opens the database.
+    for outfmt in ["19", "21"] {
+        let refused_format = formatter(outfmt);
+        assert!(
+            !refused("blast_formatter", &refused_format, &dir.join("bn.nin")),
+            "{outfmt}"
+        );
+        assert!(!web_reads(&refused_format, "bn.nin"), "Web {outfmt}");
+        assert!(web_reads(&refused_format, "a.asn"), "Web {outfmt}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -368,5 +1619,91 @@ fn deltablast_rpsdb_components_including_wcounts_and_obsr_are_refused() {
         );
     }
     assert!(check_disk_logfile("deltablast", &words, &start, Some(other.as_os_str())).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
+    let dir = fresh_dir("deltablast-db-rpsdb");
+    for base in ["prot_db", "cdd_sub"] {
+        write_volume_files(
+            &dir,
+            base,
+            &["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"],
+        );
+    }
+    // The search looks the ids of its hits up in the id indexes that `prot_db` has.
+    write_volume_files(&dir, "prot_db", &["pni"]);
+    let words: Vec<OsString> = vec![
+        "-db".into(),
+        dir.join("prot_db").into_os_string(),
+        "-rpsdb".into(),
+        dir.join("cdd_sub").into_os_string(),
+        "-taxids".into(),
+        "9606".into(),
+    ];
+    for name in [
+        "prot_db.pin",
+        "prot_db.pni",
+        "prot_db.ptf",
+        "prot_db.pto",
+        "cdd_sub.pin",
+        "cdd_sub.rps",
+        "cdd_sub.wcounts",
+        "cdd_sub.obsr",
+    ] {
+        assert!(refused("deltablast", &words, &dir.join(name)), "{name}");
+    }
+    for name in [
+        "prot_db.rps",
+        "prot_db.wcounts",
+        "prot_db.obsr",
+        "cdd_sub.ptf",
+        "cdd_sub.pto",
+    ] {
+        assert!(!refused("deltablast", &words, &dir.join(name)), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 + RG-F F2f (S4/L8/S10): a strategy with ForceMbIndex names its own index database,
+// which stays open even when `-db` overrides the searched database or when tblastx runs the
+// strategy; the overridden `-db`'s own index is not opened.
+#[test]
+fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db_index() {
+    let dir = fresh_dir("d26-strategy-s4");
+    for base in ["x", "o"] {
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let strategy = std::fs::read_to_string(
+        manifest.join("tests/fixtures/strategy/import/ss/blastn.useidx_force.ss"),
+    )
+    .unwrap()
+    .replace(
+        "\"tests/db_search/arch_snucl\"",
+        &format!("\"{}\"", dir.join("x").display()),
+    );
+    let strategy_path = dir.join("idx.ss");
+    std::fs::write(&strategy_path, strategy).unwrap();
+    let overridden: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        strategy_path.clone().into_os_string(),
+        "-db".into(),
+        dir.join("o").into_os_string(),
+    ];
+    for name in ["o.nin", "o.nsq", "x.nin", "x.shd", "x.00.idx"] {
+        assert!(refused("blastn", &overridden, &dir.join(name)), "{name}");
+    }
+    for name in ["o.shd", "o.00.idx"] {
+        assert!(!refused("blastn", &overridden, &dir.join(name)), "{name}");
+    }
+    let cross: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        strategy_path.into_os_string(),
+    ];
+    for name in ["x.nin", "x.shd", "x.00.idx"] {
+        assert!(refused("tblastx", &cross, &dir.join(name)), "{name}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

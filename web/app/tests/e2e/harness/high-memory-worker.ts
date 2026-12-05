@@ -50,20 +50,13 @@ async function runMode(
   const step = (id: string, search = false) => scope.postMessage({ type: 'step', id, search });
   step(`${mode}: the threaded reactor to start on its shared memory, with ${request.threads - 1} thread workers`);
   const { memory, maximumPages } = createSharedMemory(limits);
+  const use = InstanceUse.create();
+  scope.postMessage({ type: 'signals', buffer: use.buffer });
   const host = new ThreadHost({
     module,
     memory,
     maximumPages,
-    // As the Engine worker links its thread workers and the keeper to the page (engine-worker.ts).
-    main: {
-      link: () => {
-        const channel = new MessageChannel();
-        scope.postMessage({ type: 'link', port: channel.port2 }, [channel.port2]);
-        return channel.port1;
-      },
-      fault: (fault) => scope.postMessage({ type: 'fault', message: fault.message }),
-    },
-    use: InstanceUse.create(),
+    use,
   });
   try {
     // As instantiateThreadedMain, keeping the exports for fillLow.

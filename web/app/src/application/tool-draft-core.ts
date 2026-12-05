@@ -4,19 +4,21 @@
 // the files of the run (refusing a second file under a name already there; a file chosen for an option, which
 // the option then names), the check of the argv by
 // `validateTool` (debounced, one at a time, an older answer dropped; it runs while the engine is busy,
-// behind the run), the run directory (one builder for the check and the run), and the submit that
+// behind the run), what a press of the form's words prints in place of a run (the engine's start of the tool and the
+// words of Additional options, `ArgvAnswers`), the run directory (one builder for the check and the run), and the submit that
 // waits for the check before it queues the runs on the shared Coordinator queue, recording on each run that
 // can write masking information the `-outfmt` default of its tool's `-xmlhelp` (`maskOutfmtDefault`). A tool supplies its inputs
 // and its argv through the abstract members.
-import type { DirectoryFile, SequenceKind, ToolDescription } from 'losat/domain';
-import { isUnavailable, type ToolEngine, type ToolValidation } from 'losat/ports';
+import { failureText, type DirectoryFile, type PrintedKind, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { isUnavailable, type EngineGateway, type ToolEngine, type ToolValidation } from 'losat/ports';
 import { duplicateRunFileMessage, normalizeRunPath, pickedFilePath, primaryBlastDbName, RunDirectoryBuilder } from '../domain/blast-db';
 import type { FieldValue } from '../domain/parameters';
 import type { ToolFileOrigin } from '../domain/run';
 import { isSeqdbList, listNameRefusal, seqdbNameList, type ListOption } from '../domain/list-flags';
 import { fileListNames, maskOutfmtDefault, namesOption, runFileNames, toolCommandWords, toolValidationSummary } from '../domain/tool-argv';
 import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
-import { failureText } from './availability';
+import { ArgvAnswers } from './argv-answer';
+import { failureSentence } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
 import type { SubmitResult, Validation } from './draft';
 import type { SessionFiles } from './session-files';
@@ -59,7 +61,9 @@ export interface ToolForm {
 }
 
 export interface ToolDraftCoreDeps {
-  readonly engine: Pick<ToolEngine, 'describeTool' | 'validateTool'>;
+  readonly engine: Pick<ToolEngine, 'describeTool' | 'validateTool'> & Pick<EngineGateway, 'start'>;
+  /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
+  readonly answers?: ArgvAnswers;
   readonly enqueueToolAll: (requests: readonly ToolRequest[]) => Promise<EnqueueAllResult>;
   /** The holders of inflated session files, for a tool whose inputs are inflated into OPFS. */
   readonly sessionFiles?: SessionFiles;
@@ -90,12 +94,15 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   private validationTurn: Promise<void> = Promise.resolve();
   private validatedKey: string | undefined;
   private readonly asking = new Set<Promise<unknown>>();
+  /** The engine's start of each argv, asked once (`printsOf`). */
+  private readonly answers: ArgvAnswers;
 
   protected constructor(
     protected readonly tool: ToolId,
     private readonly core: ToolDraftCoreDeps,
     initial: S,
   ) {
+    this.answers = core.answers ?? new ArgvAnswers(core.engine);
     this.state = new Store<S>(initial);
   }
 
@@ -203,7 +210,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       try {
         builder.add(name, file);
       } catch (error) {
-        duplicateError ??= errorMessage(error);
+        duplicateError ??= failureText(error).message;
         continue;
       }
       added.push({ key: `rf-${this.nextKey++}`, name, size: file.size, file });
@@ -298,11 +305,21 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     const run = async () => {
       const state = this.state.get();
       if (stale()) return;
+      // The check's argv and inputs read what the words print (`printsOf`): the engine's answer first.
+      try {
+        await this.askPrints(state);
+      } catch (error) {
+        if (stale()) return;
+        const message = failureText(error).message;
+        this.patch({ validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message } });
+        return;
+      }
+      if (stale()) return;
       let check: Check | undefined;
       try {
         check = this.check(state);
       } catch (error) {
-        this.patch({ validation: { state: 'invalid', message: errorMessage(error) } });
+        this.patch({ validation: { state: 'invalid', message: failureText(error).message } });
         return;
       }
       if (check === undefined) {
@@ -316,7 +333,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         verdict = await this.core.engine.validateTool(check.argv, { directory: check.directory });
       } catch (error) {
         if (stale()) return;
-        const message = errorMessage(error);
+        const message = failureText(error).message;
         this.patch({
           validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message },
         });
@@ -356,10 +373,13 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         try {
           extra = this.parseExtra(state);
         } catch (error) {
-          const message = errorMessage(error);
+          const message = failureText(error).message;
           this.reportError(message);
           return { ok: false, message };
         }
+        // The runs (`buildRequests`) and the check's key read what the words print: the engine's answer, which its start gives
+        // on the Data worker, so a press while the engine runs another job waits for it too.
+        await this.askPrints(state);
         const validated = state.validation;
         // While the engine is busy the check may not have answered for this form: its refusal counts only when it was for it.
         if (validated.state === 'invalid' && (!busy || this.validatedKey === this.currentKey(state))) {
@@ -388,7 +408,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         this.core.sessionFiles?.release(holder);
       }
     } catch (error) {
-      const message = failureText(error);
+      const message = failureSentence(error);
       this.reportError(message);
       return { ok: false, message };
     } finally {
@@ -460,9 +480,71 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       if ((change as Record<string, unknown>)[key] === undefined) delete next[key];
     }
     this.state.set(next as S);
+    this.askPrintsSoon(next as S);
+  }
+
+  /**
+   * What the engine says a press of `state` with the words `extra` of Additional options prints in place of a run (its
+   * help or version), null for a run: its answer of the start of the tool and the words (`ArgvAnswers`; the words of the
+   * user come last in every argv of a tool, the form's before them). Undefined until it has answered for these words:
+   * every change of the form asks it (`set`), and the check and the press wait for it (`askPrints`). The tool's argv is
+   * not the question, as the argv leaves the inputs out for a print (`-in`, `-archive`).
+   */
+  protected printsOf(state: S, extra: readonly string[]): PrintedKind | null | undefined {
+    return this.answers.printsOf(this.printsArgv(state, extra));
+  }
+
+  /**
+   * `printsOf`, read as a run (null) until the engine has answered: the check and the press read it once they have waited
+   * for the answer (`askPrints`), the argv shown beside Run LOSAT reads it at once and follows the answer when it comes.
+   */
+  protected printsKindOf(state: S, extra: readonly string[]): PrintedKind | null {
+    return this.printsOf(state, extra) ?? null;
   }
 
   // --- internals ----------------------------------------------------------------------------
+
+  /** The argv whose start says what a press prints (`printsOf`): the tool shown and the words of Additional options. */
+  private printsArgv(state: S, extra: readonly string[]): readonly string[] {
+    return [this.describedTool(state), ...extra];
+  }
+
+  /** Asks the engine what the words of `state` print (`printsOf`), once per argv; none for words that cannot be read. */
+  private async askPrints(state: S): Promise<void> {
+    let extra: readonly string[];
+    try {
+      extra = this.parseExtra(state);
+    } catch {
+      return;
+    }
+    await this.answers.start(this.printsArgv(state, extra));
+  }
+
+  /**
+   * Asks it for a change of the form, and renders the form again when the answer for its words comes. The form shows the
+   * answer for these words (`ArgvAnswers.show`), which stays kept while the form does not change, however many other
+   * argvs the page asks.
+   */
+  private askPrintsSoon(state: S): void {
+    let argv: readonly string[];
+    try {
+      argv = this.printsArgv(state, this.parseExtra(state));
+    } catch {
+      return;
+    }
+    const known = this.answers.known(argv) !== undefined;
+    const asked = this.answers.show(this, argv);
+    if (known) return;
+    void asked.then(
+      () => {
+        const now = this.state.get();
+        // The count of runs (`runCount`) and the argv shown read it: a new state for the same words, as the answer is no part of it.
+        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === JSON.stringify(argv)) this.state.set({ ...now });
+      },
+      // A part of LOSAT that could not be loaded answers nothing: the check and the press ask again and say why.
+      () => undefined,
+    );
+  }
 
   /** The argv and run directory that the check of `state` sends; undefined when there is nothing to check. */
   private check(state: S): Check | undefined {
@@ -515,7 +597,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       },
       (error: unknown) => {
         if (this.descriptionRequests.get(tool) === request) this.descriptionRequests.delete(tool);
-        const message = errorMessage(error);
+        const message = failureText(error).message;
         const unavailable = isUnavailable(error);
         this.descriptionErrors.set(tool, { message, unavailable });
         if (shown()) {
@@ -606,6 +688,3 @@ function checkKey(check: Check): string {
   return JSON.stringify([check.argv, check.directory.map((entry) => entry.name)]);
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

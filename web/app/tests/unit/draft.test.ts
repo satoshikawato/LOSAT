@@ -14,6 +14,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { until } from './support/wait';
 
 function setup(
   options: {
@@ -115,6 +116,106 @@ describe('SearchDraft inputs', () => {
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
   });
 
+  // Line WUX (2026-12-01): the card of a large input (NCBI pdbaa, 100.9 MB) said "Reading the records…" with no change for
+  // the whole read. It now shows how much of the source the scan has taken, and nothing once the read has ended: read,
+  // failed, or superseded by a newer read of the source (another reader kind, a reader changed while it was read, or a
+  // new pasted text).
+  it('shows the share of a source that the scan has taken while it is read, and none once the read has ended', async () => {
+    const { draft, data } = setup();
+    const indexSource = data.indexSource.bind(data);
+    const reads: Array<{
+      readonly program: string;
+      readonly role: InputRole;
+      readonly onRead: (read: number, size: number) => void;
+      end(error?: Error): void;
+    }> = [];
+    data.indexSource = (sourceId, reader, onRead) =>
+      new Promise((resolve, reject) => {
+        reads.push({
+          program: reader.program,
+          role: reader.role,
+          onRead: onRead!,
+          end: (error) => (error === undefined ? resolve(indexSource(sourceId, reader)) : reject(error)),
+        });
+      });
+    const percent = (role: InputRole, index = 0) => sourceOf(draft, role, index).readPercent;
+
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n')]);
+    await until(() => reads.length === 1);
+    expect(sourceOf(draft, 'query').status).toBe('indexing');
+    expect(percent('query')).toBeUndefined();
+    reads[0]!.onRead(1, 3);
+    expect(percent('query')).toBe(33);
+    reads[0]!.onRead(3, 3);
+    // The last range is scanned, but the records are not on the page yet.
+    expect(percent('query')).toBe(99);
+    reads[0]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(percent('query')).toBeUndefined();
+    reads[0]!.onRead(2, 3);
+    expect(percent('query')).toBeUndefined();
+
+    // A read that fails.
+    draft.addFiles('query', [file('b.fa', '>b\nACGT\n')]);
+    await until(() => reads.length === 2);
+    reads[1]!.onRead(1, 2);
+    expect(percent('query', 1)).toBe(50);
+    reads[1]!.end(new Error('the reader stopped'));
+    await draft.idle();
+    expect(sourceOf(draft, 'query', 1)).toMatchObject({ status: 'failed', error: 'the reader stopped' });
+    expect(percent('query', 1)).toBeUndefined();
+    draft.removeSource('query', sourceOf(draft, 'query', 1).key);
+
+    // Another program reads the subject with the other reader kind: the new read starts from nothing, and the first
+    // read's share no longer shows.
+    draft.addFiles('subject', [file('s.fa', '>s\nACGT\n')]);
+    await until(() => reads.length === 3);
+    reads[2]!.onRead(1, 4);
+    expect(percent('subject')).toBe(25);
+    draft.setProgram('blastx');
+    await until(() => reads.length === 4);
+    expect(reads[3]).toMatchObject({ program: 'blastx', role: 'subject' });
+    expect(percent('subject')).toBeUndefined();
+    reads[2]!.onRead(3, 4);
+    expect(percent('subject')).toBeUndefined();
+    reads[3]!.onRead(2, 4);
+    expect(percent('subject')).toBe(50);
+    reads[2]!.end();
+    reads[3]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'subject').status).toBe('ready');
+    expect(percent('subject')).toBeUndefined();
+
+    // The program changes while a pasted text is read, to one that reads the query with the same reader kind: the text
+    // is read again once the first read ends, and the second read starts from nothing.
+    draft.setPaste('query', '>p\nACGT\n');
+    await until(() => reads.length === 5);
+    reads[4]!.onRead(2, 2);
+    expect(percent('query')).toBe(99);
+    draft.setProgram('tblastx');
+    await until(() => reads.length === 6);
+    expect(reads[5]).toMatchObject({ program: 'tblastx', role: 'subject' });
+    expect(percent('query')).toBe(99);
+    reads[4]!.end();
+    await until(() => reads.length === 7);
+    expect(reads[6]).toMatchObject({ program: 'tblastx', role: 'query' });
+    expect(percent('query')).toBeUndefined();
+    reads[6]!.onRead(1, 2);
+    expect(percent('query')).toBe(50);
+
+    // A newer pasted text supersedes the read of the older one.
+    draft.setPaste('query', '>p\nACGTA\n');
+    expect(percent('query')).toBeUndefined();
+    await until(() => reads.length === 8);
+    reads[6]!.onRead(2, 2);
+    expect(percent('query')).toBeUndefined();
+    for (const read of reads.slice(5)) read.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', origin: 'paste' });
+    expect(percent('query')).toBeUndefined();
+  });
+
   // Line WQA's sweep, D4 (2026-11-19): an input without residues is read and run as the command line
   // runs it, and is told apart from one with a sequence, and (D4 review) from one whose records with
   // residues are left out. A source whose records are all left out is not one (runs leave it out), nor
@@ -194,7 +295,7 @@ describe('SearchDraft inputs', () => {
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', lead: { mark: 'UTF-8' } });
     expect(sourceOf(draft, 'query').base?.records).toEqual([]);
     expect(sourceOf(draft, 'query').base?.readerError?.message).toContain("doesn't look like plausible data");
-    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: CFastaReader: Near line 1') });
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: FASTA input: Near line 1') });
     expect(draft.readiness()).toMatch(/^Add the subject/);
     draft.removeByteOrderMark('query');
     await draft.idle();

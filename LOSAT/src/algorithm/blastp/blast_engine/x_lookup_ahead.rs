@@ -71,13 +71,10 @@
 //! (`x_make_room`), starts when that table is ready, as where no batch is split. The last block starts
 //! no build.
 //!
-//! Errors and refusals: the task keeps nothing but a table. A build that fails or refuses (its
-//! `Err` is dropped), that the reference builder would make (`TooLarge`), or whose vectors lack the
-//! room (below) gives no values, and block i + 1 builds inline as without the switch, so its error
-//! is raised by the same call at the same point of its search: after block i's rows, before any of
-//! block i + 1's. In the block search such errors do not arise (`x_word_blocks` sends a query set
-//! whose tables could refuse to the search of all queries before any block); the rule stands
-//! regardless.
+//! Errors: the task keeps nothing but a table. A build that fails (its `Err` is dropped), that the
+//! reference builder would make (`TooLarge`), or whose vectors lack the room (below) gives no
+//! values, and block i + 1 builds inline as without the switch, so its error is raised by the same
+//! call at the same point of its search: after block i's rows, before any of block i + 1's.
 //!
 //! Panics: the task catches a panic of its build (`catch_unwind`) and keeps it, and the block loop
 //! resumes it (`resume_unwind`) when block i + 1's search would start, after block i's rows, at the
@@ -202,7 +199,9 @@ pub(crate) fn x_bp_lkp_ahead_print_summary() {
         let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         let (blocks, prebuilt, dropped) = (load(&X_BLOCKS), load(&X_PREBUILT), load(&X_DROPPED));
         if blocks != 0 || prebuilt != 0 || dropped != 0 {
-            eprintln!("[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}");
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}"
+            );
         }
     }
 }
@@ -689,8 +688,8 @@ fn x_make_room_flat(
 /// `query_records` for exact blastp, as its search builds them (module header: the same calls with
 /// the same inputs; `batch_size` is the search's query batch size, whose batches decide the
 /// queries whose words the table holds, `CallTableWords`), its table on the spare vectors of
-/// `XAaSpares`. `None` where the build fails,
-/// refuses or makes no table on the spare's vectors, and for blastp-fast, whose flat table is built
+/// `XAaSpares`. `None` where the build fails
+/// or makes no table on the spare's vectors, and for blastp-fast, whose flat table is built
 /// ahead in two parts (`x_flat_ahead_appends`, `x_flat_ahead_table`; item SC2d).
 #[cfg_attr(
     not(all(
@@ -739,13 +738,12 @@ fn x_build_ahead(
 ))]
 struct XFlatAheadPart {
     key: (usize, usize),
-    /// The search matrix, whose words part 2 makes again only for a table's capacity test.
+    /// The search matrix, whose words part 2's stripes pass makes again.
     matrix: crate::config::ScoringMatrix,
     query_frames: Vec<Vec<QueryFrame>>,
     contexts: Vec<QueryContext>,
-    /// The lookup query and its segments, which part 2 reads only for a table's capacity test.
+    /// The lookup query, which part 2's stripes pass reads.
     query: Vec<u8>,
-    locations: Vec<(i32, i32)>,
     appends: XFlatAppends,
 }
 
@@ -787,7 +785,7 @@ fn x_flat_ahead_appends(
             pool,
             XLookupFor::Ahead,
         );
-    let ncbi_tables = super::ncbi_compressed_lookup_tables(
+    super::call_table_segments(
         args,
         &query_batches,
         &query_lengths,
@@ -802,7 +800,6 @@ fn x_flat_ahead_appends(
         crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
         &query,
         &locations,
-        &ncbi_tables,
         pool,
         x_flat.build_args(crate::algorithm::blastp::x_query_blocks::x_block_appends(
             pool,
@@ -816,7 +813,6 @@ fn x_flat_ahead_appends(
         query_frames,
         contexts,
         query,
-        locations,
         appends,
     })
 }
@@ -825,8 +821,8 @@ fn x_flat_ahead_appends(
 /// Item SC2d (LOSAT_X_BPLKPAHEAD): part 2 of the build ahead of a block's flat table, once part 1
 /// gave `part` and the block before it has given its table's vectors to the second spare after its
 /// preliminary stage (`x_make_room_flat`): the stripes pass on those vectors
-/// (`x_bp_flat_ahead_table`). `None` where they lack the room (the second spare keeps them) or a
-/// table refuses.
+/// (`x_bp_flat_ahead_table`). `None` where they lack the room (the second spare keeps them) or the
+/// reference builder would make the table (`TooLarge`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -839,11 +835,10 @@ fn x_flat_ahead_table(part: XFlatAheadPart, pool: &SearchPool<'_>) -> Option<XAh
         query_frames,
         contexts,
         query,
-        locations,
         appends,
     } = part;
     let segments = crate::algorithm::blastp::x_query_blocks::x_bp_segments(pool);
-    let table = x_bp_flat_ahead_table(matrix, appends, &query, &locations, pool, spare, segments)?;
+    let table = x_bp_flat_ahead_table(matrix, appends, &query, pool, spare, segments)?;
     crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", true);
     Some(XAheadLookup {
         key,

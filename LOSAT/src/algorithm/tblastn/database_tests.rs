@@ -64,18 +64,17 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
+    let mut db = SeqDb::open_in(
+        path.to_str().unwrap().as_bytes(),
+        SeqType::Nucleotide,
+        &search,
+    )
+    .unwrap();
+    db.read_name_records(path.to_str().unwrap().as_bytes(), false)
+        .unwrap();
     TblastnDatabase {
-        db: {
-            let mut db = SeqDb::open_in(
-                path.to_str().unwrap().as_bytes(),
-                SeqType::Nucleotide,
-                &search,
-            )
-            .unwrap();
-            db.read_name_records(path.to_str().unwrap().as_bytes(), false)
-                .unwrap();
-            db
-        },
+        statistics: db.statistics().unwrap(),
+        db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: true,
@@ -129,10 +128,38 @@ fn hitlist_at(lists: &[(i32, i32, (i32, i32))]) -> KappaResultHitList {
     hitlist
 }
 
+// DBID hr2c3 review 1 (S2): how far the HSPs of a rank reach, in a subject of any length: a
+// plus frame's places are fixed, a minus frame's count from the subject's end
+// (`stage_e_report::subject_endpoints`), so a holder of another length is checked at the
+// subject's own length.
+#[test]
+fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
+    let mut plus = hitlist(&[(0, 50)]);
+    let mut minus = hitlist(&[(1, 40)]);
+    for (hitlist, frame) in [(&mut plus, 2), (&mut minus, -1)] {
+        for list in hitlist.lists_mut() {
+            let hsp = &mut list.hsps.hsps[0].hsp;
+            hsp.frame = frame;
+            hsp.s_start = 10;
+            hsp.s_end = 20;
+        }
+    }
+    let reaches = HeldReach::by_rank(&[plus, minus], 3);
+    // Frame 2, residues 10-20: bases 32-61.
+    assert_eq!(reaches[0].end(100).unwrap(), 61);
+    assert_eq!(reaches[0].end(1000).unwrap(), 61);
+    // Frame -1, residues 10-20 counted from the end: bases L-30 to L-59 (from 1), whose highest
+    // is L-30.
+    assert_eq!(reaches[1].end(100).unwrap(), 70);
+    assert_eq!(reaches[1].end(1000).unwrap(), 970);
+    // A rank without HSPs reaches nothing.
+    assert_eq!(reaches[2].end(100).unwrap(), 0);
+}
+
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: &[],
+        formats: RunPrefetch::at(&[], None).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -175,6 +202,10 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let reported = of(false);
     assert_eq!(reported.lengths, whole);
     assert!(reported.stores.is_empty());
+    // No holder of another length: the reports show the subjects' own lengths, and no recount
+    // reads letters.
+    assert!(!reported.placements.ranged());
+    assert!(reported.recounted_letters().is_none());
     let letters = reported.letters();
     assert!(matches!(letters, SubjectLetters::Lengths(_)));
     assert_eq!(letters.count(), 2);
@@ -252,7 +283,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
 #[test]
 fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
-    use crate::report::query_bioseq::{QueryBioseqs, QueryRecordRef};
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let id = crate::seqid::parse::parse_ids(b"gb|AAQ00001.1|", 0, &mut |_| {})
         .unwrap()
         .into_iter()
@@ -265,17 +296,20 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
     let record = |h: usize| {
         (h == 0).then_some(QueryRecordRef {
-            believed: &query,
+            believed: Some(&query),
+            local_id: "",
             title: b"query",
             length: 10,
+            letters: &[],
         })
     };
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     let keys = crate::seqid::relation::ReportedKeys {
         own: keys,
         ..Default::default()
     };
-    seen.note(0, 5, &keys, 0..1, 0..1, record, true).unwrap();
+    seen.note(0, 5, (&keys, &query.ids[0]), 0..1, 0..1, record, true)
+        .unwrap();
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
     let hidden = rank_hit_lists(&mut hitlists, &[5, 9], seen.numbered_from(0)).unwrap();
@@ -356,13 +390,13 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(database.db.supports_partial_fetching());
+    assert!(database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0, 0].into_iter());
     let held = stage.held(0).unwrap();
     assert_eq!(held.nt().len(), 70_000);
     drop(held);
-    assert!(stage.damaged(0));
+    assert!(stage.damaged(0).unwrap());
     let whole = format!(
         "{:#}",
         stream.fetched(0, stream.traceback_fetch()).unwrap_err()
@@ -389,14 +423,14 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(!database.db.supports_partial_fetching());
+    assert!(!database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0].into_iter());
     let Err(error) = stage.held(0) else {
         panic!("a whole fetch reads past the reach")
     };
     assert_eq!(format!("{error:#}"), overrun_refusal(&whole_dir));
-    assert!(!stage.damaged(0));
+    assert!(!stage.damaged(0).unwrap());
     drop(stage);
     drop(stream);
     drop(database);
@@ -454,7 +488,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: &formats,
+                formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
             &[],
@@ -577,4 +611,44 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         assert_eq!(format!("{error:#}"), format!("{:#}", crash()));
     }
     std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// The run's prefetch answers each batch and the run at its own limit, which the run reads once
+// (`RunPrefetch::off`, `RunPrefetch::prefetches_subjects`; review 5 of line RG-KB item 9b-2,
+// R5a-N1), not at the environment's (unset here): a positive limit other than `INT_MAX` turns
+// off the prefetch of a batch of more Seq-aligns, the limit 0 that of every batch, the pairwise
+// report (no format) prefetches its subjects at any limit, and the Seq-aligns of outfmt 8 only at
+// `INT_MAX`, every batch then.
+#[test]
+fn the_run_prefetch_answers_at_its_own_limit() {
+    let unset = RunPrefetch::at(&[], None);
+    assert!(!unset.off(0) && !unset.off(usize::MAX));
+    let two = RunPrefetch::at(&[], Some(2));
+    assert!(!two.off(2) && two.off(3));
+    assert!(RunPrefetch::at(&[], Some(0)).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
+    for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
+        assert!(
+            RunPrefetch::at(&[], limit).prefetches_subjects(),
+            "{limit:?}"
+        );
+        let seq_aligns = RunPrefetch {
+            format: shared::PrefetchFormat::of(8, false),
+            ..RunPrefetch::at(&[], limit)
+        };
+        let int_max = limit == Some(i32::MAX);
+        assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
+        assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
+        assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
+    }
+    // The record of the batches before a batch's prefetch walks them at the run's limit too
+    // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query
+    // here) is prefetched, which loads it whole, at the unset limit, and not at the limit 2.
+    let walked = |prefetch: RunPrefetch| {
+        prefetch
+            .loaded_before((&[], &[0..0]), SubjectFetch::Every, shared::XmlCuts::NONE)
+            .subjects(|hits, span| hits.get(span), |_, _| 3, |_, _, loads| [loads])
+            .count()
+    };
+    assert_eq!((walked(unset), walked(two)), (1, 0));
 }

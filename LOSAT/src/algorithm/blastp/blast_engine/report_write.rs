@@ -348,7 +348,9 @@ fn report_iteration(args: &ResolvedBlastpArgs, reports: &BlastpReports<'_>) -> O
 /// PSSM search builds its request with the PSSM and the run's database, so with `-subject`
 /// (`database` false) NCBI's `CExportStrategy` stops there with its engine error, after the
 /// archives of the rounds before (the bl2seq archive of a FASTA query's first round is another
-/// path, `x_Process_SearchDb` is not reached).
+/// path, `x_Process_SearchDb` is not reached). With `-phi_pattern` (item PS8b) the archives of the
+/// rounds after round 1 are written with PHI-BLAST's options handle (`opts_hndl`): round 1's
+/// `EffectiveSearchSpace` and no composition-based mode (`RoundOutcome::phi_handle`).
 fn psi_archive(
     args: &ResolvedBlastpArgs,
     reports: &BlastpReports<'_>,
@@ -380,11 +382,16 @@ fn psi_archive(
         }
         _ => None,
     };
-    let comp_based_stats = pssm.as_ref().map(|_| match args.comp_based_stats.mode {
-        BlastpCompositionMode::NoCompositionBasedStats => 0,
-        BlastpCompositionMode::CompositionBasedStats => 1,
-        BlastpCompositionMode::CompositionMatrixAdjust => 2,
-        BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+    // psiblast `-phi_pattern`'s later rounds: the handle is PHI-BLAST's of round 1, which their
+    // set-up does not reach (`RoundOutcome::phi_handle`).
+    let handle_space = reports.psi_round.and_then(|io| io.phi_handle);
+    let comp_based_stats = pssm.as_ref().filter(|_| handle_space.is_none()).map(|_| {
+        match args.comp_based_stats.mode {
+            BlastpCompositionMode::NoCompositionBasedStats => 0,
+            BlastpCompositionMode::CompositionBasedStats => 1,
+            BlastpCompositionMode::CompositionMatrixAdjust => 2,
+            BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+        }
     });
     Ok(archive::PsiArchive {
         round: crate::report::archive::ArchiveRound {
@@ -398,6 +405,7 @@ fn psi_archive(
             takes_messages: args.app != BlastpApp::Deltablast,
         },
         pssm,
+        handle_space,
     })
 }
 
@@ -409,14 +417,40 @@ fn psi_archive(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-710
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:745-749
 /// The BLAST XML, XML2 and JSON branches of `CBlastFormat::x_PrintStructuredReport`.
+#[inline(always)]
 pub(super) fn write_xml(
     view: &ReportView<'_>,
-    outfmt: BlastpReport,
+    outfmt: (BlastpReport, usize),
     format: &mut FormatOutput<'_>,
     warnings: &mut Option<QueryWarnings<'_>>,
     side_sink: &Option<SideFileSink>,
     query_stats: &impl Fn() -> Vec<XmlStats>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
+) -> Result<()> {
+    write_xml_of::<false>(
+        view,
+        outfmt,
+        format,
+        warnings,
+        side_sink,
+        query_stats,
+        rows_of,
+        None,
+    )
+}
+
+/// `write_xml`; `PHI`: psiblast `-phi_pattern`'s round, whose results are its query's occurrences
+/// (`write_phi_xml` of `phi`).
+#[allow(clippy::too_many_arguments)]
+fn write_xml_of<const PHI: bool>(
+    view: &ReportView<'_>,
+    (outfmt, format_index): (BlastpReport, usize),
+    format: &mut FormatOutput<'_>,
+    warnings: &mut Option<QueryWarnings<'_>>,
+    side_sink: &Option<SideFileSink>,
+    query_stats: &impl Fn() -> Vec<XmlStats>,
+    rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
+    phi: Option<PhiPairwise<'_>>,
 ) -> Result<()> {
     let ReportView {
         args,
@@ -522,20 +556,23 @@ pub(super) fn write_xml(
             }
         };
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
-    let xml_stats = query_stats();
     // The messages of each query's result: the same ones the warnings of the other
     // formats write (`query_warning_lines`).
     let xml_messages: Vec<Vec<String>> = query_records
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
-            // rpsblast over several volumes keeps no warning in the merged results
+            // rpsblast over several volumes keeps no warning in the merged results, nor does a
+            // later subject's result of deltablast's round 1 of a subject set
             // (`query_warning_lines`).
-            if rps_multi_volume {
+            if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 return Vec::new();
             }
             let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
+                crate::algorithm::psiblast::rounds::searched_letters(
+                    reports.psi_round,
+                    record.seq(),
+                ),
                 query_valid[q_idx],
                 reports.x_queries_before + q_idx < reports.identity_warned,
                 filtered_empty && !query_batch_skipped[q_idx],
@@ -548,24 +585,55 @@ pub(super) fn write_xml(
             messages
         })
         .collect();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:293-294
+    // PHI-BLAST's results (`CLocalBlast`'s) carry the query's masks (`query_record_masks`),
+    // unlike psiblast's other rounds (`result_query_masks`), as in its pairwise report.
+    let result_masks = if phi.is_some() {
+        query_record_masks(query_frames, &ranges.query_input.placements)
+    } else {
+        result_query_masks(args.app, query_frames, &ranges.query_input.placements)
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-224
     // The result of a batch that NCBI did not search has no masks (rpsblast's merge of several
     // volumes takes volume 0's, rpsblast_local.cpp:174-175): XML2 and JSON list none for its
     // queries, which have an alignment set there (`no_alignment_set`).
-    let xml_masks: Vec<Vec<crate::report::blast_xml::QueryMask>> =
-        result_query_masks(args.app, query_frames, &ranges.query_input.placements)
-            .into_iter()
-            .zip(query_batch_skipped)
-            .map(|(masks, &skipped)| {
-                if skipped {
-                    return Vec::new();
-                }
-                masks
-                    .into_iter()
-                    .map(|(from, to)| crate::report::blast_xml::QueryMask { from, to, frame: 0 })
-                    .collect()
-            })
-            .collect();
+    let xml_masks: Vec<Vec<crate::report::blast_xml::QueryMask>> = result_masks
+        .into_iter()
+        .zip(query_batch_skipped)
+        .map(|(masks, &skipped)| {
+            if skipped {
+                return Vec::new();
+            }
+            masks
+                .into_iter()
+                .map(|(from, to)| crate::report::blast_xml::QueryMask { from, to, frame: 0 })
+                .collect()
+        })
+        .collect();
+    // psiblast `-phi_pattern`: the XML2 and JSON documents write PHI-BLAST's results, one per
+    // pattern occurrence (`phi_xml_results`), in place of the queries' own (BLAST XML's are
+    // `write_phi_xml`'s).
+    let phi = if PHI { phi } else { None };
+    let mut phi_results = phi
+        .filter(|_| xml2_kind.is_some())
+        .map(|phi| phi_xml_results(&phi, query_records, query_lengths, &xml_masks));
+    let (xml_stats, xml_messages, xml_masks, xml_searched) = match phi_results.as_mut() {
+        Some(results) => (
+            std::mem::take(&mut results.stats),
+            std::mem::take(&mut results.messages),
+            std::mem::take(&mut results.masks),
+            std::mem::take(&mut results.searched),
+        ),
+        // A query without NCBI's alignment set (`no_alignment_set`: of a batch that the search
+        // skipped, every query in it invalid, but for the merge of several volumes): XML2 and
+        // JSON write no `hits` and add to its message.
+        None => (
+            query_stats(),
+            xml_messages,
+            xml_masks,
+            no_alignment_set.iter().map(|&none| !none).collect(),
+        ),
+    };
     let database_length = |rank: usize| view.held.length(rank, subjects[rank].aa_len);
     // The length of each record itself (`-subject_loc` searches part of it).
     let record_length = |s_idx: usize| {
@@ -609,8 +677,12 @@ pub(super) fn write_xml(
         },
     };
     let query_names = crate::report::record::QueryNames {
-        records: query_records,
-        searched_lengths: query_lengths,
+        records: phi_results
+            .as_ref()
+            .map_or(query_records, |results| &results.records),
+        searched_lengths: phi_results
+            .as_ref()
+            .map_or(query_lengths, |results| &results.lengths),
         placements: &ranges.query_input.placements,
     };
     let domain_fmt = args.domain_formatter.as_deref();
@@ -650,7 +722,9 @@ pub(super) fn write_xml(
             program: args.report_program(),
             app: formatter_app.ncbi_name(),
             version: &version,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
             reference: match formatter_app {
+                _ if args.phi_report.is_some() => crate::report::blast_xml::REFERENCE_PHI_BLAST,
                 BlastpApp::Psiblast => crate::report::blast_xml::REFERENCE_COMP_BASED_STATS,
                 BlastpApp::Deltablast => crate::report::blast_xml::REFERENCE_DELTA_BLAST,
                 _ => crate::report::blast_xml::REFERENCE_GAPPED_BLAST,
@@ -663,22 +737,23 @@ pub(super) fn write_xml(
                 .map_or(args.scoring.gap_extend, |formatter| formatter.gap_extend),
             reward_penalty: None,
             filter,
-            pattern: None,
+            pattern: args.report_pattern(),
             db_num: xml_database.map_or(0, |shown| shown.num_sequences),
             db_len: xml_database.map_or(0, |shown| shown.total_letters),
             db_len_overflow: xml_database.is_some_and(|shown| shown.total_letters_overflow),
+            db_lines: xml_database.map_or(&[], |shown| shown.reopen_cerr.as_slice()),
             positives: Some(&positives),
         },
         queries: &query_names,
         stats: xml_stats,
         messages: xml_messages,
+        message_records: phi_results
+            .as_ref()
+            .map(|results| &results.message_records[..]),
         subjects: xml_subjects,
         taxdb_notes: xml_taxdb_notes,
         masks: xml_masks,
-        // A query without NCBI's alignment set (`no_alignment_set`: of a batch that the search
-        // skipped, every query in it invalid, but for the merge of several volumes): XML2 and
-        // JSON write no `hits` and add to its message.
-        searched: no_alignment_set.iter().map(|&none| !none).collect(),
+        searched: xml_searched,
         program: formatter_app.name(),
         program_type: formatter_app.program_type(),
         epilog: reports.epilog,
@@ -693,16 +768,55 @@ pub(super) fn write_xml(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
+        run_queries: reports.all_searched_queries,
+        follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
+        results: phi_results.as_ref().map(|results| &results.results[..]),
     };
+    if PHI && xml2_kind.is_none() {
+        if let Some(phi) = phi {
+            write_phi_xml(view, &xml, phi, &mut writer, warnings)?;
+            writer.flush()?;
+            return Ok(());
+        }
+    }
     // The rows of the queries' HSPs (`query_rows`), one query at a time: the document
     // reads their letters query by query and formats them serially, so a window of
     // several queries would hold more rows for no gain (300 proteins x Swiss-Prot,
     // 8 threads: 46.0 MB with windows, 39.6 MB a query at a time, the same time).
-    let mut xml_rows = query_rows::QueryRows::new(
-        (0..hit_lists.len()).map(|q_idx| q_idx..q_idx + 1).collect(),
-        pairwise_hits.as_deref().map(Vec::as_slice),
-        rows_of,
-    );
+    // PHI-BLAST's: a result's rows are made from its batch's searched query, then carry the
+    // result's index (as in `write_custom_tabular`).
+    let phi_rows = |window: Range<usize>| -> Result<Vec<PairwiseHit>> {
+        let (Some(phi), Some(results)) = (phi.as_ref(), phi_results.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        let mut all = Vec::new();
+        for index in window {
+            let mut rows = (phi.rows_of_lists)(
+                std::slice::from_ref(&results.lists[index]),
+                results.searched_queries[index],
+            )?;
+            for row in &mut rows {
+                row.hit.q_idx = index as u32;
+            }
+            all.extend(rows);
+        }
+        Ok(all)
+    };
+    let hit_lists = phi_results
+        .as_ref()
+        .map_or(hit_lists, |results| &results.lists[..]);
+    let mut xml_rows = match phi_results.as_ref() {
+        Some(_) => query_rows::QueryRows::new(
+            (0..hit_lists.len()).map(|index| index..index + 1).collect(),
+            None,
+            &phi_rows,
+        ),
+        None => query_rows::QueryRows::new(
+            (0..hit_lists.len()).map(|q_idx| q_idx..q_idx + 1).collect(),
+            pairwise_hits.as_deref().map(Vec::as_slice),
+            rows_of,
+        ),
+    };
     match xml2_kind {
         None => blast_xml::write_blastp_xml(
             &xml,
@@ -713,46 +827,31 @@ pub(super) fn write_xml(
             warnings.as_mut(),
         )?,
         Some(kind) => {
-            // gap costs only for a gapped search, `cbs` when the composition-based
-            // statistics are on (blastxml2_format.cpp:531-546).
-            let params = crate::report::blast_xml2::Xml2Run {
-                target: if database.is_some() {
-                    crate::report::blast_xml2::Xml2Target::Database
-                } else {
-                    crate::report::blast_xml2::Xml2Target::Subjects(subject_records.len())
-                },
-                subject_names: if database.is_some() {
-                    None
-                } else {
-                    crate::report::blast_xml2::subject_names(
-                        subject_records.iter().map(FastaRecord::believed),
-                    )
-                },
-                gapped: !args.ungapped,
-                cbs: match args.comp_based_stats.mode {
-                    BlastpCompositionMode::NoCompositionBasedStats => 0,
-                    BlastpCompositionMode::CompositionBasedStats => 1,
-                    BlastpCompositionMode::CompositionMatrixAdjust => 2,
-                    BlastpCompositionMode::ForceFullMatrixAdjust => 3,
-                },
-                query_gencode: None,
-                db_gencode: None,
-                // psiblast is an iterative search (`ProgramType::is_iterative`; its XML2 and
-                // JSON documents are refused, `psiblast::args::writes_outfmt`).
-                program_type: formatter_app.program_type(),
-            };
+            // A psiblast round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm`
+            // and `-in_msa` (a later round searches a PSSM of either, `PsiRoundIo::fasta_query`).
+            let fasta_queries = reports
+                .psi_round
+                .map_or(args.psi_search.is_none(), |io| io.fasta_query);
+            // Its report is made after NCBI drops its batch where it is the batch's last report
+            // (`ScopeRecords::dropped`).
+            let last_of_batch = reports
+                .scope_records
+                .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
-                params,
+                blastp_xml2_run(
+                    args,
+                    database.is_some(),
+                    subject_records,
+                    (fasta_queries, last_of_batch),
+                ),
                 args.out.as_deref(),
                 side_sink.as_ref(),
             );
-            // EXPERIMENT (LOSAT_X_BPQBLOCK): a block continues the document
-            // of the blocks before it and hands its state on.
-            if let Some(carry) = reports.x_xml2_carry {
-                document
-                    .document_mut()
-                    .resume(std::mem::take(&mut *carry.lock().expect("the carry")));
+            // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
+            // document of the calls before it and hands its state on (`Xml2Carries`).
+            if let Some(carries) = reports.xml2_carries {
+                document.document_mut().resume(carries.take(format_index));
             }
             blast_xml::write_blastp_xml(
                 &xml,
@@ -762,14 +861,361 @@ pub(super) fn write_xml(
                 &mut writer,
                 warnings.as_mut(),
             )?;
-            if let Some(carry) = reports.x_xml2_carry {
-                *carry.lock().expect("the carry") = document.document_mut().take_carry();
+            if let Some(carries) = reports.xml2_carries {
+                carries.put(format_index, document.document_mut().take_carry());
             }
         }
     }
     // Flushed when written, as the other reports are.
     writer.flush()?;
     Ok(())
+}
+
+/// psiblast `-phi_pattern`: outfmt 5 of PHI-BLAST's round (`x_PrintStructuredReport` of each
+/// occurrence's result, `PrintPhiResult`): each batch's results, one `Iteration` for each
+/// occurrence of its query with letters (one without a Seq-align set where nothing is searched),
+/// numbered on from the document's results before (`x_queries_before`), under the id, title and
+/// length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
+/// 1998 reference and `Parameters_pattern`). A searched result's statistics are
+/// the pattern's (`Statistics_hsp-len` its minimum length, the search space, the table's Lambda,
+/// K and H); its query masks are the query record's (`GetMaskedQueryRegions` of each
+/// occurrence). The warnings of a batch's queries come before its results.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2024-2036
+#[cold]
+fn write_phi_xml(
+    view: &ReportView<'_>,
+    xml: &blast_xml::BlastpXml<'_>,
+    phi: PhiPairwise<'_>,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    warnings: &mut Option<QueryWarnings<'_>>,
+) -> Result<()> {
+    use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
+    let ReportView {
+        reports,
+        ranges,
+        query_records,
+        query_frames,
+        query_lengths,
+        ..
+    } = *view;
+    let record_masks = query_record_masks(query_frames, &ranges.query_input.placements);
+    let mut document = crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before);
+    for (batch_index, batch) in phi.call.batches.iter().enumerate() {
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
+        let search = phi.call.search_of(batch);
+        let occ_lists = match search {
+            Some(_) => phi.call.occurrence_lists(batch.searched),
+            None => &[][..],
+        };
+        let result_queries = phi.call.result_queries(batch);
+        // The HSPs of a result carry its index, which its rows and its `Iteration` read.
+        let lists: Vec<Option<BlastpHitList>> = result_queries
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                occ_lists.get(index).cloned().flatten().map(|mut list| {
+                    for hsp_list in &mut list.hsplist_array {
+                        for hsp in &mut hsp_list.hsps {
+                            hsp.q_idx = index as u32;
+                        }
+                    }
+                    list
+                })
+            })
+            .collect();
+        let records: Vec<FastaRecord> = result_queries
+            .iter()
+            .map(|&q_idx| query_records[q_idx].clone())
+            .collect();
+        let lengths: Vec<usize> = result_queries
+            .iter()
+            .map(|&q_idx| query_lengths[q_idx])
+            .collect();
+        let placements = crate::blastinput::seq_range::Placements(
+            result_queries
+                .iter()
+                .filter_map(|&q_idx| ranges.query_input.placements.get(q_idx))
+                .collect(),
+        );
+        let names = crate::report::record::QueryNames {
+            records: &records,
+            searched_lengths: &lengths,
+            placements: &placements,
+        };
+        // The statistics of the batch's first query's context, as its footer
+        // (`PhiCall::footer`): none without NCBI's Karlin block or letters in that context.
+        let footer = phi.call.footer(batch);
+        let stats = result_queries
+            .iter()
+            .map(|_| match (search, footer) {
+                (Some(search), PhiFooter::Searched) => XmlStats {
+                    hsp_len: search.pattern.min_match_length as i32,
+                    eff_space: search.search_space,
+                    kappa: search.karlin.k,
+                    lambda: search.karlin.lambda,
+                    entropy: search.karlin.h,
+                },
+                _ => XmlStats::NONE,
+            })
+            .collect();
+        // Each result's messages are those of its batch's query of the same index
+        // (`PhiCall::message_queries`), under that query's id.
+        let message_queries = phi.call.message_queries(batch);
+        let message_records: Vec<FastaRecord> = message_queries
+            .iter()
+            .map(|&q_idx| query_records[q_idx.unwrap_or(batch.first())].clone())
+            .collect();
+        let masks = result_queries
+            .iter()
+            .map(|&q_idx| {
+                record_masks
+                    .get(q_idx)
+                    .into_iter()
+                    .flatten()
+                    .map(|&(from, to)| crate::report::blast_xml::QueryMask { from, to, frame: 0 })
+                    .collect()
+            })
+            .collect();
+        let last = batch_index + 1 == phi.call.batches.len();
+        let batch_xml = blast_xml::BlastpXml {
+            queries: &names,
+            stats,
+            messages: message_queries
+                .iter()
+                .map(|&q_idx| q_idx.map_or_else(Vec::new, |q_idx| phi.messages[q_idx].clone()))
+                .collect(),
+            message_records: Some(&message_records),
+            taxdb_notes: Default::default(),
+            masks,
+            searched: result_queries
+                .iter()
+                .map(|&q_idx| search.is_some() && xml.searched[q_idx])
+                .collect(),
+            epilog: xml.epilog && last,
+            stops: xml.stops && last,
+            query_scopes: None,
+            results: None,
+            ..*xml
+        };
+        let searched = batch.searched;
+        let entry_rows = |window: Range<usize>| -> Result<Vec<PairwiseHit>> {
+            let mut all = Vec::new();
+            for index in window {
+                let mut rows = (phi.rows_of_lists)(
+                    std::slice::from_ref(&occ_lists.get(index).cloned().flatten()),
+                    searched,
+                )?;
+                for row in &mut rows {
+                    row.hit.q_idx = index as u32;
+                }
+                all.extend(rows);
+            }
+            Ok(all)
+        };
+        let mut rows = query_rows::QueryRows::new(
+            (0..lists.len()).map(|index| index..index + 1).collect(),
+            None,
+            &entry_rows,
+        );
+        blast_xml::write_blastp_xml(
+            &batch_xml,
+            &mut document,
+            &lists,
+            &mut rows,
+            writer,
+            batch_warnings.as_deref_mut(),
+        )?;
+    }
+    Ok(())
+}
+
+/// What the XML2 and JSON documents of blastp's, psiblast's and rpsblast's run need beyond outfmt
+/// 5's (`blast_xml2::Xml2Run`): the search's target (a `database`, else the `-subject` records
+/// `subject_records`), the gap costs of a gapped search, `cbs` when the composition-based
+/// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
+/// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped
+/// its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm`
+/// or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
+pub(super) fn blastp_xml2_run(
+    args: &ResolvedBlastpArgs,
+    database: bool,
+    subject_records: &[FastaRecord],
+    (fasta_queries, last_of_batch): (bool, bool),
+) -> crate::report::blast_xml2::Xml2Run {
+    let program_type = args.xml2_program_type();
+    crate::report::blast_xml2::Xml2Run {
+        target: if database {
+            crate::report::blast_xml2::Xml2Target::Database
+        } else {
+            crate::report::blast_xml2::Xml2Target::Subjects(subject_records.len())
+        },
+        subject_names: if database {
+            None
+        } else {
+            crate::report::blast_xml2::subject_names(
+                subject_records.iter().map(FastaRecord::believed),
+            )
+        },
+        gapped: !args.ungapped,
+        cbs: match args.comp_based_stats.mode {
+            // NCBI's formatter has the first options handle's mode: PHI-BLAST's round 1, without
+            // composition-based statistics, also in the rounds after it (`phi_report`).
+            _ if args.phi_report.is_some() => 0,
+            BlastpCompositionMode::NoCompositionBasedStats => 0,
+            BlastpCompositionMode::CompositionBasedStats => 1,
+            BlastpCompositionMode::CompositionMatrixAdjust => 2,
+            BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+        },
+        query_gencode: None,
+        db_gencode: None,
+        program_type,
+        query_dropped: crate::report::blast_xml2::queries_dropped(
+            !database,
+            program_type.is_some_and(crate::report::record::ProgramType::is_iterative),
+            fasta_queries,
+            last_of_batch,
+        ),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2230
+/// The end of psiblast's XML2 or JSON document of kind `kind` after the last round of its last
+/// query (`PrintEpilog`): the held report of that query's rounds (`carry`, the state that the
+/// rounds' calls handed on, `Xml2Carries`), then the document's end, with the posts of the held
+/// report on the run's diagnostics (`write_document_end`). `params` is the run's
+/// (`blastp_xml2_run`).
+pub(super) fn write_xml2_round_end(
+    args: &ResolvedBlastpArgs,
+    (kind, params): (
+        crate::report::blast_xml2::Xml2Kind,
+        crate::report::blast_xml2::Xml2Run,
+    ),
+    carry: crate::report::blast_xml2::Xml2Carry,
+    format: &mut FormatOutput<'_>,
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<()> {
+    let side_sink = format.sink.side_files().cloned();
+    let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
+        kind,
+        params,
+        args.out.as_deref(),
+        side_sink.as_ref(),
+    );
+    document.document_mut().resume(carry);
+    let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
+    let mut buf = Vec::new();
+    let written = crate::report::blast_xml::StructuredXml::finish(&mut document, &mut buf);
+    let mut warnings = QueryWarnings::of_posts(&[], args.archive.as_ref(), diagnostics);
+    crate::report::query_warnings::write_document_end(
+        written,
+        &buf,
+        &mut document,
+        args.app.ncbi_name(),
+        &mut writer,
+        Some(&mut warnings),
+    )?;
+    writer.flush()?;
+    Ok(())
+}
+
+/// PHI-BLAST's results as the XML2 and JSON documents write them (`phi_xml_results`), by result.
+#[derive(Default)]
+struct PhiXmlResults {
+    results: Vec<blast_xml::XmlResult>,
+    /// The record, length and masks of the query each result shows (its batch's first).
+    records: Vec<FastaRecord>,
+    lengths: Vec<usize>,
+    masks: Vec<Vec<crate::report::blast_xml::QueryMask>>,
+    /// The result's hit list (`PhiCall::occurrence_lists`; none for a result without a Seq-align
+    /// set) and the batch's searched query, whose values make its rows (`PhiBatch::searched`).
+    lists: Vec<Option<BlastpHitList>>,
+    searched_queries: Vec<usize>,
+    stats: Vec<XmlStats>,
+    messages: Vec<Vec<String>>,
+    /// The record of the query whose messages the result carries, under whose id they are
+    /// (`PhiCall::message_queries`, `BlastpXml::message_records`, as `write_phi_xml`'s).
+    message_records: Vec<FastaRecord>,
+    /// Whether the result has a Seq-align set (`BlastpXml::searched`).
+    searched: Vec<bool>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:263-281
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:546-549
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:1112-1115
+/// psiblast `-phi_pattern` with outfmt 13 to 16 (item PS15b-4): the results of PHI-BLAST's call
+/// `phi` as the formatter takes them, a batch after another (`PhiCall::result_queries`): one per
+/// pattern occurrence of the batch's searched query, each shown as the batch's first query (its
+/// record `query_records`, length `query_lengths` and masks `masks`: NCBI gives every result the
+/// masks of the batch's first), or, where nothing is searched (`PhiCall::no_statistics`), one per
+/// query without a Seq-align set. Result `i` carries the messages of the batch's query `i`
+/// (`PhiCall::message_queries`, `PhiPairwise::messages`). Every result's statistics are those of
+/// the batch's context 0: the pattern's least match length (NCBI keeps it as the context's length adjustment, `hsp-len`), the
+/// pattern's search space and the table's Karlin block (`kappa`, `lambda`, `entropy`); the -1
+/// blocks and zeros where that context is not valid (a first query without letters,
+/// `PhiBatch::shows_gaps`) or nothing is searched.
+#[cold]
+#[inline(never)]
+fn phi_xml_results(
+    phi: &PhiPairwise<'_>,
+    query_records: &[FastaRecord],
+    query_lengths: &[usize],
+    masks: &[Vec<crate::report::blast_xml::QueryMask>],
+) -> PhiXmlResults {
+    let call = phi.call;
+    let mut out = PhiXmlResults::default();
+    for batch in &call.batches {
+        let search = call.search_of(batch);
+        let lists = match search {
+            Some(_) => call.occurrence_lists(batch.searched),
+            None => &[][..],
+        };
+        let stats = match search {
+            Some(search) if !batch.shows_gaps() => XmlStats {
+                // A searched query holds the pattern, so its least match length is below the
+                // query's letters (`phi_search::engine`): an `Int4`.
+                hsp_len: i32::try_from(search.pattern.min_match_length).unwrap_or(i32::MAX),
+                eff_space: search.search_space,
+                kappa: search.karlin.k,
+                lambda: search.karlin.lambda,
+                entropy: search.karlin.h,
+            },
+            _ => XmlStats::NONE,
+        };
+        let first = batch.first();
+        let message_queries = call.message_queries(batch);
+        for (index, query) in call.result_queries(batch).into_iter().enumerate() {
+            out.results.push(blast_xml::XmlResult {
+                query,
+                warned: batch.queries.end,
+                searched: batch.searched,
+            });
+            out.records.push(query_records[query].clone());
+            out.lengths.push(query_lengths[query]);
+            out.masks.push(masks[first].clone());
+            out.lists.push(lists.get(index).cloned().flatten());
+            out.searched_queries.push(batch.searched);
+            out.stats.push(stats);
+            out.messages.push(
+                message_queries[index]
+                    .and_then(|message_query| phi.messages.get(message_query))
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            out.message_records
+                .push(query_records[message_queries[index].unwrap_or(first)].clone());
+            out.searched.push(search.is_some());
+        }
+    }
+    out
 }
 
 /// PHI-BLAST's outfmt 0 (`write_pairwise`): the call's searches and the rows of a query's hit
@@ -783,47 +1229,69 @@ pub(super) struct PhiPairwise<'a> {
     /// Each query's messages as PHI-BLAST's report writes them before the query's report
     /// (`report_prep::phi_result_warnings`).
     pub(super) result_warnings: &'a [Vec<u8>],
+    /// Each query's messages (`report_prep::phi_query_messages`), which the structured documents
+    /// write in the message of each result that carries them (`PhiCall::message_queries`): BLAST
+    /// XML's `Iteration_message` (`write_phi_xml`), the XML2 and JSON `message`
+    /// (`phi_xml_results`).
+    pub(super) messages: &'a [Vec<String>],
 }
 
 impl<'a> PhiPairwise<'a> {
     /// The reports of PHI-BLAST's call `call` (`None` without a pattern) with its queries'
-    /// messages `result_warnings` (`None` likewise).
+    /// messages `messages` and their warnings `result_warnings` (`None` likewise).
     #[allow(clippy::type_complexity)]
     pub(super) fn of(
         call: Option<&'a super::phi_hooks::PhiCall>,
         rows_of_lists: &'a dyn Fn(&[Option<BlastpHitList>], usize) -> Result<Vec<PairwiseHit>>,
-        result_warnings: Option<&'a [Vec<u8>]>,
+        (messages, result_warnings): (Option<&'a [Vec<String>]>, Option<&'a [Vec<u8>]>),
     ) -> Option<Self> {
-        call.zip(result_warnings)
-            .map(|(call, result_warnings)| Self {
+        call.zip(messages.zip(result_warnings))
+            .map(|(call, (messages, result_warnings))| Self {
                 call,
                 rows_of_lists,
                 result_warnings,
+                messages,
             })
     }
 }
 
-/// psiblast `-phi_pattern` (item PS8a): the report of format `outfmt` of PHI-BLAST's call
-/// `phi`: outfmt 0 (`write_pairwise`), the custom tabular reports (`write_custom_tabular`), outfmt 6
-/// and 7 (`write_phi_text`), and NCBI's engine error of outfmt 8, 9 and 12, whose Seq-annot writer
-/// does not take the program (`ProgramNameToEnum`), at the first result with an alignment; a call
-/// without one (no hit, or without NCBI's Karlin block, `PhiCall::no_statistics`) writes nothing,
-/// and no error. LOSAT refuses the other formats with a pattern (`phi_hooks::phi_limits`).
+/// psiblast `-phi_pattern` (items PS8a, PS8b, PS15b-4): the report of format `outfmt` of
+/// PHI-BLAST's call `phi`: outfmt 0 to 4 (`write_pairwise`), 5 (`write_phi_xml`), the XML2 and
+/// JSON documents of outfmt 13 to 16 (`write_xml_of` of the call's results, `phi_xml_results`),
+/// the custom tabular reports and 18 (`write_custom_tabular`), outfmt 6 and 7 (`write_phi_text`),
+/// 11 (`write_phi_archive_round`), and NCBI's engine error of outfmt 8, 9 and 12, whose Seq-annot
+/// writer does not take the program (`ProgramNameToEnum`), at the first result with an alignment;
+/// a call without one (no hit, or without NCBI's Karlin block, `PhiCall::no_statistics`) writes
+/// nothing, and no error.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1658-1664
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-706
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_phi_report(
     view: &ReportView<'_>,
-    outfmt: BlastpReport,
+    (outfmt, format_index): (BlastpReport, usize),
     phi: PhiPairwise<'_>,
     format: &mut FormatOutput<'_>,
-    warnings: &mut Option<QueryWarnings<'_>>,
-    probe: &mut Option<FormatProbe<'_>>,
-    pairwise_shown: &Option<BTreeSet<usize>>,
+    (warnings, probe, pairwise_shown, side_sink): (
+        &mut Option<QueryWarnings<'_>>,
+        &mut Option<FormatProbe<'_>>,
+        &Option<BTreeSet<usize>>,
+        &Option<SideFileSink>,
+    ),
+    query_stats: &impl Fn() -> Vec<XmlStats>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
 ) -> Result<()> {
     match outfmt {
+        BlastpReport::Xml | BlastpReport::Xml2(_) => write_xml_of::<true>(
+            view,
+            (outfmt, format_index),
+            format,
+            warnings,
+            side_sink,
+            query_stats,
+            rows_of,
+            Some(phi),
+        ),
         BlastpReport::Pairwise(pairwise) => write_pairwise(
             view,
             pairwise,
@@ -860,10 +1328,61 @@ pub(super) fn write_phi_report(
                 )),
             }
         }
-        BlastpReport::Xml | BlastpReport::Xml2(_) | BlastpReport::Archive => Err(anyhow::anyhow!(
-            "LOSAT internal error: a PHI-BLAST report of a format that LOSAT refuses with -phi_pattern"
-        )),
+        BlastpReport::Archive => {
+            write_phi_archive_round(view, phi, format, warnings, probe, rows_of)
+        }
     }
+}
+
+/// psiblast `-phi_pattern` with outfmt 11 (item PS8b): PHI-BLAST's round is not written as an
+/// archive (`PrintPhiResult` writes the structured formats only, and the archive is none of them),
+/// but as its outfmt 0 report (`write_pairwise`) without the prolog and the epilog, which NCBI's
+/// formatter writes for no archive. The subjects that it shows are those of the final lists,
+/// whose titles are checked first, as the loop over the formats checks a pairwise format's
+/// (`check_pairwise_shown_titles`). The rounds after it write their archives (`write_archive`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2024-2037
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-361
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2237-2238
+#[cold]
+#[inline(never)]
+fn write_phi_archive_round(
+    view: &ReportView<'_>,
+    phi: PhiPairwise<'_>,
+    format: &mut FormatOutput<'_>,
+    warnings: &mut Option<QueryWarnings<'_>>,
+    probe: &mut Option<FormatProbe<'_>>,
+    rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
+) -> Result<()> {
+    let pairwise = crate::report::pairwise::PairwiseView::Pairwise;
+    let shown: BTreeSet<usize> = view
+        .hit_lists
+        .iter()
+        .flatten()
+        .flat_map(|hit_list| hit_list.hsplist_array.iter().take(hit_list.hsplist_count))
+        .flat_map(|hsp_list| &hsp_list.hsps)
+        .map(|hsp| hsp.s_idx as usize)
+        .collect();
+    super::check_pairwise_shown_titles(view, pairwise, rows_of, &shown)?;
+    let reports = super::BlastpReports {
+        x_prolog: false,
+        epilog: false,
+        ..*view.reports
+    };
+    let view = ReportView {
+        reports: &reports,
+        ..*view
+    };
+    write_pairwise(
+        &view,
+        pairwise,
+        format,
+        warnings,
+        probe,
+        &Some(shown),
+        rows_of,
+        Some(phi),
+    )
 }
 
 /// Outfmt 0 to 4: the pairwise report of the queries (`write_blastp_pairwise_window`), or psiblast's
@@ -988,6 +1507,8 @@ pub(super) fn write_pairwise(
             .domain_formatter
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
+        unconverted: None,
+        rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`
     // (the file's values).
@@ -995,7 +1516,7 @@ pub(super) fn write_pairwise(
     let psi_report_karlin = args
         .psi_search
         .as_deref()
-        .map(|psi| pssm_hooks::psi_karlin(psi, contexts, &gapped_params));
+        .map(|psi| pssm_hooks::report_karlin(args, psi, contexts, &gapped_params));
     // The titles are written as bytes by query index (`query_titles`);
     // `query_name` stays empty (`BlastpPairwiseQuery` is BLASTX's too).
     let mut pairwise_queries: Vec<BlastpPairwiseQuery> = query_lengths
@@ -1081,82 +1602,18 @@ pub(super) fn write_pairwise(
         windows.push(0..0);
     }
     for window in windows {
-        // PHI-BLAST: each batch's report of its occurrences' rows (`phi_round`); the epilog
-        // after the loop. Its results carry the query's masks (each occurrence's
-        // `GetMaskedQueryRegions`, shown in lower case: `query_record_masks`), unlike psiblast's
-        // other rounds (`result_query_masks`), and no subject's masks: NCBI's PHI-BLAST report
-        // sets none (no `SetSubjectMasks`, so `-lcase_masking` shows a subject's letters in upper
-        // case).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2155-2187
+        // PHI-BLAST: each batch's report of its occurrences' rows (`write_phi_window`); the
+        // epilog after the loop.
         if let Some(phi) = phi.as_ref() {
-            let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
-            let phi_query_masks =
-                (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
-            use crate::report::pairwise::psiblast_round::phi_round;
-            for q_idx in window {
-                // A batch's report is headed by its first query (`PhiBatch`).
-                let Some(batch) = phi.call.batch_at(q_idx) else {
-                    continue;
-                };
-                // Without NCBI's Karlin block no query is searched (`PhiCall::no_statistics`):
-                // the report has no pattern block and no hits.
-                let search = phi.call.search_of(batch);
-                let occurrences = search.map_or(&[][..], |search| &search.occurrences[..]);
-                let occ_lists = phi.call.occurrence_lists(batch.searched);
-                let mut occurrence_hits = Vec::with_capacity(occurrences.len());
-                for occurrence in 0..occurrences.len() {
-                    let mut rows = match occ_lists.get(occurrence) {
-                        Some(slot @ Some(_)) => {
-                            (phi.rows_of_lists)(std::slice::from_ref(slot), batch.searched)?
-                        }
-                        _ => Vec::new(),
-                    };
-                    // The rows' query masks as the other reports' (`set_row_masks`); psiblast
-                    // refuses `-html`, so no spans are kept.
-                    if let Some(query_masks) = phi_query_masks.as_deref() {
-                        if !rows.is_empty() {
-                            let no_masks = Default::default();
-                            let pairs = report_view.row_pairs(&rows);
-                            set_row_masks(
-                                &mut rows,
-                                Some(query_masks),
-                                [&no_masks, &no_masks],
-                                &pairs,
-                                None,
-                            );
-                        }
-                    }
-                    occurrence_hits.push(rows);
-                }
-                let info = search.map(|search| phi_round::PhiQueryInfo {
-                    text: &search.pattern.text,
-                    probability: search.pattern.probability,
-                    occurrences: occurrences
-                        .iter()
-                        .map(|occurrence| (occurrence.offset as u32, occurrence.length as u32))
-                        .collect(),
-                });
-                phi_round::write_phi_round_report(
-                    &occurrence_hits,
-                    batch.queries.clone(),
-                    &phi.call.result_warnings(batch, phi.result_warnings),
-                    info.as_ref(),
-                    phi.call.footer(batch),
-                    &mut writer,
-                    &pairwise_config,
-                    &pairwise_queries,
-                    query_titles,
-                    subject_titles,
-                    listed_parsed,
-                    listed_sources,
-                    hit_loads,
-                    &pairwise_report,
-                    pairwise_database.as_ref(),
-                    probe.as_mut(),
-                    warnings.as_mut(),
-                )
-                .map_err(crate::cli::NativeError::of_writer)?;
-            }
+            write_phi_window(
+                report_view,
+                phi,
+                window,
+                &mut writer,
+                (&pairwise_config, &pairwise_queries, &pairwise_report),
+                probe,
+                warnings,
+            )?;
             continue;
         }
         let mut rows: std::borrow::Cow<'_, [PairwiseHit]> = match pairwise_hits.as_deref() {
@@ -1182,7 +1639,7 @@ pub(super) fn write_pairwise(
                     ordinal,
                 )?;
                 Some(db_mask::shown_db_subject_masks(
-                    &rows,
+                    db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
                         db_mask::subject_id_keys(
@@ -1204,6 +1661,7 @@ pub(super) fn write_pairwise(
                     query_placements: &ranges.query_input.placements,
                     subjects,
                     shown_subjects,
+                    held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
                     show_gis: args.show_gis,
@@ -1307,15 +1765,151 @@ pub(super) fn write_pairwise(
         // A subject whose load throws may end the run there (`x_pairwise_par::alignment_end`).
         .map_err(crate::cli::NativeError::of_writer)?;
     }
-    // PHI-BLAST: psiblast's epilog after the last query (`PrintEpilog`; `-phi_pattern` refuses
-    // `-html` in `phi_hooks::phi_limits`, so the epilog is plain).
+    // PHI-BLAST: psiblast's epilog after the last query (`PrintEpilog`).
     if phi.is_some() && reports.epilog && !prolog_only {
         crate::report::pairwise::psiblast_round::write_psiblast_epilog(
             &mut writer,
             &pairwise_report,
             pairwise_database.as_ref(),
-            false,
+            args.html.is_some(),
         )
+        .map_err(crate::cli::NativeError::of_writer)?;
+    }
+    Ok(())
+}
+
+/// psiblast `-phi_pattern`: the outfmt 0 to 4 reports of the window `window` of queries
+/// (`write_pairwise`'s; the prolog is the run's, before the search: `write_pairwise_prologs`):
+/// each batch's report of its occurrences' rows (`phi_round`). Its results carry the query's masks (each occurrence's
+/// `GetMaskedQueryRegions`, shown in lower case: `query_record_masks`), unlike psiblast's other
+/// rounds (`result_query_masks`), and no subject's masks: NCBI's PHI-BLAST report sets none (no
+/// `SetSubjectMasks`, so `-lcase_masking` shows a subject's letters in upper case). Outfmt 1 to 4
+/// read the sequences and those masks (`anchored::AnchoredSequences`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2155-2187
+#[cold]
+#[allow(clippy::too_many_arguments)]
+fn write_phi_window(
+    report_view: &ReportView<'_>,
+    phi: &PhiPairwise<'_>,
+    window: Range<usize>,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    (pairwise_config, pairwise_queries, pairwise_report): (
+        &crate::report::pairwise::PairwiseConfig,
+        &[BlastpPairwiseQuery],
+        &BlastpPairwiseReport,
+    ),
+    probe: &mut Option<FormatProbe<'_>>,
+    warnings: &mut Option<QueryWarnings<'_>>,
+) -> Result<()> {
+    let ReportView {
+        args,
+        ranges,
+        query_records,
+        query_frames,
+        query_titles,
+        report_contexts,
+        listed_parsed,
+        listed_sources,
+        pairwise_database,
+        subjects,
+        subject_titles,
+        shown_subjects,
+        hit_loads,
+        ..
+    } = *report_view;
+    let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
+    let phi_query_masks = (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
+    let anchored_sequences =
+        (pairwise_config.view != PairwiseView::Pairwise).then(|| anchored::AnchoredSequences {
+            contexts: report_contexts,
+            queries: ShownQueries::of(query_records, args, None),
+            query_placements: &ranges.query_input.placements,
+            subjects,
+            shown_subjects,
+            held: report_view.held,
+            subject_placements: ranges.subject_placements,
+            names: report_view.subject_names(),
+            show_gis: args.show_gis,
+            query_masks: phi_query_masks.as_deref(),
+            subject_masks: Default::default(),
+        });
+    use crate::report::pairwise::psiblast_round::phi_round;
+    for q_idx in window {
+        // A batch's report is headed by its first query (`PhiBatch`).
+        let Some(batch) = phi.call.batch_at(q_idx) else {
+            continue;
+        };
+        // Without NCBI's Karlin block no query is searched (`PhiCall::no_statistics`): the
+        // report has no pattern block and no hits.
+        let search = phi.call.search_of(batch);
+        let occurrences = search.map_or(&[][..], |search| &search.occurrences[..]);
+        let occ_lists = phi.call.occurrence_lists(batch.searched);
+        let mut occurrence_hits = Vec::with_capacity(occurrences.len());
+        for occurrence in 0..occurrences.len() {
+            let mut rows = match occ_lists.get(occurrence) {
+                Some(slot @ Some(_)) => {
+                    (phi.rows_of_lists)(std::slice::from_ref(slot), batch.searched)?
+                }
+                _ => Vec::new(),
+            };
+            // The rows' query masks as the other reports' (`set_row_masks`); as psiblast's
+            // rounds, no spans are kept.
+            if let Some(query_masks) = phi_query_masks.as_deref() {
+                if !rows.is_empty() {
+                    let no_masks = Default::default();
+                    let pairs = report_view.row_pairs(&rows);
+                    set_row_masks(
+                        &mut rows,
+                        Some(query_masks),
+                        [&no_masks, &no_masks],
+                        &pairs,
+                        None,
+                    );
+                }
+            }
+            occurrence_hits.push(rows);
+        }
+        let info = search.map(|search| phi_round::PhiQueryInfo {
+            text: &search.pattern.text,
+            probability: search.pattern.probability,
+            occurrences: occurrences
+                .iter()
+                .map(|occurrence| (occurrence.offset as u32, occurrence.length as u32))
+                .collect(),
+        });
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
+        // The report numbers the batch's HSPs from 0; the call's hit list has the batches before
+        // first (`PhiCall::first_hsp`).
+        FormatProbe::from_hsp(probe.as_mut(), phi.call.first_hsp(batch, 0), |probe| {
+            phi_round::write_phi_round_report(
+                &occurrence_hits,
+                batch.first(),
+                &phi.call.result_warnings(batch, phi.result_warnings),
+                info.as_ref(),
+                phi.call.footer(batch),
+                writer,
+                pairwise_config,
+                pairwise_queries,
+                query_titles,
+                subject_titles,
+                listed_parsed,
+                listed_sources,
+                hit_loads,
+                pairwise_report,
+                pairwise_database.as_ref(),
+                probe,
+                batch_warnings.as_deref_mut(),
+                anchored_sequences.as_ref().map(|sequences| {
+                    sequences as &dyn crate::report::query_anchored::ReportSequences
+                }),
+            )
+        })
         .map_err(crate::cli::NativeError::of_writer)?;
     }
     Ok(())
@@ -1401,7 +1995,7 @@ pub(super) fn write_custom_tabular(
         None => args
             .subject_taxdb
             .as_ref()
-            .map(|taxdb| taxdb.report_names(args.formatter_app().name())),
+            .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
@@ -1477,6 +2071,21 @@ pub(super) fn write_custom_tabular(
             .enumerate()
             .map(|(q_idx, &length)| ranges.query_input.placements.length(q_idx, length))
             .collect();
+        // PHI-BLAST: each batch's caption, then the report of each occurrence.
+        if let Some(phi) = phi.as_ref() {
+            let batches = phi_tax_batches(phi);
+            tabular::write_phi_tax_report(
+                &tab,
+                &record_lengths,
+                &batches,
+                &mut writer,
+                warnings.as_mut(),
+                args.is_html,
+                phi.call.no_statistics.as_deref(),
+            )?;
+            writer.flush()?;
+            return Ok(());
+        }
         tabular::write_blastp_tax_report(
             &tab,
             &record_lengths,
@@ -1494,15 +2103,17 @@ pub(super) fn write_custom_tabular(
     // its own (the values of the batch's first query repeated for each of its occurrences, the
     // rows its query with letters', `PhiBatch`; without NCBI's Karlin block one result without a
     // Seq-align set); outfmt 7's last line counts 0 queries (outfmt 20's line of the field names
-    // came before the search, `write_pairwise_prologs`). The texts of the subjects' loads are not
-    // written there (an open point of PS8a: they are keyed by query).
+    // came before the search, `write_pairwise_prologs`). The formatter of each occurrence writes
+    // its taxonomy warning and its rows' texts.
     if let Some(phi) = phi.as_ref() {
         for (batch_index, batch) in phi.call.batches.iter().enumerate() {
-            if let Some(warnings) = warnings.as_mut() {
-                for q_idx in batch.queries.clone() {
-                    warnings.before_query(q_idx, &mut writer)?;
-                }
-            }
+            // The batch's posts here; its results read the subjects of its query with letters.
+            let mut batch_warnings = QueryWarnings::phi_batch(
+                warnings.as_mut(),
+                batch.queries.clone(),
+                batch.searched,
+                &mut writer,
+            )?;
             writer.write_all(&phi.call.result_warnings(batch, phi.result_warnings))?;
             let searched = batch.searched;
             let result_queries = phi.call.result_queries(batch);
@@ -1571,7 +2182,14 @@ pub(super) fn write_custom_tabular(
                 .collect();
             let unsearched = vec![unsearched; results];
             let last = batch_index + 1 == phi.call.batches.len();
+            // A reported sequence that the scope finds as the query shows the query in the
+            // report of each occurrence (`report::query_bioseq`).
+            let mut occurrences = Default::default();
+            let subjects = tab
+                .subjects
+                .of_occurrences(searched, results, &mut occurrences);
             let phi_tab = tabular::BlastpTabular {
+                subjects,
                 query_ids: &ids,
                 query_records: &records,
                 query_titles: &titles,
@@ -1581,14 +2199,21 @@ pub(super) fn write_custom_tabular(
                 epilog: (reports.epilog && last).then_some(0),
                 ..tab
             };
-            tabular::write_blastp_tabular(
-                &phi_tab,
-                &shown,
-                &mut writer,
-                None,
-                probe.as_mut(),
-                rows.as_mut(),
-            )?;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054
+            // Each occurrence's report is made by a formatter of its own, which writes the
+            // taxonomy database's warning when it is made and the texts of its rows' lookups
+            // (the batch's, `QueryWarnings::phi_batch`).
+            // The batch's HSPs from their place in the call's hit list (`PhiCall::first_hsp`).
+            FormatProbe::from_hsp(probe.as_mut(), phi.call.first_hsp(batch, 0), |probe| {
+                tabular::write_blastp_tabular(
+                    &phi_tab,
+                    &shown,
+                    &mut writer,
+                    batch_warnings.as_deref_mut(),
+                    probe,
+                    rows.as_mut(),
+                )
+            })?;
         }
         writer.flush()?;
         return Ok(());
@@ -1622,6 +2247,41 @@ pub(super) fn write_custom_tabular(
     // Flushed when written, as the default tabular report is (below).
     writer.flush()?;
     Ok(())
+}
+
+/// psiblast `-phi_pattern`: the batches of PHI-BLAST's organism report
+/// (`tabular::write_phi_tax_report`), each with its queries' messages and its results, as the
+/// tables' (`write_custom_tabular`): one for each occurrence of its query with letters, or one
+/// result without a Seq-align set where nothing is searched.
+#[cold]
+fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
+    phi.call
+        .batches
+        .iter()
+        .map(|batch| {
+            let unsearched = phi.call.search_of(batch).is_none();
+            let occ_lists = if unsearched {
+                &[][..]
+            } else {
+                phi.call.occurrence_lists(batch.searched)
+            };
+            tabular::PhiTaxBatch {
+                queries: batch.queries.clone(),
+                searched: batch.searched,
+                messages: phi.call.result_warnings(batch, phi.result_warnings),
+                results: phi
+                    .call
+                    .result_queries(batch)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(occurrence, q_idx)| {
+                        (q_idx, occ_lists.get(occurrence).cloned().flatten())
+                    })
+                    .collect(),
+                unsearched,
+            }
+        })
+        .collect()
 }
 
 /// What the refusal at a row where NCBI has no result says of its subject
@@ -1671,11 +2331,13 @@ pub(super) fn write_phi_text(
     } = *view;
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     for batch in &phi.batches {
-        if let Some(warnings) = warnings.as_mut() {
-            for q_idx in batch.queries.clone() {
-                warnings.before_query(q_idx, &mut writer)?;
-            }
-        }
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut writer,
+        )?;
         writer.write_all(&phi.result_warnings(batch, result_warnings))?;
         let no_set = phi.search_of(batch).is_none();
         let occ_lists = if no_set {
@@ -1701,28 +2363,35 @@ pub(super) fn write_phi_text(
                 None => &[None],
             };
             let stopped = |s_idx: usize| stopped_subject(view, s_idx);
-            if let Err(err) = write_blastp_tabular_hit_lists(
-                part,
-                outfmt,
-                &mut writer,
-                query_ids,
-                &query_titles[q_idx..=q_idx],
-                subject_ids,
-                subject_accessions,
-                view.hit_loads,
-                &[no_set],
-                None,
-                context,
-                probe.as_mut(),
-                None,
-                false,
-                0,
-                Some(1),
-                None,
-                (&stopped, view.args.app.name()),
-            ) {
+            // The occurrence's HSPs from their place in the call's hit list
+            // (`PhiCall::first_hsp`).
+            let first = phi.first_hsp(batch, occurrence);
+            let written = FormatProbe::from_hsp(probe.as_mut(), first, |probe| {
+                write_blastp_tabular_hit_lists(
+                    part,
+                    outfmt,
+                    &mut writer,
+                    query_ids,
+                    &query_titles[q_idx..=q_idx],
+                    subject_ids,
+                    subject_accessions,
+                    view.listed_titles.as_ref(),
+                    view.hit_loads,
+                    &[no_set],
+                    None,
+                    context,
+                    probe,
+                    batch_warnings.as_deref_mut(),
+                    false,
+                    0,
+                    Some(1),
+                    None,
+                    (&stopped, view.args.app.name()),
+                )
+            });
+            if let Err(err) = written {
                 if err.is::<crate::report::tabular::FailedLookupRefusal>() {
-                    if let Some(warnings) = warnings.as_mut() {
+                    if let Some(warnings) = batch_warnings.as_deref_mut() {
                         warnings.end_run();
                     }
                 }
@@ -1773,6 +2442,7 @@ pub(super) fn write_text(
         query_titles,
         subject_ids,
         subject_accessions,
+        view.listed_titles.as_ref(),
         view.hit_loads,
         no_alignment_set,
         psiblast_hits_found.as_deref(),

@@ -294,7 +294,10 @@ impl NcbiException {
             .into_owned()
     }
 
-    /// NCBI's text of [`NcbiException::what`], which LOSAT's maps (`crate::wording::losat_bytes`).
+    /// NCBI's report of [`NcbiException::what`] (its frame: the header, each exception's place and
+    /// code), which LOSAT's maps (`crate::wording::losat_bytes`); the message of an exception with
+    /// a position is already in LOSAT's words there ([`NcbiException::text`]), which the mapping
+    /// leaves as it is.
     pub(crate) fn ncbi_what(&self) -> Vec<u8> {
         self.ncbi_what_in(NCBI_BUILD_ROOT)
     }
@@ -544,6 +547,7 @@ pub(crate) enum Severity {
     Error,
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:5751-5752
 /// The prefix of a post (`[<program>] `, `post_line`'s `prefix`) of the program `program`: none
 /// when the name is empty (`blast_formatter`'s report writers and readers, whose application sets
 /// no prefix with `SetDiagPostPrefix`). The one owner of that rule.
@@ -577,6 +581,7 @@ pub(crate) fn post_line_in(
         Severity::Warning => b"Warning: ",
         Severity::Error => b"Error: ",
     };
+    let prefix = prefix.and_then(program_prefix);
     let length = |part: Option<&str>| part.map_or(0, |part| part.len() + 3);
     let mut header = Vec::with_capacity(severity.len() + length(id) + length(prefix));
     header.extend_from_slice(severity);

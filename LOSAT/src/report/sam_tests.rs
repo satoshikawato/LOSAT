@@ -82,7 +82,7 @@ fn document(
             searched_length: 60,
             offset: 0,
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 60,
     };
@@ -93,7 +93,7 @@ fn document(
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 100,
     };
@@ -260,7 +260,7 @@ fn query_seq(index: usize, id: &'static str) -> SamSequence<'static> {
             searched_length: 60,
             offset: 0,
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 60,
     }
@@ -274,7 +274,7 @@ fn subject_seq(index: usize, id: &'static str) -> SamSequence<'static> {
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 100,
     }
@@ -385,7 +385,7 @@ fn the_sq_lines_list_each_reference_once_across_calls() {
         for (index, id) in [(0, "Query_1"), (1, "Query_2"), (2, "Query_1")] {
             // the third call names the first query's reference key again
             let mut query = query_seq(index, id);
-            query.key = if index == 2 { 0 } else { index as u64 };
+            query.key = SamKey::Own(if index == 2 { 0 } else { index as u64 });
             document
                 .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
                 .unwrap();
@@ -400,6 +400,62 @@ fn the_sq_lines_list_each_reference_once_across_calls() {
         let mut again = Vec::new();
         document.finish(&mut again).unwrap();
         assert!(again.is_empty());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
+// NCBI's formatter inserts each `@SQ` line and each record, then its newline: standard output
+// writes a long document a block at a time as NCBI's stream does (`report::ostream`), not in one
+// write of its whole blocks.
+#[test]
+fn finish_inserts_each_line_then_its_newline_as_ncbis_formatter_does() {
+    struct Insertions(Vec<Vec<u8>>);
+    impl Write for Insertions {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [
+        hsp((0, 10), (0, 10), 1, 10, &ops),
+        HspRecord {
+            subject: 1,
+            ..hsp((20, 30), (5, 15), 1, 10, &ops)
+        },
+    ];
+    let subjects = [subject_seq(0, "Subject_1"), subject_seq(1, "Subject_2")];
+    let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None);
+    for index in 0..2 {
+        let mut query = query_seq(index, if index == 0 { "Query_1" } else { "Query_2" });
+        query.key = SamKey::Own(index as u64);
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Insertions(Vec::new());
+    document.finish(&mut out).unwrap();
+    let text = out.0.concat();
+    let records = text
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !line.starts_with(b"@"))
+        .count();
+    assert_eq!(records, 4);
+    // `@HD` and `@PG` are NCBI's short pieces; every `@SQ` line and record is its text, then "\n".
+    let listed: Vec<&Vec<u8>> = out
+        .0
+        .iter()
+        .skip_while(|piece| !piece.starts_with(b"@SQ"))
+        .take_while(|piece| !piece.starts_with(b"@PG"))
+        .collect();
+    assert_eq!(listed.len(), 2 * 2);
+    let body: Vec<&Vec<u8>> = out.0[out.0.len() - 2 * records..].iter().collect();
+    for pair in listed.chunks(2).chain(body.chunks(2)) {
+        assert!(!pair[0].contains(&b'\n') && !pair[0].starts_with(b"@PG"));
+        assert_eq!(pair[1].as_slice(), b"\n");
     }
 }
 
@@ -606,7 +662,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
             searched_length: 600,
             offset: 0,
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 600,
     };
@@ -617,7 +673,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 700,
     };
@@ -733,4 +789,562 @@ fn a_translated_sort_ties_by_the_first_hsps_evalue() {
         .map(|line| line.split('\t').next().unwrap())
         .collect();
     assert_eq!(subjects, ["Subject_2", "Subject_1"]);
+}
+
+/// A subject whose Bioseq the scope finds as a query reads that query's letters for SEQ; the
+/// other subjects and the query row read the run's own letters (`FoundLetters`, one adapter of
+/// BLASTN's and TBLASTX's SAM, review 1 of X7-2b, B2-B2).
+#[test]
+fn a_found_subject_reads_the_found_query_letters() {
+    struct Own;
+    impl SamLetters for Own {
+        fn letters(
+            &mut self,
+            row: SamRow,
+            index: usize,
+            from: usize,
+            to: usize,
+            out: &mut Vec<u8>,
+        ) -> Result<()> {
+            let fill = match row {
+                SamRow::Query => b'q',
+                SamRow::Subject => b'0' + index as u8,
+            };
+            out.extend(std::iter::repeat_n(fill, to - from));
+            Ok(())
+        }
+    }
+    let found = crate::report::shown_bioseq::FoundBioseq::of_generated(
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"q",
+            length: 6,
+            letters: b"acgTNa",
+        },
+        false,
+    );
+    let mut own = Own;
+    let mut letters = FoundLetters {
+        letters: &mut own,
+        found: &[(2, &found)],
+    };
+    let mut out = Vec::new();
+    letters
+        .letters(SamRow::Subject, 2, 1, 5, &mut out)
+        .expect("within the found query");
+    // The found query's Bioseq letters (upper case, as the scope holds them).
+    assert_eq!(out, b"CGTN");
+    out.clear();
+    letters.letters(SamRow::Subject, 1, 0, 3, &mut out).unwrap();
+    assert_eq!(out, b"111");
+    out.clear();
+    letters.letters(SamRow::Query, 2, 0, 2, &mut out).unwrap();
+    assert_eq!(out, b"qq");
+    // Past the found query's end: an error, never the database sequence's letters.
+    assert!(letters
+        .letters(SamRow::Subject, 2, 4, 7, &mut Vec::new())
+        .is_err());
+}
+
+/// The first Seq-id of the FASTA ids `text`.
+fn db_id(text: &str) -> ParsedSeqId {
+    crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap()
+}
+
+/// An `SR` reference named by `id`, told apart in `@SQ` by its length `length`.
+fn reference<'a>(length: i32, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
+    SamSequence {
+        record: SamId::Subject(SubjectRecord {
+            id,
+            searched_length: length,
+            offset: 0,
+            use_this_seqid: &[],
+        }),
+        key,
+        index: 0,
+        length: length as u32,
+    }
+}
+
+/// The `@SQ` lines' `LN` values of an `SR` document whose calls (one query each) have one record
+/// per reference of `calls`, and the document after `finish`.
+fn sr_lengths(calls: &[Vec<SamSequence<'_>>]) -> (Vec<i32>, SamDocument) {
+    let ops = [GapEditOp::Sub(10)];
+    let mut document = SamDocument::new(SamSpec::parse("SR"), "2.17.0+", None);
+    for subjects in calls {
+        let hsps: Vec<HspRecord<'_>> = (0..subjects.len())
+            .map(|subject| HspRecord {
+                subject: subject as _,
+                ..hsp((0, 10), (0, 10), 1, 10, &ops)
+            })
+            .collect();
+        document
+            .query(
+                &run_record(),
+                &query_seq(0, "Query_1"),
+                subjects,
+                &hsps,
+                &mut NoLetters,
+            )
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let lengths = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("@SQ\t"))
+        .map(|line| line.rsplit_once("LN:").unwrap().1.parse().unwrap())
+        .collect();
+    (lengths, document)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+// `AddRow` lists a reference whose Bioseq its call has not listed (`m_KnownRefSeqs`) and whose
+// Seq-id's handle the run has not (`AddSequence`); the Bioseq counts as listed either way. Row
+// `sr` of line RG item X7-2b: two database sequences found as one query in one call list one line.
+#[test]
+fn a_found_bioseq_is_listed_once_per_call() {
+    let (d1, d2, d3) = (
+        db_id("gb|KCW91005.1|"),
+        db_id("gb|KCW91006.1|"),
+        db_id("gb|KCW91007.1|"),
+    );
+    let found = |number| SamKey::Found {
+        bioseq: 7,
+        own_number: Some(number),
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![
+            reference(10, SeqId::Db(&d1), found(1)),
+            // the same Bioseq in the same call: not listed, whatever its handle
+            reference(20, SeqId::Db(&d2), found(2)),
+        ],
+        vec![
+            // a new call: the Bioseq is new, so is d2's handle
+            reference(30, SeqId::Db(&d2), found(2)),
+            reference(40, SeqId::Db(&d1), found(1)),
+        ],
+        vec![
+            // d1's handle is listed, and the Bioseq counts as listed in the call
+            reference(50, SeqId::Db(&d1), found(1)),
+            reference(60, SeqId::Db(&d3), SamKey::Own(9)),
+            reference(70, SeqId::Db(&d3), found(8)),
+        ],
+    ]);
+    assert_eq!(lengths, [10, 30, 60]);
+}
+
+// Rows `ya_b1` (the ordinary sequence first) and `yb_b1`, `yc_b1` (the found one first) of line
+// RG item X7-2b: a found reference written under the handle of another database sequence's own
+// SAM id is one reference with that sequence, in either order.
+#[test]
+fn a_found_reference_under_another_sequences_handle_is_that_sequence() {
+    let k = db_id("gb|KCW91005.1|");
+    let other = |bioseq| SamKey::Found {
+        bioseq,
+        own_number: None,
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&k), SamKey::Own(3))],
+        vec![reference(20, SeqId::Db(&k), other(1))],
+        vec![reference(30, SeqId::Db(&k), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10]);
+
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&k), other(1))],
+        // the handle again (another found Bioseq): deduplicated in `seen_handles`
+        vec![reference(20, SeqId::Db(&k), other(2))],
+        // the sequence whose own handle it is
+        vec![reference(30, SeqId::Db(&k), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10]);
+}
+
+// Row `b0sr` of line RG item X7-2b: NCBI writes `gb|KCW91005.1|` and `gb|KCW91005.1|KCNAMEE` on
+// two lines (the name is part of the handle), and a found reference whose handle no database
+// sequence owns is listed.
+#[test]
+fn a_found_reference_whose_handle_no_sequence_owns_is_listed() {
+    let (own, named) = (db_id("gb|KCW91005.1|"), db_id("gb|KCW91005.1|KCNAMEE"));
+    assert_ne!(handle_hash(&own), handle_hash(&named));
+    assert_eq!(handle_hash(&own), handle_hash(&db_id("gb|kcw91005.1|")));
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&own), SamKey::Own(0))],
+        vec![
+            reference(
+                20,
+                SeqId::Db(&named),
+                SamKey::Found {
+                    bioseq: 1,
+                    own_number: None,
+                },
+            ),
+            reference(30, SeqId::Db(&own), SamKey::Own(0)),
+        ],
+    ]);
+    assert_eq!(lengths, [10, 20]);
+}
+
+// Review FIX-2: a parsed Seq-id that shares a `CSeq_id_Handle` with another sequence (`gb|AF000001.1|`
+// and `emb|af000001.1|`) is deduplicated in `SR` mode across `Own` and `Found` references alike
+// (`CSAM_Headers::AddSequence` holds one handle set for the run).
+#[test]
+fn a_found_reference_deduplicates_by_seq_id_handle_with_own_and_found_references() {
+    let gb = db_id("gb|AF000001.1|");
+    let emb = db_id("emb|af000001.1|");
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&gb), SamKey::Own(9))],
+        vec![reference(
+            20,
+            SeqId::Db(&emb),
+            SamKey::Found {
+                bioseq: 7,
+                own_number: Some(8),
+            },
+        )],
+    ]);
+    assert_eq!(lengths, [10]);
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(
+            10,
+            SeqId::Db(&emb),
+            SamKey::Found {
+                bioseq: 7,
+                own_number: Some(8),
+            },
+        )],
+        vec![reference(20, SeqId::Db(&gb), SamKey::Own(9))],
+    ]);
+    assert_eq!(lengths, [10]);
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(
+            10,
+            SeqId::Db(&emb),
+            SamKey::Found {
+                bioseq: 7,
+                own_number: Some(8),
+            },
+        )],
+        vec![reference(
+            20,
+            SeqId::Db(&gb),
+            SamKey::Found {
+                bioseq: 7,
+                own_number: Some(9),
+            },
+        )],
+    ]);
+    assert_eq!(lengths, [10]);
+}
+
+// Decision XT-X7-2b-15: an `SR` run with generated local or ordinal ids allocates no handle set.
+#[test]
+fn an_ordinary_sr_run_allocates_no_handles() {
+    let (lengths, document) = sr_lengths(&[
+        vec![subject_seq(0, "Subject_1"), subject_seq(1, "Subject_2")],
+        vec![subject_seq(1, "Subject_2")],
+    ]);
+    assert_eq!(lengths, [100, 100]);
+    assert_eq!(document.listed.seen_handles.capacity(), 0);
+    assert_eq!(document.listed.call_bioseqs.capacity(), 0);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+// `CSAM_Headers::AddSequence` deduplicates `@SQ` lines across the run by `CSeq_id_Handle`:
+// two queries with distinct keys whose parsed Seq-ids resolve to the same handle (including
+// ASCII case differences in local ids and packed GenBank/EMBL accessions) produce one `@SQ` line
+// and keep every alignment record. A `Textseq-id` with neither accession nor name (`Ok(None)`)
+// gets a fresh handle per call in NCBI (`seq_id_tree.cpp:1187-1198`) and is not deduplicated;
+// a `giim` id (`Err(TreeHandle::Giim)`) passes through by `reference.key`.
+#[test]
+fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
+    use crate::seqid::model::{GiimportId, ObjectId, ParsedSeqId, TextseqId};
+
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [hsp((0, 10), (0, 10), 1, 10, &ops)];
+    let subjects = [subject_seq(0, "Subject_1")];
+    let id_u1 = ParsedSeqId::Local(ObjectId::Str(b"u1".to_vec()));
+    let id_u2 = ParsedSeqId::Local(ObjectId::Str(b"u2".to_vec()));
+    let id_u1_upper = ParsedSeqId::Local(ObjectId::Str(b"U1".to_vec()));
+    let id_gb = ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AF000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let id_emb = ParsedSeqId::Embl(TextseqId {
+        accession: Some(b"af000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let id_empty_text = ParsedSeqId::Genbank(TextseqId::default());
+    let id_giim = ParsedSeqId::Giim(GiimportId {
+        id: 7,
+        db: None,
+        release: None,
+    });
+    let mut document = SamDocument::new(SamSpec::default(), crate::wording::LOSAT_VERSION, None);
+    for (index, id) in [
+        (0, &id_u1),
+        (1, &id_u2),
+        (2, &id_u1_upper),
+        (3, &id_gb),
+        (4, &id_emb),
+        (5, &id_empty_text),
+        (6, &id_empty_text),
+        (7, &id_giim),
+    ] {
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(id),
+                searched_length: 60,
+                offset: 0,
+            }),
+            key: SamKey::Own(index as u64),
+            index,
+            length: 60,
+        };
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let sq: Vec<&str> = text.lines().filter(|l| l.starts_with("@SQ")).collect();
+    assert_eq!(
+        sq,
+        [
+            "@SQ\tSN:u1\tLN:60",
+            "@SQ\tSN:u2\tLN:60",
+            "@SQ\tSN:AF000001.1\tLN:60",
+            "@SQ\tSN:\tLN:60",
+            "@SQ\tSN:\tLN:60",
+            "@SQ\tSN:7\tLN:60",
+        ]
+    );
+    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 8);
+}
+
+/// The document of `query_aligns` of one query (`Query_1`, 60 letters) and one subject
+/// (`Subject_1`, 100 letters), and whether the records were added.
+fn archive_document(
+    spec: SamSpec,
+    query: SamSequence<'_>,
+    subject: SamSequence<'_>,
+    aligns: &[SamAlign<'_>],
+    letters: &mut dyn SamLetters,
+) -> (String, bool) {
+    let mut document = SamDocument::new(spec, "2.17.0+", None);
+    let added = document
+        .query_aligns(&query, &[subject], aligns, letters)
+        .unwrap();
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    (String::from_utf8(out).unwrap(), added)
+}
+
+/// The scores of `hsp` as a BLAST archive's Seq-align lists them.
+fn archive_scores() -> SamScores {
+    SamScores {
+        score: Some(40),
+        evalue: Some(2.5e-7),
+        bit_score: Some(75.8),
+        num_ident: None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
+// `blast_formatter -outfmt 17` formats the Seq-aligns that the search wrote: the Dense-seg of a
+// search's HSP, read back from the archive, gives the search's record.
+#[test]
+fn an_archive_dense_seg_gives_the_search_s_record() {
+    let ops = [
+        GapEditOp::Sub(10),
+        GapEditOp::Ins(3),
+        GapEditOp::Sub(20),
+        GapEditOp::Del(2),
+        GapEditOp::Sub(5),
+    ];
+    let searched = document(
+        SamSpec::default(),
+        None,
+        hsp((4, 42), (20, 57), 1, 30, &ops),
+        &mut NoLetters,
+    );
+    let starts = [4, 20, 14, -1, 17, 30, -1, 50, 37, 52];
+    let lens = [10, 3, 20, 2, 5];
+    let align = SamAlign {
+        subject: 0,
+        starts: &starts,
+        lens: &lens,
+        strands: [Strand::Plus, Strand::Plus],
+        scores: SamScores {
+            num_ident: Some(30),
+            ..archive_scores()
+        },
+        sort_evalue: Some(2.5e-7),
+    };
+    let (text, added) = archive_document(
+        SamSpec::default(),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &[align],
+        &mut NoLetters,
+    );
+    assert!(added);
+    assert_eq!(text, searched);
+}
+
+// A minus-strand HSP's Dense-seg holds the query row on the plus strand and the subject row on
+// the minus strand (the search's `a_minus_hsp_is_reversed_and_complemented`).
+#[test]
+fn an_archive_dense_seg_on_the_minus_strand_is_a_reverse_record() {
+    let ops = [GapEditOp::Sub(12)];
+    let searched = document(
+        SamSpec::parse("SQ"),
+        None,
+        hsp((8, 20), (30, 42), -1, 12, &ops),
+        &mut Fixed,
+    );
+    let align = SamAlign {
+        subject: 0,
+        starts: &[40, 30],
+        lens: &[12],
+        strands: [Strand::Plus, Strand::Minus],
+        scores: SamScores {
+            num_ident: Some(12),
+            ..archive_scores()
+        },
+        sort_evalue: Some(2.5e-7),
+    };
+    let (text, _) = archive_document(
+        SamSpec::parse("SQ"),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &[align],
+        &mut Fixed,
+    );
+    assert_eq!(text, searched);
+    let fields: Vec<&str> = text.lines().nth(3).unwrap().split('\t').collect();
+    assert_eq!((fields[1], fields[5]), ("16", "58H12M30H"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:247-279
+// Each tag only where the Seq-align's scores have it (`GetIntScore`, `GetFloatScore`); NM always.
+#[test]
+fn an_archive_record_writes_the_scores_that_its_seq_align_has() {
+    let align = SamAlign {
+        subject: 0,
+        starts: &[0, 0],
+        lens: &[10],
+        strands: [Strand::Plus, Strand::Plus],
+        scores: SamScores {
+            evalue: Some(1e-3),
+            ..SamScores::default()
+        },
+        sort_evalue: None,
+    };
+    let (text, added) = archive_document(
+        SamSpec::default(),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &[align],
+        &mut NoLetters,
+    );
+    assert!(added);
+    let fields: Vec<&str> = text.lines().nth(3).unwrap().split('\t').collect();
+    assert_eq!(&fields[11..], ["EV:f:0.001", "NM:i:0"]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+// The default mode's sort reads the e-values (`GetAlnScores`) of two records of the same start;
+// where one of them has none NCBI's comparator throws: nothing is added (`Ok(false)`). Records
+// of other starts are sorted by start without reading them.
+#[test]
+fn the_archive_sort_reads_the_evalues_of_records_of_one_start_only() {
+    let starts = [[30, 0], [0, 0], [0, 50]];
+    let aligns = |unread: usize| -> Vec<SamAlign<'_>> {
+        starts
+            .iter()
+            .enumerate()
+            .map(|(at, starts)| SamAlign {
+                subject: 0,
+                starts,
+                lens: &[10],
+                strands: [Strand::Plus, Strand::Plus],
+                scores: archive_scores(),
+                sort_evalue: (at != unread).then_some(1e-5 * (3 - at) as f64),
+            })
+            .collect()
+    };
+    let positions = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.starts_with('@'))
+            .map(|line| line.split('\t').nth(3).unwrap().to_string())
+            .collect()
+    };
+    // The first record's start (30) is its own: its e-value is not read.
+    let (text, added) = archive_document(
+        SamSpec::default(),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &aligns(0),
+        &mut NoLetters,
+    );
+    assert!(added);
+    assert_eq!(positions(&text), ["1", "1", "31"]);
+    // The second shares its start with the third.
+    let (text, added) = archive_document(
+        SamSpec::default(),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &aligns(1),
+        &mut NoLetters,
+    );
+    assert!(!added);
+    assert!(text.is_empty());
+    // With the subjects as the references (SR) nothing is sorted.
+    let (text, added) = archive_document(
+        SamSpec::parse("SR"),
+        query_seq(0, "Query_1"),
+        subject_seq(0, "Subject_1"),
+        &aligns(1),
+        &mut NoLetters,
+    );
+    assert!(added);
+    assert_eq!(positions(&text), ["1", "1", "51"]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-186, :208-221
+// A length is a `TSeqPos`: `@SQ LN` and the clips are written unsigned past 2^31.
+#[test]
+fn lengths_past_2_31_are_written_unsigned() {
+    let query = SamSequence {
+        length: 3_000_000_000,
+        ..query_seq(0, "Query_1")
+    };
+    let subject = SamSequence {
+        length: 4_000_000_000,
+        ..subject_seq(0, "Subject_1")
+    };
+    let align = SamAlign {
+        subject: 0,
+        starts: &[4, 20],
+        lens: &[37],
+        strands: [Strand::Plus, Strand::Plus],
+        scores: archive_scores(),
+        sort_evalue: Some(2.5e-7),
+    };
+    let (text, _) = archive_document(SamSpec::default(), query, subject, &[align], &mut NoLetters);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1], "@SQ\tSN:Query_1\tLN:3000000000");
+    assert_eq!(lines[3].split('\t').nth(5), Some("20H37M3999999943H"));
 }

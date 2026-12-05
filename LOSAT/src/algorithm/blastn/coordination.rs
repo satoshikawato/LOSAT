@@ -724,9 +724,11 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
     if let Some((dust_level, dust_window, dust_linker)) = args.dust.params() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-128
         if args.verbose {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "Applying DUST filter (level={}, window={}, linker={})...",
-                dust_level, dust_window, dust_linker
+                dust_level,
+                dust_window,
+                dust_linker
             );
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-102
@@ -764,7 +766,7 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
             .map(|index| queries.length(index))
             .sum();
         if args.verbose && total_bases > 0 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "DUST masked {} bases ({:.2}%) across {} sequences",
                 total_masked,
                 100.0 * total_masked as f64 / total_bases as f64,
@@ -793,7 +795,7 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
 ) -> (LookupTables, usize) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1231-1344
     if args.verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Building lookup (Task: {}, Word: {}, TwoStage: {}, LUTWord: {}, Direct: {}, DUST: {})...",
             args.task,
             config.effective_word_size,
@@ -892,9 +894,11 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
     let scan_step = config.scan_step;
 
     if args.verbose && config.use_two_stage {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Using two-stage lookup: lut_word_length={}, word_length={}, scan_step={}",
-            config.lut_word_length, config.effective_word_size, scan_step
+            config.lut_word_length,
+            config.effective_word_size,
+            scan_step
         );
     }
 

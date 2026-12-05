@@ -5,12 +5,17 @@
 //! The ids are parsed by the reader of `makeblastdb -parse_seqids` (`process_ids`, with the same
 //! `fQuickIDCheck` and `fAssumeNuc` or `fAssumeProt`).
 //!
-//! What NCBI's object manager does with these ids is not reproduced where it shows another
-//! sequence than the record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8): LOSAT refuses
-//! such input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
+//! What NCBI's object manager does with these ids where it shows another sequence than the
+//! record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8) is reproduced where the reports write
+//! the query that NCBI's scope finds (the tables, the organism report and BLASTN's SAM; line RG
+//! items X7-1 and X7-2b, `report::query_bioseq::FoundWriters`); the other formats refuse such
+//! input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
+//! A query that repeats the earlier one as written (its defline and its letters) is the record that
+//! NCBI finds again, so LOSAT searches it as read (`query_batch::QueryScope::repeats_record`, line
+//! DBID item U1d); a repeat with other letters or another defline stays refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -19,7 +24,9 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{name_keys, version_keys, SharedRecord};
+use crate::seqid::id_scope::{
+    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
+};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -53,6 +60,11 @@ pub struct BelievedIds {
     /// `CFastaReader::xSetSeqMol`: whether the defline's ids named protein (`Some(true)`),
     /// nucleotide (`Some(false)`), or neither (`None`) when the record was read.
     pub named_molecule: Option<bool>,
+    /// Whether the ids were written on the record's defline (not generated for a blank or ranged
+    /// defline, not a `-subject` local id `Subject_N`, and not a PSSM Bioseq's ids): a later query
+    /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
+    /// in the existing trailing padding of `BelievedIds`.
+    pub written_ids: bool,
 }
 
 impl BelievedIds {
@@ -107,6 +119,7 @@ impl BelievedIds {
             shared: None,
             shown: true,
             named_molecule: None,
+            written_ids: false,
         }
     }
 
@@ -240,16 +253,48 @@ pub(crate) fn refused_id(
 }
 
 /// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
-/// reader, the queries of a scope (`query_batch::QueryScope`, whose key store holds more kinds of
-/// keys than these, apart by their labels).
+/// reader, the queries of a scope (`query_batch::QueryScope`): the keys of `scope_keys` and
+/// `kind_keys`, as the scope's one key store ([`crate::seqid::relation::QueryIndex`]) holds them.
 pub(crate) trait SeenIds {
-    /// Whether an id read before has the key `key`: of its `scope_keys`, or the own kind of its
-    /// `name_keys` or `version_keys`.
+    /// Whether an id read before has the key `key`: of its `scope_keys` or its `kind_keys` (the
+    /// own kind of its `version_keys` and its `name_held_keys`).
     fn holds(&self, key: u64) -> bool;
+
+    /// Whether an id read before has the same name as `id` with the opposite accession presence
+    /// (`!accession`), whatever its release.
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool;
 
     /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
     /// the caller made.
     fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
+}
+
+/// The subject reader's `SeenIds` set: an `FxHashSet<u64>` with a 2-bit name-kind presence mask
+/// (`name_kind_bit`) so opposite-kind name lookups skip hashing when no record of that kind exists.
+#[derive(Debug, Default)]
+pub(crate) struct SeenIdSet {
+    keys: rustc_hash::FxHashSet<u64>,
+    name_kinds: u8,
+}
+
+impl SeenIds for SeenIdSet {
+    fn holds(&self, key: u64) -> bool {
+        self.keys.contains(&key)
+    }
+
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        let bit = name_kind_bit(id);
+        if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
+            return false;
+        }
+        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.keys.contains(key)))
+    }
+
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
+        self.keys.extend(scope_keys.iter().copied());
+        self.name_kinds |= name_kind_bit(id);
+        kind_keys(id, &mut self.keys);
+    }
 }
 
 impl SeenIds for HashSet<u64> {
@@ -257,15 +302,20 @@ impl SeenIds for HashSet<u64> {
         self.contains(&key)
     }
 
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.contains(key)))
+    }
+
     fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
         self.extend(scope_keys.iter().copied());
-        self.extend(name_keys(id).map(|(own, _)| own));
-        self.extend(version_keys(id).map(|(own, _)| own));
+        kind_keys(id, self);
     }
 }
 
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
-/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
+/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which does not
+/// ask for a query that repeats its earlier record as written, `QueryScope::repeats_record`: the
+/// refusal names a repeat with other letters or another defline). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
 /// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
@@ -296,6 +346,12 @@ pub(crate) fn duplicate_id(
         ("query", _) => " in one query batch, or in any with -subject or outfmt 5",
         _ => "",
     };
+    // A query that repeats its earlier record as written is not refused (`QueryScopes`).
+    let differs = if role == "query" {
+        ", but other letters or another defline"
+    } else {
+        ""
+    };
     let mut keys = Vec::new();
     for id in ids {
         keys.clear();
@@ -311,20 +367,18 @@ pub(crate) fn duplicate_id(
                 _ => "NCBI BLAST+ shows the first for both",
             };
             return Some(anyhow::anyhow!(
-                "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
-                 is not supported by LOSAT's {name}",
+                "two {role} records have the Seq-id {} under -parse_deflines{scope}{differs} \
+                 ({why}); this is not supported by LOSAT's {name}",
                 fasta(id)
             ));
         }
-        if let Some((_, other)) = name_keys(id) {
-            if seen.holds(other) {
-                return Some(anyhow::anyhow!(
-                    "two {role} records have the name of {} with and without an accession under \
-                     -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
-                     supported by LOSAT's {name}",
-                    fasta(id)
-                ));
-            }
+        if seen.has_other_name_kind(id) {
+            return Some(anyhow::anyhow!(
+                "two {role} records have the name of {} with and without an accession under \
+                 -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
+                 supported by LOSAT's {name}",
+                fasta(id)
+            ));
         }
         if program == "BLASTN" || role == "subject" {
             if let Some((_, other)) = version_keys(id) {

@@ -9,15 +9,17 @@ use std::io::{Read, Write};
 #[cfg(not(windows))]
 use std::path::Path;
 
+use super::asn_defline::title_pick_refusal;
 use super::asn_source::{
-    fix_asn_delta, null_pointer, write_serial_posts, AsnBioseq, AsnFormat, AsnStream,
-    SeqEntrySource,
+    fix_asn_delta, null_pointer, unset_inst_length, write_serial_posts, AsnBioseq, AsnFormat,
+    AsnStream, SeqEntrySource,
 };
 use super::bioseq::{Bioseq, DeltaFix, ParsedIds};
 use super::convert::{short_nucleotide_data, ShortNucleotideData};
 use super::deflines;
 use super::dir_entry;
 use super::fasta_source::{FixDelta, ResidueStore, SourceErrorKind, TypedBioseqSource, Warn};
+use super::header::encode_defline_set;
 use super::mask_data::range_set::address_order_refusal;
 use super::mask_data::{ranges_are_empty, MaskedRangeSet};
 use super::platform::Platform;
@@ -821,6 +823,11 @@ impl<'a> BuildDatabase<'a> {
         &self.output_dbname
     }
 
+    /// The run's files (`OpenFiles`), which note a failed write of an output of the build.
+    pub(crate) fn files(&self) -> &OpenFiles {
+        &self.files
+    }
+
     /// The path of the database's files (`new`): NCBI's name of the database
     /// (`GetOutputDbName`), or where the run's files placed them.
     pub(crate) fn database_path(&self) -> &[u8] {
@@ -1119,6 +1126,12 @@ impl<'a> BuildDatabase<'a> {
             if bioseq.is_aa != self.is_protein {
                 continue;
             }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:859-866
+            // `bs->GetLength()` reads `Seq-inst.length` itself, not the map's length the title
+            // took.
+            if bioseq.unset_length {
+                return Err(unset_inst_length());
+            }
             if bioseq.length > 0x7fff_ffff {
                 return Err(WriteDbError::Creation(format!(
                     "Sequences longer than 2,147,483,647 bases are not supported.  Offending \
@@ -1145,6 +1158,9 @@ impl<'a> BuildDatabase<'a> {
                     return Err(error);
                 }
                 if bioseq.seq_data.is_some() {
+                    if !bioseq.title_alternatives.is_empty() {
+                        return Err(title_pick_refusal(bioseq.title_pick_order));
+                    }
                     let seq_len = bioseq.length as u32;
                     let short = bioseq
                         .seq_data
@@ -1211,6 +1227,8 @@ impl<'a> BuildDatabase<'a> {
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(DeflineSet, bool), WriteDbError> {
+        // The other titles matter only where the title is used.
+        let alternatives = std::mem::take(&mut bioseq.title_alternatives);
         if let Some(bin_hdr) = bioseq.binary_header.take() {
             let (decoded, posts) = deflines::decode_binary_deflines_with_names(
                 &bin_hdr,
@@ -1259,6 +1277,25 @@ impl<'a> BuildDatabase<'a> {
             &bioseq.descr_taxids,
         )
         .ok_or_else(|| WriteDbError::Creation("Error: No deflines provided.".to_string()))?;
+        // A title whose text NCBI picks by memory order is used from here on: the bad characters
+        // `post_extracted_deflines` posts must be the same for every text, and the text is stored
+        // with the sequence (`add_asn_bioseqs`); with no sequence data it is not.
+        bioseq.title_alternatives = alternatives;
+        if !bioseq.title_alternatives.is_empty() {
+            let bad_chars = |set: &DeflineSet| {
+                let mut bad = Vec::new();
+                encode_defline_set(set, &mut bad);
+                bad
+            };
+            let bad = bad_chars(&set);
+            for title in &bioseq.title_alternatives {
+                let mut other = set.clone();
+                other.deflines[0].title = Some(title.clone());
+                if bad_chars(&other) != bad {
+                    return Err(title_pick_refusal(bioseq.title_pick_order));
+                }
+            }
+        }
         Ok((set, false))
     }
 

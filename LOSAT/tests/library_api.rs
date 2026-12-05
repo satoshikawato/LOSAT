@@ -2272,19 +2272,18 @@ fn a_pssm_query_is_the_command_lines() {
     let (stdout, _) = case.cli(&pssm, &["-out_ascii_pssm", cli_file.to_str().unwrap()], "6");
     assert!(outcome.reports[0].bytes == stdout);
     assert!(std::fs::read(&api_file).unwrap() == std::fs::read(&cli_file).unwrap());
-    // Each format is checked as the command line checks it alone: psiblast's `-in_pssm` writes
-    // outfmt 0 to 12, 18 and 20 (`in_pssm::check_in_pssm_options`; the XML2 and JSON documents
-    // are the second part of item PS15b-2), whatever the order of the formats.
+    // Each format is written as the command line writes it alone: psiblast's `-in_pssm` writes
+    // the XML2 and JSON documents (item PS15b-4 of line PS) with the other formats, whatever the
+    // order of the formats.
     let search = validate(Program::Psiblast, &[]).unwrap();
     for formats in [&["6", "16"][..], &["16", "6"], &["0", "15"]] {
-        let error =
-            run_collect(&search, Inputs::pssm_database(&pssm, &database), formats).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("is not supported by LOSAT's PSIBLAST yet"),
-            "{formats:?}: {error}"
-        );
+        let outcome =
+            run_collect(&search, Inputs::pssm_database(&pssm, &database), formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (report, format) in outcome.reports.iter().zip(formats) {
+            let (stdout, _) = PSSM_CASES[1].cli(&pssm, &[], format);
+            assert!(report.bytes == stdout, "{formats:?}: outfmt {format}");
+        }
     }
     let outcome = run_collect(
         &search,
@@ -3177,10 +3176,13 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
         );
         let error =
             read_inputs(&search, bad_query.as_bytes(), clean_subject.as_bytes()).unwrap_err();
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             message(error),
-            "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
-             around line 3",
+            losat::wording::losat_text(
+                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                 around line 3"
+            ),
             "{program:?}"
         );
     }
@@ -3690,6 +3692,76 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
         open,
         "makeblastdb's warning: a closed pipe"
     );
+}
+
+/// A library tool's version or help that cannot be written on `output` (a writer that fails, one
+/// whose reader has closed it) ends the call with the error of a failed write, "BLAST failed to
+/// write output" (no `Error::Argv`), as the command line ends with exit status 6 (line RG's
+/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A; line RG-T item W2f), where the call
+/// returned `Ok(())`. makeblastdb prints its versions itself (`api::tools::makeblastdb_started`).
+#[test]
+fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
+    /// An output writer whose writes and flushes fail with `kind`.
+    struct Failing(std::io::ErrorKind);
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    type Tool = fn(
+        &[&str],
+        &mut dyn std::io::Read,
+        &mut dyn std::io::Write,
+        &mut dyn std::io::Write,
+    ) -> Result<(), Error>;
+    let tools: [(&str, Tool); 8] = [
+        ("makeblastdb", run_makeblastdb),
+        ("blastdbcmd", run_blastdbcmd),
+        ("dustmasker", run_dustmasker),
+        ("segmasker", run_segmasker),
+        ("windowmasker", run_windowmasker),
+        ("convert2blastmask", run_convert2blastmask),
+        ("makembindex", run_makembindex),
+        ("blast_formatter", losat::api::run_blast_formatter),
+    ];
+    for (name, tool) in tools {
+        for word in ["-version", "-version-full", "-help", "-h"] {
+            let mut written = Vec::new();
+            let ok = tool(
+                &[word],
+                &mut std::io::empty(),
+                &mut written,
+                &mut Vec::new(),
+            );
+            assert_eq!(ok, Ok(()), "{name} {word}: a writable output");
+            assert!(!written.is_empty(), "{name} {word}: a writable output");
+            for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::BrokenPipe] {
+                let case = format!("{name} {word} ({kind:?})");
+                let mut diagnostics = Vec::new();
+                let error = tool(
+                    &[word],
+                    &mut std::io::empty(),
+                    &mut Failing(kind),
+                    &mut diagnostics,
+                )
+                .expect_err(&case);
+                assert!(!matches!(error, Error::Argv(_)), "{case}: {error:?}");
+                assert_eq!(
+                    error.message(),
+                    b"BLAST failed to write output".as_slice(),
+                    "{case}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&diagnostics),
+                    "BLAST failed to write output\n",
+                    "{case}"
+                );
+            }
+        }
+    }
 }
 
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error

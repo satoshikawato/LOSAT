@@ -21,6 +21,8 @@ use crate::ncbi_app::args::{ArgException, Args};
 use crate::ncbi_app::files::{open_text_file, Cin, Ostream};
 use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{post_line, NcbiException, Severity, ThrowSite};
+use crate::report::ostream::StreamEnd;
+use crate::report::run_files::OpenFiles;
 
 /// Why `Run` ended without its own exit status.
 enum Failure {
@@ -33,8 +35,8 @@ enum Failure {
     Refused(String),
     /// A write to `-show_filters`, `-stat`, or an index output file met a closed pipe where
     /// SIGPIPE ends NCBI's process (`ncbi_app::files::Ostream`;
-    /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10): end at once with exit status 0 and no
-    /// message.
+    /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10): end at once; the run's end gives
+    /// "BLAST failed to write output", exit status 6 (Owner 2026-12-04 Q-RGT-PIPE=A).
     ClosedPipe,
 }
 
@@ -67,7 +69,11 @@ pub(super) fn run(
         }
         Err(Failure::Arg(error)) => diag.run_arg_exception(error),
         Err(Failure::Refused(reason)) => diag.refuse(&reason),
-        Err(Failure::ClosedPipe) => 0,
+        Err(Failure::ClosedPipe) => {
+            // The run's end (`ncbi_app::run_app_target`) writes the text once.
+            args.files().end_notes().note_closed_pipe();
+            0
+        }
     }
 }
 
@@ -127,7 +133,9 @@ fn index_options(args: &Args, diag: &mut Diag) -> Options {
 }
 
 /// The volumes of `input` named `<base>.NN.idx` from volume 0 on, until a call finds no
-/// sequence left; the number of sequences indexed and of volumes written.
+/// sequence left; the number of sequences indexed and of volumes written. A volume's file, its
+/// `-stat` file or its map that did not open or whose write failed is noted in `files`
+/// (`OpenFiles::note_failed_write`), which the run's end reads.
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:310-332
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:350-368
 fn make_volumes(
@@ -135,6 +143,7 @@ fn make_volumes(
     base: &[u8],
     options: &Options,
     diag: &mut Diag,
+    files: &OpenFiles,
 ) -> Result<(u32, u32), Failure> {
     let (mut num_seq, mut num_vol) = (0u32, 0u32);
     let mut stop: SeqNum = 0;
@@ -169,7 +178,9 @@ fn make_volumes(
             },
         );
         match made {
-            Ok(()) => {}
+            Ok(StreamEnd::Written) => {}
+            Ok(StreamEnd::Failed) => files.note_failed_write(),
+            Ok(StreamEnd::Closed) | Err(Stop::ClosedPipe) => return Err(Failure::ClosedPipe),
             Err(Stop::Stream(StreamError::Ncbi(exception))) => {
                 return Err(Failure::Ncbi(exception))
             }
@@ -181,7 +192,6 @@ fn make_volumes(
                 diag.cerr(b"\n");
                 return Err(Failure::Refused(no_defined_index(options)));
             }
-            Err(Stop::ClosedPipe) => return Err(Failure::ClosedPipe),
         }
         num_seq = num_seq.wrapping_add(stop.wrapping_sub(start));
         let empty = start == stop;
@@ -278,12 +288,16 @@ fn run_index<'a>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:236-240
         if args.flag("show_filters") {
             let db = BlastDbStream::open(&input, Filter::None, database, false)?;
+            diag.cerr_lines(db.opening_cerr());
             let descriptions = db.descriptions()?;
             let mut out = Ostream::new(out);
             let _ = out.write_all(format!("{descriptions}\n").as_bytes());
             let _ = out.flush();
             if out.closed() {
                 return Err(Failure::ClosedPipe);
+            }
+            if out.bad() {
+                args.files().note_failed_write();
             }
             return Ok(0);
         }
@@ -295,12 +309,9 @@ fn run_index<'a>(
             Some(name) => Filter::Name(name),
             None => Filter::None,
         };
-        Box::new(BlastDbStream::open(
-            &input,
-            filter,
-            database,
-            options.idmap,
-        )?)
+        let db = BlastDbStream::open(&input, filter, database, options.idmap)?;
+        diag.cerr_lines(db.opening_cerr());
+        Box::new(db)
     };
     let base = if args.flag("show_filters") {
         Vec::new()
@@ -309,7 +320,7 @@ fn run_index<'a>(
             .ok_or_else(|| Failure::Arg(crate::ncbi_app::args::no_value("output")))?
             .into_owned()
     };
-    make_volumes(seqstream.as_mut(), &base, &options, diag)?;
+    make_volumes(seqstream.as_mut(), &base, &options, diag, args.files())?;
     Ok(0)
 }
 
@@ -328,7 +339,9 @@ fn new_style(
             return Err(Failure::ClosedPipe);
         }
     }
-    let db_vols = BlastDbStream::open(input, Filter::None, database, false)?.volume_paths(input)?;
+    let db = BlastDbStream::open(input, Filter::None, database, false)?;
+    diag.cerr_lines(db.opening_cerr());
+    let db_vols = db.volume_paths(input)?;
     let mask = args.bytes("db_mask");
     for dbv_name in &db_vols {
         let filter = match &mask {
@@ -337,7 +350,8 @@ fn new_style(
         };
         let mut seqstream = BlastDbStream::open(dbv_name, filter, database, options.idmap)?;
         let vol_num_seq = seqstream.num_oids();
-        let (num_seq, num_vol) = make_volumes(&mut seqstream, dbv_name, options, diag)?;
+        let (num_seq, num_vol) =
+            make_volumes(&mut seqstream, dbv_name, options, diag, args.files())?;
         if num_seq != vol_num_seq {
             diag.err_post(&format!(
                 "number of sequence reported by BLAST database volume ({vol_num_seq}) is not the \
@@ -346,8 +360,10 @@ fn new_style(
             return Ok(1);
         }
         let super_header = SuperHeader { num_seq, num_vol };
-        if super_header.save(&[dbv_name.as_slice(), b".shd"].concat()) {
-            return Err(Failure::ClosedPipe);
+        match super_header.save(&[dbv_name.as_slice(), b".shd"].concat()) {
+            StreamEnd::Written => {}
+            StreamEnd::Closed => return Err(Failure::ClosedPipe),
+            StreamEnd::Failed => args.files().note_failed_write(),
         }
     }
     Ok(0)

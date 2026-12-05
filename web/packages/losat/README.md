@@ -10,7 +10,7 @@ runs its searches through this package.
 - `losat-web-threads.wasm` runs a search on several threads. It needs memory that is shared
   between threads, which a browser allows only on a cross-origin isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 17, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 18, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -27,7 +27,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 17 |
+| 0.2.0 | 0.2.0 | 18 |
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
@@ -77,8 +77,9 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 
 `engine.describe(program)` lists a program's options with their defaults, and
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
-port, onPhase)` runs one search. The outputs arrive on the `MessagePort` as chunks of each
-stream; `RunOutputReceiver` reads them on the other end of a `MessageChannel`. `EngineInput.records`
+output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
+each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
+engine's worker; no port is moved between threads. `EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset

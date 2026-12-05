@@ -24,6 +24,7 @@ fn run<'a>(matrix: &'a FormattingMatrix) -> XmlRun<'a> {
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: Some(matrix),
     }
 }
@@ -163,7 +164,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 32,
         stats: STATS,
         message: Some(b"No hits found"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -174,7 +175,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -204,6 +205,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 40,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
@@ -222,6 +224,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 9,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"LWKEHLTFQ",
                         srow: b"MWMEHSVLK",
                         ops: None,
@@ -261,7 +264,7 @@ fn a_later_call_continues_the_document() {
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -292,7 +295,7 @@ fn blastn_parameters_and_the_statistics_without_a_valid_context() {
         len: 0,
         stats: XmlStats::NONE,
         message: Some(b"x"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -319,7 +322,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
         len: 0,
         stats: XmlStats::NONE,
         message: Some(b"x"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -350,6 +353,7 @@ fn run_blastn() -> XmlRun<'static> {
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: None,
     }
 }
@@ -549,7 +553,7 @@ fn a_header_exception_comes_back_after_its_posts() {
         len: 32,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -627,7 +631,7 @@ fn the_posts_of_a_cross_program_run_name_the_running_application() {
         len: 32,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -704,7 +708,7 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
         len: 150,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -791,6 +795,7 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
                 query_gencode: None,
                 db_gencode: None,
                 program_type: None,
+                query_dropped: false,
             },
         );
         let error = document
@@ -801,4 +806,39 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
         let caught = error.downcast::<CaughtException>().unwrap();
         assert_eq!(caught.0, exception);
     }
+}
+
+// Line PS, PS15b-4: PHI-BLAST's pattern as read is `Parameters_pattern`, after `Parameters_filter`
+// (blastxml.asn's order; blastxml_format.cpp:617-618).
+#[test]
+fn a_phi_pattern_follows_the_filter_in_the_parameters() {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = XmlRun {
+        pattern: Some(b"[AG]-x(4)-G-K-[ST]"),
+        ..run(&matrix)
+    };
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"noh first query",
+        len: 32,
+        stats: STATS,
+        message: Some(b"No hits found"),
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+    };
+    let mut out = Vec::new();
+    let mut writer = BlastXmlWriter::new(0);
+    writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
+    let filter = "      <Parameters_filter>F</Parameters_filter>\n";
+    let header = HEADER.replacen(
+        filter,
+        &format!("{filter}      <Parameters_pattern>[AG]-x(4)-G-K-[ST]</Parameters_pattern>\n"),
+        1,
+    );
+    assert_ne!(header, HEADER);
+    assert!(
+        String::from_utf8(out).unwrap().starts_with(&header),
+        "the header with the pattern"
+    );
 }

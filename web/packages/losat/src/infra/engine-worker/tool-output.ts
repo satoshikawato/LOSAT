@@ -130,7 +130,7 @@ export class ToolOutputRouter {
     this.queue(() => (sink === undefined ? this.stdoutBlob.append(chunk) : sink(chunk)), chunk.length);
   }
 
-  /** A chunk of the tool's standard error. */
+  /** A chunk of the tool's standard error; the router owns it from here. */
   stderr(chunk: Uint8Array): void {
     const sink = this.sinks?.onStderr;
     this.queue(() => (sink === undefined ? this.stderrBlob.append(chunk) : sink(chunk)), chunk.length);

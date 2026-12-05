@@ -509,6 +509,24 @@ where
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at `ncbi_version::print`:
+// NCBI writes the version to `cout` and never checks the write)
+/// Writes `text`, which a program prints in place of its run (`-version` and the full versions,
+/// `-help`, `-help-full`, `-h`, `-xmlhelp`; the top level's help and version), on `out` and
+/// flushes it. Where the write or the flush fails (a full device, a pipe whose reader has closed
+/// it), the run ends as a failed write of its output ends: `NativeError::write_failure` ("BLAST
+/// failed to write output", exit status 6), which the caller writes where it writes its errors
+/// (`ncbi_app::Diag::write_failure`, `exit_on_native_error`). NCBI's programs end such a run with
+/// exit status 0, or by SIGPIPE at a closed pipe (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`:
+/// exit status 0, no message); LOSAT's end differs on purpose (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner 2026-12-04 Q-RGT-PIPE=A;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+pub(crate) fn print(out: &mut dyn std::io::Write, text: &[u8]) -> Result<(), NativeError> {
+    out.write_all(text)
+        .and_then(|()| out.flush())
+        .map_err(|_| NativeError::write_failure())
+}
+
 /// The first `-logfile`, `-conffile` or `-dryrun` that NCBI's application reads in `tokens` (with
 /// its value; `ncbi_environment::preparse`), as written: the words that a caller without an
 /// application start refuses (`reader::Caller::NoStart`). makeblastdb's `-logfile` is its own
@@ -682,18 +700,27 @@ pub struct NativeError {
     pub message: Vec<u8>,
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:178-180
-/// The text of `message`; a byte that is not UTF-8 reads as U+FFFD (`message` keeps it).
+/// The text of `message` in LOSAT's words (`NativeError::text`); a byte that is not UTF-8 reads as
+/// U+FFFD (`message` keeps it).
 impl fmt::Display for NativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&String::from_utf8_lossy(&self.message))
+        f.write_str(&String::from_utf8_lossy(&self.text()))
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
 impl std::error::Error for NativeError {}
 
-/// Whether `error` is `NativeError::silent_end` (including a writer's `StrategyWriteFault`).
+/// Whether `error` is `NativeError::silent_end`.
 pub(crate) fn is_silent_end(error: &anyhow::Error) -> bool {
     NativeError::caught(error).is_some_and(|native| native.exit == 0 && native.message.is_empty())
+}
+
+/// Whether `error` carries a failed piece write of `-export_search_strategy`
+/// (`report::ostream::StrategyWriteFault`), which ends the run (`NativeError::of_writer_exception`).
+pub(crate) fn is_strategy_write_fault(error: &anyhow::Error) -> bool {
+    error
+        .find::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_strategy_write_fault)
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
@@ -705,12 +732,23 @@ pub(crate) fn c_string(bytes: &[u8]) -> &[u8] {
 }
 
 impl NativeError {
+    /// The text that leaves LOSAT for `message`, as every writer of it writes it (the command line,
+    /// the library, the Web): NCBI's texts that name NCBI's C++ Toolkit in LOSAT's words
+    /// (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    /// `message` keeps NCBI's text, which code compares.
+    pub fn text(&self) -> std::borrow::Cow<'_, [u8]> {
+        crate::wording::internal_names_bytes(&self.message)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
-    /// header; the failed write of the object manager's message after the diagnostic stream
-    /// failed). The programs that write an error archive write it of the messages saved before
-    /// (`is_silent_end`).
+    /// header). The programs that write an error archive write it of the messages saved before
+    /// (`is_silent_end`). NCBI's other such ends are failed writes, which end LOSAT's run with
+    /// `write_failure` (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A): a piece write of the
+    /// search strategy file (`of_writer_exception`), of an outfmt 13 or 14 side file
+    /// (`report::ostream::write_side_file`), and of the object manager's message after the
+    /// diagnostic stream failed (`objmgr::annot_index::End::FailedWrite`).
     pub(crate) fn silent_end() -> Self {
         Self {
             exit: 0,
@@ -817,6 +855,18 @@ impl NativeError {
         }
     }
 
+    /// `write_failure` after `posts`, the posts that NCBI made where the write failed and that
+    /// the run writes with the error (the report stream's region, `ostream::Core::finish`; a side
+    /// file's write fault, `ostream::write_side_file`): their text, then "BLAST failed to write
+    /// output", exit status 6.
+    pub(crate) fn write_failure_after(posts: &[u8]) -> NativeError {
+        let failure = NativeError::write_failure();
+        NativeError {
+            exit: failure.exit,
+            message: [posts, &failure.message].concat(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
     /// `CATCH_ALL`'s report of a `std::bad_alloc` (a string or byte block of a PSSM file in ASN.1
     /// binary whose length passes every allocation, `report::serial::asn_input::reserve`): exit
@@ -847,11 +897,14 @@ impl NativeError {
     /// one mapping of such an error: at the programs' report boundaries (`of_writer`, BLASTX's
     /// `native::report_error`) and, through `caught`, at the command line's end
     /// (`exit_on_native_error`) and in the library's message (`api::error::chain_bytes`), so the
-    /// library's bytes are the command line's.
+    /// library's bytes are the command line's. A failed piece write of the search strategy file
+    /// (`report::ostream::StrategyWriteFault`), which NCBI's `CATCH_ALL` swallows (exit status 0),
+    /// ends LOSAT's run as a failed write (`write_failure`, after the write fault's post that the
+    /// stream made; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     pub(crate) fn of_writer_exception<E: CaughtError + ?Sized>(error: &E) -> Option<NativeError> {
         let io = error.find::<std::io::Error>()?;
         if crate::report::ostream::is_strategy_write_fault(io) {
-            return Some(NativeError::silent_end());
+            return Some(NativeError::write_failure());
         }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }
@@ -947,10 +1000,10 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
             let mut stderr = std::io::stderr();
-            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.message));
+            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.text()));
             let _ = std::io::Write::flush(&mut stderr);
         } else {
-            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.message));
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.text()));
         }
         if e.exit < 0 {
             std::process::abort();
@@ -1005,9 +1058,9 @@ fn posted(text: &[u8]) -> bool {
 
 /// Makes the command line's run write an error's text before its error archive
 /// (`post_native_error`), and marks the process as the command line's (`is_command_line_run`);
-/// called by `main_entry` only (for the programs after the options are read, and for
-/// makeprofiledb and blastdb_aliastool, whose files end at a closed pipe as the command line's
-/// process).
+/// called by `main_entry` only (for the programs after the options are read, for makeprofiledb
+/// and blastdb_aliastool, whose files end at a closed pipe as the command line's process, and for
+/// blast_formatter, whose side files are written as the command line's).
 pub fn post_errors_in_run() {
     POST_ERRORS_IN_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1033,7 +1086,7 @@ pub fn post_native_error(error: &anyhow::Error) {
         return;
     }
     if let Some(native) = error.downcast_ref::<NativeError>() {
-        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.message));
+        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.text()));
         *POSTED_TEXT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(native.message.clone());

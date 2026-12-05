@@ -18,6 +18,7 @@
 
 pub use super::out_buffer::{BufferPiece, Stream};
 use super::out_buffer::{OutBuffer, Piece};
+use crate::utils::byte_search::count_byte;
 
 /// An error that NCBI's object stream raises while it writes a value, which LOSAT reports
 /// instead of writing the document.
@@ -600,11 +601,10 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
-    /// Hands the first `count` bytes of `held` to `sink` and drops them (`Traced` hands on the
-    /// bytes that NCBI's buffer has written to its output). The default hands nothing.
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let _ = (sink, count);
-        Ok(())
+    /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
+    /// NCBI's buffer has written to its output). The default holds nothing.
+    fn drop_held(&mut self, count: usize) {
+        let _ = count;
     }
     /// A CHOICE value of the type `type_name` whose variant `name` (position `tag`) is a
     /// SEQUENCE OF VisibleString: the strings of `items` in order. The default is `variant`,
@@ -899,6 +899,9 @@ pub struct Traced<E, P = fn(&ReplacedChar) -> std::io::Result<()>> {
     buffer: Option<OutBuffer>,
     /// The bytes of the document handed on.
     handed: u64,
+    /// The first of `pieces` that `hand_to` has not passed, and the bytes of the pieces before it:
+    /// each call starts there, so a document handed on in many calls is read once.
+    next_piece: (usize, u64),
     /// The bytes at the start of `inner.held()` that precede the document (`Encoder::held`).
     foreign: usize,
     posted: Vec<Posted>,
@@ -924,7 +927,7 @@ impl std::io::Write for Counted<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.sink.write(buf)?;
         self.bytes += written as u64;
-        self.lines += buf[..written].iter().filter(|&&byte| byte == b'\n').count() as u64;
+        self.lines += count_byte(&buf[..written], b'\n') as u64;
         Ok(written)
     }
 
@@ -946,6 +949,7 @@ impl<E: Encoder> Traced<E> {
             stack: ObjectStack::default(),
             buffer: E::STREAM.map(OutBuffer::new),
             handed: 0,
+            next_piece: (0, 0),
             posted: Vec::new(),
             post: None,
             thrown: None,
@@ -975,6 +979,7 @@ impl<E: Encoder> Traced<E> {
             stack: self.stack,
             buffer: self.buffer,
             handed: self.handed,
+            next_piece: self.next_piece,
             foreign: self.foreign,
             posted: self.posted,
             post: Some(post),
@@ -1023,16 +1028,10 @@ impl<E: Encoder, P> Traced<E, P> {
 
     /// The writes of NCBI's buffer of the document to its output so far (`OutBuffer::pieces`):
     /// NCBI's insertions of it into its output stream with the bytes left behind in the buffer;
-    /// none for a stream without a model of its buffer.
+    /// none for a stream without a model of its buffer. A streaming `Traced` (`posting`) drops
+    /// pieces as `flush_to` and `hand_before_throw` hand them on, keeping bounded memory.
     pub fn pieces(&self) -> &[BufferPiece] {
         self.buffer.as_ref().map_or(&[], OutBuffer::pieces)
-    }
-
-    /// The byte sizes of [`Self::pieces`], in order (`OutBuffer::piece_sizes`).
-    pub fn piece_sizes(&self) -> Vec<usize> {
-        self.buffer
-            .as_ref()
-            .map_or_else(Vec::new, OutBuffer::piece_sizes)
     }
 
     /// The stream's position at the first of those writes (`OutBuffer::first_write`).
@@ -1091,48 +1090,99 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), Self::byte_before(held, piece));
         write(&mut self.inner);
-        self.follow(piece, before, last, &[]);
+        if !self.follow_in_room(piece, before, last) {
+            self.follow(piece, before, last, &[], &mut Vec::new());
+        }
+    }
+
+    /// The byte before a call of `piece` (the last of `held`), which `start` compares after the
+    /// call: for a call that may change it (`Stream::changes_byte_before`), and under
+    /// debug_assertions for every call (`start`'s guard).
+    #[inline(always)]
+    fn byte_before(held: &[u8], piece: Piece) -> Option<u8> {
+        if cfg!(debug_assertions)
+            || E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
+        {
+            held.last().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Where the bytes of a call of `piece` start in `held` after it: at `before`, the bytes held
+    /// before the call, or at the byte before them, whose value `last` the call changed (XML's
+    /// `value` attribute replaces the `>` that ended the bytes before the call,
+    /// `OpenTagEndBack`; a string's wrap may insert its end of line before its opening `"`).
+    #[inline(always)]
+    fn start(held: &[u8], piece: Piece, before: usize, last: Option<u8>) -> usize {
+        let changed = before > 0 && held.get(before - 1).copied() != last;
+        if E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece)) {
+            if changed {
+                return before - 1;
+            }
+        } else {
+            debug_assert!(!changed, "{piece:?} changed the byte before it");
+        }
+        before
+    }
+
+    /// `follow` of a call without posts in the common case, inline: the call's bytes start at
+    /// `before` and end inside the room of NCBI's buffer (`out_buffer::OutBuffer::add_in_room`,
+    /// `put`'s first test). Whether it followed the call; else `follow` does. Without a model of
+    /// the buffer there is nothing to follow.
+    #[inline(always)]
+    fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
+        let Some(buffer) = self.buffer.as_mut() else {
+            return true;
+        };
+        let held = self.inner.held();
+        Self::start(held, piece, before, last) == before
+            && buffer.add_in_room(piece, &held[before..])
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
     /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
-    /// offsets of `held` where NCBI posts).
+    /// offsets of `held` where NCBI posts) in `written`.
+    #[inline(never)]
     fn follow(
         &mut self,
         piece: Piece,
         before: usize,
         last: Option<u8>,
         posts: &[usize],
-    ) -> Vec<u64> {
-        let mut written = Vec::new();
+        written: &mut Vec<u64>,
+    ) {
         let Some(buffer) = self.buffer.as_mut() else {
             written.resize(posts.len(), 0);
-            return written;
+            return;
         };
         let held = self.inner.held();
-        // XML's `value` attribute replaces the `>` that ended the bytes before the call
-        // (`OpenTagEndBack`); a string's wrap inserts its end of line after them.
-        let start = if before > 0 && held.get(before - 1).copied() != last {
-            before - 1
+        let start = Self::start(held, piece, before, last);
+        if posts.is_empty() {
+            buffer.put(piece, &held[start..], &[], written);
         } else {
-            before
-        };
-        let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
-        buffer.put(piece, &held[start..], &offsets, &mut written);
+            let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
+            buffer.put(piece, &held[start..], &offsets, written);
+        }
         let byte_block_from = buffer.byte_block_from();
-        let has_byte_block = byte_block_from < buffer.pieces().len();
-        if has_byte_block {
-            let trace = self.stack_trace();
-            if let Some(buffer) = self.buffer.as_mut() {
-                for bp in &mut buffer.pieces_mut()[byte_block_from..] {
-                    bp.byte_block_trace = Some(trace.clone());
-                }
+        if byte_block_from < buffer.pieces().len() {
+            self.trace_byte_block(byte_block_from);
+        }
+    }
+
+    /// The stack trace on the pieces from `from` on, which NCBI's buffer wrote inside a
+    /// constructed `ByteBlock` (`BufferPiece::byte_block_trace`).
+    #[cold]
+    fn trace_byte_block(&mut self, from: usize) {
+        let trace = self.stack_trace();
+        if let Some(buffer) = self.buffer.as_mut() {
+            for bp in &mut buffer.pieces_mut()[from..] {
+                bp.byte_block_trace = Some(trace.clone());
             }
         }
-        written
     }
 
     /// A string written by `write`: the bytes that `inner` replaced in it, with the stack trace,
@@ -1141,15 +1191,31 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), Self::byte_before(held, Piece::Str));
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
-        let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
-        let written = self.follow(Piece::Str, before, last, &posts);
         if replaced.is_empty() {
+            if !self.follow_in_room(Piece::Str, before, last) {
+                self.follow(Piece::Str, before, last, &[], &mut Vec::new());
+            }
             return;
         }
+        self.follow_replaced(string, before, last, replaced);
+    }
+
+    /// `string`'s call that replaced bytes (`replaced`), followed with its posts.
+    #[inline(never)]
+    fn follow_replaced(
+        &mut self,
+        string: &[u8],
+        before: usize,
+        last: Option<u8>,
+        replaced: Vec<Replaced>,
+    ) {
+        let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
+        let mut written = Vec::new();
+        self.follow(Piece::Str, before, last, &posts, &mut written);
         let trace = self.stack_trace();
         let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(string);
         for (byte, written) in replaced.into_iter().zip(written) {
@@ -1175,42 +1241,136 @@ impl<E: Encoder, P> Traced<E, P> {
         }
     }
 
+    /// Hands on NCBI's writes of its buffer of the document that end at or before `at` (bytes from
+    /// its start), where NCBI's JSON stream threw at a NaN or an infinity (`json::JsonThrow::at`,
+    /// which posts no replaced byte): each by itself, as `hand_to` does; the bytes after the last
+    /// of them stay in the buffer (`flush_before_throw`).
+    pub(crate) fn hand_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: usize,
+    ) -> std::io::Result<()> {
+        debug_assert!(
+            self.posted.is_empty(),
+            "a JSON document posts no replaced byte"
+        );
+        let mut done = 0;
+        let handed = self.hand_pieces_before_throw(sink, at as u64, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// `hand_before_throw`'s per-piece hand-ons, adding the bytes handed on from `held` to `done`.
+    fn hand_pieces_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end > at {
+                break;
+            }
+            if end > self.handed {
+                self.hand_on(sink, end, done)?;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// After `hand_before_throw`: the bytes that NCBI's buffer holds before `at`, in one write
+    /// (`ThrowError1`'s `DefaultFlush`); nothing of the bytes after.
+    pub(crate) fn flush_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: usize,
+    ) -> std::io::Result<()> {
+        self.hand_piece(sink, at as u64)
+    }
+
     /// Hands on the bytes of the document up to `target` (bytes from its start).
     /// Each of NCBI's writes of its buffer (`pieces`) is handed on by itself: one insertion of
-    /// NCBI's into the report's stream (`ostream::ReportStream`).
+    /// NCBI's into the report's stream (`ostream::ReportStream`). The encoder drops the bytes
+    /// handed on once, also when a hand-on fails (those of the pieces before it).
     fn hand_to(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
-        let mut end = 0u64;
-        let ends: Vec<u64> = self
-            .pieces()
-            .iter()
-            .map(|piece| {
-                end += piece.size as u64;
-                end
-            })
-            .filter(|&end| end > self.handed && end < target)
-            .collect();
-        for end in ends {
-            self.hand_piece(sink, end)?;
+        let mut done = 0;
+        let handed = self.hand_pieces_to(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// `hand_to`'s hand-ons, which add the bytes of `held` that they hand on to `done`.
+    fn hand_pieces_to(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end > target {
+                break;
+            }
+            if end > self.handed {
+                self.hand_on(sink, end, done)?;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
         }
-        self.hand_piece(sink, target)
+        self.hand_on(sink, target, done)
     }
 
     /// Hands on the bytes of the document up to `target`, in one hand-on.
     fn hand_piece(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
+        let mut done = 0;
+        let handed = self.hand_on(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// One hand-on of the bytes of the document up to `target`: the bytes of `held` after the
+    /// `done` that this call of `hand_to` or `hand_piece` handed on before, which it adds.
+    fn hand_on(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
         if target > self.handed {
             let count = (target - self.handed) as usize + std::mem::take(&mut self.foreign);
+            let held = &self.inner.held()[*done..];
             // NCBI's buffer never writes more than the encoder holds: a larger count is a model
             // (`out_buffer`) that drifted from the encoder.
             debug_assert!(
-                count <= self.inner.held().len(),
+                count <= held.len(),
                 "Traced hands on {count} bytes of the {} held",
-                self.inner.held().len()
+                held.len()
             );
-            let count = count.min(self.inner.held().len());
-            self.inner.hand_on(sink, count)?;
+            let count = count.min(held.len());
+            sink.write_all(&held[..count])?;
+            *done += count;
             self.handed = target;
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// The encoder drops the `done` bytes that it held and `hand_on` handed on; a streaming
+    /// `Traced` (`posting`) also drops the `OutBuffer` pieces already handed on so long documents
+    /// stay in bounded memory.
+    fn drop_handed(&mut self, done: usize) {
+        if done > 0 {
+            self.inner.drop_held(done);
+        }
+        if self.post.is_some() && self.next_piece.0 > 0 {
+            if let Some(buffer) = self.buffer.as_mut() {
+                buffer.drop_pieces(self.next_piece.0);
+            }
+            self.next_piece.0 = 0;
+        }
     }
 }
 

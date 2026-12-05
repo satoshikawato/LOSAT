@@ -1,0 +1,86 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 284 total letters
+
+Results from round 1
+
+
+Query= qok1 BDT63546.1 with W first
+
+Length=124
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.319    0.135    0.393 
+
+Gapped
+Lambda      K        H
+   0.267   0.0414    0.140 
+
+Effective search space used: 1000
+Results from round 1
+
+
+Query= qok1 BDT63546.1 with W first
+
+Length=124
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+sok1 BDT63546.1 of PajaWSV                                            252     1e-73
+
+
+> sok1 BDT63546.1 of PajaWSV
+Length=124
+
+ Score = 252 bits (643),  Expect = 1e-73, Method: Composition-based stats.
+ Identities = 123/123 (100%), Positives = 123/123 (100%), Gaps = 0/123 (0%)
+
+Query  2    ATAPAALPFGKANAAACGNSNNTFDVLEGLVKRARVVLVFITALSIGLIVVAIMNLRMGM  61
+            ATAPAALPFGKANAAACGNSNNTFDVLEGLVKRARVVLVFITALSIGLIVVAIMNLRMGM
+Sbjct  2    ATAPAALPFGKANAAACGNSNNTFDVLEGLVKRARVVLVFITALSIGLIVVAIMNLRMGM  61
+
+Query  62   GNSAQGVPLLDEHGQPVLDGNDDPQIEEPNNTYPNKTRDYLILMASILSFVIGAASSYTT  121
+            GNSAQGVPLLDEHGQPVLDGNDDPQIEEPNNTYPNKTRDYLILMASILSFVIGAASSYTT
+Sbjct  62   GNSAQGVPLLDEHGQPVLDGNDDPQIEEPNNTYPNKTRDYLILMASILSFVIGAASSYTT  121
+
+Query  122  RLK  124
+            RLK
+Sbjct  122  RLK  124
+
+
+
+Lambda      K        H
+   0.319    0.135    0.393 
+
+Gapped
+Lambda      K        H
+   0.267   0.0414    0.140 
+
+Effective search space used: 1000

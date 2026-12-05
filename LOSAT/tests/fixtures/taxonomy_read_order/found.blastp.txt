@@ -1,0 +1,3 @@
+qa	Query_2	4.87e-119
+qa	Query_1	4.87e-119
+qa	other3	1.66e-115

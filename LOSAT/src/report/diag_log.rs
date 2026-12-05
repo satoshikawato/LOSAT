@@ -40,6 +40,9 @@ enum Post {
     /// Lines of the query's result warnings that the call's first format does not write and a
     /// format after it does (`Posts::later`): they show nothing on the diagnostics.
     Later(Vec<u8>),
+    /// Lines that NCBI inserts into `cerr` itself, not through its diagnostics handler
+    /// (`Posts::cerr`): they show on the diagnostics, and the BLAST archive never saves them.
+    Cerr(Vec<u8>),
 }
 
 /// Where NCBI writes the search strategy request of the batch whose first query (the run's) is
@@ -80,6 +83,17 @@ impl Posts {
             posts.0.push(Post::Lines(lines));
         }
         posts
+    }
+
+    /// The lines `lines` that NCBI writes to its standard error stream (a search's first request of its
+    /// database's OIDs, `common::database::search_start_posts`), in their order: written on the
+    /// diagnostics with the BLAST archive's handle muted (`ArchiveHandle::write_cerr`).
+    pub fn cerr(lines: Vec<Vec<u8>>) -> Self {
+        let text: Vec<u8> = lines.concat();
+        match text.is_empty() {
+            true => Self::new(),
+            false => Self(vec![Post::Cerr(text)]),
+        }
     }
 
     /// Adds `lines`, each line a warning.
@@ -163,9 +177,11 @@ impl Posts {
         for post in &other.0 {
             match post {
                 Post::Lines(lines) => self.lines(lines),
-                Post::Whole { .. } | Post::Request(_) | Post::Loads(_) | Post::Later(_) => {
-                    self.0.push(post.clone())
-                }
+                Post::Whole { .. }
+                | Post::Request(_)
+                | Post::Loads(_)
+                | Post::Later(_)
+                | Post::Cerr(_) => self.0.push(post.clone()),
             }
         }
     }
@@ -194,7 +210,7 @@ impl Posts {
                     posts.lines(&text);
                 }
                 Post::Lines(lines) => posts.lines(lines),
-                Post::Whole { .. } | Post::Request(_) | Post::Later(_) => {
+                Post::Whole { .. } | Post::Request(_) | Post::Later(_) | Post::Cerr(_) => {
                     posts.0.push(post.clone())
                 }
             }
@@ -207,6 +223,16 @@ impl Posts {
         self.0.is_empty()
     }
 
+    /// The number of items: the posts, the runs of lines (`lines`) and the marks.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The items from the `at`-th on (`len`), taken out of these.
+    pub fn split_off(&mut self, at: usize) -> Posts {
+        Posts(self.0.split_off(at))
+    }
+
     /// Whether a post holds text on the diagnostics directly (a request mark's diagnostics are
     /// emitted on release by its strategy sink, not held here; a later format's lines, `later`,
     /// show none; loads, whose texts are made where they are written, count as text unless none of
@@ -217,7 +243,7 @@ impl Posts {
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
-            Post::Lines(_) | Post::Whole { .. } => true,
+            Post::Lines(_) | Post::Whole { .. } | Post::Cerr(_) => true,
         })
     }
 
@@ -226,7 +252,7 @@ impl Posts {
         let mut text = Vec::new();
         for post in &self.0 {
             match post {
-                Post::Lines(bytes) | Post::Whole { text: bytes, .. } => {
+                Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
                     text.extend_from_slice(bytes)
                 }
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
@@ -241,7 +267,7 @@ impl Posts {
     /// each whole post saved as one message (`ArchiveHandle::write_post`); a request mark releases
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
-    /// is written.
+    /// is written. The lines of `cerr` are written with the archive's handle muted.
     pub fn write(
         &self,
         diagnostics: &mut dyn std::io::Write,
@@ -261,6 +287,10 @@ impl Posts {
                 }
                 (Post::Whole { severity, text }, Some(handle)) => {
                     handle.write_post(diagnostics, *severity, text)?
+                }
+                (Post::Cerr(text), _) => {
+                    crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive)
+                        .cerr(text)?
                 }
                 (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
             }
@@ -328,13 +358,19 @@ impl DiagLog {
 /// `code 2`; `Warning: (803.10) [blastp] ...`); a line without such a header (a reader's message)
 /// is a warning.
 fn line_severity(line: &[u8]) -> i32 {
-    if line.starts_with(b"Error: ") {
-        ERROR
-    } else if line.starts_with(b"Critical: ") {
-        CRITICAL
-    } else {
-        WARNING
-    }
+    severity_header(line).unwrap_or(WARNING)
+}
+
+/// The severity whose header starts `line` (`Warning: `, `Error: `, `Critical: `), or `None`
+/// when no header starts it.
+pub(crate) fn severity_header(line: &[u8]) -> Option<i32> {
+    [
+        (&b"Warning: "[..], WARNING),
+        (&b"Error: "[..], ERROR),
+        (&b"Critical: "[..], CRITICAL),
+    ]
+    .into_iter()
+    .find_map(|(header, severity)| line.starts_with(header).then_some(severity))
 }
 
 /// `NStr::Sanitize` of `str` with its default flags (`fSS_print`): a printable ASCII byte stays,

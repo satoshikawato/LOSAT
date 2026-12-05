@@ -686,7 +686,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
     // Check db0
     let db = SeqDb::open_search_in(b"db0", SeqType::Protein, &path).unwrap();
-    assert_eq!(db.max_length(), 0);
+    assert_eq!(db.max_length().unwrap(), 0);
     assert_eq!(db.protein_length_i32(0).unwrap(), 0);
     db.check_protein_range(0).unwrap();
     let blk = db.read_protein_search_sequence(0).unwrap();
@@ -715,7 +715,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
     // A nucleotide volume's max_length >= 2^31 is NCBI's `int`: the volume set keeps 0.
     let ndb = SeqDb::open_search_in(b"nucl", SeqType::Nucleotide, &path).unwrap();
-    assert_eq!(ndb.max_length(), 0);
+    assert_eq!(ndb.max_length().unwrap(), 0);
 
     // 5. Sparse >= 2^31-residue protein volumes (Unix sparse holes; Windows CLI coverage lives in
     // `LOSAT/tests/protein_db_32bit_lengths.rs` via `fsutil sparse setflag`).
@@ -783,7 +783,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check dbh
         let db = SeqDb::open_search_in(b"dbh", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.protein_length_i32(0).unwrap(), i32::MIN);
         db.check_protein_range(0).unwrap();
         let blk = db
@@ -814,7 +814,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check single-volume mixed [40, 2^31] reads 40 residues for OID 0 and zero bytes for OID 1
         let db = SeqDb::open_search_in(b"mix2", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.x_protein_lengths_i32(0, 2).unwrap(), vec![40, i32::MIN]);
         let blk = db
             .read_protein_search_block(BlockRange {
@@ -845,7 +845,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
         );
         std::fs::write(root.join("mix1.phr"), b"").unwrap();
         let db = SeqDb::open_search_in(b"mix1", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.x_protein_lengths_i32(0, 2).unwrap(), vec![i32::MIN, 40]);
         let blk = db
             .read_protein_search_block(BlockRange {
@@ -860,11 +860,11 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check alias dba max_length == 40
         let db = SeqDb::open_search_in(b"dba", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 40);
+        assert_eq!(db.max_length().unwrap(), 40);
 
         // Check LENGTH 0 OID-0 fallback clamps negative protein length to -1
         let db = SeqDb::open_search_in(b"dbh_len0", SeqType::Protein, &path).unwrap();
-        let stats = db.statistics();
+        let stats = db.statistics().unwrap();
         assert_eq!(stats.setup_total, -1);
         assert_eq!(stats.setup_count, 1);
 
@@ -875,7 +875,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
             .wrapping_add(i64::from(i32::MIN) as u64)
             .wrapping_add(40);
         assert_eq!(db.total_length(), expected_total);
-        assert_eq!(db.max_length(), 40);
+        assert_eq!(db.max_length().unwrap(), 40);
         assert_eq!(db.min_length(), i32::MIN);
         assert_eq!(db.exact_totals().unwrap(), (expected_total, 40));
         assert_eq!(db.included_length().unwrap(), 40);
@@ -954,7 +954,9 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     // 1c. `start == 0` protein cases:
     // - `start = 0, next = 1` -> length 0: skipped, NOT a stop in MT mode.
     // - `start = 0, next = 0` -> length -1: negative stop in MT mode.
-    // - `start = 0, next = 5` -> length 4 > 0: refused (`NcbiCrashes`, reads before mapping).
+    // - `start = 0, next = 5` -> length 4 > 0: the copying readers read its residues from the
+    //   file's first byte (blastdbcheck's length, the block); the search is refused
+    //   (`Unsupported`: no byte before it for the leading sentinel of LOSAT's search block).
     write_v4_index(
         &root.join("pstart0_len0.pin"),
         SeqType::Protein,
@@ -997,13 +999,16 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     write_sparse_psq(&root.join("pstart0_pos.psq"), 6, &[(0, &[1, 2, 3, 4])]);
     std::fs::write(root.join("pstart0_pos.phr"), b"").unwrap();
     let s0_pos = SeqDb::open_search_in(b"pstart0_pos", SeqType::Protein, &path).unwrap();
-    assert!(matches!(
-        s0_pos.protein_sequence_len_at(s0_pos.locate_oid(0).unwrap()),
-        Err(SeqDbError::NcbiCrashes { .. })
-    ));
+    assert_eq!(
+        s0_pos
+            .protein_sequence_len_at(s0_pos.locate_oid(0).unwrap())
+            .unwrap(),
+        4
+    );
+    assert_eq!(s0_pos.read_sequence(0).unwrap().protein(0), &[1, 2, 3, 4]);
     assert!(matches!(
         s0_pos.read_protein_search_sequence(0),
-        Err(SeqDbError::NcbiCrashes { .. })
+        Err(SeqDbError::Unsupported { .. })
     ));
 
     // 1d. Poked `start` past `.psq` EOF with non-positive length does not fail range checks before
@@ -1594,4 +1599,203 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
         volume.nucleotide_length_i64(0, 0),
         Err(SeqDbError::NcbiCrashes { .. })
     ));
+}
+
+// PS8a-3c: `SeqDb::x_read_sequence_pooled` reads what `read_sequence` reads, with its errors; on
+// 64-bit glibc, a protein whose block holds `X_MAPPED_FROM` bytes or more takes a mapped buffer of
+// `X_BYTES` that returns to the pool's idle list when dropped, while a shorter one uses a normal
+// buffer that does not enter the pool.
+#[test]
+fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+    use crate::utils::x_mapped::{
+        x_mapped_capacity, x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_FROM,
+    };
+
+    let dir = TempDir::unique("x-read-into-pool");
+    let root: &std::path::Path = &dir;
+    let long = X_MAPPED_FROM as u32 + 1000;
+    let letters: Vec<u8> = (0..long).map(|i| 1 + (i % 24) as u8).collect();
+    let short = [5u8; 40];
+    let second = 42u32;
+    let end = second + long + 1;
+    write_v4_index(
+        &root.join("lp.pin"),
+        SeqType::Protein,
+        u64::from(40 + long),
+        long,
+        &[1, second, end],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("lp.psq"),
+        u64::from(end),
+        &[(1, &short), (u64::from(second), &letters)],
+    );
+    std::fs::write(root.join("lp.phr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"lp", SeqType::Protein, &path).unwrap();
+
+    // Short protein: exact buffer, never enters `X_BYTES`.
+    let new_short = db.read_sequence(0).unwrap();
+    let pooled_short = db.x_read_sequence_pooled(0).unwrap();
+    assert_eq!(pooled_short.len(), 1);
+    assert_eq!(
+        pooled_short.protein_with_sentinels(0),
+        new_short.protein_with_sentinels(0)
+    );
+    assert_eq!(pooled_short.data.capacity(), new_short.data.capacity());
+    let short_addr = pooled_short.data.as_ptr() as usize;
+    drop(pooled_short);
+    assert!(!X_BYTES.contains_idle(short_addr));
+
+    // Long protein: matches `read_sequence`, takes mapped capacity on 64-bit glibc, and enters
+    // `X_BYTES`'s idle list when dropped (not merely freed).
+    let new_long = db.read_sequence(1).unwrap();
+    let pooled_long = db.x_read_sequence_pooled(1).unwrap();
+    assert_eq!(pooled_long.len(), 1);
+    assert_eq!(
+        pooled_long.protein_with_sentinels(0),
+        new_long.protein_with_sentinels(0)
+    );
+    // At least the capacity of a new mapped buffer: an idle buffer another test gave back may be
+    // larger.
+    let long_bytes = long as usize + 2;
+    assert!(pooled_long.data.capacity() >= x_mapped_capacity(long_bytes, 1));
+    if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= long_bytes {
+        let addr = pooled_long.data.as_ptr() as usize;
+        drop(pooled_long);
+        // Retry briefly in case a parallel test drained `X_BYTES` in between.
+        let mut entered_pool = X_BYTES.contains_idle(addr);
+        for _ in 0..3 {
+            if entered_pool {
+                break;
+            }
+            let next = db.x_read_sequence_pooled(1).unwrap();
+            let next_addr = next.data.as_ptr() as usize;
+            drop(next);
+            entered_pool = X_BYTES.contains_idle(next_addr);
+        }
+        assert!(
+            entered_pool,
+            "long pooled block must reach X_BYTES idle list"
+        );
+        let reused = db.x_read_sequence_pooled(1).unwrap();
+        assert_eq!(reused.protein(0), &letters[..]);
+    } else {
+        drop(pooled_long);
+    }
+
+    assert_eq!(db.read_sequence(1).unwrap().protein(0), &letters[..]);
+    assert!(matches!(
+        db.x_read_sequence_pooled(2),
+        Err(SeqDbError::Range(_))
+    ));
+}
+
+// `SequenceBlock::x_into_protein_between` gives a protein's residues between two given sentinel
+// bytes in the read's own buffer (`SeqDb::x_read_sequence_into` into a buffer of exactly the
+// residues and two bytes keeps its address and capacity: no copy), whatever bytes the file holds
+// around them; where the residues start the file (no byte before them) it moves them one byte up,
+// in place when the buffer has room for it. `SeqDb::x_read_protein_head` gives the first `end` of
+// them (all where there are fewer) between two given sentinels in a new buffer of exactly those
+// bytes, or of `least` residues and the two bytes where that is more (not one of the pool's, whose
+// buffers are whole pages), with the protein's number of residues.
+#[test]
+fn protein_between_sentinels_keeps_the_read_buffer() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+    use crate::utils::x_mapped::X_MAPPED_FROM;
+
+    let dir = TempDir::unique("x-protein-between");
+    let root: &std::path::Path = &dir;
+    let long = X_MAPPED_FROM as u32 + 1000;
+    let letters: Vec<u8> = (0..long).map(|i| 1 + (i % 24) as u8).collect();
+    let short = [5u8; 40];
+    let second = 42u32;
+    let end = second + long + 1;
+    write_v4_index(
+        &root.join("lb.pin"),
+        SeqType::Protein,
+        u64::from(40 + long),
+        long,
+        &[1, second, end],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("lb.psq"),
+        u64::from(end),
+        &[(1, &short), (u64::from(second), &letters)],
+    );
+    std::fs::write(root.join("lb.phr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"lb", SeqType::Protein, &path).unwrap();
+    let between = |residues: &[u8], sentinel: u8| -> Vec<u8> {
+        let mut bytes = vec![sentinel];
+        bytes.extend_from_slice(residues);
+        bytes.push(sentinel);
+        bytes
+    };
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        let mut buffer = Vec::with_capacity(residues.len() + 2);
+        let addr = buffer.as_ptr() as usize;
+        let block = db.x_read_sequence_into(ordinal, &mut buffer).unwrap();
+        let bytes = block.x_into_protein_between(30);
+        assert_eq!(bytes, between(residues, 30), "ordinal {ordinal}");
+        assert_eq!(
+            (bytes.as_ptr() as usize, bytes.capacity()),
+            (addr, residues.len() + 2),
+            "ordinal {ordinal}: the read's own buffer"
+        );
+    }
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        for end in [0, 1, 39, residues.len(), residues.len() + 7, usize::MAX] {
+            let kept = residues.len().min(end);
+            for least in [0, kept, end.min(residues.len() + 9)] {
+                let (bytes, count) = db.x_read_protein_head(ordinal, end, (30, least)).unwrap();
+                assert_eq!(
+                    bytes.capacity(),
+                    kept.max(least) + 2,
+                    "ordinal {ordinal}, end {end}, least {least}: exactly its bytes"
+                );
+                assert_eq!(
+                    (bytes, count),
+                    (between(&residues[..kept], 30), residues.len()),
+                    "ordinal {ordinal}, end {end}, least {least}: the first letters"
+                );
+            }
+        }
+    }
+    assert!(matches!(
+        db.x_read_protein_head(2, 1, (0, 0)),
+        Err(SeqDbError::Range(_))
+    ));
+    // Residues that start the file: no byte before them.
+    let block = |data: Vec<u8>| SequenceBlock {
+        seqtype: SeqType::Protein,
+        first_ordinal: 0,
+        first_oid: 0,
+        path: std::path::PathBuf::from("test.psq"),
+        data,
+        data_start: 0,
+        seq_offsets: vec![0, 4],
+        amb_offsets: vec![4],
+        stopped_at_negative: false,
+        amb_error: None,
+    };
+    assert_eq!(
+        block(vec![3, 4, 5, 9]).x_into_protein_between(0),
+        vec![0, 3, 4, 5, 0]
+    );
+    let mut roomy = Vec::with_capacity(5);
+    roomy.extend_from_slice(&[3, 4, 5, 9]);
+    let addr = roomy.as_ptr() as usize;
+    let bytes = block(roomy).x_into_protein_between(0);
+    assert_eq!(bytes, vec![0, 3, 4, 5, 0]);
+    assert_eq!(
+        (bytes.as_ptr() as usize, bytes.capacity()),
+        (addr, 5),
+        "in place"
+    );
 }

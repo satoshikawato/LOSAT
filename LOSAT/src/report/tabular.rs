@@ -620,6 +620,34 @@ impl TabularSpec {
         ])
     }
 
+    /// Whether NCBI's formatter reads the subject's definition line for each row
+    /// (`CSeqDB::ExtractBlastDefline`; the formatter reads at
+    /// `algorithm::common::database::check_reported_title`): one of the subject's `sall*` ids,
+    /// taxonomy or title fields, once for the row whatever their number. Not the organism
+    /// report's, which reads its own.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
+    pub fn reads_defline(&self) -> bool {
+        self.kind != TabularKind::TaxReport
+            && self.has_any(&[
+                SubjectAllSeqIds,
+                SubjectAllGis,
+                SubjectAllAccessions,
+                SubjectTaxId,
+                SubjectSciName,
+                SubjectCommonName,
+                SubjectBlastName,
+                SubjectSuperKingdom,
+                SubjectTaxIds,
+                SubjectSciNames,
+                SubjectCommonNames,
+                SubjectBlastNames,
+                SubjectSuperKingdoms,
+                SubjectTitle,
+                SubjectAllTitles,
+            ])
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
     /// Whether a row writes `slen` without reading the subject's Bioseq (none of the fields of
     /// [`TabularSpec::reads_subject_bioseq`]): NCBI then asks the scope for the length by the
@@ -771,7 +799,21 @@ impl TabularSpec {
     /// the same whatever the lookup finds; only the batches' prefetch reads it
     /// (`common::database::ParsedShown::prefetched`).
     pub fn reads_subject(&self, program: crate::blastinput::app::Program) -> bool {
-        self.subject_fetch(program) != SubjectFetch::Never || self.has(SubjectLength)
+        self.subject_lookup(program) != SubjectFetch::Never
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-898
+    /// Which of `program`'s rows look the subject up by its Seq-align id in NCBI's formatter:
+    /// the rows of [`TabularSpec::subject_fetch`] and, with `slen`, every row (the scope answers
+    /// `sequence::GetLength` by that id). Where no prefetch looked the subjects up, the first
+    /// such row builds the OID list of a database whose constructor did not (blast_formatter's
+    /// tabular report, `RowPlan::looks_up_subject`).
+    pub fn subject_lookup(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        if self.has(SubjectLength) {
+            SubjectFetch::Every
+        } else {
+            self.subject_fetch(program)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878
@@ -1302,7 +1344,7 @@ pub fn failed_database_subject(
             } else {
                 "lookup"
             },
-            String::from_utf8_lossy(exception.get_msg())
+            crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
         (None, Some(subject)) if subject.scope_finds_none() => format!(
             "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",
@@ -1464,8 +1506,9 @@ impl TabularTaxonomy {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
 #[derive(Debug)]
 pub struct TabularNames {
-    /// The program's name in lower case, as NCBI's messages show it.
-    program: String,
+    /// The prefix of NCBI's messages: the program's name in lower case, `None` for
+    /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
+    program: Option<String>,
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.
     open: Vec<String>,
@@ -1487,10 +1530,10 @@ impl TabularNames {
         spec: &TabularSpec,
         taxdb: &crate::seqdb::taxdb::LazyTaxDb,
         taxonomies: impl IntoIterator<Item = &'t TabularTaxonomy>,
-        program: &str,
+        program: Option<&str>,
     ) -> Result<Self, crate::seqdb::SeqDbError> {
         let mut names = TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1554,9 +1597,9 @@ impl TabularNames {
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's
     /// report does (`report::tax_report::TaxLookups`) in the run's database `db`.
-    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: &str) -> Self {
+    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: Option<&str>) -> Self {
         TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1569,10 +1612,10 @@ impl TabularNames {
         self.report.as_ref()
     }
 
-    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
-    /// order (the plural names' lookups, then the singular names'), the texts of opening before
-    /// the first lookup of the report that has them.
-    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+    /// The taxids that a row of a subject of `taxonomy` looks up for the fields of `spec`, in
+    /// NCBI's order (the plural names' lookups, then the singular names'): none where the row
+    /// asks the taxonomy database nothing.
+    pub fn row_lookups(spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<i32> {
         let mut lookups: Vec<i32> = Vec::new();
         if spec.checks_taxdb() {
             lookups.extend(&taxonomy.taxids);
@@ -1580,10 +1623,18 @@ impl TabularNames {
         if spec.has_singular_names() && taxonomy.taxid != 0 {
             lookups.push(taxonomy.taxid);
         }
+        lookups
+    }
+
+    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
+    /// order (the plural names' lookups, then the singular names'), the texts of opening before
+    /// the first lookup of the report that has them.
+    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+        let lookups = Self::row_lookups(spec, taxonomy);
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(&self.program, line).as_bytes(),
+                crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
             );
             text.push(b'\n');
         };
@@ -2299,10 +2350,38 @@ impl<'a> TabularWriter<'a> {
         self.spec.failed_stage(subject.lookup).is_none()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-847
+    /// Whether the row of `subject` reads the subject's definition line where its fields ask it
+    /// (`TabularSpec::reads_defline`): unless the subject block stopped before
+    /// `ExtractBlastDefline`, at the load of the subject or its id (`FailedStage::Bioseq`,
+    /// `FailedStage::SubjectId`).
+    pub fn reads_title(&self, subject: &TabularSubject<'_>) -> bool {
+        !matches!(
+            self.spec.failed_stage(subject.lookup),
+            Some(FailedStage::Bioseq | FailedStage::SubjectId)
+        )
+    }
+
+    /// Whether the row of `subject` posts NCBI's error messages of its read of the subject's
+    /// definition line: a read of the title of the writer's key `key` posts (`titles`), the row's
+    /// fields read the definition line (`TabularSpec::reads_defline`) and the subject block reaches
+    /// `ExtractBlastDefline` (`reads_title`). The one gate of the rows of the five programs, which
+    /// then write the posts (`QueryWarnings::title_read`, `TitleDecodes::write_read`).
+    pub fn title_posts(
+        &self,
+        subject: &TabularSubject<'_>,
+        titles: Option<&crate::report::query_warnings::TitleDecodes>,
+        key: u32,
+    ) -> bool {
+        titles.is_some_and(|titles| !titles.of(key).is_empty())
+            && self.spec.reads_defline()
+            && self.reads_title(subject)
+    }
+
     /// The exception that ends the run at `program`'s row of `subject` with the engine's
     /// identities `num_ident` (`TabularSpec::row_throw` is `EndsRun` for a subject whose load
     /// throws, `SubjectLookup::Throws`: its first row that reads it, the first row of HSPs with
-    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of` takes the
+    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of_call` takes the
     /// run to end there): the row is not written, and the caller writes the rows before it and
     /// returns the exception (`run_end`); `None` for every other row (a row of such a subject that
     /// reads nothing of it is written as any other).
@@ -3114,6 +3193,59 @@ pub fn union_length(ranges: &mut [(u64, u64)]) -> usize {
         total += end - start + 1;
     }
     total as usize
+}
+
+/// What the rows of one hit list of a query's tabular report show for `qcovs` and `qcovus`
+/// (`subject_coverage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubjectCoverage {
+    /// The coverage of the HSPs of the lists of this range, the first of which is this one.
+    Group(std::ops::Range<usize>),
+    /// The coverage of the group's first list.
+    Kept,
+    /// `N/A`.
+    Unset,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
+/// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
+/// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
+/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
+/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
+/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
+/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
+/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
+/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+pub fn subject_coverage<T>(
+    lists: &[T],
+    subject_of: impl Fn(&T) -> Option<usize>,
+    joins: impl Fn(usize, usize) -> bool,
+    copies: impl Fn(usize, usize) -> bool,
+) -> Vec<SubjectCoverage> {
+    let mut coverage = vec![SubjectCoverage::Unset; lists.len()];
+    for range in super::blast_xml::hit_ranges(lists, &subject_of, joins) {
+        let mut previous = subject_of(&lists[range.start]);
+        let mut kept = true;
+        for (index, list) in lists
+            .iter()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start + 1)
+        {
+            let Some(s_idx) = subject_of(list) else {
+                continue;
+            };
+            kept &= previous.is_some_and(|previous| previous == s_idx || copies(previous, s_idx));
+            if kept {
+                coverage[index] = SubjectCoverage::Kept;
+            }
+            previous = Some(s_idx);
+        }
+        let start = range.start;
+        coverage[start] = SubjectCoverage::Group(range);
+    }
+    coverage
 }
 
 /// The query coverage of the HSPs of one subject in percent cut to an integer (`qcovhsp`), the

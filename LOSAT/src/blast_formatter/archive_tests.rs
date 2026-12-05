@@ -11,6 +11,7 @@ use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::read::read_document;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::Value;
+use crate::report::serial::seqalign::write_document;
 
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
 fn exception(kind: &'static str, msg: &str) -> NcbiException {
@@ -142,18 +143,9 @@ fn the_seq_annot_formats_write_the_archive_s_seq_aligns() {
 }
 
 #[test]
-fn the_other_formats_are_refused_after_ncbi_s_checks() {
-    let (status, out, err) = run_archive(&["-outfmt", "18"]);
-    assert_eq!(
-        (status, out.as_slice(), err),
-        (
-            1,
-            &b""[..],
-            format!("Error: {}\n", Refusal::OutputFormat(18).reason())
-        )
-    );
-    // The structured formats (5, 15, 16) are written.
-    for outfmt in ["5", "15", "16"] {
+fn every_format_is_written_after_ncbi_s_checks() {
+    // The structured formats (5, 15, 16) and the organism report (18) are written.
+    for outfmt in ["5", "15", "16", "18"] {
         let (status, out, err) = run_archive(&["-outfmt", outfmt]);
         assert_eq!((status, err.as_str()), (0, ""), "outfmt {outfmt}");
         assert!(!out.is_empty(), "outfmt {outfmt}");
@@ -166,14 +158,19 @@ fn the_other_formats_are_refused_after_ncbi_s_checks() {
         "{}",
         String::from_utf8_lossy(&out)
     );
-    // NCBI's check of SAM comes first; this archive is blastn's, so SAM is refused too.
-    let (status, _, err) = run_archive(&["-outfmt", "17"]);
-    assert_eq!(
-        (status, err),
-        (
-            1,
-            format!("Error: {}\n", Refusal::OutputFormat(17).reason())
-        )
+    // SAM is written: this archive is blastn's (NCBI's check of the program passes).
+    let (status, out, err) = run_archive(&["-outfmt", "17"]);
+    assert_eq!((status, err.as_str()), (0, ""));
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.starts_with(
+            "@HD\tVN:1.2\tSO:coordinate\tGO:reference\n@SQ\tSN:Query_1\tLN:120\n@PG\tID:0\t"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSubject_1\t0\tQuery_1\t1\t255\t100H120M180H\t*\t0\t0\t*\t*\tAS:i:117\t"),
+        "{text}"
     );
     // 13 without `-out`: NCBI's error before the refusal.
     let (status, _, err) = run_archive(&["-outfmt", "13"]);
@@ -236,6 +233,19 @@ fn a_failed_writer_of_the_caller_ends_the_run_with_the_write_failure() {
     );
 }
 
+#[test]
+fn sam_s_records_on_a_failed_writer_of_the_caller_end_the_run_with_exit_status_6() {
+    // SAM's records are written after the object's formatter ends (`Output::end_object`), where
+    // NCBI's stream throws no more: NCBI's run of an archive of one object ends well on a full
+    // `-out` (exit status 0, the row bn_17_out_full of tests/blast_formatter/streams.tsv); LOSAT's
+    // ends with "BLAST failed to write output", exit status 6 (`Output::end`; Owner decision
+    // RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
+    assert_eq!(
+        run_archive_full(&["-outfmt", "17"]),
+        (6, "BLAST failed to write output\n".to_string())
+    );
+}
+
 /// A file on which every write fails, as on a full device.
 struct FullFile;
 
@@ -262,6 +272,7 @@ fn the_formatter_s_constructor_throws_on_a_stream_that_failed() {
             false,
         ))),
         formatting: false,
+        sam_records: None,
         posts,
     };
     let target = crate::blastinput::ncbi_environment::DiagTarget::Stderr;
@@ -451,28 +462,14 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
         write_document(format, &document, &mut whole).expect("written");
         let mut chunks = Chunks::default();
         let mut buf = Vec::new();
-        let lag = if format == SerialFormat::Json {
-            0
-        } else {
-            SPILL_LAG
-        };
-        let spill = RefCell::new(Spill::new(&mut chunks, lag));
+        let spill = RefCell::new(Spill::new(&mut chunks));
         let document = ArchiveDocument {
             desc,
             aligns: &aligns,
             spill: Some(&spill),
         };
         write_document(format, &document, &mut buf).expect("written");
-        let (held, written, error) = {
-            let mut spill = spill.borrow_mut();
-            (
-                Vec::from(std::mem::take(&mut spill.held)),
-                spill.written,
-                spill.error.take(),
-            )
-        };
-        assert!(error.is_none(), "{format:?}");
-        assert_eq!(written, chunks.bytes.len(), "{format:?}");
+        assert!(spill.into_inner().into_error().is_none(), "{format:?}");
         let longest = whole
             .split(|&byte| byte == b'\n')
             .map(<[u8]>::len)
@@ -487,8 +484,7 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
             );
         }
         assert!(chunks.largest <= bound, "{format:?}: {}", chunks.largest);
-        assert!(held.len() <= lag && buf.len() <= bound, "{format:?}");
-        chunks.bytes.extend_from_slice(&held);
+        assert!(buf.len() <= bound, "{format:?}");
         chunks.bytes.extend_from_slice(&buf);
         assert!(
             chunks.bytes == whole,
@@ -497,32 +493,91 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
     }
 }
 
-/// `Spill` keeps back as many bytes as NCBI's buffer can hold (`Encoder::ncbi_buffer_capacity`),
-/// not only `SPILL_LAG`: at 8,200 levels of ASN.1 text the indentation (16,400 bytes) has grown
-/// NCBI's buffer to 32,768 bytes, all of which may still be unwritten by NCBI when it posts a byte
-/// that it replaced. A document stopped there is written again behind the bytes handed on
-/// (`write_streamed`), so handing on more would put more output before the post than NCBI did.
+/// `ArchiveReader::next_request` (which discards `results` and `messages` without building their
+/// `Value` trees) agrees with `each_object` on every text, binary, XML, multi-object, truncated,
+/// and `NULL`-element archive.
 #[test]
-fn the_spill_keeps_back_what_ncbi_s_buffer_can_hold() {
-    let mut out = Vec::new();
-    let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut out);
-    assert_eq!(enc.ncbi_buffer_capacity(), 4096);
-    for _ in 0..8_200 {
-        enc.begin_sequence("Seq-align");
+fn next_request_matches_each_object_for_archive_databases() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    let text = std::fs::read(format!("{dir}bn.asn")).unwrap();
+    let binary = std::fs::read(format!("{dir}bn.asnb")).unwrap();
+    let xml = std::fs::read(format!("{dir}bn.xml")).unwrap();
+    let two_text = [&text[..], b"\n", &text[..]].concat();
+    let null_results = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { alignments { NULL } } }\n".to_vec();
+    let null_messages = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { }, messages { NULL } }\n".to_vec();
+    let null_queries = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries seq-loc-list { NULL }, subject database \"db1\" } }, results { } }\n".to_vec();
+    let null_subject = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject sequences { NULL } } }, results { } }\n".to_vec();
+    let error_archive = b"Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n".to_vec();
+    let missing_ident = b"Blast4-archive ::= { request { body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { } }\n".to_vec();
+    let truncated_second = [&text[..], b"\nBlast4-archive ::= { request { ident \"x\""].concat();
+
+    let summarize_full = |bytes: &[u8]| {
+        let mut cursor = bytes;
+        let mut out = Vec::new();
+        let _ = each_object(&mut cursor, &mut |read, _| {
+            let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
+                out.push(None);
+                return Ok(());
+            };
+            let db_is_protein = search.request.db_is_protein();
+            let db = match search.request.subject {
+                crate::report::archive::read::request::Subject::Database(name) => Some(name),
+                _ => None,
+            };
+            out.push(Some((
+                search.request.program,
+                search.request.service,
+                db,
+                db_is_protein,
+            )));
+            Ok(())
+        });
+        out
+    };
+    let summarize_req = |bytes: &[u8]| {
+        let mut cursor = bytes;
+        let mut out = Vec::new();
+        let Ok(mut reader) = open_archive_reader(&mut cursor) else {
+            return out;
+        };
+        while let Some(read) = reader.next_request() {
+            match read {
+                Ok(Ok(Some(req))) => {
+                    let db_is_protein = req.db_is_protein();
+                    let db = match req.subject {
+                        crate::report::archive::read::request::Subject::Database(name) => {
+                            Some(name)
+                        }
+                        _ => None,
+                    };
+                    out.push(Some((req.program, req.service, db, db_is_protein)));
+                }
+                Ok(Ok(None)) => out.push(None),
+                _ => break,
+            }
+        }
+        out
+    };
+
+    for (name, bytes) in [
+        ("text", &text),
+        ("binary", &binary),
+        ("xml", &xml),
+        ("two_text", &two_text),
+        ("null_results", &null_results),
+        ("null_messages", &null_messages),
+        ("null_queries", &null_queries),
+        ("null_subject", &null_subject),
+        ("error_archive", &error_archive),
+        ("missing_ident", &missing_ident),
+        ("truncated_second", &truncated_second),
+    ] {
+        assert_eq!(
+            summarize_req(bytes),
+            summarize_full(bytes),
+            "mismatch on {name}"
+        );
     }
-    for _ in 0..4 {
-        enc.member("type", 0);
-        enc.null();
-    }
-    assert_eq!(enc.ncbi_buffer_capacity(), 32_768);
-    assert!(enc.buffered() >= FLUSH_BYTES);
-    let total = enc.buffered();
-    let mut handed = Vec::new();
-    let mut spill = Spill::new(&mut handed, SPILL_LAG);
-    spill.after_step(&mut enc);
-    let (held, written, error) = spill.into_parts();
-    assert!(error.is_none());
-    assert!(written > 0);
-    assert_eq!(held.len(), 32_768);
-    assert_eq!(written + held.len() + enc.buffered(), total);
+    assert!(summarize_req(&null_results).is_empty());
+    assert!(summarize_req(&null_messages).is_empty());
 }

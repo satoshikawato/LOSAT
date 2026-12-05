@@ -2,7 +2,9 @@
 definition lines all hold A's Seq-ids (gi|7001|ref|XA_000001.1|), each in its own database
 (makeblastdb refuses a duplicate Seq-id in one database), plus D (taxid 150, in C's database:
 the same slot 150 = 99990 & 255 of that volume's 256-slot taxonomy cache) and E (psiblast's
-hit before A beyond -max_target_seqs).
+hit before A beyond -max_target_seqs). Also (line RG series D, item pf-batch, 2026-11-30): B2
+(gi 7008, its own letters, taxid 9606 in its own database pb2) whose second line holds A's ids, and the
+queries h2 (C, D, A, B2, A) and h2ctl (C, D, A), each record one subject's letters.
 usage: gen.py OUTDIR LAYOUT   (LAYOUT L1: gi A 7001 B 7002 C 7003; L2: B 7003 C 7002)"""
 import os, sys
 out, layout = sys.argv[1], sys.argv[2]
@@ -45,3 +47,16 @@ for first in "BAC":
     w("q1%s.faa" % first, rec("q1_%sbest" % first, q1(first)) + rec("q2_A", P["A"]))
     # psiblast beyond -max_target_seqs 1: q2 hits E (best) and then A.
     w("q1%s_mts.faa" % first, rec("q1_%sbest" % first, q1(first)) + rec("q2_EA", P["E"] + P["A"][:150]))
+# pf-batch: pb2 = B2 holding A's ids; with BATCH_SIZE=1 and -max_target_seqs 1 each query record is one batch whose
+# best hit is the subject it copies. Nucleotide versions (`na`, `nb`, `nc`, `nc_noD`, `nb2`, `h2.fna`, `h2ctl.fna`)
+# encode the same proteins via `nuc` for BLASTN, TBLASTN and TBLASTX.
+P["B2"] = protein(108, 200)
+w("pb2.faa", rec("gi|7008|ref|XI_000001.1| seq B2" + SOH + own("A") + " seq B2 second line", P["B2"]))
+w("na.fna", rec(own("A") + " seq A", nuc(P["A"])) + rec(own("E") + " seq E", nuc(P["E"])))
+w("nb.fna", rec(own("B") + " seq B" + SOH + own("A") + " seq B second line", nuc(P["B"])))
+w("nc.fna", rec(own("C") + " seq C" + SOH + own("A") + " seq C second line", nuc(P["C"])) + rec(own("D") + " seq D", nuc(P["D"])))
+w("nc_noD.fna", rec(own("C") + " seq C" + SOH + own("A") + " seq C second line", nuc(P["C"])))
+w("nb2.fna", rec("gi|7008|ref|XI_000001.1| seq B2" + SOH + own("A") + " seq B2 second line", nuc(P["B2"])))
+for name, keys in (("h2", ["C", "D", "A", "B2", "A"]), ("h2ctl", ["C", "D", "A"])):
+    w(name + ".faa", "".join(rec("b%d_%s" % (i + 1, k), P[k]) for i, k in enumerate(keys)))
+    w(name + ".fna", "".join(rec("b%d_%s" % (i + 1, k), nuc(P[k])) for i, k in enumerate(keys)))

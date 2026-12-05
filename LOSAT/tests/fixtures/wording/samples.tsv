@@ -2,12 +2,12 @@
 BLAST query/options error: No hits are being saved\nPlease refer to the BLAST+ user manual.\n	LOSAT query/options error: No hits are being saved\nPlease refer to the LOSAT user manual.\n
 Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp", line 861: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string 'abc' to Int8 (m_Pos = 0)\n\n	Error: Cannot convert string 'abc' to Int8 (position 0)\n\n
 BLAST engine error: Warning: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/seq_masker_istat_obinary.cpp", line 114: Error: (Exception::bad parameter) ncbi::CSeqMaskerIstatOBinary::CSeqMaskerIstatOBinary() - unit size must be in [1,16]\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/seq_masker_istat_factory.cpp", line 358: Error: (Exception::creation failure) ncbi::CSeqMaskerIstatFactory::create() - could not create a unit counts container\n\n	LOSAT engine error: Warning: unit size must be in [1,16]\n    could not create a unit counts container\n\n
-Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objects/seq/../seqalign/Seq_align.cpp", line 227: Error: (CSeqalignException::eInvalidAlignment) CSeq_align::GetSeqRange(): Row is empty\n\n	Error: CSeq_align::GetSeqRange(): Row is empty\n\n
+Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objects/seq/../seqalign/Seq_align.cpp", line 227: Error: (CSeqalignException::eInvalidAlignment) CSeq_align::GetSeqRange(): Row is empty\n\n	Error: Seq-align range: Row is empty\n\n
 Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n	Error: Invalid registry entry format: 'garbage' (position 1)\nError: (106.15) Application's initialization failed: Invalid registry entry format: 'garbage' (position 1)\n
 Error: m\nError: Application's execution failed\nError:  (CArgException::eNoValue) Argument "query". Value is missing\n	Error: m\nError: Application's execution failed\nError:  Argument "query". Value is missing\n
-Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbireg.cpp", line 708: Error: (CRegistryException::eSection) ncbi::IRWRegistry::x_Read() - Invalid registry section name: `[my blast]' (m_Pos = 3)\n	Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: Invalid registry section name: `[my blast]' (position 3)\n
-Error: [blastp] Failed s_BlastXMLAddIteration Q(0/1NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp", line 6901: Error: (CStringException::eConvert) ncbi::CUtf8::SymbolToChar() - Failed to convert symbol to requested encoding (m_Pos = 0)\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrxml.cpp", line 1538: Error: (CStringException::eConvert) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= query-def (m_Pos = 0)\n\n	Error: [blastp] Failed s_BlastXMLAddIteration Q(0/1: Failed to convert symbol to requested encoding (position 0)\n     Frame type= eFrameClassMember, Member name= query-def (position 0)\n\n
-Error: (106.16) Application's execution failed (CInvalidChoiceSelection::eFail) CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local\n	Error: (106.16) Application's execution failed: CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local\n
+Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbireg.cpp", line 708: Error: (CRegistryException::eSection) ncbi::IRWRegistry::x_Read() - Invalid registry section name: `[my blast]' (m_Pos = 3)\n	Critical: (110.6) [blastn] Syntax error in system-wide configuration file: Invalid registry section name: `[my blast]' (position 3)\n
+Error: [blastp] Failed s_BlastXMLAddIteration Q(0/1NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp", line 6901: Error: (CStringException::eConvert) ncbi::CUtf8::SymbolToChar() - Failed to convert symbol to requested encoding (m_Pos = 0)\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrxml.cpp", line 1538: Error: (CStringException::eConvert) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= query-def (m_Pos = 0)\n\n	Error: [blastp] Cannot write a query to the XML report: Failed to convert symbol to requested encoding (position 0)\n     In member query-def (position 0)\n\n
+Error: (106.16) Application's execution failed (CInvalidChoiceSelection::eFail) CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local\n	Error: (106.16) Application's execution failed: Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)\n
 Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objmgr/tse_info.cpp", line 901: Error: (CObjMgrException::eAddDataError) ncbi::objects::CTSE_Info::x_SetBioseqIds() - duplicate Bioseq id gim|5 present in\n  seq1: gim|5 | gim|5\n  seq2: gim|5 | gim|5\n\n	Error: duplicate Bioseq id gim|5 present in\n  seq1: gim|5 | gim|5\n  seq2: gim|5 | gim|5\n\n
 Error: (803.7) [makeblastdb] Blast-def-line-set.E.title\nBad char [0x7F] in string at byte 3\n	Error: (803.7) [makeblastdb] Blast-def-line-set.E.title\nBad char [0x7F] in string at byte 3\n
 Error: (CSerialException::eIoError) [makeblastdb] byte 7: cannot close output stream\n	Error: [makeblastdb] byte 7: cannot close output stream\n
@@ -29,8 +29,8 @@ blastn: 2.17.0+\n	blastn: LOSAT {version}\n
 Post-RPSBLAST Processing Utility v0.5.1\n---\n	Post-RPSBLAST Processing Utility (LOSAT {version})\n---\n
 BLAST Database error: No alias or index file found for protein database [x]\n	LOSAT database error: No alias or index file found for protein database [x]\n
 BLAST options error: Masking algorithm ID 3 is not supported\n	LOSAT options error: Masking algorithm ID 3 is not supported\n
-BLAST query error: CFastaReader: Near line 1\n	LOSAT query error: CFastaReader: Near line 1\n
-Run 1 failed: BLAST engine error: Empty CBlastQueryVector	Run 1 failed: LOSAT engine error: Empty CBlastQueryVector
+BLAST query error: CFastaReader: Near line 1\n	LOSAT query error: FASTA input: Near line 1\n
+Run 1 failed: BLAST engine error: Empty CBlastQueryVector	Run 1 failed: LOSAT engine error: Empty sequence list
 ncbi-blast-2.17.0+-x64-linux.tar.gz; NCBI BLAST+ 2.17.0 aborts; output compatible with blast 2.17.0\n	ncbi-blast-2.17.0+-x64-linux.tar.gz; NCBI BLAST+ 2.17.0 aborts; output compatible with blast 2.17.0\n
 BLAST Database creation error: Error: Duplicate seq_ids are found:\nLCL|Q1\n	LOSAT database creation error: Error: Duplicate seq_ids are found:\nLCL|Q1\n
 0\x00\x1a\x072.17.0+\x00\x000\x00\x1a\x06blastn\x00\x00	0\x00\x1a{verlen}LOSAT {version}\x00\x000\x00\x1a\x06blastn\x00\x00
@@ -41,6 +41,10 @@ Error: (803.7) [makeblastdb] Blast-def-line-set.E.title\nBad char [0xC3] in stri
 <BlastXML2>\n<program type="x">\n<version>1.0.0</version>\n  <program>blastp</program>\n  <version>BLASTP 2.17.0+</version>\n	<BlastXML2>\n<program type="x">\n<version>1.0.0</version>\n  <program>blastp</program>\n  <version>BLASTP (LOSAT {version})</version>\n
 Error: (803.7) Blast4-archive.request.ident\nBad char [0x7F] in string at line 3\n2.17.0+\x7f\n	Error: (803.7) Blast4-archive.request.ident\nBad char [0x7F] in string at line 3\n2.17.0+\x7f\n
 Error: (803.7) Seq-entry.seq.descr.E.title\nBad char [0x1] in string at line 2\nBLAST engine error: x\n	Error: (803.7) Seq-entry.seq.descr.E.title\nBad char [0x1] in string at line 2\nLOSAT engine error: x\n
+Unknown gap-type: CFastaReader: x\n	Unknown gap-type: CFastaReader: x\n
+Unknown linkage-evidence: CObjectOStream: z	Unknown linkage-evidence: CObjectOStream: z
+CFastaReader: Near line 3\nUnknown gap modifier name(s): CFastaReader: y\n	FASTA input: Near line 3\nUnknown gap modifier name(s): CFastaReader: y\n
+creating o.00.idx...Unknown gap-type: CMemoryFile: Cannot memory map file 'x'\n	creating o.00.idx...Unknown gap-type: CMemoryFile: Cannot memory map file 'x'\n
   n4 / Stride:     Failed during bioseq, oid 1: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objtools/blast/seqdb_reader/seqdbvol.cpp", line 2361: Error: (CSeqDBException::eInvalid) BLASTDB:: - File error: could not get ambiguity data.\n\n	  n4 / Stride:     Failed during bioseq, oid 1: File error: could not get ambiguity data.\n\n
 Error: (GenCountsException::empty genome) \n	Error: empty genome\n
 Error: (106.16) Application's execution failed (GenCountsException::empty genome) \n	Error: (106.16) Application's execution failed: empty genome\n
@@ -48,3 +52,120 @@ Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRe
 Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/win_mask_gen_counts.cpp", line 266: Error: (GenCountsException::empty genome) ncbi::CWinMaskCountsGenerator::operator()() - \n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/seq_masker_istat_factory.cpp", line 358: Error: (Exception::creation failure) ncbi::CSeqMaskerIstatFactory::create() - could not create a unit counts container\n\n	Error: empty genome\n    could not create a unit counts container\n\n
 Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/seq_masker_istat_obinary.cpp", line 63: Error: (Exception::format error) file too short\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/winmask/win_mask_gen_counts.cpp", line 266: Error: (GenCountsException::empty genome) \n\n	Error: file too short\n    empty genome\n\n
 BLAST engine error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/algo/blast/api/blast_objmgr_tools.cpp", line 337: Error: (CBlastException::eInvalid) BLAST:: - Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n\n	LOSAT engine error: Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n\n
+# Internal names (`wording::INTERNAL_NAMES`), one block per section of the table.
+# Exception tags.
+Error: (1439.1) [blastn] [CCIGAR_Formatter::x_FormatAlignmentRows] Exception: Bad cigar\n	Error: (1439.1) [blastn] [Error while writing SAM alignment rows] Exception: Bad cigar\n
+Error: (1010.3) [blastp] [Error in x_Finalize()] Exception: no such table\n	Error: (1010.3) [blastp] [Error while ending a taxonomy database query] Exception: no such table\n
+# Method prefixes.
+Error: CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2.\n	Error: Alignment merge: Internal error: Start iterator already exists for seq2.\n
+Error: CAlnMixMerger::x_Merge(): Proper row not found for the match. Cannot use fQuerySeqMergeOnly?\n	Error: Alignment merge: Proper row not found for the match. Cannot merge on the query sequence only?\n
+Error: CAlnMixSegments::Build(): Internal error: Infinite loop detected.\n	Error: Alignment segments: Internal error: Infinite loop detected.\n
+Error: CAlnReader::GetSeqEntry(): Seq_entry is not available until after Read()\n	Error: Alignment input: no Seq-entry before the alignment is read\n
+Error: CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: lcl|s1\n	Error: Alignment sequence: Seq-id cannot be resolved: lcl|s1\n
+Error: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3\n	Error: Alignment translation: NA size expected to be divisible by 3\n
+Error: CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only.\n	Error: Alignment row start: Invalid Dense-seg: Row 1 contains gaps only.\n
+Error: CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only.\n	Error: Alignment row stop: Invalid Dense-seg: Row 0 contains gaps only.\n
+Error: CBlastDbBlob::ReadString: Unterminated string.\n	Error: Database column data: Unterminated string.\n
+Error: CBlastDbBlob::ReadVarInt: eof while reading integer.\n	Error: Database column data: eof while reading integer.\n
+Error: CBlastDbBlob::x_ReadRaw: hit end of data\n	Error: Database column data: hit end of data\n
+Error: CDense_seg::GetSeqStart(): Row is empty\n	Error: Dense-seg start: Row is empty\n
+Error: CDense_seg::GetSeqStop(): Row is empty\n	Error: Dense-seg stop: Row is empty\n
+Error: CDense_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Dense-seg: can not get seq-id for the row requested.\n
+Error: COStreamBuffer::Flush: failed\n	Error: Output buffer: flush failed\n
+Error: CSeqTable_multi_data::TryGetBool(): value cannot be converted to requested type\n	Error: SeqTable-multi-data as a boolean: value cannot be converted to requested type\n
+Error: CSeqTable_multi_data::TryGetInt4(): value is too big for requested type: 4294967296\n	Error: SeqTable-multi-data as a 32-bit integer: value is too big for requested type: 4294967296\n
+Error: CSeqTable_multi_data::TryGetInt8(): value cannot be converted to requested type\n	Error: SeqTable-multi-data as a 64-bit integer: value cannot be converted to requested type\n
+Error: CSeqTable_single_data::GetValue(Int8&): real value cannot be converted to requested type\n	Error: SeqTable-single-data as a 64-bit integer: real value cannot be converted to requested type\n
+Error: CSeqTable_single_data::GetValue(bool&): value is too big for requested type: 2\n	Error: SeqTable-single-data as a boolean: value is too big for requested type: 2\n
+Error: CSeqTable_single_data::GetValue(int&): string value cannot be converted to requested type\n	Error: SeqTable-single-data as a 32-bit integer: string value cannot be converted to requested type\n
+Error: CSeqVector_CI::GetSeqData: cannot get seq-data in range: 0-10\n	Error: Sequence data: cannot get seq-data in range: 0-10\n
+Error: CSeq_align::CreateTranslatedDensegFromNADenseg(): Length of segment 2 is not divisible by 3.\n	Error: Dense-seg translation: Length of segment 2 is not divisible by 3.\n
+Error: CSeq_align::GetSeqRange(): Invalid row number\n	Error: Seq-align range: Invalid row number\n
+Error: CSeq_align::GetSeqRange(): Row is empty\n	Error: Seq-align range: Row is empty\n
+Error: CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine range.\n	Error: Seq-align range: Row seqids not consistent. Cannot determine range.\n
+Error: CSeq_align::GetSeqRange(): loc.size is inconsistent with dim\n	Error: Seq-align range: the number of Std-seg locations is inconsistent with dim\n
+Error: CSeq_align::GetSeq_id() currently does not handle this type of alignment.\n	Error: Seq-align: the seq-id of a row cannot be read for this type of alignment.\n
+Error: CSeq_align::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Seq-align: can not get seq-id for the row requested.\n
+Error: CSeq_loc::GetReverseComplement -- unsupported location type\n\n	Error: Seq-loc reverse complement: unsupported location type\n\n
+Error: CSeq_loc::GetStop(): unsupported location type: equiv\n	Error: Seq-loc stop: unsupported location type: equiv\n
+Error: CSeq_loc::GetStrand(): unsupported location typeequiv\n\n	Error: Seq-loc strand: unsupported location typeequiv\n\n
+Error: CSparse_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Sparse-seg: can not get seq-id for the row requested.\n
+Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: gi|x\n	Error: Id list: bad id: gi|x\n
+Error: CWinMaskConfig::FillIdList(): can't understand id: x y\n	Error: Id list: can't understand id: x y\n
+Error: CreateDensegFromStdseg(): Inconsistent strands!\n	Error: Std-seg to Dense-seg: Inconsistent strands!\n
+Error: ~COStreamBuffer: exception while closing (eIoError) cannot close output stream\n	Error: Output buffer: exception while closing (eIoError) cannot close output stream\n
+Error: [blastp] CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str\n	Error: [blastp] Invalid choice selection: NCBI-General::Object-id.str (expected id)\n
+CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.not set	Invalid choice selection: NCBI-Seqset::Seq-entry.not set (expected seq)
+Error: CBlast4_cutoff::GetE_value(): Invalid choice selection: NCBI-Blast4::Blast4-cutoff.raw-score\n	Error: Invalid choice selection: NCBI-Blast4::Blast4-cutoff.raw-score (expected e-value)\n
+Error: CSeqTable_multi_data::GetLoc(): Invalid choice selection: NCBI-SeqTable::SeqTable-multi-data.int2\n	Error: Invalid choice selection: NCBI-SeqTable::SeqTable-multi-data.int2 (expected loc)\n
+Error: CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length\n	Error: Attempt to get unassigned member NCBI-Sequence::Seq-inst.length\n
+Error: CSeqTable_column_info::GetField_name(): Attempt to get unassigned member NCBI-SeqTable::SeqTable-column-info.field-name\n	Error: Attempt to get unassigned member NCBI-SeqTable::SeqTable-column-info.field-name\n
+CFoo::GetBar(): Invalid choice selection: NCBI-X::Baz.q	CFoo::GetBar(): Invalid choice selection: NCBI-X::Baz.q
+CSeq_inst::GetSize(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length	CSeq_inst::GetSize(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length
+# Class prefixes.
+BLAST query error: CFastaReader: Bad gap size at line 3\n	LOSAT query error: FASTA input: Bad gap size at line 3\n
+Error: [makeblastdb] CFastaReader: Defline lacks a proper ID around line 2\n	Error: [makeblastdb] FASTA input: Defline lacks a proper ID around line 2\n
+BLAST query error: CFastaReader: Expected defline around line 5\n	LOSAT query error: FASTA input: Expected defline around line 5\n
+Warning: [makeblastdb] CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.\n	Warning: [makeblastdb] FASTA input: Gap mods are ignored because gaps are becoming N's or X's in this case.\n
+Warning: [blastn] CFastaReader: Hyphens are invalid and will be ignored around line 2\n	Warning: [blastn] FASTA input: Hyphens are invalid and will be ignored around line 2\n
+BLAST query error: CFastaReader: Input doesn't start with a defline or comment around line 1\n	LOSAT query error: FASTA input: Input doesn't start with a defline or comment around line 1\n
+BLAST query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n	LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n
+Error: [makeblastdb] CFastaReader: Problem parsing gap mods at line 7\n	Error: [makeblastdb] FASTA input: Problem parsing gap mods at line 7\n
+Error: [blastn] CFastaReader: This gap-type should have at least one specified linkage-evidence.\n	Error: [blastn] FASTA input: This gap-type should have at least one specified linkage-evidence.\n
+Error: [makeblastdb] CFastaReader: Unable to determine sequence type (is it nucleotide? protein?) around line 1\n	Error: [makeblastdb] FASTA input: Unable to determine sequence type (is it nucleotide? protein?) around line 1\n
+BLAST query error: CFastaReader: Unexpected end-of-file around line 3\n	LOSAT query error: FASTA input: Unexpected end-of-file around line 3\n
+BLAST Database error: CMemoryFile: Cannot memory map file '/data/d/nopal.pal':Permission denied\n	LOSAT database error: Cannot memory map file '/data/d/nopal.pal':Permission denied\n
+Error: (802.5) [psiblast] CObjectIStream: error at byte 21: Blast4-request.x: missing\n	Error: (802.5) [psiblast] Input stream: error at byte 21: Blast4-request.x: missing\n
+Warning: (803.10) [blastdbcmd] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n	Warning: (803.10) [blastdbcmd] ASN.1 input: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n
+Error: (802.5) [blastn] CObjectOStream: error at byte 884: stack is empty: write fault\n	Error: (802.5) [blastn] Output stream: error at byte 884: stack is empty: write fault\n
+Error: (802.5) [makeblastdb] CObjectOStream: error at byte 407: stack is empty: cannot close output stream\n	Error: (802.5) [makeblastdb] Output stream: error at byte 407: stack is empty: cannot close output stream\n
+Error: (802.5) [blastp] CObjectOStream: error at line 12: Seq-annot.data.align.E.score.E.value.real: write fault\n	Error: (802.5) [blastp] Output stream: error at line 12: Seq-annot.data.align.E.score.E.value.real: write fault\n
+Error: (802.5) [blastp] CObjectOStream: error at line 3: BlastOutput2.report.params.expect: invalid double: not a number\n	Error: (802.5) [blastp] Output stream: error at line 3: BlastOutput2.report.params.expect: invalid double: not a number\n
+BLAST Database error: CSeqDBColumn: Error; duplicate metadata key.\n	LOSAT database error: Database column file: Error; duplicate metadata key.\n
+BLAST Database error: CSeqDBColumn: File format error.\n	LOSAT database error: Database column file: File format error.\n
+Warning: CSeqVector_CI: cannot locate segment at 90 \n	Warning: Sequence letters: cannot locate segment at 90 \n
+Error: [psiblast] CSeq_loc_CI: unsupported location type: feat\n	Error: [psiblast] Seq-loc: unsupported location type: feat\n
+# Class nouns.
+BLAST engine error: Empty CBlastQueryVector	LOSAT engine error: Empty sequence list
+CSeq_inst.ext.map with unset CSeq_inst.length	Seq-inst.ext.map with unset Seq-inst.length
+CSeq_inst.length of sequence without data should be 0	Seq-inst.length of sequence without data should be 0
+CSeq_inst.repr map with unset CSeq_inst.length	Seq-inst.repr map with unset Seq-inst.length
+CSeq_inst.repr of sequence without data should be not_set	Seq-inst.repr of sequence without data should be not-set
+BLAST engine error: Empty reference for CSearchDatabase.	LOSAT engine error: Empty reference for the search database.
+BLAST Database creation error: Error: Cannot find CBioseq or deflines.	LOSAT database creation error: Error: Cannot find the Bioseq or deflines.
+No body in CBlast4_request	No body in Blast4-request
+BLAST Database error: No database names were passed to CSeqDB::CSeqDB().	LOSAT database error: No database names were passed to the database reader.
+BLAST engine error: Only whole or int typed seq_loc is supported for CBlastQueryVector	LOSAT engine error: Only whole or int typed Seq-loc is supported for a query
+Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objmgr/seq_map_ci.cpp", line 469: Error: (CSeqMapException::eSelfReference) ncbi::objects::CSeqMap_CI::x_Push() - Self-reference in CSeqMap\n	Error: Self-reference in the sequence's segments\n
+Unable to convert string '2020-13-45' to CTime	Unable to convert string '2020-13-45' to a time
+Wrong type of request data: CBlast4_queries::e_Bioseq_set expected	Wrong type of request data: Blast4-queries.bioseq-set expected
+Wrong type of request data: CBlast4_request_body::e_Queue_search expected	Wrong type of request data: Blast4-request-body.queue-search expected
+Wrong type of results data: CBlast4_get_search_results_reply::e_alignments expected	Wrong type of results data: Blast4-get-search-results-reply.alignments expected
+# XML posts.
+Error: [blastn] Failed s_BlastXMLAddIteration Q(0/1\n	Error: [blastn] Cannot write a query to the XML report\n
+# Object frames.
+Error: [blastdbcmd] byte 93:  Frame type= eFrameClassMember, Member name= taxid\n	Error: [blastdbcmd] byte 93:  In member taxid\n
+Error: ERROR: byte 2:  Frame type= eFrameClassMember\n	Error: ERROR: byte 2:  In a member\n
+Error:  Frame type= eFrameNamed, Object type= BlastOutput2\n	Error:  In type BlastOutput2\n
+Error: [blastp] byte 12:  Frame type= eFrameNamed\n	Error: [blastp] byte 12:  In a type\n
+Error: [blastp] line 4:  Frame type= eFrameClass, Object type= Auth-list\n	Error: [blastp] line 4:  In object Auth-list\n
+Error: [blastp] line 4:  Frame type= eFrameClass\n	Error: [blastp] line 4:  In an object\n
+Error: [blastp] byte 40:  Frame type= eFrameChoiceVariant, Member name= id\n	Error: [blastp] byte 40:  In variant id\n
+Error: byte 76:  Frame type= eFrameChoiceVariant ( at [].[].int.fuzz-from.Int-fuzz)\n	Error: byte 76:  In a variant ( at [].[].int.fuzz-from.Int-fuzz)\n
+Error: [blastp] byte 40:  Frame type= eFrameChoice, Object type= Seq-id\n	Error: [blastp] byte 40:  In choice Seq-id\n
+Error: [blastp] byte 40:  Frame type= eFrameChoice\n	Error: [blastp] byte 40:  In a choice\n
+Error: [blastp] line 9:  Frame type= eFrameArrayElement, Object type= Seq-entry\n	Error: [blastp] line 9:  In element Seq-entry\n
+Error: line 3:  Frame type= eFrameArrayElement (m_Pos = 1)\n	Error: line 3:  In an element (position 1)\n
+Error: [blastp] line 9:  Frame type= eFrameArray, Object type= Seq-entry\n	Error: [blastp] line 9:  In list Seq-entry\n
+Error: [blastp] line 9:  Frame type= eFrameArray\n	Error: [blastp] line 9:  In a list\n
+# Library texts.
+Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\n	Error: (802.4) [Cannot close serializing output stream] Exception: output stream error\n
+Error: (106.7) Application's execution failed: basic_filebuf::xsgetn error reading the file: Is a directory\n	Error: (106.7) Application's execution failed: error reading the file: Is a directory\n
+Error: (106.7) Application's execution failed: std::bad_alloc\n	Error: (106.7) Application's execution failed: Memory allocation failed\n
+Error: basic_string::_M_create\n	Error: String allocation: length above the maximum\n
+Error: (106.7) Application's execution failed: basic_string::_M_replace_aux\n	Error: (106.7) Application's execution failed: String replace: length above the maximum\n
+basic_string::append: __pos (which is 20) > this->size() (which is 6)	String append: position (which is 20) > the string's length (which is 6)
+Error: (106.7) Application's execution failed: basic_string::replace: __pos (which is 899) > this->size() (which is 500)\n	Error: (106.7) Application's execution failed: String replace: position (which is 899) > the string's length (which is 500)\n
+Error: (106.6) Application's initialization failed: basic_string::substr: __pos (which is 18446744073709551615) > this->size() (which is 10)\n	Error: (106.6) Application's initialization failed: Substring: position (which is 18446744073709551615) > the string's length (which is 10)\n
+Error: vector::reserve\n	Error: List allocation: length above the maximum\n
+Error: vector::_M_default_append\n	Error: List growth: length above the maximum\n

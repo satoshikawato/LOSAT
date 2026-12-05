@@ -241,8 +241,10 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
         return;
     };
     tally.opened += 1;
-    let _ = (db.title(), db.date(), db.total_length(), db.max_length());
-    let _ = (db.min_length(), db.statistics_numbers(), db.is_version5());
+    let _ = (db.title(), db.date(), db.total_length());
+    tally.check(db.max_length());
+    let _ = (db.min_length(), db.is_version5());
+    tally.check(db.statistics_numbers());
     tally.check(db.has_parsed_seqids());
     let ordinals = db.num_seqs().min(MAX_ORDINALS);
     for ordinal in 0..ordinals {
@@ -369,7 +371,14 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
         match seqtype {
             SeqType::Protein => {
                 tally.mix(block.protein(i));
-                let _ = block.protein_with_sentinels(i).len();
+                // The searches' view, whose blocks (`read_protein_search_block`) hold the byte
+                // before every protein; a block of `read_block` whose first protein starts the
+                // sequence file holds none before it (line RG item T8p).
+                let starts_the_bytes =
+                    std::ptr::eq(block.protein(0).as_ptr(), block.protein_bytes().as_ptr());
+                if i > 0 || !starts_the_bytes {
+                    let _ = block.protein_with_sentinels(i).len();
+                }
             }
             SeqType::Nucleotide => {
                 tally.mix(block.nucleotide_packed(i));
@@ -716,44 +725,206 @@ fn index_with_u32(stem: &str, ext: &str, at: usize, value: u32) -> (TempDir, Pat
     (dir, index)
 }
 
-/// An index file whose header ends past the last 4 KiB page of its mapping (line RG item T8j):
-/// NCBI reads memory past the mapping there (NCBI BLAST+ 2.17.0 with a file of one page: a title
-/// of 5,000 bytes ends in SIGSEGV in most programs and `blastdbcmd -info` prints counts that are
-/// not in the file; with 8,192 bytes, or with only the last byte of the longest length past the
-/// page, the programs complete), and every reader of LOSAT's gives the one refusal
-/// (`IndexFile::read_header`, readers as `index_readers` names them): a title that passes the
-/// page, and a header of which only that last byte does (the strings after the title read as
-/// empty from the zeros of the page). Both versions.
+/// The text of the refusal of the index file `index` of `file_len` bytes (mapped to 4096) whose
+/// header read of `wanted` bytes at `at` passes the page (`index::past_mapping`).
+fn header_past_text(index: &Path, wanted: usize, at: usize, file_len: u64) -> String {
+    format!(
+        "{}: unsupported database: the index file ends inside its header ({wanted} bytes wanted \
+         at offset {at}, the file has {file_len} bytes) and NCBI BLAST+'s mapping of it ends at \
+         4096: NCBI reads memory past its mapping there, whose bytes, or whether NCBI faults, \
+         depend on its memory map",
+        index.display()
+    )
+}
+
+/// An index file whose header ends past the last 4 KiB page of its mapping (line RG items T8j
+/// and T8t): NCBI reads memory past the mapping there (NCBI BLAST+ 2.17.0 with a file of one
+/// page: a title of 5,000 bytes ends in SIGSEGV in most programs and `blastdbcmd -info` prints
+/// counts that are not in the file; with 65,536 bytes SIGBUS or `Could not construct all
+/// volumes.` from run to run; with 8,192 bytes, or with only the last byte of the longest length
+/// past the page, the programs complete). The fields before the first read that passes the page
+/// are known, and so is a title or a date that NCBI cuts at a NUL inside the page; each reader
+/// refuses the first field past them it needs, with the one text of that read (readers as
+/// `index_readers` names them): the open of a database for its searches needs every field up to
+/// the total length, `blastdbcmd -list` only those of its letters (and, in version 5, the LMDB
+/// file's name), the longest length is refused where it is read. Both versions.
 #[test]
-fn an_index_header_past_its_page_is_one_refusal_for_every_reader() {
+fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_needs() {
+    use super::index::{HeaderField, IndexFile};
+    let fields = [
+        HeaderField::Title,
+        HeaderField::LmdbFile,
+        HeaderField::Date,
+        HeaderField::NumOids,
+        HeaderField::VolumeLength,
+        HeaderField::MaxLength,
+    ];
+    let unsupported = |error: &SeqDbError, want: &str, case: &str| {
+        assert!(
+            matches!(error, SeqDbError::Unsupported { .. }) && error.ncbi_message().is_none(),
+            "{case}: {error:?}"
+        );
+        assert_eq!(error.to_string(), want, "{case}");
+    };
     for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
-        let file_len = std::fs::metadata(fixture_dir().join(format!("{stem}.{ext}")))
-            .unwrap()
-            .len();
+        let fixture = fixture_dir().join(format!("{stem}.{ext}"));
+        let bytes = std::fs::read(&fixture).unwrap();
+        let file_len = bytes.len() as u64;
         assert!(file_len < 4000, "{stem}: {file_len}");
+        let whole = IndexFile::parse(&bytes, seqtype, &fixture).unwrap();
+        let v5 = whole.lmdb_file.is_some();
+        assert_eq!(v5, strings == 3, "{stem}");
+        let plain = SeqDb::open_in(
+            stem.as_bytes(),
+            seqtype,
+            &SearchPath::new(&fixture_dir(), None, None),
+        )
+        .unwrap();
         let title = title_at + 4;
-        // After the title: the lengths of the other (empty) strings, the count of sequences,
-        // the total length (8 bytes) and the longest length.
-        let after = 4 * (strings - 1) + 16;
-        for (title_len, wanted, at) in [(5000, 5000, title), (4097 - title - after, 4, 4093)] {
-            let (dir, index) = index_with_u32(stem, ext, title_at, title_len as u32);
-            let want = format!(
-                "{}: unsupported database: the index file ends inside its header ({wanted} bytes \
-                 wanted at offset {at}, the file has {file_len} bytes) and NCBI BLAST+'s mapping \
-                 of it ends at 4096: NCBI reads memory past its mapping there, whose bytes, or \
-                 whether NCBI faults, depend on its memory map",
-                index.display()
-            );
-            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
-                let error = result.expect_err(reader);
-                assert!(
-                    matches!(error, SeqDbError::Unsupported { .. })
-                        && error.ncbi_message().is_none(),
-                    "{stem} {title_len} {reader}: {error:?}"
-                );
-                assert_eq!(error.to_string(), want, "{stem} {title_len} {reader}");
+        let date_at =
+            title + whole.title.len() + whole.lmdb_file.as_ref().map_or(0, |n| 4 + n.len());
+        let using = |dir: &Path, uses: Option<HeaderField>| {
+            SeqDb::open_in_using(
+                stem.as_bytes(),
+                seqtype,
+                &SearchPath::new(dir, None, None),
+                uses,
+            )
+        };
+        let parsed = |index: &Path| {
+            IndexFile::parse(&std::fs::read(index).unwrap(), seqtype, index).unwrap()
+        };
+        // A title of 5,000 bytes: the page holds a NUL after the fixture's title (the high byte of
+        // the next length), so the title is known; every field after it is not.
+        let (dir, index) = index_with_u32(stem, ext, title_at, 5000);
+        let want = header_past_text(&index, 5000, title, file_len);
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            let case = format!("{stem} title {reader}");
+            match reader {
+                "read_mapped_header" | "database" => {
+                    unsupported(&result.expect_err(&case), &want, &case)
+                }
+                _ => result.unwrap_or_else(|error| panic!("{case}: {error:?}")),
             }
         }
+        let header = parsed(&index);
+        assert_eq!(
+            header.title,
+            [whole.title.as_slice(), b"\0"].concat(),
+            "{stem}"
+        );
+        for field in fields {
+            let case = format!("{stem} title {field:?}");
+            match header.require(field) {
+                Ok(()) => assert_eq!(field, HeaderField::Title, "{case}"),
+                Err(error) => unsupported(&error, &want, &case),
+            }
+        }
+        unsupported(&header.max_length().unwrap_err(), &want, stem);
+        // `-list "%t"`: the title alone; in version 5 the LMDB file's name too, which is not known.
+        let titled = using(&dir, Some(HeaderField::Title));
+        let named = using(&dir, None);
+        if v5 {
+            unsupported(&titled.err().unwrap(), &want, stem);
+            unsupported(&named.err().unwrap(), &want, stem);
+        } else {
+            assert_eq!(titled.unwrap().title(), plain.title(), "{stem}");
+            assert!(!named.unwrap().is_version5(), "{stem}");
+        }
+        unsupported(
+            &using(&dir, Some(HeaderField::Date)).err().unwrap(),
+            &want,
+            stem,
+        );
+
+        // A title of 5,000 bytes whose bytes in the page hold no NUL: the title is not known.
+        let mut bytes_a = bytes[..title].to_vec();
+        bytes_a[title_at..title].copy_from_slice(&5000u32.to_be_bytes());
+        bytes_a.resize(4096, b'A');
+        std::fs::write(&index, &bytes_a).unwrap();
+        let want_a = header_past_text(&index, 5000, title, 4096);
+        let header = parsed(&index);
+        assert!(header.title.is_empty(), "{stem}");
+        unsupported(
+            &header.require(HeaderField::Title).unwrap_err(),
+            &want_a,
+            stem,
+        );
+        unsupported(
+            &using(&dir, Some(HeaderField::Title)).err().unwrap(),
+            &want_a,
+            stem,
+        );
+        match using(&dir, None) {
+            Ok(db) => assert!(!v5 && !db.is_version5(), "{stem}"),
+            Err(error) => {
+                assert!(v5, "{stem}");
+                unsupported(&error, &want_a, stem)
+            }
+        }
+        drop(dir);
+
+        // A date of 5,000 bytes: the page holds a NUL at or after the fixture's date (its trailing
+        // padding or the high byte of the count), so the title and the date are known; the counts
+        // are not.
+        let (dir, index) = index_with_u32(stem, ext, date_at, 5000);
+        let want = header_past_text(&index, 5000, date_at + 4, file_len);
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            let case = format!("{stem} date {reader}");
+            match reader {
+                "read_mapped_header" | "database" => {
+                    unsupported(&result.expect_err(&case), &want, &case)
+                }
+                _ => result.unwrap_or_else(|error| panic!("{case}: {error:?}")),
+            }
+        }
+        let header = parsed(&index);
+        let date_cut = whole
+            .date
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(whole.date.len());
+        assert_eq!(
+            header.date,
+            [&whole.date[..date_cut], b"\0"].concat(),
+            "{stem}"
+        );
+        header.require(HeaderField::Date).unwrap();
+        unsupported(
+            &header.require(HeaderField::NumOids).unwrap_err(),
+            &want,
+            stem,
+        );
+        let dated = using(&dir, Some(HeaderField::Date)).unwrap();
+        assert_eq!(
+            (dated.title(), dated.date()),
+            (plain.title(), plain.date()),
+            "{stem}"
+        );
+        unsupported(
+            &using(&dir, Some(HeaderField::NumOids)).err().unwrap(),
+            &want,
+            stem,
+        );
+        drop(dir);
+
+        // Only the last byte of the longest length passes the page: the strings after the title
+        // and the counts read as empty and 0 from the zeros of the page, and every reader opens;
+        // the longest length is refused where it is read.
+        let after = 4 * (strings - 1) + 16;
+        let (dir, index) = index_with_u32(stem, ext, title_at, (4097 - title - after) as u32);
+        let want = header_past_text(&index, 4, 4093, file_len);
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            result.unwrap_or_else(|error| panic!("{stem} longest {reader}: {error:?}"));
+        }
+        let header = parsed(&index);
+        header.require(HeaderField::VolumeLength).unwrap();
+        assert_eq!((header.num_oids, header.volume_length), (0, 0), "{stem}");
+        unsupported(&header.max_length().unwrap_err(), &want, stem);
+        let db = using(&dir, super::OPEN_USES).unwrap();
+        assert_eq!((db.num_seqs(), db.total_length()), (0, 0), "{stem}");
+        unsupported(&db.max_length().unwrap_err(), &want, stem);
+        unsupported(&db.exact_totals().unwrap_err(), &want, stem);
     }
 }
 
@@ -764,7 +935,8 @@ fn an_index_header_past_its_page_is_one_refusal_for_every_reader() {
 /// construct all volumes.`, exit status 2, in the searches, blastdbcmd, blastdb_aliastool and
 /// makeblastdb's `-input_type blastdb`; segmasker names seqdbvolset.cpp, line 83). Every reader of
 /// LOSAT's gives NCBI's error, for every string of the header; a length of 2^31 - 1 is a read past
-/// the page.
+/// the page, refused by the readers that need the fields up to the total length (makeblastdb's
+/// metadata and the open of the database) and not by the readers of the index file alone.
 #[test]
 fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader() {
     use super::VOLUMES_NOT_CONSTRUCTED;
@@ -776,6 +948,12 @@ fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader(
             for value in [1 << 31, u32::MAX, (1 << 31) - 1] {
                 let (dir, index) = index_with_u32(stem, ext, length_at, value);
                 for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                    if value == (1 << 31) - 1
+                        && !matches!(reader, "read_mapped_header" | "database")
+                    {
+                        result.unwrap_or_else(|e| panic!("{stem} {length_at} {reader}: {e:?}"));
+                        continue;
+                    }
                     let error = result.expect_err(reader);
                     let case = format!("{stem} {length_at} {value} {reader}: {error:?}");
                     if value == (1 << 31) - 1 {
@@ -863,26 +1041,138 @@ fn an_index_count_2_31_or_more_is_ncbis_negative_count_for_every_reader() {
     }
 }
 
-/// A volume of a count of 2^31 or more beside a volume that holds sequences (line RG item T8m):
-/// NCBI ends the negative volume's range before its start and starts the next volume there, so
-/// it reads fewer OIDs than the volumes hold or OIDs of two volumes at once. LOSAT refuses the
-/// database.
+/// The volumes of `prot_mv` (6) and their counts of sequences.
+const MV_COUNTS: [u32; 6] = [3, 1, 1, 1, 3, 1];
+
+/// A count of 2^31 or more in one volume of `prot_mv` beside volumes that hold sequences (line
+/// RG items T8m and T8m-MIX): NCBI gives each volume the OIDs `[start, start + count)` of its
+/// `int` count, `start` the sum of the counts before it, and iterates `0..` the sum of every
+/// count (NCBI BLAST+ 2.17.0, `T/t8m/mix/report.md`). 2^31 (`int` -2^31) leaves no OID
+/// wherever the volume is; 2^32 - 1 (-1) first starts the next volume at OID -1, so that its
+/// first sequence has none and OID `o` is the sequence of plain OID `o + 4`; last, it ends
+/// the volume before it one sequence short. LOSAT opens each database as NCBI's OIDs, and reads
+/// each OID's sequence where NCBI does.
 #[test]
-fn an_index_count_2_31_beside_a_volume_with_sequences_is_refused() {
-    let bytes = std::fs::read(fixture_dir().join("prot_mv.00.pin")).unwrap();
-    let count_at = count_offset(&bytes, 8, 2);
-    for value in [1u32 << 31, u32::MAX] {
-        let (dir, _) = index_with_u32("prot_mv", "00.pin", count_at, value);
-        let search = SearchPath::new(&dir, None, None);
-        let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
-            .map(|_| ())
-            .expect_err("mixed");
-        assert!(
-            matches!(&error, SeqDbError::Unsupported { message, .. }
-                if message == "a volume of 2^31 sequences or more beside a volume that holds \
-                               sequences"),
-            "{value}: {error:?}"
+fn an_index_count_2_31_or_more_beside_volumes_with_sequences_is_ncbis_oids() {
+    let plain = SeqDb::open_in(
+        b"prot_mv",
+        SeqType::Protein,
+        &SearchPath::new(&fixture_dir(), None, None),
+    )
+    .unwrap();
+    let place = |db: &SeqDb, oid: u32| {
+        let at = db.locate_oid(oid).unwrap();
+        (at.volume, at.vol_oid)
+    };
+    let total: u32 = MV_COUNTS.iter().sum();
+    // (volume, stored count, NCBI's sum of the counts, OID 0's plain OID, number of OIDs)
+    for (volume, value, sum, shift, oids) in [
+        (0, 1u32 << 31, i32::MIN + 7, 0, 0),
+        (2, 1 << 31, i32::MIN + 9, 0, 0),
+        (5, 1 << 31, i32::MIN + 9, 0, 0),
+        (0, u32::MAX, 6, 4, 6),
+        (5, u32::MAX, 8, 0, 8),
+    ] {
+        let case = format!("{volume} {value}");
+        let ext = format!("0{volume}.pin");
+        let bytes = std::fs::read(fixture_dir().join(format!("prot_mv.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, 8, 2);
+        let (dir, _) = index_with_u32("prot_mv", &ext, count_at, value);
+        let db = SeqDb::open_in(
+            b"prot_mv",
+            SeqType::Protein,
+            &SearchPath::new(&dir, None, None),
+        )
+        .unwrap();
+        assert_eq!(
+            (db.num_oids(), db.ncbi_num_oids(), db.ncbi_num_seqs()),
+            (oids, sum, sum),
+            "{case}"
         );
+        assert!(oids + shift <= total, "{case}");
+        for oid in 0..oids {
+            assert_eq!(place(&db, oid), place(&plain, oid + shift), "{case} {oid}");
+            assert_eq!(
+                db.read_sequence(oid).unwrap().protein(0).to_vec(),
+                plain
+                    .read_sequence(oid + shift)
+                    .unwrap()
+                    .protein(0)
+                    .to_vec(),
+                "{case} {oid}"
+            );
+        }
+        // Past `oids`, `locate_oid` follows NCBI's `CSeqDBVolSet::FindVol`: an earlier volume's
+        // `[OIDStart, OIDEnd)` still covers its un-clamped OIDs (such as OID 8 in volume 4 when
+        // volume 5 has count -1), while OIDs past every volume's range fail with `OID not found`.
+        assert!(db.locate_oid(total).is_err(), "{case}");
+        if volume == 5 && value == u32::MAX {
+            assert_eq!(place(&db, 8), (4, 2), "{case} FindVol(8)");
+            assert!(db.locate_oid(9).is_err(), "{case} past vol 4");
+        } else if volume == 0 {
+            assert!(db.locate_oid(oids).is_err(), "{case}");
+        }
+        // Every record of the volumes, by its volume and local OID as an id lookup's version
+        // check reads it (`super::VolumeRecord`): the OID that names it, where one does, is the
+        // OID found at its place; no OID names the others (Q-T8mx-UNHELD).
+        let mut named = 0;
+        for (volume, &count) in MV_COUNTS.iter().enumerate() {
+            for vol_oid in 0..count {
+                let record = super::VolumeRecord {
+                    volume: u32::try_from(volume).unwrap(),
+                    vol_oid,
+                };
+                let name = db.record_name(record);
+                match db.record_oid(record) {
+                    Some(oid) => {
+                        assert_eq!(place(&db, oid), (volume, vol_oid), "{case}");
+                        assert_eq!(name, format!("database sequence {oid}"), "{case}");
+                        named += 1;
+                    }
+                    None => assert_eq!(
+                        name,
+                        format!(
+                            "the sequence of local OID {vol_oid} in volume {} of the database \
+                             (no OID names it)",
+                            volume + 1
+                        ),
+                        "{case}"
+                    ),
+                }
+            }
+        }
+        assert_eq!(named, oids, "{case}");
+        // The searches' blocks (`next_block`, `x_next_blocks`) read the OIDs `0..oids` once,
+        // each block cut at the end of its volume's OIDs (-1 last: the volume before it holds
+        // one sequence more than its OIDs).
+        for max_bytes in [0, u64::MAX] {
+            let mut blocks = Vec::new();
+            let mut next = 0;
+            while let Some(range) = db.next_block(next, max_bytes) {
+                blocks.push(range);
+                next = range.end_ordinal();
+            }
+            assert_eq!(next, oids, "{case} {max_bytes}");
+            assert_eq!(
+                db.x_next_blocks(0, max_bytes, usize::MAX),
+                blocks,
+                "{case} {max_bytes}"
+            );
+            for range in blocks {
+                let block = db.read_block(range).unwrap();
+                for (i, oid) in (range.first_ordinal..range.end_ordinal()).enumerate() {
+                    assert_eq!(
+                        block.protein(i).to_vec(),
+                        plain
+                            .read_sequence(oid + shift)
+                            .unwrap()
+                            .protein(0)
+                            .to_vec(),
+                        "{case} {max_bytes} {oid}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1024,6 +1314,29 @@ fn an_index_count_2_30_minus_1_reads_every_array_at_the_header_array() {
     }
 }
 
+/// A count of 2^32 - 1 (`int` -1) in a middle volume of `prot_mv` (line RG item T8m-MIX): the
+/// volume after it starts at the last OID of the volume before it, so that NCBI reads that OID
+/// from either volume (`FindVol`'s cache of the last volume used, which its threads share): its
+/// searches vary from run to run. LOSAT refuses the database, naming the later volume, as the
+/// Owner decided (question Q-T8m-MIX, option A, 2026-12-01; PD-LOSAT-NCBI-DEFECTS 1.149).
+#[test]
+fn an_index_count_2_32_minus_1_that_makes_two_volumes_overlap_is_refused() {
+    let bytes = std::fs::read(fixture_dir().join("prot_mv.02.pin")).unwrap();
+    let count_at = count_offset(&bytes, 8, 2);
+    let (dir, _) = index_with_u32("prot_mv", "02.pin", count_at, u32::MAX);
+    let search = SearchPath::new(&dir, None, None);
+    let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
+        .map(|_| ())
+        .expect_err("overlap");
+    assert!(
+        matches!(&error, SeqDbError::Unsupported { path, message }
+            if path == &dir.join("prot_mv.03")
+                && message == "a volume of 2^31 sequences or more before it makes its OIDs \
+                               overlap those of an earlier volume"),
+        "{error:?}"
+    );
+}
+
 /// A copy of the volume `stem` (`HEADER_FIXTURES`) in a new directory whose index file has its
 /// title padded with NULs so that `inside` bytes of its offset arrays lie inside its first 4 KiB
 /// page, cut at 4096 (the other entries past the page), and its count of sequences set to
@@ -1145,6 +1458,83 @@ fn an_index_whose_arrays_lie_past_its_page_opens_and_refuses_them_where_read() {
     }
 }
 
+/// The index file `index` of the volume `HEADER_FIXTURES` gives the title of at `title_at`,
+/// with `strings` strings before its count, with the header's total length (the 8 bytes after
+/// the count) written as 0.
+fn with_total_length_0(index: &Path, title_at: usize, strings: usize) {
+    let mut bytes = std::fs::read(index).unwrap();
+    let mut count_at = title_at;
+    for _ in 0..strings {
+        count_at +=
+            4 + u32::from_be_bytes(bytes[count_at..count_at + 4].try_into().unwrap()) as usize;
+    }
+    assert_ne!(bytes[count_at + 4..count_at + 12], [0; 8]);
+    bytes[count_at + 4..count_at + 12].fill(0);
+    std::fs::write(index, bytes).unwrap();
+}
+
+/// An index file whose header gives 2 or more sequences and a total length of 0 and whose offset
+/// arrays lie past its one page (line RG item T8n): NCBI reads the length of OID 0 only in the
+/// setup of a search (`BLAST_GapAlignSetUp`), so its open, `blastdbcmd -info` ("2 sequences; 0
+/// total residues"), `-list` and `blastdb_aliastool` complete (NCBI BLAST+ 2.17.0), and its
+/// searches read that length past the page (SIGSEGV, or bytes of other memory). LOSAT opens the
+/// volume without the read and its statistics refuse it where they read it
+/// (`SeqDb::statistics`, which the searches take where they open their database): every array
+/// past the page, or the header array inside it; with only the last offset past the page, the
+/// statistics read OID 0's length as NCBI's setup does.
+#[test]
+fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_statistics() {
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let built = SearchPath::new(&fixture_dir(), None, None);
+        let built = SeqDb::open_in(stem.as_bytes(), seqtype, &built).unwrap();
+        let count = u64::from(built.num_seqs());
+        assert!(count >= 2, "{stem}");
+        let (per_oid, first, oid_entries) = match seqtype {
+            SeqType::Protein => (2, i64::from(built.protein_length(0).unwrap()), 2),
+            SeqType::Nucleotide => (3, built.nucleotide_length(0).unwrap() as i64, 1),
+        };
+        let arrays = 4 * per_oid * (count + 1);
+        let header_array = 4 * (count + 1);
+        for (inside, oid_at) in [
+            (0, Some(4096 + header_array)),
+            (header_array, Some(4096)),
+            (arrays - 4, None),
+        ] {
+            let (dir, index, _) = index_with_arrays_at_the_page_end(
+                stem,
+                ext,
+                title_at,
+                strings,
+                inside as usize,
+                None,
+            );
+            with_total_length_0(&index, title_at, strings);
+            let case = format!("{stem} {inside}");
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                assert!(result.is_ok(), "{case} {reader}: {result:?}");
+            }
+            let search = SearchPath::new(&dir, None, None);
+            let db = SeqDb::open_in(stem.as_bytes(), seqtype, &search)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(
+                (u64::from(db.num_seqs()), db.total_length()),
+                (count, 0),
+                "{case}"
+            );
+            assert!(db.statistics_length_is_empty(), "{case}");
+            assert!(!db.first_oid_read_fails() && !db.filtered_empty(), "{case}");
+            match oid_at {
+                Some(at) => assert_eq!(
+                    db.statistics().unwrap_err().to_string(),
+                    arrays_past_the_page(&index, oid_entries, at),
+                    "{case}"
+                ),
+                None => assert_eq!(db.statistics_numbers().unwrap(), (first, 1), "{case}"),
+            }
+        }
+    }
+}
+
 /// An index file of one page whose last offset alone lies past it (line RG item T8k): for a
 /// nucleotide the ambiguity start after the last sequence, which NCBI never reads (NCBI BLAST+
 /// 2.17.0 completes every program on such a database as on the intact one), for a protein the end
@@ -1219,5 +1609,173 @@ fn an_index_whose_last_offset_alone_lies_past_its_page_reads_what_ncbi_reads() {
                 }
             }
         }
+    }
+}
+
+/// A copy of the volume `stem` of `seqtype` in a new directory whose index file has the first
+/// entry of each of the offset arrays `zeroed` (1: the sequence offsets, 2: the ambiguity
+/// offsets) set to 0; the directory and the volume's count of sequences. As built, the first
+/// sequence starts at 1 (after the sentinel byte that starts the sequence file) and its
+/// ambiguity data after its bases. The offset arrays (the header offsets first) end the index
+/// file.
+fn index_with_first_offsets_0(stem: &str, seqtype: SeqType, zeroed: &[usize]) -> (TempDir, u32) {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    let (ext, arrays) = match seqtype {
+        SeqType::Protein => ("pin", 2),
+        SeqType::Nucleotide => ("nin", 3),
+    };
+    let count = Volume::open_as(&fixture_dir().join(stem), seqtype, XDbIdxRead::Off)
+        .unwrap()
+        .num_oids();
+    let dir = TempDir::unique("damaged-start0");
+    copy_fixtures(&dir, &fixture_dir(), &[stem]);
+    let index = dir.join(format!("{stem}.{ext}"));
+    let mut bytes = std::fs::read(&index).unwrap();
+    let entries = 4 * (count as usize + 1);
+    let arrays_at = bytes.len() - arrays * entries;
+    assert_eq!(bytes[arrays_at..arrays_at + 4], [0; 4], "{stem}");
+    let first_sequence = arrays_at + entries;
+    assert_eq!(
+        bytes[first_sequence..first_sequence + 4],
+        1u32.to_be_bytes(),
+        "{stem}"
+    );
+    for &array in zeroed {
+        let at = arrays_at + array * entries;
+        bytes[at..at + 4].copy_from_slice(&[0; 4]);
+    }
+    std::fs::write(&index, bytes).unwrap();
+    (dir, count)
+}
+
+fn open_in_dir(dir: &Path, stem: &str, seqtype: SeqType) -> SeqDb {
+    let path = SearchPath::new(dir, None, None);
+    SeqDb::open_in(stem.as_bytes(), seqtype, &path).unwrap()
+}
+
+/// A protein whose sequence starts at offset 0 of the sequence file (line RG item T8p): NCBI's
+/// `x_GetSequence` points at the file's first byte, so a reader that copies the residues
+/// (`GetBioseq`, `GetSequenceAsString`, blastdbcheck, makeblastdb's `-input_type blastdb`,
+/// segmasker) reads that byte, the sentinel NUL, as a first residue (NCBIstdaa 0, a gap) and the
+/// residues as built after it (NCBI BLAST+ 2.17.0: `blastdbcmd -entry` prints `-MKTAY...`,
+/// blastdbcheck passes, 3 runs each). Its blastp, blastx and psiblast read the byte before it,
+/// outside the mapping, where the left extension reaches the first residue (`SIGSEGV`); LOSAT's
+/// searches refuse the protein, which leaves no byte for the leading sentinel of their block, in
+/// LOSAT's words alone. Versions 4 and 5, with the arrays held and read.
+#[test]
+fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for stem in ["prot_v4", "prot_v5"] {
+        let (dir, count) = index_with_first_offsets_0(stem, SeqType::Protein, &[1]);
+        let intact = open_in_dir(&fixture_dir(), stem, SeqType::Protein);
+        let db = open_in_dir(&dir, stem, SeqType::Protein);
+        let mut first = vec![0u8];
+        first.extend(intact.read_sequence(0).unwrap().protein(0));
+        let built = |oid: u32| intact.read_sequence(oid).unwrap().protein(0).to_vec();
+        assert_eq!(db.read_sequence(0).unwrap().protein(0), first, "{stem}");
+        for oid in 1..count {
+            assert_eq!(
+                db.read_sequence(oid).unwrap().protein(0),
+                built(oid),
+                "{stem} {oid}"
+            );
+        }
+        let range = db.x_block_range(0, count).unwrap();
+        let block = db.read_block(range).unwrap();
+        assert_eq!(block.protein(0), first, "{stem}");
+        for oid in 1..count {
+            assert_eq!(block.protein(oid as usize), built(oid), "{stem} {oid}");
+        }
+        let at = db.locate_oid(0).unwrap();
+        assert_eq!(
+            db.protein_sequence_len_at(at).unwrap(),
+            first.len() as i32,
+            "{stem}"
+        );
+        assert_eq!(
+            db.read_protein_slice_at(at, 0, 3).unwrap(),
+            first[..3],
+            "{stem}"
+        );
+        let refusal = format!(
+            "/{stem}.psq: unsupported database: sequence 0: start offset 0 leaves no byte before \
+             the sequence for the leading sentinel of LOSAT's search"
+        );
+        for search in [
+            db.read_protein_search_block(range),
+            db.read_protein_search_sequence(0),
+        ] {
+            let error = search.unwrap_err();
+            assert!(
+                matches!(error, SeqDbError::Unsupported { .. })
+                    && error.to_string().ends_with(&refusal),
+                "{stem}: {error}"
+            );
+        }
+        for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+            let volume = Volume::open_as(&dir.join(stem), SeqType::Protein, mode).unwrap();
+            let block = volume.read_block(0, count, 0, 0).unwrap();
+            assert_eq!(block.protein(0), first, "{stem} {mode:?}");
+            assert!(
+                matches!(
+                    volume.read_protein_search_block(0, count, 0, 0),
+                    Err(SeqDbError::Unsupported { .. })
+                ),
+                "{stem} {mode:?}"
+            );
+        }
+    }
+}
+
+/// A nucleotide whose sequence and ambiguity data both start at offset 0 of the sequence file
+/// (line RG item T8p): NCBI reads the byte before the ambiguity data, which lies before the
+/// mapping (NCBI BLAST+ 2.17.0: `SIGSEGV` in the searches and blastdbcheck, an empty entry in
+/// `blastdbcmd -entry`, from the memory there), and every reader of LOSAT's refuses it; the other
+/// sequence reads as built. With the sequence offset alone at 0 (the ambiguity data where built),
+/// the sequence takes in the file's first byte as NCBI's does. Versions 4 and 5.
+#[test]
+fn a_nucleotide_at_offset_0_with_its_ambiguity_data_there_is_refused() {
+    for stem in ["nucl_v4", "nucl_v5"] {
+        let intact = open_in_dir(&fixture_dir(), stem, SeqType::Nucleotide);
+        let (dir, count) = index_with_first_offsets_0(stem, SeqType::Nucleotide, &[1, 2]);
+        let db = open_in_dir(&dir, stem, SeqType::Nucleotide);
+        let refusal = "sequence 0: ambiguity offset 0 causes NCBI to read before the start of \
+                       the sequence file mapping";
+        for (reader, result) in [
+            ("search", db.read_nucleotide_search_sequence(0).map(drop)),
+            ("length", db.nucleotide_length_i64(0).map(drop)),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, SeqDbError::NcbiCrashes { .. })
+                    && error.to_string().contains(refusal),
+                "{stem} {reader}: {error}"
+            );
+        }
+        assert!(db.read_sequence(0).is_err(), "{stem}");
+        for oid in 1..count {
+            assert_eq!(
+                db.read_sequence(oid).unwrap().nucleotide_iupac(0).unwrap(),
+                intact
+                    .read_sequence(oid)
+                    .unwrap()
+                    .nucleotide_iupac(0)
+                    .unwrap(),
+                "{stem} {oid}"
+            );
+        }
+        let (dir, _) = index_with_first_offsets_0(stem, SeqType::Nucleotide, &[1]);
+        let seq_only = open_in_dir(&dir, stem, SeqType::Nucleotide);
+        let (got, want) = (
+            seq_only.read_nucleotide_search_sequence(0).unwrap(),
+            intact.read_nucleotide_search_sequence(0).unwrap(),
+        );
+        assert_eq!(
+            got.nucleotide_packed(0)[1..],
+            *want.nucleotide_packed(0),
+            "{stem}"
+        );
     }
 }

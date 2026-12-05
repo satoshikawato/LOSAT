@@ -15,7 +15,7 @@
 
 use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
 use super::real::write_asn_text_double;
-use crate::utils::byte_search::find_last_byte;
+use crate::utils::byte_search::{count_byte, find_last_byte};
 
 /// The column after which a VisibleString is wrapped (`WrapAt` at 78 with `true`).
 const STRING_WRAP: usize = 78;
@@ -30,8 +30,6 @@ pub struct AsnTextEncoder<'b> {
     start: usize,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
-    /// The deepest `indent` so far (`Encoder::ncbi_buffer_capacity`).
-    deepest: usize,
     /// `COStreamBuffer::m_LineLength`: the bytes written since the last end of line.
     line_length: usize,
     /// `CObjectOStreamAsn::m_BlockStart`.
@@ -56,7 +54,6 @@ impl<'b> AsnTextEncoder<'b> {
             out,
             start,
             indent: 0,
-            deepest: 0,
             line_length: 0,
             block_start: false,
             error: None,
@@ -101,8 +98,8 @@ impl<'b> AsnTextEncoder<'b> {
             self.lines = 0;
         }
         let tail = &self.out[self.lines_to..];
-        if let Some(last) = tail.iter().rposition(|&byte| byte == b'\n') {
-            self.lines += tail[..=last].iter().filter(|&&byte| byte == b'\n').count() as u64;
+        if let Some(last) = find_last_byte(tail, b'\n') {
+            self.lines += count_byte(&tail[..=last], b'\n') as u64;
             self.lines_to += last + 1;
         }
         1 + self.lines
@@ -132,7 +129,6 @@ impl<'b> AsnTextEncoder<'b> {
     fn start_block(&mut self) {
         self.put(b"{");
         self.indent += 2;
-        self.deepest = self.deepest.max(self.indent);
         self.block_start = true;
     }
 
@@ -408,10 +404,6 @@ impl Encoder for AsnTextEncoder<'_> {
         self.out.len() - self.start
     }
 
-    fn ncbi_buffer_capacity(&self) -> usize {
-        super::encoder::Stream::AsnText.capacity_bound(self.deepest)
-    }
-
     /// Keeps the last end of line and the line after it: `put_eol_at_word_end` looks back to
     /// the start of the current line and to the byte before it (an end of line stops it, and
     /// an end of line right before a place stops it from adding a second), and the buffer
@@ -440,13 +432,10 @@ impl Encoder for AsnTextEncoder<'_> {
         &self.out[self.start..]
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let end = self.start + count;
-        sink.write_all(&self.out[self.start..end])?;
-        self.out.drain(self.start..end);
+    fn drop_held(&mut self, count: usize) {
+        self.out.drain(self.start..self.start + count);
         // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
-        Ok(())
     }
 
     /// The document's bytes stop where NCBI's stream throws (`encoder::NullElement`): the

@@ -4,7 +4,7 @@
 // (web/packages/losat/src/infra/reactor/control.ts), and the name of the lock by which the page learns that it ended.
 // The compile-time checks below keep the lists complete.
 import type { EngineControl, ToolControl } from 'losat';
-import type { WholeFileInflater } from 'losat/ports';
+import type { RunOutputMessage, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
 import type { DataGateway } from '../../ports/data';
 import type { ExampleStore } from '../../ports/example';
@@ -30,6 +30,7 @@ export const DATA_GATEWAY_METHODS = [
   'storageInfo',
   'checkStoredResults',
   'openToolRun',
+  'toolOutput',
   'readToolOutputRange',
   'getToolOutputFile',
   'inflateToSessionFile',
@@ -85,3 +86,18 @@ export const DATA_WORKER_METHODS = [
 type Missing = Exclude<keyof DataWorkerApi, (typeof DATA_WORKER_METHODS)[number]>;
 const complete: [Missing] extends [never] ? true : Missing = true;
 void complete;
+
+/**
+ * A message of a run's output that the page posts to the Data worker beside the calls (gateway.ts, the sink of `openRun`;
+ * losat/ports: run-output.ts), with a chunk's bytes moved: the Data worker gives it to the run (DataService.postRunOutput).
+ */
+export interface RunOutputPost {
+  readonly type: 'run-output';
+  readonly runId: string;
+  readonly message: RunOutputMessage;
+}
+
+export function isRunOutputPost(data: unknown): data is RunOutputPost {
+  const post = data as Partial<RunOutputPost> | null;
+  return post?.type === 'run-output' && typeof post.runId === 'string';
+}

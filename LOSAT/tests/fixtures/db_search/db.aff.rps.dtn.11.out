@@ -1,0 +1,379 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "rpsblast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qserp mutated serpin consensus"
+                  }
+                }
+              },
+              title "qserp mutated serpin consensus"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 364,
+              seq-data ncbieaa "ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRH
+QLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAA
+ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDA
+EDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQAL
+KITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTI
+LFPGRV"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/idlist/dt_sqffn",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "MatrixName",
+          value string "BLOSUM62"
+        },
+        {
+          name "GapOpeningCost",
+          value integer 11
+        },
+        {
+          name "GapExtensionCost",
+          value integer 1
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 320787
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1185
+          },
+          {
+            id str "blast_score",
+            value int 1185
+          },
+          {
+            id str "e_value",
+            value real { 481289316345259, 10, -181 }
+          },
+          {
+            id str "bit_score",
+            value real { 460181276575786, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 291
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 292
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 997252747252747, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            general {
+              db "CDD",
+              tag id 29117
+            }
+          },
+          starts {
+            1,
+            1
+          },
+          lens {
+            363
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1109
+          },
+          {
+            id str "blast_score",
+            value int 1109
+          },
+          {
+            id str "e_value",
+            value real { 209918405367199, 10, -169 }
+          },
+          {
+            id str "bit_score",
+            value real { 430875518157406, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 214
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 248
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 997252747252747, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            general {
+              db "CDD",
+              tag id 200983
+            }
+          },
+          starts {
+            1,
+            2,
+            218,
+            -1,
+            219,
+            219,
+            -1,
+            254,
+            254,
+            256
+          },
+          lens {
+            217,
+            1,
+            35,
+            2,
+            110
+          },
+          strands {
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 935
+          },
+          {
+            id str "blast_score",
+            value int 935
+          },
+          {
+            id str "e_value",
+            value real { 387781035597221, 10, -143 }
+          },
+          {
+            id str "bit_score",
+            value real { 363809234947023, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 177
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 222
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 988516483516484, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 15,
+          ids {
+            local str "Query_1",
+            general {
+              db "CDD",
+              tag id 197513
+            }
+          },
+          starts {
+            6,
+            0,
+            -1,
+            50,
+            56,
+            52,
+            -1,
+            121,
+            125,
+            122,
+            145,
+            -1,
+            147,
+            142,
+            -1,
+            193,
+            198,
+            194,
+            218,
+            -1,
+            219,
+            214,
+            230,
+            -1,
+            231,
+            225,
+            332,
+            -1,
+            334,
+            326
+          },
+          lens {
+            50,
+            2,
+            69,
+            1,
+            20,
+            2,
+            51,
+            1,
+            20,
+            1,
+            11,
+            1,
+            101,
+            2,
+            30
+          },
+          strands {
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 314679947668839, 10, -15 },
+        k { 133545016449859, 10, -15 },
+        h { 396346864964785, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 79790928, 10, -9 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 320787",
+      "Effective search space used: 320787",
+      "Length adjustment: 37"
+    }
+  }
+}

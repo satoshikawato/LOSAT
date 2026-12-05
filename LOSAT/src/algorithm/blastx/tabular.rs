@@ -427,6 +427,9 @@ pub(super) fn write_blastx_tabular(
     let counts_by_fields = COUNTS_FIELDS.iter().any(|field| spec.has(*field));
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Blastx);
+    // What each row's read of the subject's definition line posts (`ShownSubjects::title_decodes`;
+    // `TabularWriter::title_posts`).
+    let title_decodes = shown.title_decodes();
     let no_taxonomy = TabularTaxonomy::default();
     let loc = SubjectLoc::of(shown);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
@@ -549,7 +552,31 @@ pub(super) fn write_blastx_tabular(
                     writer.flush()?;
                     return Err(NativeError::exception(&row_range_exception(error)).into());
                 }
-                for list in listed {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+                // The HSPs of the subjects that follow one in its hit are of its group of
+                // `InsertSubjectScores` (`report::tabular::subject_coverage`).
+                let coverage = if needs.qcovs {
+                    let parsed = shown.parsed_subjects();
+                    crate::report::tabular::subject_coverage(
+                        listed,
+                        |list| {
+                            list.hsps
+                                .iter()
+                                .any(|hsp| has_seqalign(hsp, options.gapped))
+                                .then_some(list.oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
+                        },
+                    )
+                } else {
+                    Vec::new()
+                };
+                let mut group_qcovs = -1;
+                for (list_index, list) in listed.iter().enumerate() {
                     let shown_hsps = || {
                         list.hsps
                             .iter()
@@ -588,40 +615,64 @@ pub(super) fn write_blastx_tabular(
                     let mapped = (shown_count == 1)
                         .then(|| subject_mapped_rows(loc, list, options.gapped, query, subject))
                         .flatten();
-                    let qcovs = if needs.qcovs {
-                        query_ranges.clear();
-                        query_ranges.extend(shown_hsps().map(|hsp| {
-                            let raw = &hsp.hsp;
-                            if let Some(MappedRows::Letters(mapped)) = &mapped {
-                                let (start, end) = (mapped.q_start as u64, mapped.q_end as u64);
-                                return (start.min(end) - 1, start.max(end) - 1);
-                            }
-                            // The one nucleotide of `-subject`'s mapped empty row
-                            // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
-                            if rows_empty(hsp) {
-                                let at = mapped_empty_query_nucleotide(
-                                    ungapped_interval(
-                                        raw.q_start,
-                                        raw.q_end,
+                    let qcovs = match coverage.get(list_index) {
+                        Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                            query_ranges.clear();
+                            for list in &listed[range.clone()] {
+                                // Each list's HSPs as its own subject's Seq-aligns show them.
+                                let list_shown = || {
+                                    list.hsps
+                                        .iter()
+                                        .filter(|hsp| has_seqalign(hsp, options.gapped))
+                                };
+                                let mapped = (list_shown().count() == 1)
+                                    .then(|| {
+                                        subject_mapped_rows(
+                                            SubjectLoc::of(shown).of_list(list, options.gapped),
+                                            list,
+                                            options.gapped,
+                                            query,
+                                            &subjects[list.oid],
+                                        )
+                                    })
+                                    .flatten();
+                                query_ranges.extend(list_shown().map(|hsp| {
+                                    let raw = &hsp.hsp;
+                                    if let Some(MappedRows::Letters(mapped)) = &mapped {
+                                        let (start, end) =
+                                            (mapped.q_start as u64, mapped.q_end as u64);
+                                        return (start.min(end) - 1, start.max(end) - 1);
+                                    }
+                                    // The one nucleotide of `-subject`'s mapped empty row
+                                    // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
+                                    if rows_empty(hsp) {
+                                        let at = mapped_empty_query_nucleotide(
+                                            ungapped_interval(
+                                                raw.q_start,
+                                                raw.q_end,
+                                                raw.frame,
+                                                searched_length as i32,
+                                            )
+                                            .0,
+                                            raw.frame,
+                                        ) as u64;
+                                        return (at, at);
+                                    }
+                                    let (start, end) = query_endpoints(
+                                        searched_length,
                                         raw.frame,
-                                        searched_length as i32,
-                                    )
-                                    .0,
-                                    raw.frame,
-                                ) as u64;
-                                return (at, at);
+                                        raw.q_start,
+                                        hsp.seqalign_ends().0,
+                                    );
+                                    (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
+                                }));
                             }
-                            let (start, end) = query_endpoints(
-                                searched_length,
-                                raw.frame,
-                                raw.q_start,
-                                hsp.seqalign_ends().0,
-                            );
-                            (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
-                        }));
-                        coverage_percent(union_length(&mut query_ranges), query_length)
-                    } else {
-                        -1
+                            group_qcovs =
+                                coverage_percent(union_length(&mut query_ranges), query_length);
+                            group_qcovs
+                        }
+                        Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                        Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
                     };
                     let tabular_subject = values.subject(names, qcovs, list.oid);
                     // A subject whose lookups fail shows what the last found subject set
@@ -640,6 +691,18 @@ pub(super) fn write_blastx_tabular(
                         .as_ref()
                         .zip(table_rows.last_found())
                         .map(|(values, kept)| values.subject(names, -1, kept));
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                    // Whether each row's read of the subject's definition line posts
+                    // (`TabularWriter::title_posts`): the gate is the subject's, taken once for
+                    // its rows.
+                    let row_title_posts = title_decodes.filter(|&titles| {
+                        table.title_posts(&tabular_subject, Some(titles), list.oid as u32)
+                    });
+                    // The texts of each row's lookups of the taxonomy database where the
+                    // subject's lookups set its values (`TabularWriter::sets_subject`): the
+                    // subject's gate, taken once for its rows.
+                    let row_names = names.filter(|_| table.sets_subject(&tabular_subject));
+                    let row_posts = row_title_posts.is_some() || row_names.is_some();
                     for hsp in shown_hsps() {
                         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
                         // A row that reads the subject (`TabularSpec::subject_fetch`, by the
@@ -669,15 +732,20 @@ pub(super) fn write_blastx_tabular(
                                 }
                             }));
                         }
-                        // The texts of the row's lookups of the taxonomy database
-                        // (`x_SetTaxInfoAll`, `x_SetTaxInfo`) follow the rows before it.
-                        if let (Some(names), true) = (names, table.sets_subject(&tabular_subject)) {
-                            let text = names.row_messages(spec, values.taxonomy);
-                            if !text.is_empty() {
-                                writer.flush()?;
-                                stderr.write_all(&text)?;
-                                stderr.flush()?;
-                            }
+                        // The row's read of the subject's definition line posts for the bytes of
+                        // its title that NCBI replaces (`TitleDecodes::write_read`); the texts of
+                        // the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
+                        // `x_SetTaxInfo`) follow, each after the rows before it.
+                        if row_posts {
+                            write_row_posts(
+                                row_title_posts,
+                                row_names,
+                                spec,
+                                values.taxonomy,
+                                list.oid as u32,
+                                &mut *writer,
+                                &mut *stderr,
+                            )?;
                         }
                         let raw = &hsp.hsp;
                         // An HSP of length 0 (`empty_rows::tabular_empty_row`).
@@ -706,6 +774,8 @@ pub(super) fn write_blastx_tabular(
                         }
                         let a;
                         let catch_ids;
+                        let catch_query;
+                        let catch_subject;
                         let (row, row_query, row_subject) = if form == TabularEmptyRow::Mapped {
                             // `render_queries_with` refused the subjects whose alignment LOSAT
                             // does not map (`empty_rows::refuse_mapped_without_scores`).
@@ -743,7 +813,7 @@ pub(super) fn write_blastx_tabular(
                                 ops: &[],
                                 qcovhsp: qcovhsp.of_hsp(0, mapped.length() as i32),
                             };
-                            (row, tabular_query, tabular_subject)
+                            (row, &tabular_query, &tabular_subject)
                         } else if form == TabularEmptyRow::Leaves {
                             // `slen` is 0 without a subject field that reads its Bioseq
                             // (`TabularSpec::reads_subject_bioseq`).
@@ -768,14 +838,14 @@ pub(super) fn write_blastx_tabular(
                                 qcovhsp: -1,
                             };
                             catch_ids = AlignQueryIds::of(query);
-                            let catch_query = TabularQuery {
+                            catch_query = TabularQuery {
                                 id: &catch_ids.ids[0],
                                 accession: &catch_ids.ids[1],
                                 accession_version: &catch_ids.ids[2],
                                 gi: catch_ids.gi,
                                 length: query_length,
                             };
-                            let catch_subject = TabularSubject {
+                            catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {
                                     values.length
                                 } else {
@@ -783,7 +853,7 @@ pub(super) fn write_blastx_tabular(
                                 },
                                 ..tabular_subject
                             };
-                            (row, catch_query, catch_subject)
+                            (row, &catch_query, &catch_subject)
                         } else {
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
@@ -826,7 +896,7 @@ pub(super) fn write_blastx_tabular(
                                     },
                                 ),
                             };
-                            (row, tabular_query, tabular_subject)
+                            (row, &tabular_query, &tabular_subject)
                         };
                         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1102-1108
                         // One printed row is one HSP; the probe marks it without changing it.
@@ -839,8 +909,8 @@ pub(super) fn write_blastx_tabular(
                         if let Some(stop) = table.row(
                             &mut buf,
                             &mut table_rows,
-                            &row_query,
-                            &row_subject,
+                            row_query,
+                            row_subject,
                             kept.as_ref(),
                             &row,
                         ) {
@@ -879,6 +949,34 @@ pub(super) fn write_blastx_tabular(
                 crate::report::ostream::ReportWrite::ncbi_flush(writer)?;
                 Ok(())
             })()?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes what one row of `write_blastx_tabular` posts before its fields, out of the rows' loop:
+/// the posts of its read of the definition line of the subject `key` (`titles`,
+/// `TitleDecodes::write_read`), then the texts of its lookups of the taxonomy database (`names`,
+/// `TabularNames::row_messages`), each after the rows before it.
+#[inline(never)]
+fn write_row_posts(
+    titles: Option<&crate::report::query_warnings::TitleDecodes>,
+    names: Option<&crate::report::tabular::TabularNames>,
+    spec: &TabularSpec,
+    taxonomy: &TabularTaxonomy,
+    key: u32,
+    writer: &mut crate::cli::NcbiOstream<'_>,
+    stderr: &mut dyn Write,
+) -> std::io::Result<()> {
+    if let Some(titles) = titles {
+        titles.write_read(key, &mut *writer, &mut *stderr)?;
+    }
+    if let Some(names) = names {
+        let text = names.row_messages(spec, taxonomy);
+        if !text.is_empty() {
+            writer.flush()?;
+            stderr.write_all(&text)?;
+            stderr.flush()?;
         }
     }
     Ok(())
@@ -981,7 +1079,7 @@ fn write_blastx_tax_report(
     let subject_names = options
         .subject_taxdb
         .as_ref()
-        .map(|taxdb| taxdb.report_names(options.app_name()));
+        .map(|taxdb| taxdb.report_names(Some(options.app_name())));
     let names = match shown {
         ShownSubjects::Database { reported, .. } => reported.tabular_names(),
         ShownSubjects::Fasta { .. } => subject_names.as_ref(),
@@ -1008,9 +1106,10 @@ fn write_blastx_tax_report(
         loads,
         names,
         program,
-        options.app_name(),
+        Some(options.app_name()),
         options.is_html,
         Some(&seen),
+        &[],
     )?;
     let mut q_idx = 0;
     for batch in batches {
@@ -1034,6 +1133,8 @@ fn write_blastx_tax_report(
                 &mut *writer,
                 &mut *stderr,
                 reads.as_mut().map(|cursor| (cursor, 0)),
+                // NCBI's posts of each read of a reported sequence's definition lines.
+                shown.title_decodes(),
                 tax_query.title,
                 tax_query.length,
             )?;

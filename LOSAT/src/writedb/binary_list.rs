@@ -35,14 +35,6 @@ pub(crate) fn write_gi_list(ids: &[i64], write: &mut dyn FnMut(&[u8])) {
     }
 }
 
-/// The bytes of a binary GI list of `ids` (`write_gi_list`).
-#[cfg(test)]
-pub(crate) fn gi_list_bytes(ids: &[i64]) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_gi_list(ids, &mut |word| out.extend_from_slice(word));
-    out
-}
-
 #[cfg(test)]
 #[path = "binary_list_tests.rs"]
 mod tests;

@@ -62,7 +62,11 @@ pub enum OutputSink<'a> {
     Stdout,
     /// A file named by `-out`. A run sees it as `Kept` (`ReportOutputs::run_records`): the file is
     /// created where the run first writes it and kept until the run ends, and the sinks of a run
-    /// that name one file write it through one handle, in the order written (`KeptFile`).
+    /// that name one file write it through one handle, in the order written (`KeptFile`). A run
+    /// one of whose writes of the file failed, its last flush at the run's end included, ends
+    /// with "BLAST failed to write output", exit status 6, as the `-out` file of `run_to_file`
+    /// (`OutFile::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A); a run that failed for
+    /// another reason keeps its error.
     File(&'a Path),
     /// A writer provided by the caller. It is not buffered here, so that every byte a
     /// formatter has written reaches it before each `FormatObserver` call.
@@ -166,7 +170,8 @@ impl OutputSink<'_> {
 /// and its reports go to one file, in order. The sinks of a run that name one file share it
 /// (`KeptFile::of`): the file holds what each of them writes, in the order written, as NCBI's one
 /// `-out` stream holds a run's. Each `open` ends as the file of an `open` that created it ended:
-/// what it wrote reaches the file when it is dropped (`KeptOpen`).
+/// what it wrote reaches the file when it is dropped (`KeptOpen`). The run's end checks the
+/// file's last flush and every write before it (`KeptFile::end`, `ReportOutputs::with_kept_files`).
 pub struct KeptFile {
     /// The file and its path, shared by the sinks of the run that name it.
     shared: std::sync::Arc<std::sync::Mutex<KeptState>>,
@@ -178,7 +183,43 @@ struct KeptState {
     /// The path's folder resolved (`kept_key`), which tells the sinks that name one file.
     key: std::path::PathBuf,
     file: Option<BufWriter<File>>,
+    /// Whether a write or flush of the file failed (its creation included), returned to the
+    /// run or not (`KeptOpen`'s drop): the run's end reports it (`KeptFile::end`).
+    failed: bool,
 }
+
+/// The error of a failed write or flush of a `KeptFile` (not of its creation), which the run
+/// returns where a formatter passes it on: the run's end reports it as the file's failure,
+/// "BLAST failed to write output" (`ReportOutputs::with_kept_files`), not as the run's own error.
+/// It holds the device's error, whose kind and text it keeps.
+#[derive(Debug)]
+struct KeptWriteFailure(io::Error);
+
+impl KeptWriteFailure {
+    /// `error` of a write or flush of the file, marked as the file's failure.
+    fn of(error: io::Error) -> io::Error {
+        io::Error::new(error.kind(), KeptWriteFailure(error))
+    }
+
+    /// Whether the run's error `error` is a `KeptFile`'s failed write or flush, anywhere in its
+    /// chain.
+    fn is_in(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref)
+                .is_some_and(|inner| inner.is::<KeptWriteFailure>())
+        })
+    }
+}
+
+impl std::fmt::Display for KeptWriteFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for KeptWriteFailure {}
 
 /// The key by which the sinks of a run share a file (`KeptFile::of`): the path with its folder
 /// resolved (`fs::canonicalize`: its `.` and `..` parts and its links), so that `out.txt` and
@@ -211,6 +252,7 @@ impl KeptFile {
                     path: path.to_path_buf(),
                     key,
                     file: None,
+                    failed: false,
                 }))
             }),
         }
@@ -223,17 +265,46 @@ impl KeptFile {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// `write` on the file, created at the first call.
+    /// `write` on the file, created at the first call. A failure is recorded
+    /// (`KeptState::failed`), and that of `write` is returned as the file's
+    /// (`KeptWriteFailure`); a write that was interrupted is no failure (`write_all` retries it).
     fn with_file<R>(
         &self,
         write: impl FnOnce(&mut BufWriter<File>) -> io::Result<R>,
     ) -> io::Result<R> {
         let mut state = self.state();
         let state = &mut *state;
-        if state.file.is_none() {
-            state.file = Some(BufWriter::new(File::create(&state.path)?));
+        let file = match &mut state.file {
+            Some(file) => file,
+            None => match File::create(&state.path) {
+                Ok(file) => state.file.insert(BufWriter::new(file)),
+                Err(error) => {
+                    state.failed = true;
+                    return Err(error);
+                }
+            },
+        };
+        match write(file) {
+            Err(error) if error.kind() != io::ErrorKind::Interrupted => {
+                state.failed = true;
+                Err(KeptWriteFailure::of(error))
+            }
+            result => result,
         }
-        write(state.file.as_mut().expect("the file was created above"))
+    }
+
+    /// The end of the run's writes of the file, before it is dropped (whose flush cannot report
+    /// an error): what its buffer holds is written, and `false` when a write or flush of the file
+    /// failed, this one or one before (`KeptState::failed`). A file never made is not made here.
+    fn end(&self) -> bool {
+        let mut state = self.state();
+        let state = &mut *state;
+        if let Some(file) = &mut state.file {
+            if file.flush().is_err() {
+                state.failed = true;
+            }
+        }
+        !state.failed
     }
 
     /// The file for one `OutputSink::open`, created at the first.
@@ -269,7 +340,8 @@ impl Write for KeptOpen<'_> {
 
 impl Drop for KeptOpen<'_> {
     fn drop(&mut self) {
-        // As `BufWriter`'s drop: an error here is not reported.
+        // As `BufWriter`'s drop, the error is not returned here: the file records it
+        // (`KeptFile::with_file`), and the run's end reports it (`KeptFile::end`).
         let _ = self.0.flush();
     }
 }
@@ -379,6 +451,18 @@ impl OutFile {
                 stream.finish(result)
             }
             OutState::Made { .. } | OutState::Unmade | OutState::Failed => result,
+        }
+    }
+
+    /// The end of the call's run after its error archive (`ReportOutputs::end_out`), as the
+    /// command line's run ends its `-out` stream (`ReportStream::end`): ended first if it was not
+    /// (`finish`), and a run that ended well but whose writes of the file failed ends with "BLAST
+    /// failed to write output", exit status 6 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    pub(crate) fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        let result = self.finish(result);
+        match &mut self.state {
+            OutState::Made { stream, .. } => stream.end(result),
+            OutState::Unmade | OutState::Failed => result,
         }
     }
 }
@@ -723,6 +807,15 @@ pub trait FormatObserver {
     /// below `-inclusion_ethresh` in its last round was below it in the round before too. It
     /// comes after the query's last round, whatever the formats.
     fn rounds_converged(&mut self, _query: usize) {}
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
+    // NCBI's PHI-BLAST search gives one result set per pattern occurrence of a query
+    // (`PHIBlast_HSPResultsSplit`); the call's hit list (`ReportOutputs::hits`) holds them one
+    // after the other.
+    /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the pattern occurrence (1-based)
+    /// of each HSP of the call's hit list (`ReportOutputs::hits`), by its index there. The call
+    /// comes before the hit list is handed over, only in a PHI-BLAST call.
+    fn phi_occurrences(&mut self, _occurrences: Vec<u32>) {}
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1970-1973
@@ -751,6 +844,50 @@ impl<'o> FormatProbe<'o> {
 
     pub fn subject_end(&mut self, first_hsp: HspIndex) {
         self.observer.subject_end(self.format, first_hsp);
+    }
+
+    /// Runs `write` with the probe of a part of the call's hit list that a formatter numbers from
+    /// 0: the observer gets the part's HSPs from `first` on, their index in the call's hit list
+    /// (psiblast `-phi_pattern`'s report of a query batch or of a pattern occurrence, item PS8b).
+    pub(crate) fn from_hsp<R>(
+        probe: Option<&mut FormatProbe<'_>>,
+        first: HspIndex,
+        write: impl FnOnce(Option<&mut FormatProbe<'_>>) -> R,
+    ) -> R {
+        let Some(probe) = probe else {
+            return write(None);
+        };
+        let format = probe.format;
+        let mut shifted = FromHsp {
+            observer: &mut *probe.observer,
+            first,
+        };
+        write(Some(&mut FormatProbe::new(&mut shifted, format)))
+    }
+}
+
+/// The observer of `FormatProbe::from_hsp`: the HSP and subject events of a part's formatter,
+/// moved to the part's place in the call's hit list.
+struct FromHsp<'a> {
+    observer: &'a mut dyn FormatObserver,
+    first: HspIndex,
+}
+
+impl FormatObserver for FromHsp<'_> {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        self.observer.hsp_begin(format, self.first + hsp);
+    }
+
+    fn hsp_end(&mut self, format: usize, hsp: HspIndex) {
+        self.observer.hsp_end(format, self.first + hsp);
+    }
+
+    fn subject_begin(&mut self, format: usize, first_hsp: HspIndex) {
+        self.observer.subject_begin(format, self.first + first_hsp);
+    }
+
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
+        self.observer.subject_end(format, self.first + first_hsp);
     }
 }
 
@@ -848,6 +985,19 @@ impl<'a> ReportOutputs<'a> {
             .iter_mut()
             .fold(result, |result, format| match &mut format.sink {
                 OutputSink::Out(out) => out.finish(result),
+                _ => result,
+            })
+    }
+
+    /// The end of the call's run after its error archive (`finish_archive`), whose result is
+    /// `result`: the `-out` file of `run_to_file` ends as the command line's `-out` stream ends
+    /// (`OutFile::end`: a failed write of the file ends a run that ended well with exit status 6);
+    /// the other sinks are the caller's.
+    pub(crate) fn end_out(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        self.formats
+            .iter_mut()
+            .fold(result, |result, format| match &mut format.sink {
+                OutputSink::Out(out) => out.end(result),
                 _ => result,
             })
     }
@@ -1090,8 +1240,17 @@ impl<'a> ReportOutputs<'a> {
     /// (`OutputSink::Kept`): created where the run first writes it, so a run writes the outfmt 0
     /// to 4 prolog of a file before the search as of every other sink (each program's prologs
     /// before the search, `PrintProlog`) and its reports after it into the same file. Sinks that
-    /// name one file share its handle (`KeptFile::of`). The files end with `f`.
-    fn with_kept_files<R>(&mut self, f: impl FnOnce(&mut ReportOutputs<'_>) -> R) -> R {
+    /// name one file share its handle (`KeptFile::of`). The files end with `f`, whose result is
+    /// the run's: each file's last flush is checked before the file is dropped (`KeptFile::end`),
+    /// and a run that ended well (or with `NativeError::silent_end`) but one of whose writes of a
+    /// file failed ends with "BLAST failed to write output", exit status 6
+    /// (`NativeError::write_failure`), as the `-out` file of `run_to_file` ends (`OutFile::end`;
+    /// Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A), also where the run stopped at the failed
+    /// write (`KeptWriteFailure`). A run that failed otherwise keeps its error.
+    fn with_kept_files(
+        &mut self,
+        f: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         if !self
             .formats
             .iter()
@@ -1129,9 +1288,22 @@ impl<'a> ReportOutputs<'a> {
             (result, view.into_refusals())
         };
         FormatOutput::take_back(formats, refusals);
-        // The files end here (what a write left in a buffer reaches its file).
+        // The files end here (what a write left in a buffer reaches its file), each checked before
+        // its drop, whose flush cannot report an error.
+        let written = kept
+            .iter()
+            .flatten()
+            .fold(true, |written, kept| kept.end() && written);
         drop(kept);
-        result
+        match result {
+            Err(error)
+                if !crate::cli::is_silent_end(&error) && !KeptWriteFailure::is_in(&error) =>
+            {
+                Err(error)
+            }
+            result if written => result,
+            _ => Err(crate::cli::NativeError::write_failure().into()),
+        }
     }
 }
 

@@ -1044,7 +1044,7 @@ impl StringIsam {
     /// the list's order flag (`m_CurrentOrder` at `eGi`), which [`insure_order`] sets.
     pub fn ids_to_oids(
         &self,
-        vol_start: u32,
+        vol_start: i32,
         ids: &mut [SiOid],
         sorted: &mut bool,
     ) -> Result<(), SeqDbError> {
@@ -1090,24 +1090,26 @@ impl StringIsam {
                     return Err(order_error());
                 }
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
                 index += 1;
                 if index as usize >= num_keys {
                     break;
                 }
                 advance_gi_list(ids, &mut gilist_index, keys[index as usize]);
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
             }
             // We could be finished here because we exhausted the GI list.
             // We must be done with that one by now..
@@ -1126,8 +1128,8 @@ impl StringIsam {
     /// global end OID of the volume (see the quirks above).
     pub fn negative_scan(
         &self,
-        vol_start: u32,
-        vol_end: u32,
+        vol_start: i32,
+        vol_end: i32,
         ids: &mut [Vec<u8>],
         out: &mut NegativeOids,
     ) -> Result<(), SeqDbError> {
@@ -1168,10 +1170,20 @@ impl StringIsam {
                     found = find_in_negative_list(ids, &mut gilist_index, keys[i]);
                 }
                 // 3. If not found, add the OID to the negative ID list.
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:391-407
+                // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:982-996
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is passed to
+                // `CSeqDBBitVector::SetBit`, which writes before its buffer and crashes
+                // (SIGSEGV); refuse it (PD-LOSAT-NCBI-DEFECTS, rule 3).
+                let oid = i64::from(vals[i]) + i64::from(vol_start);
                 if i64::from(vals[i]) < i64::from(vol_end) {
-                    let oid = (vals[i] as u32)
-                        .checked_add(vol_start)
-                        .ok_or_else(overflow)?;
+                    if oid < 0 {
+                        return Err(SeqDbError::Unsupported {
+                            path: self.data.path().to_path_buf(),
+                            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+                        });
+                    }
+                    let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
                     }
@@ -1325,18 +1337,31 @@ fn advance_key_list<K: AsRef<[u8]>>(keys: &[K], index: &mut i64, num_keys: usize
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:101-115
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:324-331
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:60-73
+// `x_ApplyUserGiList` skips only `oid == -1` (not found); any `oid < -1` passes a sign-extended
+// `size_t` to `CSeqDB_BitSet::SetBit` and crashes (SIGSEGV), so refuse it (rule 3).
 /// `s_SetTranslation` for strings: the OID of every entry from `gi_index` on that equals `key`.
 fn set_translation(
+    path: &Path,
     gis: &mut [SiOid],
     gi_index: &mut usize,
     key: &[u8],
     value: u32,
-    vol_start: u32,
-) {
+    vol_start: i32,
+) -> Result<(), SeqDbError> {
+    let oid = i64::from(value) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].si.as_slice() == key {
-        gis[*gi_index].oid = Some(value.wrapping_add(vol_start));
+        if oid < -1 {
+            return Err(SeqDbError::Unsupported {
+                path: path.to_path_buf(),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            });
+        }
+        gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1460-1489

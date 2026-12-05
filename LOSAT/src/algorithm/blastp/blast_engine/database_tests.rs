@@ -167,6 +167,81 @@ fn database_numbers_come_from_the_index_files() {
     assert_eq!(database.name(), fixture("prot_mv").as_bytes());
 }
 
+/// A copy of the volume `prot_v4` (2 or more sequences) in a new directory whose index file has
+/// its title padded with NULs so that `inside` bytes of its offset arrays lie inside its first
+/// 4 KiB page, cut at 4096, and the header's total length written as 0 when `total_0`; the
+/// directory and the volume's path.
+fn prot_v4_at_the_page_end(
+    inside: usize,
+    total_0: bool,
+) -> (crate::utils::test_dir::TempDir, String) {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let dir = crate::utils::test_dir::TempDir::unique("blastp-total0");
+    for entry in std::fs::read_dir(&from).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.starts_with("prot_v4.") {
+            std::fs::copy(from.join(&name), dir.join(&name)).unwrap();
+        }
+    }
+    let index = dir.join("prot_v4.pin");
+    let bytes = std::fs::read(&index).unwrap();
+    let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    // Version, type, title, date, count, total length (8 bytes), longest.
+    let title_end = 12 + word(8);
+    let count_at = title_end + 4 + word(title_end);
+    let pad = 4096 - inside - (count_at + 16);
+    let mut padded = bytes[..8].to_vec();
+    padded.extend(((word(8) + pad) as u32).to_be_bytes());
+    padded.extend(&bytes[12..title_end]);
+    padded.extend(vec![0u8; pad]);
+    padded.extend(&bytes[title_end..]);
+    padded.truncate(4096);
+    if total_0 {
+        padded[count_at + pad + 4..count_at + pad + 12].fill(0);
+    }
+    std::fs::write(&index, padded).unwrap();
+    let path = dir.join("prot_v4").to_str().unwrap().to_string();
+    (dir, path)
+}
+
+/// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
+/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
+/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
+/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
+/// the same file with its total opens. With only the last offset past the page, the statistics
+/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+#[test]
+fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+    let settings = ApplicationSettings::default();
+    let count = open("prot_v4").num_sequences() as usize;
+    assert!(count >= 2);
+    let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
+    let error = format!(
+        "{:#}",
+        BlastpDatabase::open(&path, &settings, "BLASTP")
+            .err()
+            .unwrap()
+    );
+    assert!(
+        error.contains(
+            "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
+        ) && error.ends_with("this database is not supported by LOSAT's BLASTP"),
+        "{error}"
+    );
+    let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, false);
+    assert!(BlastpDatabase::open(&path, &settings, "BLASTP").is_ok());
+    let (_dir, path) = prot_v4_at_the_page_end(8 * (count + 1) - 4, true);
+    let database = BlastpDatabase::open(&path, &settings, "BLASTP").unwrap();
+    let first = open("prot_v4").seqdb().protein_length(0).unwrap();
+    assert_eq!(
+        (
+            database.total_letters(),
+            database.statistics_num_sequences()
+        ),
+        (i64::from(first), 1)
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
 // An alias file's `LENGTH` of 2^32 letters or more over the 23 sequences of
 // `tests/db_search/taxfilter/tfp` (`tests/db_search/dbcounts`, rows db.cnt.l4295.bp.*,
@@ -285,12 +360,17 @@ fn the_first_header_of_each_volume_is_read_at_open() {
                 path: "Blast-def-line-set.E.title".to_string()
             }
         );
-        let posts = read.post(&database.db, "blastp").expect("the first post");
+        let posts = read
+            .post(&database.db, Some("blastp"))
+            .expect("the first post");
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
         assert_eq!(
             posts.text(),
-            b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            &*crate::wording::losat_bytes(
+                b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            )
         );
-        assert!(read.post(&database.db, "blastp").is_none());
+        assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
         let again = shared::HeaderReader::new(&database.db, false);
         shared::read_header(&again, 0, 0, program).unwrap();
@@ -1370,7 +1450,8 @@ fn excluded_lists_leave_marks_of_their_places() {
         "BLASTP",
         Some(&negative),
         None,
-        &mut std::io::sink(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        true,
     )
     .unwrap();
     let mut lists = make();
@@ -1501,10 +1582,19 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
                 "{residues:?} {rank}"
             );
             if kept {
-                // Between two sentinel bytes.
+                // Between two sentinel bytes (the gap residue, as the search's letters have
+                // them).
                 assert_eq!(
                     shown.encoded[rank].aa_seq.len(),
                     lengths[rank] + 2,
+                    "{residues:?} {rank}"
+                );
+                assert_eq!(
+                    (
+                        shown.encoded[rank].aa_seq[0],
+                        shown.encoded[rank].aa_seq[lengths[rank] + 1]
+                    ),
+                    (NCBISTDAA_GAP, NCBISTDAA_GAP),
                     "{residues:?} {rank}"
                 );
                 assert_eq!(
@@ -1521,6 +1611,101 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
     let read = ListedSubjects::read(&database, &mut make(), &mut []).unwrap();
     assert_eq!(read.encoded[2].aa_len, lengths[2]);
     assert_eq!(read.encoded[3].aa_seq.len(), 302);
+}
+
+// PHI-BLAST's traceback reads a subject in place (`XRedoSubjects::residues_and_sentinel`): the
+// residues followed by the sentinel after them, an encoded subject's trailing sentinel or the
+// sequence file's byte after the letters, the byte that the preliminary stage's block holds there
+// (NUL in a well-formed volume, another value in a damaged one); with `-db_hard_mask` the
+// residues carry the masks (mask_prot_v4: algorithm 21 masks ordinals 0, 2 and 4).
+#[test]
+fn redo_subjects_give_the_residues_and_the_sentinel_after_them() {
+    use crate::algorithm::blastp::encoding::encode_protein_sequence;
+    use crate::algorithm::blastp::x_redo_subjects::{XDbSubjects, XRedoSubjects};
+    use std::sync::atomic::AtomicBool;
+
+    let encoded = [
+        encode_protein_sequence(b"MKVLAAGIV"),
+        encode_protein_sequence(b"W"),
+    ];
+    let subjects = XRedoSubjects::Encoded(&encoded);
+    for (s_idx, subject) in encoded.iter().enumerate() {
+        let read = subjects.read(s_idx as u32).unwrap();
+        let in_place = subjects.residues_and_sentinel(s_idx as u32, &read);
+        assert_eq!(in_place, &subject.aa_seq[1..]);
+        assert_eq!(in_place.split_last(), Some((&0, read.residues())));
+    }
+
+    let ordinals = [0u32, 1, 2, 3, 4];
+    let recounted: Vec<AtomicBool> = ordinals.iter().map(|_| AtomicBool::new(false)).collect();
+    // Each rank's residues and residues with the sentinel, and the stored bytes from the
+    // sentinel before the residues to the one after them.
+    let read_all = |name: &str, hard_mask: Option<i32>| -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+        let database =
+            BlastpDatabase::open(name, &ApplicationSettings::default(), "BLASTP").unwrap();
+        let lengths: Vec<u32> = ordinals
+            .iter()
+            .map(|&ordinal| database.db.protein_length(ordinal).unwrap())
+            .collect();
+        let subjects = XRedoSubjects::Database(XDbSubjects {
+            db: &database.db,
+            ordinals: &ordinals,
+            lengths: &lengths,
+            program: "BLASTP",
+            recounted: &recounted,
+            hard_mask,
+        });
+        ordinals
+            .iter()
+            .map(|&rank| {
+                let read = subjects.read(rank).unwrap();
+                let stored = database.db.read_sequence(ordinals[rank as usize]).unwrap();
+                (
+                    read.residues().to_vec(),
+                    subjects.residues_and_sentinel(rank, &read).to_vec(),
+                    stored.protein_with_sentinels(0).to_vec(),
+                )
+            })
+            .collect()
+    };
+    let intact = read_all(&fixture("mask_prot_v4"), None);
+    for (residues, in_place, stored) in &intact {
+        assert_eq!(in_place[..], stored[1..]);
+        assert_eq!(in_place.split_last(), Some((&0, &residues[..])));
+    }
+    let masked = read_all(&fixture("mask_prot_v4"), Some(21));
+    for (rank, (residues, in_place, stored)) in masked.iter().enumerate() {
+        assert_eq!(
+            in_place.split_last(),
+            Some((&stored[stored.len() - 1], &residues[..]))
+        );
+        assert_eq!(*residues != intact[rank].0, rank % 2 == 0, "rank {rank}");
+    }
+
+    // A copy whose byte after the letters of ordinal 1 is 7: the stored letters with that byte.
+    let dir = crate::utils::test_dir::TempDir::unique("blastp-in-place");
+    for ext in ["pin", "psq", "phr"] {
+        let file = format!("mask_prot_v4.{ext}");
+        std::fs::copy(
+            std::path::Path::new(&fixture("mask_prot_v4")).with_file_name(&file),
+            dir.join(&file),
+        )
+        .unwrap();
+    }
+    // The file: a NUL, then each sequence's letters followed by a NUL.
+    let after_1 = 1 + intact[0].0.len() + 1 + intact[1].0.len();
+    let psq = dir.join("mask_prot_v4.psq");
+    let mut bytes = std::fs::read(&psq).unwrap();
+    assert_eq!(bytes[after_1], 0);
+    bytes[after_1] = 7;
+    std::fs::write(&psq, bytes).unwrap();
+    let damaged = read_all(dir.join("mask_prot_v4").to_str().unwrap(), None);
+    for (rank, (residues, in_place, stored)) in damaged.iter().enumerate() {
+        assert_eq!(residues, &intact[rank].0, "rank {rank}");
+        assert_eq!(in_place[..], stored[1..], "rank {rank}");
+        let sentinel = if rank == 1 { 7 } else { 0 };
+        assert_eq!(in_place.split_last(), Some((&sentinel, &residues[..])));
+    }
 }
 
 // The listed subjects stand for the subject set after the preliminary stage: ranks
@@ -1599,6 +1784,86 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     titles
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
         .unwrap();
+}
+
+// The residues that the reports keep (`XShownEncoded::x_lend`) take the idle buffers of the pool
+// that have touched their bytes already, the longest subjects first (in rank order the first long
+// subject would take the larger buffer and the longest none); a subject that no idle buffer holds
+// without new pages takes none (its read makes one of exactly its bytes); a short subject takes
+// none. When the reports are done, the pool's buffers go back to it, and only those.
+#[test]
+fn shown_residues_take_resident_buffers_longest_first() {
+    use crate::utils::x_mapped::{XPool, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    fn unbounded() -> usize {
+        usize::MAX
+    }
+    // A pool of this test's own, which no parallel test takes from.
+    static POOL: XPool<u8> = XPool::new(unbounded);
+    struct TestPool;
+    impl XShownPool for TestPool {
+        fn pool() -> &'static XPool<u8> {
+            &POOL
+        }
+    }
+    let mf = X_MAPPED_FROM;
+    // Idle buffers that touched 3 MiB + 2, 2 MiB + 2 and 1 MiB + 5 bytes.
+    let mut idle: Vec<Vec<u8>> = [3 * mf + 2, 2 * mf + 2, mf + 5]
+        .iter()
+        .map(|&len| POOL.x_filled(len, 7))
+        .collect();
+    let addrs: Vec<usize> = idle.iter().map(|v| v.as_ptr() as usize).collect();
+    for v in &mut idle {
+        POOL.give(v);
+    }
+    // By rank: 1 MiB + 10 residues (1 MiB + 12 bytes: more than the third buffer touched), 40,
+    // 2 MiB, 3 MiB, and 5 MiB not read.
+    let lengths = [mf + 10, 40, 2 * mf, 3 * mf, 5 * mf];
+    let subjects = lengths
+        .iter()
+        .map(|&aa_len| EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len,
+        })
+        .collect();
+    let shown = XShownEncoded::<TestPool>::x_lend(subjects, &[0, 1, 2, 3]);
+    let held: Vec<usize> = shown.iter().map(|s| s.aa_seq.as_ptr() as usize).collect();
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(shown.lent, vec![3, 2], "the longest subjects first");
+        assert_eq!((held[3], held[2]), (addrs[0], addrs[1]));
+        for rank in [0, 1, 4] {
+            assert_eq!(
+                shown[rank].aa_seq.capacity(),
+                0,
+                "rank {rank}: no pool buffer"
+            );
+        }
+        assert!(
+            POOL.contains_idle(addrs[2]),
+            "a buffer that touched too few bytes stays"
+        );
+    } else {
+        assert!(shown.lent.is_empty());
+    }
+    drop(shown);
+    if X_MAPPED_ALLOCATOR {
+        for addr in &addrs {
+            assert!(POOL.contains_idle(*addr), "the lent buffers go back");
+        }
+    }
+    // A buffer that the pool did not lend is freed, not pooled, however long.
+    let exact = Vec::with_capacity(2 * mf + 2);
+    let exact_addr = exact.as_ptr() as usize;
+    let mut shown = XShownEncoded::<TestPool>::x_lend(
+        vec![EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len: 2 * mf,
+        }],
+        &[],
+    );
+    shown.subjects[0].aa_seq = exact;
+    drop(shown);
+    assert!(!POOL.contains_idle(exact_addr));
+    POOL.x_clear_idle();
 }
 
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the lean titles are the records' titles, rank by rank,
@@ -1848,19 +2113,37 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [&(0..1)])
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
-    assert_eq!(
-        posts[0].1.text(),
-        b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in string at \
-          byte 24\np10 l\xe9st protein\n"
-    );
+    let post: &[u8] = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in \
+          string at byte 24\np10 l\xe9st protein\n";
+    assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [&(0..1)])
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap()
         .is_empty());
+    // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
+    // loads the subject once more (its header found in the cache, its ids registered: one post),
+    // and a batch after finds its blob in NCBI's cache of released blobs (nothing). Each row
+    // that reads the definition line posts it again (`title_decodes`, by rank).
+    titles
+        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Prefetched)
+        .unwrap();
+    database.seqdb().restart_header_reads();
+    let posts = titles
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].1.text(), [post, post].concat());
+    assert!(titles
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .unwrap()
+        .is_empty());
+    let decodes = titles.title_decodes(&database);
+    assert_eq!(decodes.of(1), post);
+    assert!(decodes.of(0).is_empty());
     drop(database);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -2151,9 +2434,11 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
     ] {
         let taxdb = taxdb.map(|name| tests.join("seqdb/taxdb").join(name));
         let search = SearchPath::new(&cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
+        let db =
+            SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            db: SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search)
-                .unwrap(),
+            statistics: db.statistics().unwrap(),
+            db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program: "BLASTP",
@@ -2186,18 +2471,38 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
 fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     // Line DBID hr-3: the reads that another sequence holds after the query's report
     // (`ListedTitles::pssm_holds`) answer before the lookup's (`read`) and the subject's own
-    // letters, for that query only.
+    // letters, for that query only. The reads keep another sequence's letters between two
+    // sentinels (`SeqDb::x_read_protein_head`) and give them without.
     let mut reads = PssmReads::default();
     reads.read.insert(2, None);
+    reads.read.insert(4, Some(b"\0READ\0".to_vec()));
     let own = || Ok(b"OWN".to_vec());
     assert_eq!(reads.letters(0, 2, own).unwrap(), None);
     assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(reads.letters(0, 4, own).unwrap(), Some(b"READ".to_vec()));
     let held =
-        std::collections::BTreeMap::from([((0, 2), Some(b"HOLDER".to_vec())), ((1, 3), None)]);
+        std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
     assert_eq!(reads.letters(0, 2, own).unwrap(), Some(b"HOLDER".to_vec()));
     assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
     assert_eq!(reads.letters(1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
     assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+}
+
+#[test]
+fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
+    // Line DBID item dlz fix 2 (S3, probe `nn.it2`): a read by an ordinal id
+    // (`gnl|BL_ORD_ID|n`, `unparsed`) loads only its own blob from `-db`, so the call's walk
+    // does not take it (`after_reads`); deltablast's scope offers it to the domain database's
+    // loader first (`domain_reads`), in the order of the reads, by query.
+    let mut reads = PssmReads {
+        order: vec![(0, vec![(3, 10, 12), (5, 4, 6)]), (2, vec![(5, 4, 6)])],
+        ..PssmReads::default()
+    };
+    reads.unparsed.insert(5);
+    assert_eq!(reads.after_reads(3), vec![vec![3], vec![], vec![]]);
+    assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
+    // Only the call's first `queries` queries.
+    assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
 }

@@ -123,8 +123,8 @@ fn format_g(value: f64) -> String {
 /// with its own exit status, as LOSAT's stream does (NCBI rpsbproc 0.5.1, both builds, line RG
 /// item T8b, `T/t8b/out`). A write that meets a pipe whose reader has closed ends NCBI's process by
 /// SIGPIPE outside Windows; LOSAT's stream returns that error from NCBI's write that meets it, and
-/// the run ends there at once with exit status 0 and no text (`closed_end`;
-/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+/// the run ends there at once with LOSAT's text of a failed write and exit status 6
+/// (`closed_end`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A).
 struct Report {
     stream: crate::report::ostream::ReportStream,
     quiet: bool,
@@ -199,9 +199,35 @@ impl Report {
     }
 
     /// The end of the stream after the run: the `-o` file's buffer written as the file closes,
-    /// standard output's at the exit.
-    fn finish(&mut self) {
-        ended(self.stream.finish_tool());
+    /// standard output's at the exit. A write that met a closed pipe ends the run there
+    /// (`closed_end`); whether a write of the report or of `-logfile` failed otherwise
+    /// (`WRITE_FAILED`), which the run's end reports (`written_end`).
+    fn finish(&mut self) -> bool {
+        let end = self.stream.finish_tool();
+        if end == crate::report::ostream::StreamEnd::Closed {
+            closed_end();
+        }
+        end == crate::report::ostream::StreamEnd::Failed
+            || WRITE_FAILED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// The end of a run `outcome` after its report's stream ended, `failed` where a write of the
+/// report or of `-logfile` failed other than at a closed pipe (`Report::finish`), which NCBI's
+/// rpsbproc ends with exit status 0 and no text: a run that ended well ends with LOSAT's text of
+/// a failed write, "BLAST failed to write output", on standard error, exit status 6 (line RG's
+/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0), as the `ncbi_app`
+/// tools end (`ncbi_app::Diag::write_failure`).
+fn written_end(outcome: Outcome, failed: bool) -> Outcome {
+    match outcome {
+        Outcome::Exit(E_OK) if failed => {
+            let failure = crate::cli::NativeError::write_failure();
+            write_stderr_bytes(&failure.text());
+            Outcome::Exit(failure.exit)
+        }
+        outcome => outcome,
     }
 }
 
@@ -215,26 +241,39 @@ impl PostSink for Report {
     }
 }
 
-/// Ends the run where an operation of the report's stream met a pipe whose reader has closed
-/// (`closed_end`); a failed write of another kind left the stream bad, and the run goes on.
+/// Ends the run where an operation of the report's stream or a write to the file of `-logfile`
+/// met a pipe whose reader has closed (`closed_end`); a failed write of another kind left the
+/// stream bad, or dropped the post, and the run goes on, its end reporting it (`WRITE_FAILED`).
 fn ended(result: std::io::Result<()>) {
     if let Err(error) = result {
         if crate::report::ostream::ends_like_sigpipe(&error) {
             closed_end();
         }
+        WRITE_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// Whether a write of the report or to the file of `-logfile` failed other than at a closed pipe
+/// (`ended`), which the run's end reports (`written_end`).
+static WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
 // `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
 /// The end of the run at NCBI's write that meets a pipe whose reader has closed (the report's,
 /// or one to standard error), where NCBI's process is ended by SIGPIPE (exit status 141 from the
-/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once with exit
-/// status 0 and no text; nothing more is read, written or reported, and what NCBI's buffers
-/// still hold is not written, as in NCBI's ended process (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10).
+/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once; nothing
+/// more of NCBI's is read, written or reported, and what NCBI's buffers still hold is not
+/// written, as in NCBI's ended process. The end is that of a failed write (`written_end`):
+/// LOSAT's text of it, "BLAST failed to write output", on standard error itself (none where
+/// `cerr` failed before, `CERR_BAD`, nor where standard error is the closed pipe) and exit status
+/// 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Owner 2026-12-04 Q-RGT-PIPE=A).
 fn closed_end() -> ! {
-    std::process::exit(E_OK)
+    let failure = crate::cli::NativeError::write_failure();
+    if !CERR_BAD.load(std::sync::atomic::Ordering::Relaxed) {
+        let _ = std::io::stderr().lock().write_all(&failure.text());
+    }
+    std::process::exit(failure.exit)
 }
 
 /// A line that rpsbproc writes to `cerr` (`text` streamed to `cerr`, then `endl`): standard error,
@@ -268,9 +307,11 @@ impl Diagnostics {
         )
     }
 
-    /// `LOG_POST_X`: rpsbproc's messages are its text alone (the old post format).
+    /// `LOG_POST_X`: rpsbproc's messages are its text alone (the old post format). NCBI's texts
+    /// that name NCBI's C++ Toolkit are written in LOSAT's words
+    /// (`crate::wording::internal_names_text`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     fn post(&mut self, text: &str) {
-        self.post_line_bytes(text.as_bytes());
+        self.post_line_bytes(crate::wording::internal_names_text(text).as_bytes());
     }
 
     /// `LOG_POST_X` of raw bytes (adds the trailing newline).
@@ -901,8 +942,8 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
     };
     // The `-o` file's buffer is written as the file closes (after the run's texts, also before a
     // refusal's).
-    report.finish();
-    outcome
+    let failed = report.finish();
+    written_end(outcome, failed)
 }
 
 /// The name of a `Blast4-value` variant.

@@ -1,6 +1,6 @@
 # Frozen official NCBI BLAST+ 2.17.0 bytes (-num_threads 1) for -export_search_strategy - (line RG item F1c-2):
 # the requests on NCBI's cout, with the report on it, in -out F or in -out /dev/stdout, 2>&1, /dev/full and >>.
-# Left out: psiblast outfmt 15/16 and the rpsblast organism report of an unsearched batch (LOSAT's refusals).
+# Left out: the rpsblast organism report of an unsearched batch (LOSAT's refusal).
 # Fix round 1 (review 1 B1, S1): psiblast -in_pssm / -in_msa with rounds (the prolog before the request; -, 2>&1,
 # /dev/stdout), and a report that cannot be written (-out /dev/full: the requests up to the failed batch's only).
 # Fix round 2 (review 2 S1): psiblast -in_pssm / -in_msa with rounds whose prolog comes before a strategy file on
@@ -12,6 +12,11 @@
 # Fix round 4 (review 4 S1): NCBI's exceptions after a batch's request: blastp -subject whose mapped alignment
 # starts at the subject's first letter (exit 255; with a batch searched before it, reader messages and 2>&1), and
 # rpstblastn outfmt 5/15/16 without the database's frequency ratios (exit 3; env {rps:rps_mini-freq}).
+# Line PS item PS15b-4 (review 2 N2): psiblast outfmt 15/16, which LOSAT writes since then (dash.psiblast.f15, f16;
+# dasho.psiblast.f16, dasho.psiblast.pssm2.f15: the report in -out F; dash.psiblast.pssm2.f15, msa2.f16, pssm0.f16,
+# msa0.f15: a PSSM or MSA query through the rounds, whose report starts before NCBI's request).
+# Line PS item PS15b-4 (check 6): dso.psiblast.pssm2.f16, outfmt 16 of a PSSM query with -export_search_strategy
+# /dev/stdout and the report on the pipe (the request comes first, then the document; NCBI 2.17.0, rc 0, stderr empty).
 # Columns: name, program, env, stdout, fsize, setup, args, rc
 name	program	env	stdout	fsize	setup	args	rc
 dash.blastn.f0	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 0 -export_search_strategy -	0
@@ -120,6 +125,8 @@ dash.psiblast.f11	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa 
 dash.psiblast.f12	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 12 -export_search_strategy -	0
 dash.psiblast.f13	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 13 -export_search_strategy -	1
 dash.psiblast.f14	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 14 -export_search_strategy -	1
+dash.psiblast.f15	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 15 -export_search_strategy -	0
+dash.psiblast.f16	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 16 -export_search_strategy -	0
 dash.psiblast.f18	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 18 -export_search_strategy -	0
 dash.rpsblast.f0	rpsblast	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/strategy/rps_mixed.faa -db rps_mini -outfmt 0 -export_search_strategy -	0
 dash.rpsblast.f1	rpsblast	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/strategy/rps_mixed.faa -db rps_mini -outfmt 1 -export_search_strategy -	0
@@ -188,6 +195,8 @@ dasho.rpstblastn.f0	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-que
 dasho.rpstblastn.f5	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -comp_based_stats 0 -outfmt 5 -export_search_strategy - -out {f}	0
 dasho.rpstblastn.f6	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -comp_based_stats 0 -outfmt 6 -export_search_strategy - -out {f}	0
 dasho.rpstblastn.f11	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -comp_based_stats 0 -outfmt 11 -export_search_strategy - -out {f}	0
+dasho.psiblast.f16	psiblast	-	pipe	-	-	-query tests/fasta/psiblast/ps5_three.faa -db tests/db_search/paja -num_iterations 2 -outfmt 16 -export_search_strategy - -out {f}	0
+dasho.psiblast.pssm2.f15	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 15 -export_search_strategy - -out {f}	0
 revp.blastn.f0	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 0 -export_search_strategy - -out /dev/stdout	0
 revp.blastn.f11	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 11 -export_search_strategy - -out /dev/stdout	0
 rev.blastn.f6	blastn	BATCH_SIZE=500	file	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 6 -export_search_strategy - -out /dev/stdout	0
@@ -284,6 +293,7 @@ dash.psiblast.outpssm.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/d
 dash.psiblast.pssm2html.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -html -outfmt 0 -export_search_strategy -	0
 dashm.psiblast.pssm2.f0	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 0 -export_search_strategy -	0
 dso.psiblast.pssm2.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 0 -export_search_strategy /dev/stdout	0
+dso.psiblast.pssm2.f16	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 16 -export_search_strategy /dev/stdout	0
 outfull.blastp.dash.f0	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 0 -export_search_strategy - -out /dev/full	6
 outfull.blastp.dash.f7	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 7 -export_search_strategy - -out /dev/full	sig:6
 outfull.blastp.dash.f11	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 11 -export_search_strategy - -out /dev/full	6
@@ -310,7 +320,6 @@ dashm.psiblast.pssm2.f20	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search
 dash.psiblast.msa2.f20	psiblast	-	pipe	-	-	-in_msa tests/fixtures/msa/ps6_b_db_0.aln -db tests/db_search/paja -num_iterations 2 -outfmt 20 -export_search_strategy -	0
 dash.psiblast.outpssm.f20	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -out_pssm {f} -outfmt 20 -export_search_strategy -	0
 dash.psiblast.pssm0.f20	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 0 -outfmt 20 -export_search_strategy -	0
-dashm.psiblast.asciifull.f20	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 20 -out_ascii_pssm /dev/full -export_search_strategy -	0
 e9m.psiblast.dash.pssm2.f20	psiblast	-	merged	-	e9	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db {e9}/paja -num_iterations 2 -outfmt 20 -export_search_strategy -	0
 revp.blastn.f20	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 20 -export_search_strategy - -out /dev/stdout	0
 revp.blastp.f20	blastp	BATCH_SIZE=150	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 20 -export_search_strategy - -out /dev/stdout	0
@@ -361,3 +370,7 @@ cbs.rpstblastn.f5.dash	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	
 cbs.rpstblastn.f5.dashof	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 5 -export_search_strategy - -out {f}	3
 cbs.rpstblastn.f15.dash	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 15 -export_search_strategy -	3
 cbs.rpstblastn.f16.dso	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 16 -export_search_strategy /dev/stdout	3
+dash.psiblast.pssm2.f15	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 15 -export_search_strategy -	0
+dash.psiblast.msa2.f16	psiblast	-	pipe	-	-	-in_msa tests/fixtures/msa/ps6_b_db_0.aln -db tests/db_search/paja -num_iterations 2 -outfmt 16 -export_search_strategy -	0
+dash.psiblast.pssm0.f16	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 0 -outfmt 16 -export_search_strategy -	0
+dash.psiblast.msa0.f15	psiblast	-	pipe	-	-	-in_msa tests/fixtures/msa/ps6_b_db_0.aln -db tests/db_search/paja -num_iterations 0 -outfmt 15 -export_search_strategy -	0

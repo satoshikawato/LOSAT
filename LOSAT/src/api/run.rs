@@ -106,6 +106,11 @@ pub struct HspRecord {
     /// `# Iteration: N`); 1 in a search without rounds. The HSPs of each round of a query follow
     /// those of the round before, each round's in the order of its own hit list.
     pub round: u32,
+    /// psiblast's PHI-BLAST round (`Inputs::phi_pattern`): the pattern occurrence in the query
+    /// whose result holds the HSP (1-based, NCBI's `Significant alignments for pattern occurrence
+    /// N`); each occurrence's HSPs follow those of the occurrence before, as the reports write
+    /// them. `None` in every other search and round.
+    pub occurrence: Option<u32>,
     /// The query's id (`qaccver`): the first word of its title, its generated `Query_N` without a
     /// title, and with `-parse_deflines` the accession and version of its id; the bytes of the
     /// reports, also those that are not UTF-8 ([`Id`]). Cloning is cheap; it does not copy the
@@ -283,6 +288,10 @@ pub struct Outcome {
 pub(super) struct CountingWriter {
     pub(super) bytes: Vec<u8>,
     pub(super) position: Arc<AtomicUsize>,
+    /// Where `bytes` holds texts that NCBI inserts into `cerr` itself
+    /// (`ostream::writing_cerr`), in order: a run's gathered messages keep them apart from its
+    /// posts (`RunLog::route`).
+    cerr: Vec<Range<usize>>,
 }
 
 impl CountingWriter {
@@ -290,12 +299,33 @@ impl CountingWriter {
         Self {
             bytes: Vec::new(),
             position: Arc::new(AtomicUsize::new(0)),
+            cerr: Vec::new(),
         }
+    }
+
+    /// The bytes from `start` on, and where their `cerr` texts are (`cerr`, counted from `start`).
+    pub(super) fn since(mut self, start: usize) -> (Vec<u8>, Vec<Range<usize>>) {
+        let start = start.min(self.bytes.len());
+        self.bytes.drain(..start);
+        let cerr = self
+            .cerr
+            .into_iter()
+            .filter(|range| range.end > start)
+            .map(|range| range.start.max(start) - start..range.end - start)
+            .collect();
+        (self.bytes, cerr)
     }
 }
 
 impl Write for CountingWriter {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let at = self.bytes.len();
+        if crate::report::ostream::writing_cerr() && !data.is_empty() {
+            match self.cerr.last_mut() {
+                Some(last) if last.end == at => last.end += data.len(),
+                _ => self.cerr.push(at..at + data.len()),
+            }
+        }
         self.bytes.extend_from_slice(data);
         self.position.fetch_add(data.len(), Ordering::SeqCst);
         Ok(data.len())
@@ -450,6 +480,10 @@ impl FormatObserver for RangeRecorder {
 
     fn pssm_query(&mut self, query: &FastaRecord) {
         self.parts.pssm_query(query);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.parts.phi_occurrences(occurrences);
     }
 }
 
@@ -674,8 +708,8 @@ pub(super) fn run_local(
     let _run = start.enter();
     let result = run_local_entry(command, inputs, outputs, start);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
-    // (`ReportOutputs::finish_out`), before the run's error is written as `CATCH_ALL` writes it.
-    let Err(error) = outputs.finish_out(result) else {
+    // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
+    let Err(error) = outputs.end_out(result) else {
         return Ok(RunEnd::Searched);
     };
     let Some(native) = error.downcast_ref::<crate::cli::NativeError>() else {
@@ -684,9 +718,8 @@ pub(super) fn run_local(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     // `CATCH_ALL`'s silent end (`cli::NativeError::silent_end`: a `CEofException` of the `-in_pssm`
     // reader's, `pssm_search::in_pssm`, or of a header record's,
-    // `common::database::database_error_of`; the object manager's failed write after its
-    // diagnostic stream failed): NCBI's run returns 0 without a word, so the call succeeds with
-    // what it wrote (tblastn's error archive of the saved messages,
+    // `common::database::database_error_of`): NCBI's run returns 0 without a word, so the call
+    // succeeds with what it wrote (tblastn's error archive of the saved messages,
     // `report::archive::silent_end_lines`, or nothing).
     if crate::cli::is_silent_end(&error) {
         return Ok(RunEnd::WithoutPost);
@@ -849,7 +882,6 @@ fn psiblast_args(
             format.side_out(args.out.as_deref()),
             false,
             crate::algorithm::blastp::args::BlastpApp::Psiblast,
-            false,
         )?;
     }
     args.into_blastp_args()
@@ -1247,6 +1279,7 @@ pub(super) fn records(
                 s_idx: subject_index,
                 rank: this_rank,
                 round: 1,
+                occurrence: None,
                 query_id: shared_id(&mut query_ids, q_idx, || {
                     inputs.query[q_idx].shown_id().to_vec()
                 }),

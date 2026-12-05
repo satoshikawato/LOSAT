@@ -14,6 +14,13 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
+/** A reason whose `instanceof` throws: a revoked Proxy (ECMA-262 Proxy [[GetPrototypeOf]]). */
+function revokedProxy(): unknown {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
   let token = 0;
   const store = overrides.store ?? new MemoryBlockStore();
@@ -36,23 +43,55 @@ const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders:
 const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };
 
 describe('DataService sources and record tables', () => {
-  it('keeps a File reference and builds its record table with per-record SHA-256', async () => {
+  it('keeps a File reference and builds its record table with the kind of each record', async () => {
     const { data } = service({ readChunkBytes: 5 });
     const file = new File([THREE], 'three.fa');
     const source = await data.addSource(file);
     expect(source).toEqual({ sourceId: 'token-1', name: 'three.fa', size: file.size });
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(Object.isFrozen(revision)).toBe(true);
+    expect(Object.isFrozen(revision.records)).toBe(true);
     expect(revision.excluded).toEqual([]);
-    expect(revision.records.map((r) => [r.id, r.length])).toEqual([
-      ['a', 6],
-      ['b', 2],
-      ['c', 3],
+    expect(revision.records).toEqual([
+      { index: 0, id: 'a', header_offset: 0, sequence_offset: 7, end_offset: 15, length: 6, kind: 'nucleotide' },
+      { index: 1, id: 'b', header_offset: 15, sequence_offset: 18, end_offset: 21, length: 2, kind: 'nucleotide' },
+      { index: 2, id: 'c', header_offset: 21, sequence_offset: 30, end_offset: 33, length: 3, kind: 'nucleotide' },
     ]);
-    for (const record of revision.records) {
-      expect(record.sha256).toBe(sha256(THREE.slice(record.header_offset, record.end_offset)));
-    }
+    for (const record of revision.records) expect(Object.isFrozen(record)).toBe(true);
   });
+
+  // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
+  // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
+  // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
+  // that they suggest.
+  it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
+    const digested: number[] = [];
+    const chunk = 64 * 1024;
+    const { data } = service({ readChunkBytes: chunk, digest: async (bytes) => (digested.push(bytes.length), sha256Hex(bytes)) });
+    const count = 20_000;
+    const long = Array.from({ length: 6_000 }, (_, i) => `pdb|${1000 + i}|A Chain A, Protein`).join('\x01');
+    const sequence = (i: number) => (i % 1000 === 1 ? 'ACGTACGTAC' : i === 3 ? '**' : 'MKVLAAGIVG');
+    const text = Array.from({ length: count }, (_, i) => `>${i === 7 ? long : `r${i} protein ${i} ${'x'.repeat(i % 400)}`}\n${sequence(i)}\n`).join('');
+    expect(long.length).toBeGreaterThanOrEqual(100_000);
+    const source = await data.addSource(new File([text], 'many.fa'));
+    const reads: Array<readonly [number, number]> = [];
+    const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
+    expect(digested).toEqual([]);
+    expect(revision.records).toHaveLength(count);
+    expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
+    for (const record of revision.records) {
+      expect(Object.keys(record).sort()).toEqual(
+        record.index === 3
+          ? ['end_offset', 'header_offset', 'id', 'index', 'length', 'sequence_offset']
+          : ['end_offset', 'header_offset', 'id', 'index', 'kind', 'length', 'sequence_offset'],
+      );
+      if (record.index !== 3) expect(record.kind, record.id).toBe(record.index % 1000 === 1 ? 'nucleotide' : 'protein');
+    }
+    // One for each range read, after the scan has taken it, up to the size of the source.
+    const size = source.size;
+    expect(reads).toEqual(Array.from({ length: Math.ceil(size / chunk) }, (_, i) => [Math.min(size, (i + 1) * chunk), size]));
+    expect(reads.length).toBeGreaterThan(10);
+  }, 60_000);
 
   it('keeps records with the same ID apart and keeps the original headers and case (REQ-05)', async () => {
     const { data } = service();
@@ -63,9 +102,8 @@ describe('DataService sources and record tables', () => {
       [0, 'dup', 8],
       [1, 'dup', 4],
     ]);
-    expect(revision.records[0]!.sha256).not.toBe(revision.records[1]!.sha256);
     // The reader stores residues upper case; the extracted record keeps the original bytes.
-    expect(revision.records[0]!.residue_counts).toEqual({ A: 2, C: 2, G: 2, T: 2 });
+    expect(revision.records[0]!.kind).toBe('nucleotide');
     const second = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([second.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>dup second\nGGCC\n');
@@ -95,7 +133,7 @@ describe('DataService sources and record tables', () => {
     expect(revision.readerError).toEqual({
       offset: 14,
       defline: true,
-      message: "CFastaReader: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      message: "FASTA input: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     const whole = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(whole.bytes)).toBe(text);
@@ -116,7 +154,7 @@ describe('DataService sources and record tables', () => {
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
       records: [{ id: 'b', length: 2 }],
-      readerError: "LOSAT query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
   });
@@ -426,13 +464,76 @@ describe('DataService runs and storage status', () => {
     expect(removals).toBeGreaterThan(0);
   });
 
+  // Line WQA, D49b: a command whose failure could not be turned into an Error rejected, and so did the run's command chain:
+  // every later command of the run rejected unrun, and its commit neither answered with the failure nor removed the blocks.
+  const UNREADABLE = 'an error without a message';
+  it.each([
+    // String() of it throws.
+    ['an object without a prototype', () => Object.create(null) as unknown, UNREADABLE],
+    // `instanceof` of it throws.
+    ['a revoked Proxy', () => revokedProxy(), UNREADABLE],
+    // Its name is not read (a store-full reason is told by its name), but its string form is: the run keeps those words.
+    [
+      'an object whose name getter throws',
+      () => ({
+        get name(): string {
+          throw new Error('no name');
+        },
+      }),
+      '[object Object]',
+    ],
+    [
+      'an Error whose message getter throws',
+      () =>
+        Object.defineProperty(new Error(), 'message', {
+          get(): string {
+            throw new Error('no message');
+          },
+        }),
+      UNREADABLE,
+    ],
+  ])("answers every command of a tool run after one whose store failed with %s, with the run's failure", async (_, why, words) => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      if (path.endsWith('/f0')) throw why();
+      return create(path);
+    };
+    const removeAll = store.removeAll.bind(store);
+    const removed: string[] = [];
+    store.removeAll = async (prefix) => {
+      removed.push(prefix);
+      await removeAll(prefix);
+    };
+    const { data } = service({ store });
+    await data.openToolRun('tool-1');
+    const failure = { name: 'Error', message: words };
+    expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
+      id: 1,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 2, op: 'stdout', bytes: encoder.encode('later') })).toEqual({
+      id: 2,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 3, op: 'commit' })).toEqual({ id: 3, ok: false, error: failure });
+    expect(removed).toContain('tools/token-1');
+    expect(await data.toolOutput('tool-1', { id: 4, op: 'commit' })).toEqual({
+      id: 4,
+      ok: false,
+      error: { name: 'Error', message: 'run tool-1 was discarded' },
+    });
+  });
+
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
     const port = await data.openRun('run-1');
     // Raw messages, as an engine that does not filter empty chunks would send them.
     const chunks = [new Uint8Array(0), encoder.encode('{"index":0}\n\n{"inde'), encoder.encode('x":1}\n  \n{"index":2}')];
-    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes });
-    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) });
+    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes }, []);
+    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) }, []);
     expect((await data.commitRun('run-1')).hitCount).toBe(3);
     expect((await data.readHits('run-1')).map((hit) => hit.index)).toEqual([0, 1, 2]);
   });
@@ -457,6 +558,26 @@ describe('DataService runs and storage status', () => {
     writer.end();
     await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
     expect(store.usage()).toBe(0);
+  });
+
+  // Line WQA, D49b: the same reason left `append` from its catch, so the run kept no failure and lost the chunk.
+  it('keeps a store failure whose reason is a revoked Proxy as the run failure', async () => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      const writer = await create(path);
+      return {
+        ...writer,
+        append: () => {
+          throw revokedProxy();
+        },
+      };
+    };
+    const { data } = service({ store });
+    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    writer.write(6, encoder.encode('row'));
+    writer.end();
+    await expect(data.commitRun('run-1')).rejects.toThrow('an error without a message');
   });
 
   it('reports the memory budget of results kept in memory with its own message', async () => {

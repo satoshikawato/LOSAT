@@ -35,6 +35,7 @@ fn options(save_last: bool, save_each: bool, ascii: Option<&str>) -> PsiblastPss
         rounds: None,
         run_files: Default::default(),
         phi_pattern: None,
+        phi_pattern_bytes: None,
     }
 }
 
@@ -503,26 +504,33 @@ fn a_block_of_a_lambda_below_zero_or_not_a_number_is_left_out_of_the_footer() {
     let all = PssmAncillary {
         ungapped: BLOSUM62_11_1,
         gapped: BLOSUM62_11_1,
-        psi_ungapped: BLOSUM62_11_1,
-        psi_gapped: BLOSUM62_11_1,
+        psi_ungapped: Some(BLOSUM62_11_1),
+        psi_gapped: Some(BLOSUM62_11_1),
     };
     assert_eq!(labels(all).len(), 4);
+    // After PHI-BLAST's round 1 (item PS8b): no PSI blocks.
+    let phi = PssmAncillary {
+        psi_ungapped: None,
+        psi_gapped: None,
+        ..all
+    };
+    assert_eq!(labels(phi), ["Standard Ungapped", "Standard Gapped"]);
     for lambda in [f64::NEG_INFINITY, f64::NAN, -1.0] {
         let gapped_out = PssmAncillary {
             gapped: block(lambda),
-            psi_gapped: block(lambda),
+            psi_gapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(gapped_out), ["Standard Ungapped", "PSI Ungapped"]);
         let ungapped_out = PssmAncillary {
             ungapped: block(lambda),
-            psi_ungapped: block(lambda),
+            psi_ungapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(ungapped_out), ["Standard Gapped", "PSI Gapped"]);
     }
     let infinite = PssmAncillary {
-        psi_gapped: block(f64::INFINITY),
+        psi_gapped: Some(block(f64::INFINITY)),
         ..all
     };
     assert_eq!(labels(infinite).len(), 4);
@@ -611,12 +619,12 @@ const ANCILLARY: PssmAncillary = PssmAncillary {
         h: 0.4,
     },
     gapped: BLOSUM62_11_1,
-    psi_ungapped: KarlinBlk {
+    psi_ungapped: Some(KarlinBlk {
         lambda: 0.31998,
         k: 0.13697,
         h: 0.4,
-    },
-    psi_gapped: BLOSUM62_11_1,
+    }),
+    psi_gapped: Some(BLOSUM62_11_1),
 };
 
 const SCORING: PssmScoring<'static> = PssmScoring {
@@ -902,9 +910,14 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
     assert_eq!(std::fs::read(dir.join("a.txt.1")).unwrap(), b"first\n");
     assert_eq!(std::fs::read(dir.join("a.txt.2")).unwrap(), b"second\n");
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
-    // An ASCII file that cannot be opened is not reported.
+    // An ASCII file that cannot be opened ends the call with the write failure (exit 6; Owner
+    // decision RGCUT-1, 2026-12-04), and no file is made.
     let missing = dir.join("nodir").join("a.txt");
-    write_files(&request(&missing, false), &[], &pssms).unwrap();
+    let error = write_files(&request(&missing, false), &[], &pssms).unwrap_err();
+    assert_eq!(
+        native(&error),
+        (6, "BLAST failed to write output\n".to_string())
+    );
     assert!(!missing.exists());
     // The same name for both files: each query's ASN.1 file, then its ASCII one.
     let both = PssmRequest {
@@ -1484,6 +1497,69 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
         rounds.write(Some(b"asn"), None).unwrap_err().to_string(),
         "a -out_pssm file that cannot be written (sub/x.asn: No such file or directory (os error 2)) is not supported by LOSAT's DELTABLAST"
     );
+}
+
+/// An `-out_ascii_pssm` name that LOSAT Web cannot write (`/dev/full`, or one that the command
+/// line cannot open) gets nothing and the run goes on, as with NCBI's unchecked `ofstream`; the
+/// run then ends with LOSAT's write failure (`AsciiWrites::end`, exit status 6; Owner decision
+/// RGCUT-1, 2026-12-04), from the file of one round (`PssmFiles::commit`) and from the rounds'
+/// files (`RoundFiles::end`). The null device takes the bytes.
+#[test]
+fn a_receivers_ascii_pssm_file_that_fails_ends_with_the_write_failure() {
+    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    use std::sync::Arc;
+
+    struct Nothing;
+
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn registered_files(&self) -> &[Vec<u8>] {
+            &[]
+        }
+    }
+
+    let run_files = RunFiles::receiver(Arc::new(Nothing));
+    let request = |name: &str| PssmRequest {
+        asn_path: None,
+        ascii_path: Some(std::path::PathBuf::from(name)),
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: run_files.clone(),
+    };
+    let write_failure = |result: Result<()>, name: &str| {
+        let error = result.unwrap_err();
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap_or_else(|| panic!("{name}: {error}"));
+        assert_eq!(native.exit, 6, "{name}");
+        assert_eq!(&*native.text(), b"BLAST failed to write output\n", "{name}");
+    };
+    for (name, fails) in [
+        ("/dev/full", true),
+        ("sub/x.txt", true),
+        ("/dev/null", false),
+        ("x.txt", false),
+    ] {
+        check_pssm_files(&request(name), 2, None, "PSIBLAST").unwrap();
+        let mut files = PssmFiles::new(&request(name));
+        files.add(None, Some(b"ascii-1".to_vec())).unwrap();
+        files.add(None, Some(b"ascii-2".to_vec())).unwrap();
+        let mut rounds = RoundFiles::new(&request(name), None, "psiblast");
+        rounds.write(None, Some(b"r1")).unwrap();
+        rounds.write(None, Some(b"r2")).unwrap();
+        if fails {
+            write_failure(files.commit(), name);
+            write_failure(rounds.end(), name);
+        } else {
+            files.commit().unwrap();
+            rounds.end().unwrap();
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602

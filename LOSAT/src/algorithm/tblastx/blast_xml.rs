@@ -131,6 +131,7 @@ pub(crate) fn xml2_run(run: &TblastxReportRun<'_>) -> Xml2Run {
         query_gencode: Some(i32::from(run.args.query_gencode)),
         db_gencode: Some(i32::from(run.args.db_gencode)),
         program_type: None,
+        query_dropped: false,
     }
 }
 
@@ -157,14 +158,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
     // The name in LOSAT's refusals: the running application's.
     let program = args.app().name();
     let taxa = run.xml_taxa;
-    let (db_name, db_num, db_len, db_len_overflow) = match &run.database {
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match &run.database {
         Some(database) => (
             database.name,
             database.pairwise.num_sequences,
             database.pairwise.total_letters,
             database.pairwise.total_letters_overflow,
+            database.pairwise.reopen_cerr.as_slice(),
         ),
-        None => (b"".as_slice(), 0, 0, false),
+        None => (b"".as_slice(), 0, 0, false, [].as_slice()),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2206-2243 (XML2
     // and JSON) and :2242-2243 (BLAST XML)
@@ -203,6 +205,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: positives.as_ref(),
     };
     let queries = run.queries;
@@ -360,7 +363,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             stats: query_stats(&run.query_stats[q_idx], run.numbers),
             message: text.message.as_deref(),
             // Read by XML2 alone.
-            searched: run.searched[q_idx],
+            result: crate::report::blast_xml::ResultSet::of_batch(run.searched[q_idx]),
             masks: &masks,
             joins_held: show.joins_held,
         };
@@ -373,6 +376,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 .is_some_and(|warnings| warnings.reads_with_texts(q_idx)),
         );
         let posting = warnings.is_some();
+        // NCBI's posts of the formatter's read of each `Hit`'s definition line.
+        let titles = warnings
+            .as_deref()
+            .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
         let written = document.query(&xml_run, &xml_query, &mut buf, |sink| {
             let mut first = 0usize;
             while first < query_hits.len() {
@@ -394,7 +401,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
                 // (nothing for the other formats).
-                posts.hit(sink.position(), &hit, s_idx, |texts| {
+                posts.hit(sink.position(), &hit, s_idx, titles, |texts| {
                     if posting {
                         taxdb_printer.at_names(subject, texts)
                     } else {
@@ -438,6 +445,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             hit.s_start.max(hit.s_end) as i32,
                         );
                         let plus = hit.query_frame > 0;
+                        // The HSP's frame is read in its own record: a later record of a
+                        // joined `Hit` keeps its length (the `Hit`'s is the first record's).
+                        let own_record_length = subjects.length(hit.s_idx as usize);
                         hsps.hsp(&XmlHsp {
                             score: hit.raw_score,
                             bit_score: hit.bit_score,
@@ -456,8 +466,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                                 hsp.subject_frame > 0,
                                 hit_from,
                                 hit_to,
-                                subject_record_length,
+                                own_record_length,
                             ),
+                            framed: [true, true],
                             qrow: &query_row,
                             srow: &subject_row,
                             ops: None,

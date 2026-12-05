@@ -1,3 +1,4 @@
+import { toError } from 'losat/domain';
 import { INFLATED_TOO_LARGE, type FileInflater } from 'losat/ports';
 import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 // A source file named `.gz`, `.bz2` or `.zst` is inflated when it is opened (DW-45, line GZ), by the
@@ -117,7 +118,7 @@ export async function inflateToWriter(
     try {
       writer!.append(chunk);
     } catch (error) {
-      failure = isStorageFull(error) ? asStorageFull(error) : error instanceof Error ? error : new Error(String(error));
+      failure = isStorageFull(error) ? asStorageFull(error) : toError(error);
     }
   });
   if (inflation === undefined) return undefined;

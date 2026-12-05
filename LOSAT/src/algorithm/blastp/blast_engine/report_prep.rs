@@ -2189,9 +2189,9 @@ impl HeldLetters {
     /// report (`held_report::HeldRecords::hit`): the holder `ordinal`'s letters read from
     /// `database` to the end of the `Hit`'s HSPs `hsps` (as `holders` reads them to the end of the
     /// subject's HSPs in a call's reports).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the held report's writer reads it from the next step on")
+    #[expect(
+        dead_code,
+        reason = "the held report's writer reads it from the next step on"
     )]
     pub(super) fn of_held_hit(
         database: &database::BlastpDatabase,

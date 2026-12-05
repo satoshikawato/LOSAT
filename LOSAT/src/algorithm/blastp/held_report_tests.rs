@@ -209,7 +209,9 @@ fn round_bytes(kind: Xml2Kind, hits: [(XmlHit<'_>, &[PairwiseHit]); 2]) -> Vec<u
     document
         .query(&run, &query, &mut out, |sink| {
             for (hit, rows) in &hits {
-                sink.hit(hit, |hsps| write_hsp(hsps, &hsp(1), rows.first(), (None, None)))?;
+                sink.hit(hit, |hsps| {
+                    write_hsp(hsps, &hsp(1), rows.first(), (None, None))
+                })?;
             }
             Ok(())
         })
@@ -265,7 +267,10 @@ fn a_held_report_made_later_writes_the_bytes_of_a_rounds_report_for_equal_answer
             held_bytes(kind, &search, vec![HitLoad::Placed, holder]).unwrap(),
             round_bytes(kind, [own(), held()])
         );
-        assert_ne!(round_bytes(kind, [own(), own()]), round_bytes(kind, [own(), held()]));
+        assert_ne!(
+            round_bytes(kind, [own(), own()]),
+            round_bytes(kind, [own(), held()])
+        );
     }
 }
 
@@ -292,7 +297,10 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
         hit.subject = Some(std::sync::Arc::new(s.clone()));
     }
     // S's own load is written as itself.
-    assert_eq!(HeldRecord::of(Some(&s), HitLoad::Loaded), Ok(HeldRecord::Own));
+    assert_eq!(
+        HeldRecord::of(Some(&s), HitLoad::Loaded),
+        Ok(HeldRecord::Own)
+    );
     let unnamed = HitLoad::Shown(ShownInstead::unlined(
         Some(DbSequence::of_unrestricted(0)),
         ShownBy::Holder,

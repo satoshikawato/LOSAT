@@ -539,10 +539,7 @@ pub(crate) fn write_hsp(
     hsps: &mut crate::report::blast_xml::writer::HspSink<'_>,
     hsp: &super::hsp::BlastpHsp,
     row: Option<&PairwiseHit>,
-    (query_other_coding, program_type): (
-        Option<i32>,
-        Option<crate::report::record::ProgramType>,
-    ),
+    (query_other_coding, program_type): (Option<i32>, Option<crate::report::record::ProgramType>),
 ) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
     // The rows read the query's letters, which throw for a query of the molecule `other`;

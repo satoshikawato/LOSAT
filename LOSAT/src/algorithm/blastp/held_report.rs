@@ -13,7 +13,9 @@ use anyhow::{bail, Result};
 
 use super::blast_xml::write_hsp;
 use super::hsp::BlastpHsp;
-use crate::report::blast_xml::{QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats};
+use crate::report::blast_xml::{
+    QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
+};
 use crate::report::db_subject::{HeldMade, HitLoad, ParsedSubject};
 use crate::report::pairwise::PairwiseHit;
 use crate::seqdb::DbSequence;
@@ -37,7 +39,10 @@ pub(crate) struct HeldSearch {
 /// A `Hit` of a [`HeldSearch`]: the subject that its load asks for (`report::db_subject::HeldHit`:
 /// `None` for one without parsed Seq-ids), its ordinal id in the database, and its HSPs (the
 /// reported ones, in the order of the report), moved out of the round's hit list.
-#[cfg_attr(not(test), expect(dead_code, reason = "the rounds keep it from the next step on"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the rounds keep it from the next step on")
+)]
 pub(crate) struct HeldSearchHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
@@ -94,7 +99,10 @@ pub(crate) trait HeldRecords {
 /// `BlastpXml::query_other_coding` and `BlastpXml::program_type`). A `Hit` whose lookup throws
 /// fails the report there (`XmlHit::lookup_throws`, `HeldMade::thrown`): no `Hit` after it is
 /// made.
-#[cfg_attr(not(test), expect(dead_code, reason = "the rounds keep it from the next step on"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the rounds keep it from the next step on")
+)]
 pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
     searches: &[HeldSearch],

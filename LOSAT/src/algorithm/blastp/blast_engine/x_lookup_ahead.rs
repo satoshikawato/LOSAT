@@ -1051,6 +1051,7 @@ fn x_prepare_topped_up_window(
         carry,
         pool,
         x_flat.build_args(0),
+        true,
     );
     x_flat.finish(&mut win.contexts[q_shift..]);
     win.query_frames.extend(extra_frames);
@@ -1144,6 +1145,7 @@ fn x_prepare_compressed_block(
             carry,
             pool,
             XLookupFlat::reuse_args(pool),
+            true,
         );
         return match pass1 {
             Some(pass1) => Some(XPreparedCompressedBlock::Pass1(Box::new(
@@ -1220,6 +1222,9 @@ fn x_prepare_compressed_block(
         None,
         pool,
         x_flat.build_args(0),
+        // A block planned before its build (no `all_batches`: the static blocks of `run_block`)
+        // holds all its batches; only the block search's blocks close in their build.
+        all_batches.is_some(),
     );
     x_flat.finish(&mut contexts);
     match pass1 {

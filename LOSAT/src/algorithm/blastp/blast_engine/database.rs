@@ -2163,7 +2163,9 @@ enum LoaderShown {
 /// of call that its own database answers, whose walk owns them (`report::db_subject::ScopeWalk`).
 #[derive(Debug, Default)]
 pub(super) struct LoaderAnswers {
-    by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskEntry>>,
+    by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskRecord>>,
+    /// The number of ids recorded so far (`AskRecord::first_at`).
+    recorded: u64,
     /// The query batch of the asks to come, numbered from 1 (`LoaderAnswers::next_batch`).
     batch: u32,
     /// Whether the batch formats its domain sections before its main reports load their
@@ -2196,6 +2198,39 @@ struct AskEntry {
     batch: u32,
     early: bool,
     held: bool,
+}
+
+/// The asks in `LoaderAnswers` of the ids of one handle that one sequence answered for one kind of
+/// call, as asked or as held ids: one record per handle and answer whatever the number of query
+/// batches, as each NCBI loader keeps one sequence per handle (`m_Ids`). Of its asks only the
+/// first and the first of the latest batch decide (`AskRecord::first_join`).
+#[derive(Clone, Copy, Debug)]
+struct AskRecord {
+    first: AskEntry,
+    latest: AskEntry,
+    /// The places of `first` and `latest` among the ids recorded (`LoaderAnswers::recorded`).
+    first_at: u64,
+    latest_at: u64,
+}
+
+impl AskRecord {
+    /// The record's first ask, in the order recorded, that `joins` holds for: its first, else its
+    /// latest batch's. An ask of a batch between them is of an earlier batch than the ask to come,
+    /// so it joins that ask only where the first does (`LoaderAnswers::joins`).
+    fn first_join(&self, joins: impl Fn(AskEntry) -> bool) -> Option<(u64, AskEntry)> {
+        [(self.first_at, self.first), (self.latest_at, self.latest)]
+            .into_iter()
+            .find(|&(_, entry)| joins(entry))
+    }
+
+    /// Records `later`, an ask of the record's answer, recorded as the `at`th: the first of its
+    /// batch becomes the latest.
+    fn record(&mut self, later: AskEntry, at: u64) {
+        if self.latest.batch != later.batch {
+            self.latest = later;
+            self.latest_at = at;
+        }
+    }
 }
 
 impl AskEntry {
@@ -2268,27 +2303,44 @@ impl LoaderAnswers {
             }))
             .collect();
         for &(id, key, later) in &keyed {
-            let earlier = self.by_handle.get(&key).and_then(|entries| {
-                entries
+            let earlier = self.by_handle.get(&key).and_then(|records| {
+                records
                     .iter()
-                    .copied()
-                    .find(|&earlier| self.joins(earlier, later))
+                    .filter_map(|record| record.first_join(|earlier| self.joins(earlier, later)))
+                    .min_by_key(|&(at, _)| at)
             });
-            if let Some(earlier) = earlier {
+            if let Some((_, earlier)) = earlier {
                 return Some((id, earlier.ask, earlier.held || later.held));
             }
         }
         for (_, key, later) in keyed {
-            // Most handles have one ask.
-            let entries = self
-                .by_handle
-                .entry(key)
-                .or_insert_with(|| Vec::with_capacity(1));
-            if !entries.contains(&later) {
-                entries.push(later);
-            }
+            self.record(key, later);
         }
         None
+    }
+
+    /// Records the ask `later` of an id of the handle `key` in its record (`AskRecord`).
+    fn record(&mut self, key: crate::report::db_subject::HandleKey, later: AskEntry) {
+        let at = self.recorded;
+        self.recorded += 1;
+        // Most handles have one record.
+        let records = self
+            .by_handle
+            .entry(key)
+            .or_insert_with(|| Vec::with_capacity(1));
+        let answer = |entry: AskEntry| (entry.ask, entry.held);
+        match records
+            .iter_mut()
+            .find(|record| answer(record.first) == answer(later))
+        {
+            Some(record) => record.record(later, at),
+            None => records.push(AskRecord {
+                first: later,
+                latest: later,
+                first_at: at,
+                latest_at: at,
+            }),
+        }
     }
 
     /// Whether NCBI's scope may show for two ids of one handle, of the asks `earlier` and

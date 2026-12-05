@@ -780,6 +780,7 @@ async function pairRepetition(page: Page, number: number, other: number): Promis
 
   // "Zoom to HSP" frames the selected HSP. An HSP that spans nearly the whole of both sequences hardly changes the view, so the clock stops at the frame drawn after the click.
   const zoomToHsp = await step(page, { kind: 'click', testid: 'dotplot-zoom-hsp' }, [drew]);
+  await quiet(page);
   const reset = await step(page, { kind: 'click', testid: 'dotplot-reset' }, [
     { testid: 'dotplot-canvas', attr: 'data-view', equals: whole },
     drew,
@@ -804,6 +805,7 @@ async function pairRepetition(page: Page, number: number, other: number): Promis
   ]);
   // Not the list's Tab stop (tabindex 0, the selected HSP), which stays drawn out of view.
   const firstRow = '[data-testid="section-alignments"] [data-testid="hsp-list"] [data-testid^="hsp-row-"][tabindex="-1"]';
+  await quiet(page);
   const lastRow = await step(
     page,
     { kind: 'scroll', testid: 'hsp-list', to: 'end' },

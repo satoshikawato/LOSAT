@@ -5233,9 +5233,8 @@ impl ParsedSubject {
     /// Bioseq NCBI's scope does not get for that id (`FoundInstead::Sequence`,
     /// `GivenBuild::Null`, which `common::database` sets from that sequence's definition lines,
     /// never `GivenBuild::Unread`: `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i): the Bioseq
-    /// handle
-    /// that the formatters get is empty, as with `scope_finds_none`. The organism report leaves
-    /// its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
+    /// handle that the formatters get is empty, as with `scope_finds_none`. The organism report
+    /// leaves its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
     /// `Unknown` or the id's accession, a table with fields left from the row before, or stop,
     /// which LOSAT refuses (`fetched_with_scope`).
     pub fn scope_finds_none_of_other(&self) -> bool {

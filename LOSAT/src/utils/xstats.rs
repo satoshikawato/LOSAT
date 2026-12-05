@@ -13,7 +13,7 @@ macro_rules! counters {
             if std::env::var_os("LOSAT_X_STATS").is_none() {
                 return;
             }
-            $(eprintln!("[X_STATS] {}={}", stringify!($name), $name.load(Ordering::Relaxed));)*
+            $(crate::report::ostream::diag_line!("[X_STATS] {}={}", stringify!($name), $name.load(Ordering::Relaxed));)*
         }
     };
 }

@@ -118,7 +118,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
         if pssm {
-            reads.add_pssm_reads(&hit_lists, one_by_one, (0.002, true));
+            reads.add_pssm_reads(&hit_lists, (0.002, true));
         }
         cut(&mut hit_lists);
         reads.add_report_reads(&hit_lists, one_by_one, [rows]);
@@ -140,10 +140,15 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     };
     // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
     // one by one read the one that they show, and then the PSSM reads the included ones in their
-    // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1).
+    // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1). The PSSM of
+    // the batch that prefetches reads the records that its prefetch loaded: they add no record to
+    // what the run holds, and the archive's check takes them (line DBID item VUB, z.ps.sp.VU.B.pm).
     let with_pssm = reads(true, SubjectFetch::Every);
     assert_eq!(all(&with_pssm, loads), [vec![2, 0], vec![1], vec![2, 0, 1]]);
-    assert_eq!(all(&with_pssm, pssm), [vec![], vec![1, 0], vec![1, 0]]);
+    assert_eq!(
+        all(&with_pssm, pssm),
+        [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]
+    );
     // The archive's check takes the reads of a PSSM that reaches a file (`-out_pssm`, the next
     // round's with the rounds' files); one that reaches only the next round's search, whose
     // archive NCBI does not write (x.ps.i2.{B,C}: round 1's archive, then exit 3), it leaves out,
@@ -153,14 +158,14 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let unfiled = {
         let hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
-        reads.add_pssm_reads(&hit_lists, one_by_one, (0.002, false));
+        reads.add_pssm_reads(&hit_lists, (0.002, false));
         reads
     };
     assert_eq!(all(&unfiled, archive_pssm), [vec![], vec![], vec![]]);
     assert_eq!(all(&unfiled, pssm), all(&with_pssm, pssm));
     assert_eq!(
         all(&with_pssm, held),
-        [vec![2, 0], vec![1, 1, 0], vec![2, 0, 1, 1, 0]]
+        [vec![2, 0, 2, 0], vec![1, 1, 0], vec![2, 0, 1, 2, 0, 1, 0]]
     );
     // Without a PSSM, a batch that reads one by one holds what its reports read (psi1off).
     let without = reads(false, SubjectFetch::Every);
@@ -171,7 +176,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     assert_eq!(all(&seq_annot, loads), [vec![2, 0], vec![], vec![2, 0]]);
     assert_eq!(
         all(&seq_annot, held),
-        [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]
+        [vec![2, 0, 2, 0], vec![1, 0], vec![2, 0, 2, 0, 1, 0]]
     );
     assert_eq!(
         all(&reads(false, SubjectFetch::Never), held),
@@ -215,7 +220,10 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     // indices, its loads and its PSSM's reads; from 0, the call's own.
     let later = reads(true, SubjectFetch::Every).numbered_from(5);
     assert_eq!(all(&later, loads), [vec![7, 5], vec![6], vec![7, 5, 6]]);
-    assert_eq!(all(&later, pssm), [vec![], vec![6, 5], vec![6, 5]]);
+    assert_eq!(
+        all(&later, pssm),
+        [vec![7, 5], vec![6, 5], vec![7, 5, 6, 5]]
+    );
     assert_eq!(
         all(&reads(true, SubjectFetch::Every).numbered_from(0), held),
         all(&with_pssm, held)

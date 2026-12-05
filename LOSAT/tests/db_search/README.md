@@ -3659,3 +3659,9 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   the first archive, each record as itself (an id's first lookup in NCBI's scope fixes what it finds for the run), so
   NCBI's bytes and PSSMs (`db.x7.s7.ps.vua.sp.f11`; probe `z.ps.sp.VU.A.pd` of
   `blastdb-ids-20261021/R/ad78/s7dlrv3/work/p/`, line DBID item s7dl + a11 merge, review 3 B1).
+- `q_pvu.fa` against `s_pb.fa` (`pir||ABCD s`, then `pir|ABCD| w`) with PSIBLAST `PRE_FETCH_SEQS_LIMIT=2147483647
+  -parse_deflines -evalue 1e-50 -outfmt 11`: `qa`'s batch prefetches `pir||ABCD` before the call's first archive, which
+  lists it as itself, and `qw`'s batch prefetches `pir|ABCD|` after that archive; an id's first lookup in NCBI's scope fixes
+  what it finds for the run, so the second archive lists `pir|ABCD|` as itself too and NCBI writes both archives
+  (`db.x7.s7.ps.vub.pm.f11`; probe `x.ps.i1.VU.B.pm.f11` of `blastdb-ids-20261021/R/ad77/s7dl/p/`, line DBID item s7dl +
+  a11 merge, item VUB).

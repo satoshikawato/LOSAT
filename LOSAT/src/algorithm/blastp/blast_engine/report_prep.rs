@@ -2828,12 +2828,14 @@ pub(super) struct ReportValues<'a> {
 /// holds after them), of the lists after the cut, in the Seq-aligns' order
 /// (`ListedTitles::fetched_ranks` of `BlastpReport::report_rows`: none for outfmt 8, 9 and 12 and
 /// a table of fields that read no subject; a library call that writes several formats checks
-/// each format by its own, review 2 of line DBID item s7wk-pscut, S3). Its PSSM's reads (`pssm`): where the batch reads one
-/// by one and the call makes a PSSM (a next round, or `-out_pssm` with
-/// `-save_pssm_after_last_round`), the records that the PSSM, made after the reports, reads by
-/// their Seq-align ids, every subject with a Seq-align below `-inclusion_ethresh`, in their order
-/// (`database::pssm_included`), each a lookup that can find a record held before it weakly
-/// (`db_subject::refuse_weak_reads`); whether that PSSM reaches a file (`pssm_filed`). Probes of
+/// each format by its own, review 2 of line DBID item s7wk-pscut, S3). Its PSSM's reads (`pssm`): where the call makes a
+/// PSSM (a next round, or `-out_pssm` with `-save_pssm_after_last_round`), the records that the
+/// PSSM, made after the reports, reads by their Seq-align ids, every subject with a Seq-align
+/// below `-inclusion_ethresh`, in their order (`database::pssm_included`), each a lookup that can
+/// find a record held before it weakly (`db_subject::refuse_weak_reads`); in a batch that
+/// prefetches, records that the prefetch loaded, which matter to the archive's check alone (a
+/// later batch's PSSM after the run's first archive, `db_subject::refuse_archive_reads`, line
+/// DBID item VUB: z.ps.sp.VU.B.pm); whether that PSSM reaches a file (`pssm_filed`). Probes of
 /// line DBID item s7wk-pscut (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
 /// beyond the cut, which a later batch that reads one by one finds), psi2off (the PSSM of such a
 /// batch reads one), psw2 (the PSSM takes a weakly found record's letters); review 1
@@ -2901,24 +2903,21 @@ impl RecordReads {
         }
     }
 
-    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query whose
-    /// batch reads one by one: its subjects with a Seq-align below `inclusion_ethresh`, in their
-    /// order; `filed`: whether the PSSM reaches a file (`pssm_filed`).
+    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query, its
+    /// batch's prefetch on or off: its subjects with a Seq-align below `inclusion_ethresh`, in
+    /// their order; `filed`: whether the PSSM reaches a file (`pssm_filed`).
     pub(super) fn add_pssm_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
-        one_by_one: impl Fn(usize) -> bool,
         (inclusion_ethresh, filed): (f64, bool),
     ) {
         self.pssm_filed = filed;
         self.pssm = (0..self.loads.len())
             .map(|query| match hit_lists[query].as_ref() {
-                Some(hit_list) if one_by_one(query) => {
-                    database::pssm_included(hit_list, inclusion_ethresh)
-                        .map(|(_, hsp_list)| hsp_list.oid as usize)
-                        .collect()
-                }
-                _ => Vec::new(),
+                Some(hit_list) => database::pssm_included(hit_list, inclusion_ethresh)
+                    .map(|(_, hsp_list)| hsp_list.oid as usize)
+                    .collect(),
+                None => Vec::new(),
             })
             .collect();
     }
@@ -3059,15 +3058,15 @@ impl FormatReads {
         }
     }
 
-    /// Each reads' `RecordReads::add_pssm_reads`, the first's by the call's batches `call`.
+    /// Each reads' `RecordReads::add_pssm_reads` (the same reads, whatever the batches).
     pub(super) fn add_pssm_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         call: &BatchPrefetch,
         pssm: (f64, bool),
     ) {
-        for (batches, reads) in self.reads_mut(call) {
-            reads.add_pssm_reads(hit_lists, |query| batches.loads_one_by_one(query), pssm);
+        for (_, reads) in self.reads_mut(call) {
+            reads.add_pssm_reads(hit_lists, pssm);
         }
     }
 

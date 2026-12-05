@@ -111,12 +111,12 @@
 //! With `LOSAT_X_STATS`, `main` prints `[X_STATS] BPLKPAHEAD blocks= prebuilt= dropped=` at exit
 //! when a counter is not zero (`blocks`: blocks searched where the switch acts; `prebuilt`: blocks
 //! that took values built ahead; `dropped`: builds ahead that gave no values). The unit tests
-//! `values_built_ahead_are_the_values_the_block_builds_itself` (exact blastp: a block's values built
-//! ahead and inline), `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`
+//! `values_built_ahead_are_the_values_the_block_builds_itself` (exact blastp: a block's values
+//! built ahead and inline), `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`
 //! (blastp-fast: the blocks of `run_compressed_blocks`) and
 //! `values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itself` (blastp-fast:
-//! Phase 1 ended before the block's table comes back, and the table back first) compare the query
-//! frames, the table and the contexts (the Karlin blocks bit for bit).
+//! the block's table back after Phase 1 ended, while it runs and before it starts) compare the
+//! query frames, the table and the contexts (the Karlin blocks bit for bit).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215

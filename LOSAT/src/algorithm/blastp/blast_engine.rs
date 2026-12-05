@@ -7608,15 +7608,9 @@ fn search(
         let x_xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
         let searched_in_blocks =
             crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
-                // The last checks of the block search, on the pool; when one fails, nothing has
-                // been written and the search of all queries below runs. First the blocks
-                // (`x_resolve_block_mode`): the lookup tables' words (`x_word_blocks`), or with
-                // the compressed table's in-build closing the build of the first block of a plan
-                // of one block of letters, whose table the search of all queries takes when that
-                // block holds every query (then no check below runs); then with `-db` the
-                // definition lines (`database::x_titles_allow_blocks` and the others below),
-                // with `-subject` the subjects' titles and names, and with outfmt 5 the queries'
-                // titles; with several outputs, the checks of every kind of report among them.
+                // The blocks first (`x_resolve_block_mode`, as dev's `x_word_blocks`): a first
+                // block that holds every query leaves its table to the search of all queries
+                // before any check below (titles, definition lines) runs; a failed check returns.
                 let block_letters = super::x_query_blocks::x_bp_qblock().unwrap_or(usize::MAX);
                 let Some(block_mode) = x_resolve_block_mode(
                     &args,

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pq",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pq.faa",
+  "number-of-letters": 58,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T02:22:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49699,
+  "bytes-to-cache": 166,
+  "files": [
+    "pq.pdb",
+    "pq.phr",
+    "pq.pin",
+    "pq.pog",
+    "pq.pos",
+    "pq.pot",
+    "pq.psq",
+    "pq.ptf",
+    "pq.pto"
+  ]
+}

@@ -9705,11 +9705,15 @@ pub(super) struct ScopeRecords<'a> {
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call
 /// (`BlastpReports::domain_results`): each query's hit list and its RPS gapped K
-/// (`CCmdLineBlastXMLReportData::GetKappa`).
+/// (`CCmdLineBlastXMLReportData::GetKappa`), and the scope's next loader's database.
 #[derive(Clone, Copy)]
 struct DomainResults<'a> {
     lists: &'a [Option<BlastpHitList>],
     gapped_k: Option<&'a [f64]>,
+    /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
+    /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
+    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
+    scope_next: Option<&'a database::BlastpDatabase>,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -11952,7 +11956,7 @@ fn prefetch_call<'a>(
         ranges.query_input.range_length.is_none(),
     )?;
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
-    let record_titles = report_prep::shown_record_titles(&listed_titles);
+    let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks
     // (`ListedTitles::show_holders`).
@@ -11960,10 +11964,12 @@ fn prefetch_call<'a>(
         Some(database::ListedTitles { ref shown, .. }) => Some(shown),
         None => None,
     };
+    // A subject set's records, which `shown_of` gives where there are no listed titles.
+    let set_records = subject_records;
     let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
         listed_shown,
         subjects,
-        subject_records,
+        set_records,
         &call_titles,
         record_titles.as_deref(),
     );
@@ -12239,7 +12245,13 @@ fn prefetch_call<'a>(
     let held = report_prep::HeldLetters::recounted(
         (&prefetched.shown_records, found, described),
         &ranges.query_input.placements,
-        database,
+        (
+            database,
+            prefetched.domain.as_ref(),
+            reports
+                .domain_results
+                .and_then(|results| results.scope_next),
+        ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
         (query_records, &args, shown_subjects),
@@ -12326,12 +12338,21 @@ fn prefetch_call<'a>(
         }
         earlier.add(database::ListedTitles::reported_ranks(&hit_lists[..]));
     }
+    // deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids that NCBI's
+    // scope shows for subjects without them (`ListedTitles::show_ordinals`), in their places of
+    // the titles that every writer reads, before any reads them.
+    if let (Some(titles), Some(domain)) = (listed_titles.as_mut(), prefetched.domain.as_ref()) {
+        if !domain.ordinals().is_empty() {
+            titles.show_ordinals(domain.ordinals());
+            record_titles = report_prep::shown_record_titles(&listed_titles);
+        }
+    }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if format_plans.iter().any(|outfmt| outfmt.is_tabular()) {
             match (listed_titles.as_ref(), x_meta) {
                 (None, _) if !records_parsed.is_empty() => {
                     let (ids, accessions) =
-                        record_tabular_ids(subject_records, &records_parsed, args.app.name())?;
+                        record_tabular_ids(set_records, &records_parsed, args.app.name())?;
                     subject_accessions = accessions;
                     ids.into()
                 }
@@ -12348,7 +12369,7 @@ fn prefetch_call<'a>(
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's ids made once for all
                 // blocks (`x_subject_meta`), `tabular_subject_ids` of the same records.
                 (None, Some(meta)) => meta.shown().into(),
-                (None, None) => tabular_subject_ids(subject_records).into(),
+                (None, None) => tabular_subject_ids(set_records).into(),
             }
         } else {
             Vec::new().into()

@@ -970,8 +970,8 @@ impl FoundWriters<'_> {
     /// (line RG item X7-3, [`FoundShown::note_described`]): where it writes own and weak finds
     /// ([`Self::finds_of`]), in a call whose search makes no PSSM of the found letters
     /// (`search_reads`, as [`Self::shows_shown`]): psiblast's and deltablast's rounds that make a
-    /// PSSM (`-num_iterations` 2 or more, `-out_pssm`) refuse the title. The query-anchored
-    /// formats' description tables keep LOSAT's refusal
+    /// PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) refuse the title. The
+    /// query-anchored formats' description tables keep LOSAT's refusal
     /// (`common::database::refuse_display_id_of_a_query`).
     pub(crate) fn describes_found(&self) -> bool {
         self.writers

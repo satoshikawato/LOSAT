@@ -1350,8 +1350,9 @@
   1.156 2026-12-05 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG item X7-3 PR-B:
   the pairwise report, outfmt 0 also with `-html` and `-show_gis`, of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`)
   and deltablast's calls that write the tables so writes the found query as NCBI does for the query's own or
-  weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title;
-  RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own id
+  weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title
+  (also with `-query_loc`; psiblast's and deltablast's rounds that make a PSSM keep the refusal of that title);
+  RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
   as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
   TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
@@ -6565,7 +6566,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   writes NCBI's bytes for such a sequence found by the query's own or weak id: the query's ids and title in
   the description line and the heading, its length, and the rows and counts of its letters; a description
   line whose display id NCBI's scope finds as a query writes that query's title (also with `-query_loc`),
-  unless an earlier load gave the line another database sequence. RPSBLAST and deltablast's
+  unless an earlier load gave the line another database sequence; psiblast's and deltablast's rounds that
+  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) keep the refusal of that
+  title. RPSBLAST and deltablast's
   `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
   such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
   (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored

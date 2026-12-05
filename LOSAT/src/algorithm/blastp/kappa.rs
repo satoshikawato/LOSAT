@@ -182,21 +182,21 @@ fn record_blastp_kappa_range_event(counter: &AtomicU64) {
 }
 
 pub(crate) fn print_blastp_kappa_range_counters() {
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_query_range_bytes_copied: {}",
         BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED.load(AtomicOrdering::Relaxed)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_subject_range_bytes_copied: {}",
         BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED.load(AtomicOrdering::Relaxed)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_subject_seg_range: {} bytes (calls={}, masked_residues={})",
         BLASTP_KAPPA_SUBJECT_SEG_RANGE_BYTES.load(AtomicOrdering::Relaxed),
         BLASTP_KAPPA_SUBJECT_SEG_CALLS.load(AtomicOrdering::Relaxed),
         BLASTP_KAPPA_SUBJECT_SEG_MASKED_RESIDUES.load(AtomicOrdering::Relaxed)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_subject_seg_cache: hits={} misses={}",
         BLASTP_KAPPA_SUBJECT_SEG_CACHE_HITS.load(AtomicOrdering::Relaxed),
         BLASTP_KAPPA_SUBJECT_SEG_CACHE_MISSES.load(AtomicOrdering::Relaxed)
@@ -627,7 +627,7 @@ fn redo_preliminary_blastp_hit(
         && subject_start == 0
         && subject_end == 665
     {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[BLASTP_WSSV] prelim_gapped_start=({}, {}) score={} template=({}, {}) qidx={} sidx={}",
             preliminary_hsp.gapped_query_start,
             preliminary_hsp.gapped_subject_start,
@@ -1635,7 +1635,7 @@ where
     if let Some(target) = blastp_trace_hsp_target() {
         if blastp_trace_matches_pair(target, preliminary_hits[0].q_idx, preliminary_hits[0].s_idx) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3580-3581
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[BLASTP_TRACE_HSP] kappa_input q_idx={} s_idx={} preliminary_count={} expect_value={}",
                 preliminary_hits[0].q_idx,
                 preliminary_hits[0].s_idx,
@@ -1643,7 +1643,7 @@ where
                 expect_value,
             );
             for (index, hit) in preliminary_hits.iter().enumerate() {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[BLASTP_TRACE_HSP] preliminary[{index}] q={}..{} s={}..{} gapped_start=({}, {}) raw_score={}",
                     hit.query_start + 1,
                     hit.query_end,
@@ -1712,14 +1712,14 @@ where
     if let Some(target) = blastp_trace_hsp_target() {
         if blastp_trace_matches_pair(target, preliminary_hits[0].q_idx, preliminary_hits[0].s_idx) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3658-3667
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[BLASTP_TRACE_HSP] from_distinct count={} pvalue={:?} lambda_ratio={:?}",
                 hsp_list.hsps.len(),
                 distinct_alignments.pvalue_for_this_pair,
                 distinct_alignments.lambda_ratio,
             );
             for (index, hsp) in hsp_list.hsps.iter().enumerate() {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[BLASTP_TRACE_HSP] distinct_hsp[{index}] q={}..{} s={}..{} raw_score={} {}",
                     hsp.q_start,
                     hsp.q_end,
@@ -1777,7 +1777,7 @@ where
         for (index, hsp) in hsp_list.hsps.iter().enumerate() {
             if blastp_trace_matches_hsp(target, hsp) {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:531,3691-3701
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[BLASTP_TRACE_HSP] final_hsp[{index}] q={}..{} s={}..{} raw_score={} bit_score={:.12} evalue={:.12e} len={} ident={} positives={} gaps={} gap_opens={} mismatch={} identity={:.6} {}",
                     hsp.q_start,
                     hsp.q_end,

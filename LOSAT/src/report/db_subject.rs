@@ -8509,6 +8509,9 @@ pub struct HitLoads {
     /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
     /// subject is found.
     found_only: std::collections::HashSet<usize>,
+    /// The found subjects whose Bioseq is a sequence of deltablast's domain database
+    /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
+    domain: std::collections::HashSet<usize>,
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -8540,15 +8543,20 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`, and a
 /// subject that no other report loads is not loaded ([`HitLoads::loaded`]: its rows are the found
 /// query's, which look nothing up). Empty where no reported subject is found (one test per report
-/// on an ordinary run). `held`: the call's reports are held until the next report arrives
-/// (psiblast's XML2 and JSON documents, `blast_xml2::reports_held`), so a report whose `Hit`
-/// throws ends the run there.
+/// on an ordinary run). `domain`: the keys of `found` (and of `after`) whose Bioseq NCBI's scope
+/// finds in deltablast's domain database (`-show_domain_hits`, BLASTP's
+/// `ListedTitles::domain_shown`) rather than as a query: `-db`'s loader is not asked for them
+/// either (nor by the reads after a report, `load_after`), but their Bioseq is the domain
+/// sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
+/// `held`: the call's reports are held until the next report arrives (psiblast's XML2 and JSON
+/// documents, `blast_xml2::reports_held`), so a report whose `Hit` throws ends the run there.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
     pub after: Vec<Vec<usize>>,
     pub stop: Option<(Option<usize>, Vec<usize>)>,
     pub found: std::collections::HashSet<(usize, usize)>,
+    pub domain: std::collections::HashSet<usize>,
     pub held: bool,
 }
 
@@ -8754,6 +8762,7 @@ impl HitLoads {
     ) -> Self {
         let mut loads = HitLoads {
             found: call.found.clone(),
+            domain: call.domain.clone(),
             ..HitLoads::default()
         };
         let reports: Vec<(ReportRead, ReportKeys)> = reports
@@ -9304,6 +9313,10 @@ impl HitLoads {
             return;
         }
         for &key in call.after(report) {
+            // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
+            if call.domain.contains(&key) {
+                continue;
+            }
             if let Some(subject) = parsed(key) {
                 if let HitLoad::Shown(shown) = walk.read(subject) {
                     self.after_shown.insert((report, key), shown);
@@ -9718,6 +9731,7 @@ impl HitLoads {
                 .filter_map(|(report, old)| Some((report, key(old)?)))
                 .collect(),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
+            domain: self.domain.into_iter().filter_map(&key).collect(),
         }
     }
 
@@ -9825,14 +9839,17 @@ impl HitLoads {
     /// report that reaches it finds as a query and that nothing else loads ([`HitLoads::found`]):
     /// its rows are the found query's, whose Bioseq has no taxid, so none looks a taxid up
     /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
-    /// 671-672). A report's own question is [`HitLoads::loaded_in`].
+    /// 671-672); one that deltablast's domain database gives ([`CallReads::domain`]) is loaded.
+    /// A report's own question is [`HitLoads::loaded_in`].
     pub fn loaded(&self, key: usize) -> bool {
         let loaded = match self.load(key) {
             HitLoad::Loaded | HitLoad::Refused(_) => true,
             HitLoad::Shown(_) => self.writes_shown_records(key),
             HitLoad::Throws | HitLoad::Unread => false,
         };
-        loaded && !self.prefetched_only.contains(&key) && !self.found_only.contains(&key)
+        loaded
+            && !self.prefetched_only.contains(&key)
+            && (!self.found_only.contains(&key) || self.domain.contains(&key))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:605-606
@@ -9841,9 +9858,9 @@ impl HitLoads {
     /// whose scope gives one answer) load the subject `key` for their rows ([`HitLoads::loaded`])
     /// and their batch's scope does not find it as a query ([`HitLoads::found_in`]): a row of a
     /// found subject is the found query's, which looks nothing up, though a report of another
-    /// batch loads the subject.
+    /// batch loads the subject. A domain sequence's ([`CallReads::domain`]) is loaded.
     pub fn loaded_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
-        self.loaded(key) && !self.found_in(reports, key)
+        self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains(&key))
     }
 
     /// Whether NCBI's run reaches the report `report` of those given (counted from 0): false for

@@ -3218,9 +3218,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
   (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
   `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`; `spP` (from `spP.fa`:
-  `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 150, which the prefetch's bulk pass gives for `pP`'s
+  `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 140, which the prefetch's bulk pass gives for `pP`'s
   `ref|NP_100001.1|`) with `nq_12x.fna` (two proteins back-translated) gives BLASTX's holder shorter than the subject's
-  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `la_pq_r1.faa` (two
+  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `pq_hins.faa` (`pP`'s `ref|NP_100001.1|` letters without 81-90) with `spP pP` gives BLASTP's query-anchored rows the subject's letters 81-90 inserted past that holder's end (rows `db.hr2.bp.spP.ins.*`, line PS8a-3e: NCBI shows no letter there). `la_pq_r1.faa` (two
   proteins, the first with the `-parse_deflines` id `ref|NP_100001.1|`, with `spP pP`), `la_nq_r1.fna` and
   `la_nq_r2.fna` (seven queries: letters 0-150 of `multidb/slnH`'s holder, then letters 120-400 of `multidb/nP`'s
   `ref|NM_100001.1|` on either strand with a deletion, an insertion or both; the first or the second has the id
@@ -3489,6 +3489,51 @@ earlier LOSAT refused: with each batch's own prefetch answer, batch 1's check of
 bytes (the offset error once on stderr) in both orders and at `-num_threads 1` and 4.
 
 The nucleotide counterparts `na`, `nb`, `nc`, `ncn`, `nb2` (the twelve nucleotide extensions `.ndb .nhr .nin .njs .nnd .nni .nog .nos .not .nsq .ntf .nto` plus `.fna` sources `na.fna`, `nb.fna`, `nc.fna`, `nb2.fna`, and nucleotide queries `q1A.fna`, `q1B.fna`, `h2.fna`, `h2ctl.fna`) are written by the same `gen.py` via `nuc(...)` and built with NCBI BLAST+ 2.17.0 `makeblastdb -dbtype nucl -parse_seqids` (`-taxid 9606` for `na`, `nb`, `nb2`; `-taxid_map pc.taxmap` for `nc` and `ncn`, built from `nc_noD.fna`). Rows `db.pfb.tx.*` (`tblastx.pfb.tsv`), `db.pfb.tn.*` (`tblastn.pfb.tsv`) and `db.pfb.bn.*` (`blastn.pfb.tsv`) freeze NCBI 2.17.0's bytes and LOSAT's `h2` refusals for TBLASTX (36/36 `ncn` cells REFUSED -> SAME, 12/12 `h2` cells silent DIFF -> REFUSED), TBLASTN (12/12 `h2` cells silent DIFF -> REFUSED; 36/36 `ncn` cells stay REFUSED because `reported_subjects` runs before the batch prefetch loop) and BLASTN (default streaming path unchanged; non-streaming `LOSAT_X_RPTSTREAM=0` 36/36 `ncn` REFUSED -> SAME and 12/12 `h2` silent DIFF -> REFUSED, also checked in `tests/blastn_batch_refusal.rs`).
+
+## `dlz/`: deltablast `-show_domain_hits` subjects that the domain database holds (line DBID item dlz)
+
+Rows `db.dlz.*` (`tests/db_search_manifest/deltablast.dlz.tsv`). With `-show_domain_hits` and a `-rpsdb` that is not `-db`,
+NCBI's scope asks the domain database's BLAST database data loader before `-db`'s for each reported subject's Seq-align id,
+so a subject whose id the domain database holds is written as the domain sequence (ids, title, taxid, length, letters).
+Committed under `tests/db_search/dlz/`: `pz.faa` (`lcl|myprof`, `lcl|Query_1`, `sp|P00002.1|MAIN2`, no taxid) and
+`wk.faa` (`sp||NAMEC_HUMAN`, `gb|AB000001|`, `sp|P00002.1|MAIN2`), each made with `makeblastdb -dbtype prot -parse_seqids`
+of NCBI BLAST+ 2.17.0 (version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`); the query `zq.faa` (`lcl|zzq`);
+and the domain database `wdom2`, whose sequence files are `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`wdom2.faa` (`sp|P01003.1|NAMEC_HUMAN`, `gb|AB000001.1|`, `lcl|Query_2`; `.phr .pin .pjs .pog .psd .psi .psq`) and whose
+RPS files (`.aux .freq .loo .obsr .rps .wcounts`) are copies of `tests/db_search/x7r/domqid`'s. The `pz` rows take
+`-rpsdb tests/db_search/x7r/domqid` (`lcl|Query_1` 22 letters taxid 9606, `lcl|myprof` 18 letters taxid 2): `myprof`
+and `Query_1` are written as the domain's, `MAIN2` as `-db`'s; `myprof` is shorter than its Seq-align's range, so the
+pairwise and tabular `sseq` end in gaps and the PSSM of `-num_iterations 2` (`db.dlz.pz.it2`) warns `Failed to retrieve
+sequence lcl|myprof`. `db.dlz.wk.f6c`: the domain hit `sp|P01003.1|NAMEC_HUMAN` is written as `wdom2`'s (not as `wk`'s `sp||NAMEC_HUMAN`), and
+`wk`'s reported `gb|AB000001|` as `wdom2`'s `gb|AB000001.1|`, which the lookup of the unversioned id gives.
+`db.dlz.pztx.f6t` runs with `BLASTDB=tests/seqdb/taxdb/good` (the domain sequences' taxids' names).
+
+Review 1 of the item (2026-12-05). `pq.faa` (`gb|Query_1|`, `lcl|AB000001`, `sp|P00002.1|MAIN2`; `makeblastdb -dbtype prot
+-parse_seqids`, version 5): the lookup of a reported id in the domain database gives a sequence none of whose ids is that id, so
+NCBI's loader leaves it to `-db` (bdbloader.cpp:397-414): `db.dlz.pq.f6c` (`-rpsdb tests/db_search/x7r/domqid`, whose lookup of
+`gb|Query_1|` gives `lcl|Query_1`) and `db.dlz.pqw.f6c` (`-rpsdb tests/db_search/dlz/wdom2`, whose lookup of `lcl|AB000001` gives
+`gb|AB000001.1|`). `pzn` is `pz.faa` made without `-parse_seqids` (version 5: `.pdb .phr .pin .pjs .pot .psq .ptf .pto`), whose
+reported sequences NCBI asks the domain database for by `gnl|BL_ORD_ID|N`. `u8dom` is a copy of `x7r/domqid` with one byte of its
+`.phr` changed, the first title's tag, from VisibleString (0x1A) to UTF8String (0x0C): NCBI's domain loader reads that header for
+`gnl|BL_ORD_ID|0` and posts its `(803.10)` warning there (`db.dlz.pzn.u8.f6c.reject`, refused by name). `dln` is a domain database
+whose sequence files are `makeblastdb -dbtype prot -blastdb_version 4` without `-parse_seqids` of `dln.faa`
+(`sp|P01003.1|NAMEC_HUMAN`, `lcl|AB000001`, `lcl|Query_2`; `.phr .pin .pjs .psq`) and whose RPS files are copies of
+`x7r/domqid`'s: with `pzn`, NCBI writes the domain sequence N in place of each reported `gnl|BL_ORD_ID|N`
+(`db.dlz.pzn.nn.f6c`, `db.dlz.pzn.nn.f0`, `db.dlz.pzn.nn.f5`, `db.dlz.pzn.nn.html`; review 2 of the item, S3), and round 1's
+PSSM of `db.dlz.pzn.nn.it2` (`-num_iterations 2`) reads the domain sequences' letters, which end before their Seq-aligns' ranges
+(`Failed to retrieve sequence gnl|BL_ORD_ID|0` and `|1`). `db.dlz.pztx.btd_empty.f6.reject` runs with `BLASTDB=tests/seqdb/taxdb/btd_empty`:
+NCBI's load of the domain sequence `lcl|Query_1` looks its taxid 9606 up in the empty `taxdb.btd` and crashes; LOSAT stops with
+the taxonomy database's error (PD-LOSAT-NCBI-DEFECTS 1.131).
+
+Review 2 of the item (2026-12-05). `pg2.faa` (`gi|888`, `sp|P00002.1|MAIN2`) and `gx.faa` (`gnl|CDD|29117`,
+`sp|P00002.1|MAIN2`) are made with `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` (`.phr .pin .pjs .pnd .pni .pog
+.psd .psi .psq`; `gx` without `.pnd .pni`). `dg2` is a domain database whose sequence files are the same build of `dg2.faa`
+(`sp|P01003.1|NAMEC_HUMAN`, `lcl|myprof`, and `lcl|888 ^A gi|888` with a second definition line; `-taxid_map dg2.taxid_map`: taxid 9606 on both lines of `lcl|888`) and whose RPS files are copies
+of `x7r/domqid`'s. `db.dlz.dg2.f6c` and `db.dlz.dg2.f0npd`: the lookup of `pg2`'s `gi|888` in `dg2` gives its third sequence,
+which `x_GetOid` keeps, but NCBI builds its Bioseq from the first line that holds the id or its local form (`lcl|888`), which
+does not hold `gi|888`, so the scope asks `-db`'s loader and NCBI writes `-db`'s `gi|888`. `db.dlz.dg2.btd_empty.f6.reject` runs with `BLASTDB=tests/seqdb/taxdb/btd_empty`: NCBI's domain loader has loaded that blob and looked its taxid 9606 up in the empty `taxdb.btd`, where it crashes; LOSAT stops with the taxonomy database's error (PD-LOSAT-NCBI-DEFECTS 1.131). `db.dlz.gxn.f6c` and
+`db.dlz.pg2n.f6c` take `-rpsdb tests/db_search/idlist/dt_sqffn` (an alias with `NSEQ` whose id list NCBI reads at the scope's
+first ask): the domain section reads nothing, and the main report's first ask posts the list's warning once.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

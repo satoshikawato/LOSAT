@@ -110,6 +110,18 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The holder's length of a database subject whose letters are another sequence's
+    /// (`report_prep::HeldLetters`, line DBID hr-2): its rows read what `GetSeqString` reads of
+    /// the holder's vector, none of the gap residues that `HeldLetters` keeps past the holder's end
+    /// for the pairwise rows (`row_letters::shown_subject_row`), so a row's inserted letters past
+    /// that end show none (BLASTN's `subject_size`). A subject's own letters hold every row.
+    fn subject_size(&self, s_idx: u32) -> Option<u64> {
+        self.held
+            .subject(usize::MAX, s_idx as usize)
+            .map(|held| held.aa_len as u64)
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         record_label(&self.queries.records[q_idx], self.show_gis, out);
     }

@@ -1033,8 +1033,8 @@ pub fn run(
                 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:218-221
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ =
                         crate::report::archive::write_error_archive(handle, &lines, &mut stream);
                 }
@@ -3518,7 +3518,7 @@ fn run_in_pool(
     // Diagnostic (LOSAT_X_STATS): whether the loop writes each batch's reports, or why not. No NCBI
     // counterpart.
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] TBXRPTSTREAM off={} check_s={:.6}",
             stream.map_or_else(report_stream::Off::name, |()| "none"),
             x_check.elapsed().as_secs_f64()
@@ -3552,7 +3552,7 @@ fn run_in_pool(
                 batch_loop(&mut |range| pipe.take(scope, range))
             });
             for line in pipe.lines() {
-                eprintln!("{line}");
+                crate::report::ostream::diag_line!("{line}");
             }
             return result;
         }
@@ -4512,7 +4512,7 @@ fn run_batch_loop(
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe
                 // (LOSAT_X_TBXPIPE), in the batch order.
                 for line in &batch.x_timing {
-                    eprintln!("{line}");
+                    crate::report::ostream::diag_line!("{line}");
                 }
                 // The batch's set-up has written its `EffectiveSearchSpace` option, which the next
                 // batch's search strategy request holds.
@@ -6541,7 +6541,7 @@ fn search_query_batch<S: TbxScore>(
     }
     if x_seed_end.is_none() {
         for line in x_timing.drain(..) {
-            eprintln!("{line}");
+            crate::report::ostream::diag_line!("{line}");
         }
     }
     Ok(TblastxBatch {

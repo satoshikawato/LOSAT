@@ -199,7 +199,9 @@ pub(crate) fn x_bp_lkp_ahead_print_summary() {
         let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         let (blocks, prebuilt, dropped) = (load(&X_BLOCKS), load(&X_PREBUILT), load(&X_DROPPED));
         if blocks != 0 || prebuilt != 0 || dropped != 0 {
-            eprintln!("[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}");
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}"
+            );
         }
     }
 }

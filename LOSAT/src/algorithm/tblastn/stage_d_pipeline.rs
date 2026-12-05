@@ -828,14 +828,14 @@ pub(super) fn x_search_batches<'p>(
                 crate::utils::xreach::x_reach!("LOSAT_X_TBNOWNPOOLS", own_pools > 0);
             }
             if crate::utils::threading::diagnostics_enabled() {
-                crate::utils::threading::write_diagnostic_line(format!(
+                crate::report::ostream::diagnostic_post(format!(
                     "[losat-thread-stage] program=tblastn stage=query_batches batches={} threads={} side_by_side={} one_after_another={} own_pools={}\n",
                     ranges.len(),
                     pool.threads(),
                     side_by_side,
                     ranges.len() - side_by_side - own_pools,
                     own_pools
-                ));
+                ).as_bytes());
             }
             let (ranges, rest) = ranges.split_at(side_by_side);
             let (rest, own) = rest.split_at(rest.len() - own_pools);
@@ -4157,7 +4157,7 @@ fn run_preliminary_subjects_into(
     reduce_subjects()?;
     #[cfg(feature = "parallel")]
     if let Some(line) = x_flow.as_ref().and_then(|flow| flow.stats_line()) {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1668:
     // NCBI keeps per-thread diagnostics separate instead of sharing one structure across threads.
@@ -4172,10 +4172,10 @@ fn run_preliminary_subjects_into(
                 flow.peak_waiting()
             )
         });
-        crate::utils::threading::write_diagnostic_line(format!(
+        crate::report::ostream::diagnostic_post(format!(
             "[losat-thread-activity] program=tblastn stage=subject_core work_items={} worker_slots={:?} peak_active={} pool_entries=1{}\n",
             subjects.count(), workers, peak.load(Ordering::SeqCst), x_flow_fields
-        ));
+        ).as_bytes());
     }
     Ok(())
 }

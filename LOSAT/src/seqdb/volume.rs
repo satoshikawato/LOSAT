@@ -630,6 +630,31 @@ impl Volume {
         file.read_range(start + offset, start + slice_end)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `oid` (volume-relative; all of them where it has fewer) between two `sentinel` bytes, in a
+    /// new buffer of exactly those bytes, or of `least` residues and the two bytes where that is
+    /// more, with the protein's number of residues. The checks of `protein_length`, then those of
+    /// the whole protein's range in `.psq` (`read_protein_slice`'s, as `x_GetSequence` makes
+    /// them), before the buffer is allocated; then the read of those residues alone.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        oid: u32,
+        end: usize,
+        (sentinel, least): (u8, usize),
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let residues = self.protein_length(oid)? as usize;
+        let (file, start, _) = self.checked_protein_range(oid)?;
+        let read = residues.min(end);
+        let mut bytes = Vec::new();
+        bytes.reserve_exact(read.max(least) + 2);
+        bytes.push(sentinel);
+        bytes.resize(read + 1, 0);
+        file.read_exact_at(&mut bytes[1..], start)?;
+        bytes.push(sentinel);
+        Ok((bytes, residues))
+    }
+
     /// Bytes of the sequence file that a block of the sequences `first..end`
     /// occupies (protein: with the sentinel bytes around them; nucleotide:
     /// with their ambiguity data).

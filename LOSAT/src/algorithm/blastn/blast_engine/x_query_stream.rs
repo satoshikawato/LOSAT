@@ -691,7 +691,7 @@ impl Drop for Store {
             None => (0, 0, Duration::ZERO, false, Stats::default()),
         };
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] QSTREAM records={records} read={read} batches={} kept={} scan_s={:.4} scan_par={} read_s={:.4} peak_window={} off={off}",
                 stats.batches,
                 stats.kept,

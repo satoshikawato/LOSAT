@@ -815,7 +815,7 @@ pub(super) fn prefetch_reported_subjects(
                     side.database(),
                     database.expect("listed titles are a database's"),
                 ),
-                side.answers(),
+                (side.answers(), batch_prefetch),
             )?;
             (!shown.0.is_empty() || !shown.1.is_empty())
                 .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))

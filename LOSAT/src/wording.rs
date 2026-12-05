@@ -82,7 +82,7 @@
 //! an archive, and writes each VisibleString of a binary archive again with the length of its
 //! mapped text. It moves the write fault of an ASN.1 text error archive written into a failed
 //! report stream (`CObjectOStream: error at byte <n>: stack is empty: write fault`) to where the
-//! archive of the same messages in LOSAT's words puts it ([`error_archive_fault`]): LOSAT's error
+//! archive of the same messages in LOSAT's words puts it (`error_archive_fault`): LOSAT's error
 //! archive holds LOSAT's words, such as `output stream error` for NCBI's `basic_ios::clear:
 //! iostream error`. These rules move numbers, so they are not [`losat_text`]'s, whose text of
 //! LOSAT's maps to itself.

@@ -466,7 +466,7 @@ impl Drop for Store {
             return;
         }
         let parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] BNQPARTS records={} parts={} in_parts={}",
             self.query_input.input_lengths.len(),
             parts.count,
@@ -955,7 +955,7 @@ static UNPACK_NANOS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn print_summary() {
     let batches = BATCHES.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && batches > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_drop: batches={batches} records={} letters={}",
             RECORDS.load(Ordering::Relaxed),
             LETTERS.load(Ordering::Relaxed)
@@ -963,7 +963,7 @@ pub(super) fn print_summary() {
     }
     let packed = PACKED.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && packed > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_pack: records={packed} letters={} bytes={} unpack_s={:.3}",
             PACKED_LETTERS.load(Ordering::Relaxed),
             PACKED_BYTES.load(Ordering::Relaxed),

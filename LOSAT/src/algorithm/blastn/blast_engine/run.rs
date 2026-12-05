@@ -5422,7 +5422,7 @@ fn post_process_hits_and_write(
                     .sum::<usize>()
             })
             .sum();
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Received {} raw hits total, starting post-processing...",
             total_hits
         );
@@ -5478,14 +5478,14 @@ fn post_process_hits_and_write(
             .traceback_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if verbose {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
                 post_elapsed.as_secs_f64(),
                 total_hits
             );
         }
     } else if verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
             chain_start.elapsed().as_secs_f64(),
             total_hits
@@ -5583,6 +5583,7 @@ fn post_process_hits_and_write(
             report_write::subject_names_of(report),
             report.ungapped,
         )
+        .with_found(report.database_seen, report.database_ordinals)
     });
     // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
     // `html_masks` (`pairwise_hits`).
@@ -5678,6 +5679,15 @@ fn post_process_hits_and_write(
         } else {
             std::borrow::Cow::Owned(Vec::new())
         };
+    // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
+    // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
+    // RG item X7-3, `report_write::found_records`).
+    let found_list = if output_formats.iter().any(|format| format.is_pairwise()) {
+        report_write::found_records(report, &hit_lists)
+    } else {
+        Vec::new()
+    };
+    let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
     // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is written.
     report_write::refuse_anchored_reports(
         output_formats,
@@ -5687,6 +5697,7 @@ fn post_process_hits_and_write(
         &subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
+        (rows.as_ref(), found_records),
     )?;
     report_write::refuse_described_records(
         output_formats,
@@ -5829,6 +5840,7 @@ fn post_process_hits_and_write(
                             rows: rows
                                 .as_ref()
                                 .expect("the rows' inputs are made for outfmt 0 to 4"),
+                            found: found_records,
                             hit_lists: &hit_lists,
                         }
                     });
@@ -5851,6 +5863,7 @@ fn post_process_hits_and_write(
                         }),
                         masks,
                         report.database_loads,
+                        found_records,
                     )
                     // A subject whose load throws may end the run there
                     // (`x_pairwise_par::alignment_end`).
@@ -6042,13 +6055,13 @@ fn post_process_hits_and_write(
             .format_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if verbose {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[INFO] Output written in {:.2}s",
                 write_elapsed.as_secs_f64()
             );
         }
     } else if verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Output written in {:.2}s",
             write_start.elapsed().as_secs_f64()
         );
@@ -6412,8 +6425,8 @@ pub fn run(
                 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:329-332
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ =
                         crate::report::archive::write_error_archive(handle, &lines, &mut report);
                 }
@@ -8265,9 +8278,11 @@ impl SubjectCtx<'_> {
     /// stage of `search_subject` before it searches the subject (`prelim_subject::prelim_subject`,
     /// `traceback_subject::traceback_subject`). No NCBI counterpart (a LOSAT diagnostic line).
     fn debug_cutoffs(&self, cutoff_scores: &[i32]) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[BLASTN_DEBUG] Subject {} (len={}): cutoff_scores={:?}",
-            self.s_id, self.s_len_full, cutoff_scores
+            self.s_id,
+            self.s_len_full,
+            cutoff_scores
         );
     }
 }
@@ -9603,7 +9618,7 @@ fn run_in_pool(
         }
         // The batch's LOSAT_TIMING block, where its search wrote it before.
         if !batch.timing.is_empty() {
-            eprint!("{}", batch.timing);
+            crate::report::ostream::diagnostic_post(batch.timing.as_bytes());
         }
         let mut batch_hit_lists = batch.hit_lists;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:264-275
@@ -11680,7 +11695,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     );
 
     if args.verbose {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
             approx_table_entries,
             max_q_off,
@@ -11978,7 +11993,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // Cutoff scores are computed per subject in the main loop; no global map needed.
 
     if args.verbose {
-        eprintln!("Searching...");
+        crate::report::ostream::diag_line!("Searching...");
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-501

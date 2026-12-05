@@ -29,3 +29,84 @@ Conserved Domain Database: domqid
 Database: dommain
            3 sequences; 60 total letters
 
+Results from domain search
+
+
+Query= myprof my pd query
+
+Length=18
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+myprof my pd query                                                    33.2    3e-10
+
+
+>myprof my pd query
+Length=18
+
+ Score = 33.2 bits (77),  Expect = 3e-10, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.140    0.408    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1080
+
+
+Query= myprof my pd query
+
+Length=18
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P00002.1 main protein 2                                               30.4    4e-09
+
+
+>P00002.1 main protein 2
+Length=18
+
+ Score = 30.4 bits (68),  Expect = 4e-09, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.176    0.545    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0539    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1080
+
+
+Conserved Domain  Database: domqid
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: dommain
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

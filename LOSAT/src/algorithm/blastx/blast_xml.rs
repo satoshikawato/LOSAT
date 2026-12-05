@@ -796,6 +796,8 @@ impl SideState {
 impl Drop for SideState {
     fn drop(&mut self) {
         if !self.discarded {
+            // The run's error is decided: a file that fails here ends the run through its report
+            // stream (`report::ostream::write_side_file`, `Core::end`), not through this error.
             let _ = self.write_held();
         }
     }

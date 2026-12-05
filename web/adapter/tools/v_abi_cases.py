@@ -1510,15 +1510,17 @@ def makeblastdb() -> list[dict]:
     add("logfile", "-in pq.faa -dbtype prot -out db -logfile mk.log")
     add("logfile.append", "-in pq.faa -dbtype prot -out db -logfile mk.log", published=with_log)
     # The device model of `-logfile` (abi_v2.md §4): devices, a file outside the run's folder, names that do not open.
-    for case_id, name in (("dev_null", "/dev/null"), ("dev_stdout", "/dev/stdout"), ("dev_stderr", "/dev/stderr"),
-                          ("dev_full", "/dev/full"), ("outside", "/tmp/<id>.log")):
-        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}")
+    # A log that cannot be written (`/dev/full`) ends the run with exit status 6, as the command line's run ends.
+    for case_id, name, expect in (("dev_null", "/dev/null", None), ("dev_stdout", "/dev/stdout", None),
+                                  ("dev_stderr", "/dev/stderr", None), ("dev_full", "/dev/full", "failure"),
+                                  ("outside", "/tmp/<id>.log", None)):
+        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}", expect)
     add("logfile.outside.threaded", "-in pq.faa -dbtype prot -out db -logfile /tmp/<id>.log", threaded=True)
     add("logfile.nodir", "-in pq.faa -dbtype prot -out db -logfile nodir/mk.log", "failure")
     add("logfile.folder", "-in pq.faa -dbtype prot -out db -logfile sub", "failure", published=with_folder)
     # The other names outside the run's folder, in a folder that neither machine has: the CLI's answer there (§3, §4;
-    # a missing mask file is ignored with a message, and the GI-mask and metadata files that do not open are not
-    # written, exit status 0, as on the command line).
+    # a missing mask file is ignored with a message and `-metadata_output_prefix` only names the files in the metadata,
+    # exit status 0; a GI-mask file that does not open ends the run with exit status 6, as on the command line).
     missing = "/losat-v-abi-missing"
     for case_id, words, expect in (
             ("in", f"-in {missing}/x.fna -dbtype nucl -out db", "failure"),
@@ -1526,7 +1528,7 @@ def makeblastdb() -> list[dict]:
             ("mask_data", f"-in mask/nucl.fna -dbtype nucl -mask_data {missing}/d.asnb -out db", None),
             ("taxid_map", f"-in ns.fna -dbtype nucl -parse_seqids -taxid_map {missing}/t.txt -out db", "failure"),
             ("gi_mask_name", f"-in gi/nucl.fa -dbtype nucl -parse_seqids -title t -mask_data gi/dust.asnb -gi_mask "
-                             f"-gi_mask_name {missing}/m -out db", None),
+                             f"-gi_mask_name {missing}/m -out db", "failure"),
             ("metadata_output_prefix", f"-in pq.faa -dbtype prot -out db -metadata_output_prefix {missing}/", None)):
         add(f"outside_missing.{case_id}", words, expect)
     # A database outside the run's folder where the model's user makes files (abi_v2.md §4; line NP WW4i, 2026-11-28;

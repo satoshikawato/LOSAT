@@ -87,7 +87,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         error
     } else if error.downcast_ref::<NativeError>().is_some_and(|e| {
         (e.exit == 1 && e.message.starts_with(b"Command line argument error"))
-            || (e.exit == 6 && e.message == b"BLAST failed to write output\n")
+            || (e.exit == 6 && e.message.ends_with(b"BLAST failed to write output\n"))
             || (e.exit == 3 && e.message.starts_with(ENGINE_ERROR.as_bytes()))
             || (e.exit == 2 && e.message.starts_with(DATABASE_ERROR.as_bytes()))
             || e.exit == 255
@@ -97,7 +97,8 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:199-202
         // An outfmt 13 or 14 side file NCBI cannot open (`CArgException`, exit status 1), a
         // write to one that fails (`framing::side_file_write_error`; on the command line NCBI's
-        // write fault, which `CATCH_ALL` swallows: exit status 0, `ostream::write_side_file`),
+        // write fault, which NCBI's `CATCH_ALL` swallows with exit status 0, ends LOSAT's run as
+        // a failed write after its post, `ostream::write_side_file`),
         // NCBI's engine error made
         // already (`blast_xml::matrix::unsupported_score_matrix`), or any exception of NCBI's
         // that a report raises and that ends the program through `CATCH_ALL`'s `CException`
@@ -2578,7 +2579,7 @@ pub(super) fn run_query_batches(
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
                     // threads, at one place a thread.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
-                        Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
+                        Some(k) => super::search::x_bx_mem::flow_bounds(k),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
                     };
                     let x_ahead =
@@ -2599,7 +2600,7 @@ pub(super) fn run_query_batches(
                     &|queries: &[super::input::FastaRecord],
                       layout: Option<&std::sync::Arc<ReaderBatchShape>>| match layout {
                         Some(layout) => prepare_unit(queries, layout, options, search_subjects),
-                        None => prepare_lone_unit(queries, options, false),
+                        None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
                         let queries = unit.queries();
@@ -2950,8 +2951,8 @@ pub fn run(
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:307-310
                     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:232-235
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ = crate::report::archive::write_error_archive(handle, &lines, writer);
                 }
             }
@@ -3472,8 +3473,10 @@ fn x_flow(
                 }
                 // The receiver is gone only when the run already ended at an error.
                 let _ = sender.send((index, searched));
+                crate::utils::threading::x_flow_wake();
                 self.release(scope, &sender);
             });
+            crate::utils::threading::x_flow_wake();
         }
     }
     debug_assert!(rayon::current_thread_index().is_some());
@@ -3563,23 +3566,27 @@ fn x_flow(
                     }
                 }
                 let x_t = super::x_timing::lap();
+                let seen = crate::utils::threading::x_flow_seq();
                 if let Some(rayon::Yield::Executed) = rayon::yield_now() {
                     let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
                     super::x_timing::run_add(XRun::FlowJobs, 1);
                     super::x_timing::run_add(XRun::Search, x_ns);
                 } else {
                     // No task is pending now: the unwritten batches are searched on other
-                    // threads (each sends its result once). Wait for a result, but look for
-                    // pending work again soon: a batch searched alone hands out parts of its
-                    // search as it goes.
-                    match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
-                        Ok((index, searched)) => {
-                            state.borrow_mut().searched.insert(index, searched);
+                    // threads (each sends its result once). Wait on the flow wakeup signal so
+                    // newly spawned build/scan/prepare work or a finished batch wakes this
+                    // worker immediately instead of polling on a 1 ms timer.
+                    let mut got = None;
+                    crate::utils::threading::x_flow_wait(seen, || {
+                        if let Ok(item) = receiver.try_recv() {
+                            got = Some(item);
+                            true
+                        } else {
+                            false
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            unreachable!("the reading thread keeps a sender")
-                        }
+                    });
+                    if let Some((index, searched)) = got {
+                        state.borrow_mut().searched.insert(index, searched);
                     }
                     let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
                     super::x_timing::run_add(XRun::Search, x_ns);
@@ -3608,6 +3615,7 @@ fn x_flow(
                             }
                         });
                     }
+                    crate::utils::threading::x_flow_wake();
                 }
                 for unit in units {
                     {

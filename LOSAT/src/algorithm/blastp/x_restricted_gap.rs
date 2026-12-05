@@ -177,7 +177,7 @@ pub fn print_summary() {
     let fast = FAST_CALLS.load(Ordering::Relaxed);
     let fallback = FALLBACK_CALLS.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!("[X_STATS] BPGAP fast={fast} not_taken={fallback}");
+        crate::report::ostream::diag_line!("[X_STATS] BPGAP fast={fast} not_taken={fallback}");
     }
 }
 

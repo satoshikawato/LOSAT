@@ -1748,6 +1748,7 @@ pub(super) fn write_pairwise(
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
+                report_view.held.found_records(),
             )
             .map_err(crate::cli::NativeError::of_writer)?;
             continue;
@@ -1782,6 +1783,8 @@ pub(super) fn write_pairwise(
                 .map(|sequences| sequences as &dyn crate::report::query_anchored::ReportSequences),
             html_masks.as_deref(),
             hit_loads,
+            // The found queries' records in their subjects' places (line RG item X7-3).
+            report_view.held.found_records(),
         )
         // A subject whose load throws may end the run there (`x_pairwise_par::alignment_end`).
         .map_err(crate::cli::NativeError::of_writer)?;
@@ -1929,6 +1932,7 @@ fn write_phi_window(
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
+                report_view.held.found_records(),
             )
         })
         .map_err(crate::cli::NativeError::of_writer)?;

@@ -746,7 +746,7 @@ fn written_finds_follow_each_programs_rule() {
             BlastpApp::Rpsblast,
             None,
             false,
-            WrittenFinds::GeneratedOnly,
+            WrittenFinds::All,
         ),
     ] {
         assert_eq!(case(app, psi, phi), expected, "{name}");
@@ -3807,4 +3807,26 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+}
+
+// The holders' letters reach as far as every reader of an HSP reads them
+// (`report_prep::subject_read_end`, which `HeldLetters::holders` reads them up to): its own end,
+// or that of its edit script where that reaches further (a PHI-BLAST HSP whose Seq-align ends past
+// its own end, `BlastpHsp::seqalign_ends`), where a read up to its own end would show gap
+// residues for the holder's letters.
+#[test]
+fn the_holders_letters_reach_the_end_of_every_position_read() {
+    use GapEditOp::{Del, Ins, Sub};
+    let end =
+        |s, ops| report_prep::subject_read_end(&BlastpHsp::from_hit(row_hit((1, 10), s, ops)));
+    // Positions 11-20 (1-based), ungapped or gapped: their end.
+    assert_eq!(end((11, 20), None), 20);
+    assert_eq!(
+        end((11, 20), Some(vec![Sub(5), Del(2), Sub(3), Ins(2)])),
+        20
+    );
+    // An edit script that reads 4 positions past the HSP's own end: the script's end.
+    assert_eq!(end((11, 20), Some(vec![Sub(10), Del(4)])), 24);
+    // An HSP of length 0 (no column): its start.
+    assert_eq!(end((11, 10), Some(Vec::new())), 11);
 }

@@ -284,6 +284,13 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.losat_write_failure({"covers": "a | device: out-full"}))
         self.assertEqual(db_fixtures.device_mode({"covers": "a | device: fsize=10 | losat-write-failure"}),
                          "fsize=10")
+        # A row without a device (the object manager's failed stream): its error archive gains an empty message.
+        archive = (b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n'
+                   + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(archive),
+                         b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n    },\n'
+                         b'    {\n      code 2,\n      message ""\n' + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(b"Query= q\n"), b"Query= q\n")
         # NCBI's stderr before its report of the exception at which it stops: a C++ exception's, or the
         # application's report of an engine exception (line RG item X7-1r), whichever comes first.
         self.assertEqual(db_fixtures.exception_report_at(b"t\nError: NCBI C++ Exception:\n"), 2)

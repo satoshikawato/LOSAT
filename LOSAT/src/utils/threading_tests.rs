@@ -97,3 +97,65 @@ fn searches_of_a_run_share_its_pool() {
         )
     );
 }
+
+// No NCBI counterpart (scheduling only): the wait of `blastx::native::x_flow`'s writing thread
+// (`x_flow_wait`; line RG item X-K1, PR #1893 review 2). A wakeup after `seen` ends it before it
+// asks for a result; a ready result ends it; a sleeper is woken by `x_flow_wake` (the sleeps here
+// last up to `LONG`, not `FALLBACK_TIMEOUT`, so a lost wakeup fails the test); without a wakeup it
+// ends after `FALLBACK_TIMEOUT`. Other tests of the process may wake it too, which only ends a wait
+// sooner.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn flow_wait_ends_at_a_wakeup_or_a_ready_result() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    const LONG: Duration = Duration::from_secs(60);
+    const SOON: Duration = Duration::from_secs(30);
+
+    let seen = x_flow_seq();
+    x_flow_wake();
+    assert_ne!(x_flow_seq(), seen, "a wakeup advances the generation");
+    let t0 = Instant::now();
+    x_flow_signal::wait_up_to(
+        seen,
+        || -> bool { panic!("a wakeup after `seen` ends the wait first") },
+        LONG,
+    );
+    assert!(t0.elapsed() < SOON, "a wakeup before the wait");
+
+    let t0 = Instant::now();
+    x_flow_signal::wait_up_to(x_flow_seq(), || true, LONG);
+    assert!(t0.elapsed() < SOON, "a ready result");
+
+    // `has_ready`'s second call is made under the signal's lock with the sleeper counted, right
+    // before it sleeps; the wakeup takes that lock, so it comes while the sleeper sleeps.
+    let sleeping = AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let seen = x_flow_seq();
+    let slept = std::thread::scope(|scope| {
+        let sleeper = scope.spawn(|| {
+            let t0 = Instant::now();
+            x_flow_signal::wait_up_to(
+                seen,
+                || {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                        sleeping.store(true, Ordering::SeqCst);
+                    }
+                    false
+                },
+                LONG,
+            );
+            t0.elapsed()
+        });
+        while !sleeping.load(Ordering::SeqCst) && !sleeper.is_finished() {
+            std::thread::yield_now();
+        }
+        x_flow_wake();
+        sleeper.join().expect("the sleeper")
+    });
+    assert!(slept < SOON, "the sleeper slept {slept:?} after the wakeup");
+
+    let t0 = Instant::now();
+    x_flow_wait(x_flow_seq(), || false);
+    assert!(t0.elapsed() < SOON, "no wakeup: the fallback timeout");
+}

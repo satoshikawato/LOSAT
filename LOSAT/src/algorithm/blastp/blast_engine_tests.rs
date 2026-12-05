@@ -3198,16 +3198,17 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
 
 // No NCBI counterpart: chooses LOSAT's blocks. EXPERIMENT (LOSAT_X_BPQBLOCK), line RG item
 // X-bxmem-r: whether the plan's one block of letters is split on its words
-// (`x_aa_one_block_splits`) is the same test for both tables: it is whether `x_word_blocks` closes
-// that block in more than one, for the compressed table (blastp-fast at its threshold and at a
-// lowered one) and the standard one (words of 3 and of 4), with batches of one query each, on one
-// thread and on three; a plan of one batch never splits.
+// (`x_aa_one_block_splits`) is, for the standard table (words of 3 and of 4), whether
+// `x_word_blocks` closes that block in more than one, with batches of one query each, on one
+// thread and on three; a plan of one batch never splits. The compressed table's one block of
+// letters is never split there (blastp-fast at its threshold and at a lowered one): its blocks
+// are closed in their build by the block search (`x_batch_blocks`), with no count before.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
     ignore = "needs threads: a build without the parallel feature has none"
 )]
-fn test_x_aa_one_block_splits_where_the_word_blocks_split_for_both_tables() {
+fn test_x_aa_one_block_splits_where_the_word_blocks_split() {
     let records = x_block_test_records(&[1000usize; 12]);
     let input = seq_range::QueryInput::whole(&records);
     let mut args = make_blastp_args();
@@ -3248,9 +3249,10 @@ fn test_x_aa_one_block_splits_where_the_word_blocks_split_for_both_tables() {
                     })
                     .expect("pool")
                     .expect("blocks");
+                let standard = args.lookup_table_type == BlastpLookupTableType::AaLookupTable;
                 assert_eq!(
                     split,
-                    blocks.len() > 1,
+                    standard && blocks.len() > 1,
                     "{what}, {threads} threads: {blocks:?}"
                 );
             }
@@ -3265,11 +3267,7 @@ fn test_x_aa_one_block_splits_where_the_word_blocks_split_for_both_tables() {
         .filter(|&&(_, split)| split)
         .map(|&(name, _)| name)
         .collect();
-    assert_eq!(
-        split,
-        ["blastp-fast at 11", "blastp word size 4"],
-        "{splits:?}"
-    );
+    assert_eq!(split, ["blastp word size 4"], "{splits:?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215

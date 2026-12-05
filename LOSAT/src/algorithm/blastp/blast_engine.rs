@@ -7608,6 +7608,30 @@ fn search(
         let x_xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
         let searched_in_blocks =
             crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
+                // The last checks of the block search, on the pool; when one fails, nothing has
+                // been written and the search of all queries below runs. First the blocks
+                // (`x_resolve_block_mode`): the lookup tables' words (`x_word_blocks`), or with
+                // the compressed table's in-build closing the build of the first block of a plan
+                // of one block of letters, whose table the search of all queries takes when that
+                // block holds every query (then no check below runs); then with `-db` the
+                // definition lines (`database::x_titles_allow_blocks` and the others below),
+                // with `-subject` the subjects' titles and names, and with outfmt 5 the queries'
+                // titles; with several outputs, the checks of every kind of report among them.
+                let block_letters = super::x_query_blocks::x_bp_qblock().unwrap_or(usize::MAX);
+                let Some(block_mode) = x_resolve_block_mode(
+                    &args,
+                    &searched_queries,
+                    &query_input,
+                    batch_size,
+                    &blocks,
+                    &all_batches,
+                    block_letters,
+                    pool,
+                    &x_initial_lookup,
+                ) else {
+                    super::x_query_blocks::x_reach_block_search(false);
+                    return Ok(false);
+                };
                 // Outfmt 0, 5, 6 and 7 (psiblast's too) prefetch the subjects of each
                 // batch, which with `taxdb.bti` on the search path reads their taxids and looks
                 // them up in the taxonomy database (`ListedTitles::prefetch_messages`); a refusal
@@ -7707,22 +7731,6 @@ fn search(
                     super::x_query_blocks::x_reach_block_search(false);
                     return Ok(false);
                 }
-
-                let block_letters = super::x_query_blocks::x_bp_qblock().unwrap_or(usize::MAX);
-                let Some(block_mode) = x_resolve_block_mode(
-                    &args,
-                    &searched_queries,
-                    &query_input,
-                    batch_size,
-                    &blocks,
-                    &all_batches,
-                    block_letters,
-                    pool,
-                    &x_initial_lookup,
-                ) else {
-                    super::x_query_blocks::x_reach_block_search(false);
-                    return Ok(false);
-                };
 
                 super::x_query_blocks::x_reach_block_search(true);
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
@@ -8302,7 +8310,7 @@ fn x_query_block_plan(
         }
     }
     let query_batches = query_input.batches(batch_size);
-    let blocks = x_batch_blocks(args, queries, &query_batches)?;
+    let blocks = x_batch_blocks(args, queries, &query_batches, true)?;
     x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
         kinds,
         blocks,
@@ -8379,11 +8387,7 @@ fn x_resolve_block_mode(
     pool: &crate::utils::threading::SearchPool<'_>,
     x_initial_lookup: &std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>>,
 ) -> Option<XBlockRunMode> {
-    let dynamic_compressed = args.lookup_table_type
-        == BlastpLookupTableType::CompressedAaLookupTable
-        && x_bpclut_on()
-        && x_bpffill_on();
-    if dynamic_compressed {
+    if x_cut_in_build(args) {
         if blocks.len() == 1 {
             let first = x_lookup_ahead::x_build_next_compressed_block(
                 args,
@@ -8419,28 +8423,40 @@ fn x_resolve_block_mode(
 /// `query_batches`, which are batches of the whole input) closed on their letters
 /// (`x_query_blocks::x_query_blocks` with `x_bp_qblock`), where there is more than one, or one
 /// block of letters whose standard table's words pass the most of a block (`x_aa_one_block_splits`;
-/// the blocks are then closed on their words on the search's pool, `x_word_blocks`); `None`
-/// otherwise (the switch off, a batch the blocks cannot take). The blocks of the block search
-/// (`x_query_block_plan`, with the checks of its reports) and of the preliminary stage of the
-/// search of all queries (`x_prelim_block_plan`).
+/// the blocks are then closed on their words on the search's pool, `x_word_blocks`), or, for the
+/// block search (`closed_in_build`) of a compressed table closed in its build (`x_cut_in_build`),
+/// one block of letters of more than one batch (`x_resolve_block_mode` builds its first block);
+/// `None` otherwise (the switch off, a batch the blocks cannot take). The blocks of the block
+/// search (`x_query_block_plan`, with the checks of its reports) and of the preliminary stage of
+/// the search of all queries (`x_prelim_block_plan`, which closes no block in its build).
 fn x_batch_blocks(
     args: &ResolvedBlastpArgs,
     queries: &[FastaRecord],
     query_batches: &[seq_range::RangedBatch],
+    closed_in_build: bool,
 ) -> Option<Vec<std::ops::Range<usize>>> {
     let block_letters = super::x_query_blocks::x_bp_qblock()?;
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     let blocks =
         super::x_query_blocks::x_query_blocks(query_batches, &lengths, block_letters, None)?;
-    let may_split = if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable
-        && x_bpclut_on()
-        && x_bpffill_on()
-    {
+    // The block search (`closed_in_build`) of the compressed table closes its blocks in their
+    // build (`x_cut_in_build`), with no count before: any plan of more than one batch may split.
+    let may_split = if closed_in_build && x_cut_in_build(args) {
         query_batches.len() > 1
     } else {
         x_aa_one_block_splits(args, queries, query_batches)
     };
     (blocks.len() > 1 || may_split).then_some(blocks)
+}
+
+// No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
+/// Whether the block search closes the compressed table's blocks in their build
+/// (`x_lookup_ahead::x_build_next_compressed_block`, the 4 B record fill), with no count of their
+/// words before.
+fn x_cut_in_build(args: &ResolvedBlastpArgs) -> bool {
+    args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable
+        && x_bpclut_on()
+        && x_bpffill_on()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-219
@@ -8480,7 +8496,7 @@ fn x_prelim_block_plan(
         let blocks = super::x_query_blocks::x_query_blocks(&query_batches, &lengths, 0, None)?;
         return (blocks.len() > 1).then_some(blocks);
     }
-    let blocks = x_batch_blocks(args, queries, &query_batches)?;
+    let blocks = x_batch_blocks(args, queries, &query_batches, false)?;
     let (blocks, _) = x_word_blocks(args, queries, query_input, batch_size, &blocks, pool)?;
     (blocks.len() > 1).then_some(blocks)
 }
@@ -8598,26 +8614,50 @@ fn x_word_blocks(
     blocks: &[std::ops::Range<usize>],
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Option<(Vec<std::ops::Range<usize>>, Vec<u64>)> {
+    use crate::algorithm::tblastx::lookup::compressed::{
+        CompressedWordCount, COMPRESSED_HITS_PER_BACKBONE_CELL,
+    };
     if args.lookup_table_type != BlastpLookupTableType::CompressedAaLookupTable {
         return Some(
             x_aa_word_blocks(args, queries, query_input, batch_size, pool)
                 .unwrap_or_else(|| (blocks.to_vec(), Vec::new())),
         );
     }
-    let counter = x_compressed_word_counter(args)?;
+    // The threshold as the table is built (`run_call`), with the words of the search's
+    // matrix (`blastp_matrix_compressed_lookup` builds another matrix's table).
+    let counter = CompressedWordCount::new_of(
+        args.scoring.matrix,
+        args.word_size,
+        crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
+    )?;
     let query_batches = query_input.batches(batch_size);
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     // A batch that NCBI splits has no table, and no block's table holds its words
     // (`CallTableWords`): it counts no word.
     let tabled = CallTableWords::of(args, &query_batches, &lengths, false).ok()?;
+    // The words of all letters of the queries: the lookup query
+    // (`encode_protein_query_frame_with_seg`) has the same letters, and its lookup segments
+    // (`build_lookup_segments_for_context`) leave out those that SEG or `-lcase_masking` mask, so
+    // a block's table (or a chunk's) holds at most these words (all of them without masks).
+    // Counting the masked letters too only closes such a block earlier and reserves room that its
+    // table does not fill (`x_block_appends`) and never touches.
+    fn letters(query: &EncodedProtein) -> &[u8] {
+        &query.aa_seq[1..query.aa_seq.len() - 1]
+    }
     let words = |searched: &std::ops::Range<usize>| {
         if !tabled.holds_batch(searched) {
             return 0;
         }
-        x_compressed_batch_words(&counter, &queries[searched.clone()])
+        let encoded: Vec<EncodedProtein> = queries[searched.clone()]
+            .iter()
+            .map(|record| encode_protein_sequence(record.seq()))
+            .collect();
+        counter.batch_words(&mut encoded.iter().map(letters))
     };
     let batch_words: Vec<u64> = x_each_batch_on(&query_batches, pool, &words);
-    let most = x_compressed_most_words(&counter, &batch_words);
+    let most = (COMPRESSED_HITS_PER_BACKBONE_CELL as u64)
+        .saturating_mul(counter.backbone_cells())
+        .saturating_add(batch_words.iter().copied().max().unwrap_or(0));
     let blocks = super::x_query_blocks::x_query_blocks(
         &query_batches,
         &lengths,
@@ -8626,58 +8666,6 @@ fn x_word_blocks(
     )?;
     let block_words = x_block_words_of(&query_batches, &batch_words, &blocks);
     Some((blocks, block_words))
-}
-
-// No NCBI counterpart: the counts of `x_word_blocks` and `x_aa_one_block_splits` for compressed
-// tables (used when the 4 B record fill is off or in unit tests).
-fn x_compressed_batch_words(
-    counter: &crate::algorithm::tblastx::lookup::compressed::CompressedWordCount,
-    queries: &[FastaRecord],
-) -> u64 {
-    let encoded: Vec<EncodedProtein> = queries
-        .iter()
-        .map(|record| encode_protein_sequence(record.seq()))
-        .collect();
-    let mut letters = encoded
-        .iter()
-        .map(|query| &query.aa_seq[1..query.aa_seq.len() - 1]);
-    counter.batch_words(&mut letters)
-}
-
-// No NCBI counterpart: the most words of a block of the compressed table (`x_word_blocks`,
-// `x_aa_one_block_splits`).
-fn x_compressed_most_words(
-    counter: &crate::algorithm::tblastx::lookup::compressed::CompressedWordCount,
-    batch_words: &[u64],
-) -> u64 {
-    (crate::algorithm::tblastx::lookup::compressed::COMPRESSED_HITS_PER_BACKBONE_CELL as u64)
-        .saturating_mul(counter.backbone_cells())
-        .saturating_add(batch_words.iter().copied().max().unwrap_or(0))
-}
-
-// No NCBI counterpart: keeps the compressed word counter for the process when `x_word_blocks` runs.
-fn x_compressed_word_counter(
-    args: &ResolvedBlastpArgs,
-) -> Option<Arc<crate::algorithm::tblastx::lookup::compressed::CompressedWordCount>> {
-    use crate::algorithm::tblastx::lookup::compressed::CompressedWordCount;
-    type Kept = Option<((ScoringMatrix, usize, i32), Arc<CompressedWordCount>)>;
-    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
-    let key = (
-        args.scoring.matrix,
-        args.word_size,
-        crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
-    );
-    let mut kept = KEPT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((kept_key, counter)) = kept.as_ref() {
-        if *kept_key == key {
-            return Some(Arc::clone(counter));
-        }
-    }
-    let counter = Arc::new(CompressedWordCount::new_of(key.0, key.1, key.2)?);
-    *kept = Some((key, Arc::clone(&counter)));
-    Some(counter)
 }
 
 // No NCBI counterpart: the sums of `x_word_blocks` and `x_aa_word_blocks`; they change no value NCBI
@@ -8856,50 +8844,33 @@ fn x_aa_one_block_splits(
     queries: &[FastaRecord],
     query_batches: &[seq_range::RangedBatch],
 ) -> bool {
-    if query_batches.len() < 2 {
+    if args.lookup_table_type != BlastpLookupTableType::AaLookupTable {
         return false;
     }
-    let standard = args.lookup_table_type == BlastpLookupTableType::AaLookupTable;
-    if standard {
-        let letters: u64 = queries.iter().map(|record| record.seq().len() as u64).sum();
-        let cells = (crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as u64)
-            .saturating_pow(args.word_size as u32);
-        if letters.saturating_mul(cells) <= X_AA_BLOCK_WORDS_FLOOR {
-            return false;
-        }
+    let letters: u64 = queries.iter().map(|record| record.seq().len() as u64).sum();
+    let cells = (crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as u64)
+        .saturating_pow(args.word_size as u32);
+    if letters.saturating_mul(cells) <= X_AA_BLOCK_WORDS_FLOOR {
+        return false;
     }
+    let Some(counter) = x_aa_word_counter(args) else {
+        return false;
+    };
     // A batch that NCBI splits adds no word to the table (`CallTableWords`).
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     let Ok(tabled) = CallTableWords::of(args, query_batches, &lengths, false) else {
         return false;
     };
-    let count_batches = |words: &dyn Fn(&[FastaRecord]) -> u64| -> Vec<u64> {
-        query_batches
-            .iter()
-            .map(|batch| match queries.get(batch.searched.clone()) {
-                Some(queries) if tabled.holds_batch(&batch.searched) => words(queries),
-                _ => 0,
-            })
-            .collect()
-    };
-    let (batch_words, most) = if standard {
-        let Some(counter) = x_aa_word_counter(args) else {
-            return false;
-        };
-        let batch_words =
-            count_batches(&|queries: &[FastaRecord]| x_aa_batch_words(&counter, queries));
-        let most = x_aa_most_words(&counter, &batch_words);
-        (batch_words, most)
-    } else {
-        let Some(counter) = x_compressed_word_counter(args) else {
-            return false;
-        };
-        let batch_words =
-            count_batches(&|queries: &[FastaRecord]| x_compressed_batch_words(&counter, queries));
-        let most = x_compressed_most_words(&counter, &batch_words);
-        (batch_words, most)
-    };
-    batch_words.iter().sum::<u64>() > most
+    let batch_words: Vec<u64> = query_batches
+        .iter()
+        .map(|batch| match queries.get(batch.searched.clone()) {
+            Some(queries) if tabled.holds_batch(&batch.searched) => {
+                x_aa_batch_words(&counter, queries)
+            }
+            _ => 0,
+        })
+        .collect();
+    batch_words.iter().sum::<u64>() > x_aa_most_words(&counter, &batch_words)
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the outfmt 0 report of the search of all queries refuses a

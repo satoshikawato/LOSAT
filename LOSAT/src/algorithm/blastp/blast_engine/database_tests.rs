@@ -2946,6 +2946,55 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// In one batch of one round NCBI's main reports' prefetch loads their subjects before the domain
+/// prefetch loads the domain hits, and with outfmt 13 to 16 the batch's last report is made in the
+/// next batch's scope (here the epilog's), so a load of the batch for that report answers only the
+/// batch's asks that come after it (`AskEntry::shows_load_of`; review 4 of line DBID item dlzpdb,
+/// S2, `1b.ab.f15`: `lcl|qa`'s `-db` hit `pdb|2xyz|B`, which the main prefetch loads, and the last
+/// report's domain hit `pdb|2XYZ|B`, `lcl|zzq`'s, each show their own sequence). It joins an ask
+/// made after it: `lcl|qa`'s `-db` hit where no prefetch loads it, `lcl|qa`'s domain hit where the
+/// main prefetch loads the last report's `-db` hit; and the two join where the batch's scope makes
+/// the last report too (outfmt 6, `1b.ab.f6`; a library call of outfmt 6 and 15).
+#[test]
+fn loader_answers_join_a_load_for_the_next_scope_only_to_later_asks_of_its_batch() {
+    let last = |ask: LoaderAsk| LoaderAsk {
+        last_report: true,
+        batch_load: true,
+        ..ask
+    };
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let main_read = loader_ask(false, false, 0, false);
+    // (the first query's ask, the last report's, the call's formats, the two join)
+    for (first, last_ask, last_report, joins) in [
+        (main_db, last(section_own), LastReport::NextBatch, false),
+        (main_read, last(section_own), LastReport::NextBatch, true),
+        (section_own, last(main_db), LastReport::NextBatch, true),
+        (main_db, last(section_own), LastReport::InBatch, true),
+        (main_db, last(section_own), LastReport::Both, true),
+    ] {
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[first, last_ask], [last_ask, first]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
     crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
         .clone()

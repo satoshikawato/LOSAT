@@ -7513,6 +7513,7 @@ struct ArchiveCheck {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-311
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:715-772
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
 /// `refuse_weak_reads`'s step of one query batch of an archive (outfmt 11; `records` the call's,
 /// as `archive_listed`, the run's for psiblast, whose calls hold every `-subject` record): the
 /// batch reads one by one or not, with its reads and its PSSM's (`refuse_weak_reads`'s), and

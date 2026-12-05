@@ -2,7 +2,8 @@
   `-parse_deflines`: a query batch that holds a query with its own letters and a repeat of an
   earlier record's Seq-id whose searched interval reads past that record's end (without DUST or
   WindowMasker in `blastn`) now gives NCBI BLAST+'s result instead of a refusal: the repeat posts
-  NCBI's message (`Sequence letters: cannot locate segment at ...` in LOSAT's words) and is not searched, the other
+  NCBI's message (`Sequence letters: cannot locate segment at ...` in LOSAT's words, also in the
+  message of `-outfmt 5`, 13, 14, 15 and 16) and is not searched, the other
   queries are searched, and the run ends with exit 0, in every output format and also with
   `-export_search_strategy`. A repeat read within its earlier record's letters is searched as NCBI
   searches it. `psiblast` with `-subject` or `-outfmt 5` now searches a repeat read within its

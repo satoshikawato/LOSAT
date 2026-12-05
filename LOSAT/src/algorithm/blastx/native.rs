@@ -83,7 +83,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         error
     } else if error.downcast_ref::<NativeError>().is_some_and(|e| {
         (e.exit == 1 && e.message.starts_with(b"Command line argument error"))
-            || (e.exit == 6 && e.message == b"BLAST failed to write output\n")
+            || (e.exit == 6 && e.message.ends_with(b"BLAST failed to write output\n"))
             || (e.exit == 3 && e.message.starts_with(ENGINE_ERROR.as_bytes()))
             || (e.exit == 2 && e.message.starts_with(DATABASE_ERROR.as_bytes()))
             || e.exit == 255
@@ -93,7 +93,8 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:199-202
         // An outfmt 13 or 14 side file NCBI cannot open (`CArgException`, exit status 1), a
         // write to one that fails (`framing::side_file_write_error`; on the command line NCBI's
-        // write fault, which `CATCH_ALL` swallows: exit status 0, `ostream::write_side_file`),
+        // write fault, which NCBI's `CATCH_ALL` swallows with exit status 0, ends LOSAT's run as
+        // a failed write after its post, `ostream::write_side_file`),
         // NCBI's engine error made
         // already (`blast_xml::matrix::unsupported_score_matrix`), or any exception of NCBI's
         // that a report raises and that ends the program through `CATCH_ALL`'s `CException`
@@ -2835,8 +2836,8 @@ pub fn run(
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:307-310
                     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:232-235
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ = crate::report::archive::write_error_archive(handle, &lines, writer);
                 }
             }

@@ -13963,6 +13963,19 @@ pub(crate) fn loader_keeps_header(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+/// Whether `CBlastDbDataLoader::x_GetOid`'s read of the header of the sequence `ordinal` of `db`
+/// that the lookup of a Seq-id gives (`GetSeqIDs`, before its test of the ids,
+/// [`loader_keeps_header`]) posts NCBI's warning of a UTF8String read for a VisibleString: the
+/// header holds such a string (`SeqDb::utf8_string_path`) and the run has not posted the warning
+/// (`utf8_posted`: `SeqDb::utf8_posted` of the scope's databases, as NCBI posts it once per
+/// process). The loader reads that header whether it then keeps the sequence or not (probe `u8b`
+/// of line DBID item dlz; cells `u1.gb.f15` and `u2.lcl.f15` of review 36 of line RG item X7-2c).
+/// LOSAT refuses such an ask (`ListedTitles::loader_shown`, `ScopeDatabase::serves`).
+pub(crate) fn loader_posts_utf8(db: &SeqDb, ordinal: u32, utf8_posted: bool) -> bool {
+    !utf8_posted && db.utf8_string_path(ordinal).is_some()
+}
+
 /// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).
 fn holds_loader_id<'a>(
     mut ids: impl Iterator<Item = &'a crate::seqid::ParsedSeqId>,

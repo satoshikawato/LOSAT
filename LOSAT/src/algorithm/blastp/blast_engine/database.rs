@@ -2640,12 +2640,7 @@ impl ListedTitles<'_> {
         // posted it (probe `u8b` of item dlz, also for a subject without parsed Seq-ids,
         // `u8b.pzn`): the place of that post among the call's loads is modelled for the loads of
         // the call's own database only (`SeqDb::scope_utf8_loads`), not for another loader's.
-        if !utf8_posted
-            && db
-                .location_of(ordinal)
-                .and_then(|at| db.utf8_string_path_at(at))
-                .is_some()
-        {
+        if shared::loader_posts_utf8(db, ordinal, utf8_posted) {
             return Err(refuse(
                 rank,
                 &format!(

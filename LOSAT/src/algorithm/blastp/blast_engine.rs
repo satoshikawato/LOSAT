@@ -6938,6 +6938,7 @@ fn refuse_held_xml2_reports(
             seqdb: domain.seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
+            other_database: Some(database.seqdb()),
         });
     }
     databases.push(ScopeDatabase {
@@ -6945,6 +6946,7 @@ fn refuse_held_xml2_reports(
         seqdb: database.seqdb(),
         lookup: main.0.as_ref(),
         indexed: main.1.as_ref(),
+        other_database: domain.map(|domain| domain.seqdb()),
     });
     let rounds = args
         .psi_rounds
@@ -7077,11 +7079,14 @@ fn held_report_maker(
 /// its generated ids), and deltablast's domain database (`-show_domain_hits`,
 /// `DeltaRun::scope_domain`); the writer, after it, asks with the record alone
 /// (`blast_xml::SubjectNameCache::dropped_hit`). `first`: the run's searched query of the call's
-/// first query (`BlastpRanges::searched_base`).
+/// first query (`BlastpRanges::searched_base`); `database`: the call's `-db`, whose posts of
+/// NCBI's warning of a UTF8String header the domain database's asks take into account
+/// (`ScopeDatabase::other_database`).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_hits(
     titles: &database::ListedTitles<'_>,
+    database: Option<&database::BlastpDatabase>,
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
@@ -7105,6 +7110,7 @@ fn refuse_dropped_hits(
             seqdb: side.database().seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
+            other_database: database.map(database::BlastpDatabase::seqdb),
         });
     // The run's searched queries, as the batches number them: the round calls' (psiblast's
     // rounds, deltablast's batches) `all_searched_queries`, else the call's from the run's first.
@@ -12390,6 +12396,7 @@ fn prefetch_call<'a>(
         .and_then(|()| match &listed_titles {
             Some(titles) if dropped => refuse_dropped_hits(
                 titles,
+                database,
                 &hit_lists,
                 &args,
                 query_records,

@@ -5,8 +5,8 @@
 //! record fill (`x_clut_direct.rs`), stopping a batch as soon as its words pass the remaining room
 //! (`k_most` plus the largest batch seen so far, minus `block_words`, where `k_most` is four hits
 //! per backbone cell: dev's bound). The words are those of all waves: Wave 0's records plus, with
-//! waves, the later waves' words counted without writing (`x_later_waves_words`), where a block can
-//! close (`x_waved_cut`).
+//! waves, the later waves' words counted without writing (`x_later_waves_words`) in every window
+//! of two or more batches, where a block can close (`x_waved_cut`).
 //!
 //! Exact algebraic identity: for `block_words` (sum of accepted batches before batch `b`),
 //! `max_batch` (largest batch seen so far), and `w` (words of batch `b`), the new sum stays
@@ -160,130 +160,26 @@ fn x_later_waves_words(
     count.0
 }
 
-// No NCBI counterpart: an upper bound on the words (all waves) of the offsets of `batch_locs`. An
-// offset adds at most its own cell plus the cells `a` whose score `S(a) = sum_i M[q_i][a_i]`
-// reaches the threshold `T`, and for any `lambda >= 0` their number is at most
-// `sum_a e^(lambda (S(a) - T)) = e^(-lambda T) prod_i sum_c e^(lambda M[q_i][c])` (Chernoff). One
-// `lambda` serves the window, the one that minimises the bound of its mean letter; an offset
-// with a letter outside the compressed alphabet has no words (`XWords::word_start`). The sum is
-// rounded up by a relative 1e-9, far above the rounding of the logarithms.
-fn x_words_upper_bound(
-    words: &XWords<'_>,
-    word_size: usize,
-    query: &[u8],
-    batch_locs: &[Vec<(i32, i32)>],
-) -> f64 {
-    use crate::utils::glibc_fma_libm::GlibcLibm;
-    let valid = |residue: u8| usize::from(words.compress_table[residue as usize]) < words.alphabet;
-    let mut letters = [0usize; BLASTAA_SIZE];
-    let mut offsets = 0usize;
-    for locs in batch_locs {
-        let _ = x_for_each_offset(word_size, query, locs, |_, word| {
-            offsets += 1;
-            for &residue in word {
-                letters[residue as usize] += 1;
-            }
-            true
-        });
-    }
-    if words.threshold == 0 || offsets == 0 {
-        // Only the own cell (`for_each_word_from` returns after it).
-        return offsets as f64;
-    }
-    let threshold = f64::from(words.threshold);
-    let row = |residue: usize| &words.matrix[residue][..words.alphabet];
-    let log_z = |residue: usize, lambda: f64| -> f64 {
-        let top = row(residue)
-            .iter()
-            .map(|&score| lambda * f64::from(score))
-            .fold(f64::NEG_INFINITY, f64::max);
-        top + row(residue)
-            .iter()
-            .map(|&score| (lambda * f64::from(score) - top).glibc_exp())
-            .sum::<f64>()
-            .glibc_ln()
-    };
-    let used: Vec<usize> = (0..BLASTAA_SIZE)
-        .filter(|&residue| letters[residue] != 0 && valid(residue as u8))
-        .collect();
-    let used_total: usize = used.iter().map(|&residue| letters[residue]).sum();
-    if used_total == 0 {
-        return 0.0;
-    }
-    let widest = used
-        .iter()
-        .flat_map(|&residue| row(residue).iter())
-        .map(|&score| score.unsigned_abs())
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    // The exponent of a mean word, convex in `lambda`: golden-section search on [0, 30 / widest].
-    let mean_exponent = |lambda: f64| -> f64 {
-        let sum: f64 = used
-            .iter()
-            .map(|&residue| letters[residue] as f64 * log_z(residue, lambda))
-            .sum();
-        word_size as f64 * sum / used_total as f64 - lambda * threshold
-    };
-    let ratio = (5f64.sqrt() - 1.0) / 2.0;
-    let (mut low, mut high) = (0.0, 30.0 / f64::from(widest));
-    for _ in 0..64 {
-        let left = high - ratio * (high - low);
-        let right = low + ratio * (high - low);
-        if mean_exponent(left) <= mean_exponent(right) {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    let lambda = (low + high) / 2.0;
-    let mut logs = [0f64; BLASTAA_SIZE];
-    for &residue in &used {
-        logs[residue] = log_z(residue, lambda);
-    }
-    let mut total = 0f64;
-    for locs in batch_locs {
-        let _ = x_for_each_offset(word_size, query, locs, |_, word| {
-            if word.iter().all(|&residue| valid(residue)) {
-                let exponent: f64 = word.iter().map(|&residue| logs[residue as usize]).sum();
-                total += (exponent - lambda * threshold).glibc_exp() + 1.0;
-            }
-            true
-        });
-    }
-    total * (1.0 + 1e-9)
-}
-
 // No NCBI counterpart: the cut of a block with waves (word sizes 6 and 7). Returns `k_most` and
 // the letters of the waves after wave 0 whose words Pass 1 counts (`x_later_waves_words`).
 // Dev's bound (`x_word_blocks`): four hits per cell of the whole backbone plus the largest batch,
-// on all waves' words. A block can close only before a batch after its first, and only when the
-// batches before it pass `k_most`: with one batch, or where `x_words_upper_bound` of all batches
-// but the last stays within `k_most` (`gate`), no batch closes the block, so Pass 1 does not
-// count (`usize::MAX`, the same blocks).
-#[allow(clippy::too_many_arguments)]
+// on all waves' words, so Pass 1 counts the later waves' words in every window of 2+ batches. A
+// window of one batch needs no count: a block closes only before a batch after its first (its
+// first batch always fits), so one batch is one block whatever its words, and the largest batch
+// comes from the finished waves (`x_finish_block_waves`). That is the cut's own definition, not a
+// rule on the data: `usize::MAX` and no count give the same block.
 fn x_waved_cut(
-    words: &XWords<'_>,
     header: &XHeader,
-    word_size: usize,
-    query: &[u8],
-    batch_locs: &[Vec<(i32, i32)>],
+    batches: usize,
     wave0: &XBucketWave,
     cut: bool,
     k_most_override: Option<usize>,
-    gate: bool,
 ) -> (usize, Option<std::ops::Range<u32>>) {
-    if !cut || batch_locs.len() <= 1 {
+    if !cut || batches <= 1 {
         return (usize::MAX, None);
     }
     let k_most =
         k_most_override.unwrap_or(COMPRESSED_HITS_PER_BACKBONE_CELL * (header.backbone_size - 1));
-    if gate
-        && x_words_upper_bound(words, word_size, query, &batch_locs[..batch_locs.len() - 1])
-            <= k_most as f64
-    {
-        return (usize::MAX, None);
-    }
     (k_most, Some(wave0.letters.end..header.alphabet as u32))
 }
 
@@ -1354,7 +1250,8 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
     let batch_runs = res.batch_runs;
     let mut max_batch_words = res.max_batch_words;
     // The appends of waves `1..waves` per run slot: with `batch_runs`, each accepted batch's words
-    // of all waves (Pass 1 counts them only where its block can close, `x_waved_cut`).
+    // of all waves (Pass 1 counts them in windows of 2+ batches, where a block can close,
+    // `x_waved_cut`).
     let later_runs: Vec<AtomicUsize> = (0..run_count).map(|_| AtomicUsize::new(0)).collect();
     let carry_out = res.carry;
     let first_cap = x_mapped_record_entries();
@@ -1552,9 +1449,9 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175, :1182-1242
-// Waved in-build block closing (word sizes 6 and 7): closes on all waves' words (`x_waved_cut`;
-// `gate` false counts them in every window of 2+ batches), then runs waves `1..waves` only on the
-// accepted batches' `word_starts`.
+// Waved in-build block closing (word sizes 6 and 7): closes on all waves' words (`x_waved_cut`,
+// counted in every window of 2+ batches), then runs waves `1..waves` only on the accepted
+// batches' `word_starts`.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
@@ -1569,7 +1466,6 @@ fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
     parts: usize,
     tasks: usize,
     k_most_override: Option<usize>,
-    gate: bool,
     max_appends: usize,
     wave_letters: usize,
     waves: usize,
@@ -1578,17 +1474,7 @@ fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
     kept_pv: Vec<u32>,
 ) -> (Option<XFlatBuild>, usize, usize, Option<XBlockCarry<BLOCK>>) {
     let wave0 = x_bucket_wave(0, wave_letters, header);
-    let (k_most, others) = x_waved_cut(
-        words,
-        header,
-        word_size,
-        query,
-        batch_locs,
-        &wave0,
-        true,
-        k_most_override,
-        gate,
-    );
+    let (k_most, others) = x_waved_cut(header, batch_locs.len(), &wave0, true, k_most_override);
     let res = x_pass1_close_block::<BLOCK, CHUNK, true>(
         words,
         word_size,
@@ -1637,7 +1523,6 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
     carry_in: Option<XBlockCarry<BLOCK>>,
     fill: XRecordFill<'_>,
     k_most_override: Option<usize>,
-    gate: bool,
     max_appends: Option<usize>,
 ) -> Option<(XFlatBuild, usize, usize, Option<XBlockCarry<BLOCK>>)> {
     let header = XHeader::new(word_size)?;
@@ -1693,7 +1578,6 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
             parts,
             tasks,
             k_most_override,
-            gate,
             max_appends,
             wave_letters,
             waves,
@@ -1774,17 +1658,7 @@ pub(crate) fn x_bp_compressed_block_pass1(
             )
         } else {
             let wave0 = x_bucket_wave(0, wave_letters, &header);
-            let (k_most, others) = x_waved_cut(
-                &words,
-                &header,
-                word_size,
-                query,
-                &batch_locs,
-                &wave0,
-                cut,
-                None,
-                true,
-            );
+            let (k_most, others) = x_waved_cut(&header, batch_locs.len(), &wave0, cut, None);
             x_pass1_close_block::<X_RECORD_BLOCK, X_COUNT_CHUNK, true>(
                 &words,
                 word_size,

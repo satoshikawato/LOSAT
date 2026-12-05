@@ -232,7 +232,6 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
                                 carry.take(),
                                 fill,
                                 Some(k_most),
-                                true,
                                 None,
                             )
                         })
@@ -380,7 +379,6 @@ fn a_case_b_batch_of_segments_shorter_than_a_word_fills_its_run_slot() {
                                 carry.take(),
                                 fill,
                                 Some(k_most),
-                                true,
                                 None,
                             )
                         })
@@ -595,7 +593,6 @@ fn build_blocks(
     query: &[u8],
     batch_locs: &[Vec<(i32, i32)>],
     k_most: Option<usize>,
-    gate: bool,
     threads: usize,
 ) -> Vec<(std::ops::Range<usize>, usize, XFlatCompressedLookup)> {
     let mut out = Vec::new();
@@ -620,7 +617,6 @@ fn build_blocks(
                         carry.take(),
                         fill,
                         k_most,
-                        gate,
                         None,
                     )
                 })
@@ -677,8 +673,7 @@ fn running_max_batch(counts: &[usize], want: &[std::ops::Range<usize>]) -> Vec<u
 // alone; a query without S or T has few Wave 0 records. With `k_most` at all of them the old
 // Wave-0 count never closes a block (one block), while the batches' words of all waves pass
 // dev's bound (`k_most` plus the largest batch): the cut must close the blocks where all waves'
-// words pass it, with the gate on and off, at 1 and 3 threads, and record the largest batch of
-// all waves.
+// words pass it, at 1 and 3 threads, and record the largest batch of all waves.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -720,158 +715,19 @@ fn waved_cut_counts_all_waves_where_wave0_records_fit() {
     );
     let want_max = running_max_batch(&all, &want);
     for threads in [1usize, 3] {
-        for gate in [true, false] {
-            let got = build_blocks(
-                name,
-                matrix,
-                word_size,
-                threshold,
-                &query,
-                &batch_locs,
-                Some(k_most),
-                gate,
-                threads,
-            );
-            let blocks: Vec<_> = got.iter().map(|(range, _, _)| range.clone()).collect();
-            let most: Vec<_> = got.iter().map(|&(_, most, _)| most).collect();
-            assert_eq!(blocks, want, "{name} t={threads} gate={gate}: blocks");
-            assert_eq!(
-                most, want_max,
-                "{name} t={threads} gate={gate}: largest batch"
-            );
-        }
-    }
-}
-
-// No NCBI counterpart: `x_words_upper_bound` is at least the words of all waves (own cells
-// included) of its batches, at word sizes 6 and 7, two matrices, the threshold 0 (own cells only)
-// and lowered to default thresholds, with letters outside the compressed alphabet.
-#[test]
-fn words_upper_bound_holds() {
-    let letters: Vec<u8> = (1u8..=27).collect();
-    for word_size in [6usize, 7] {
-        for matrix in [ScoringMatrix::Blosum62, ScoringMatrix::Blosum45] {
-            for threshold in [0i32, 1100, 1300, 1600, 2025, 2100] {
-                let mut rng = XorShift(0x1357_9bdf_2468_ace0 ^ (word_size as u64) << 40);
-                let mut query = vec![0u8];
-                let mut locs = Vec::new();
-                let mut batch_ends = Vec::new();
-                for len in [90usize, 5, 120, 70] {
-                    let start = query.len() as i32;
-                    for _ in 0..len {
-                        query.push(letters[rng.below(letters.len())]);
-                    }
-                    locs.push((start, (query.len() - 1) as i32));
-                    query.push(0u8);
-                    batch_ends.push(query.len() as i32);
-                }
-                let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
-                let exact: usize = batch_words(matrix, word_size, threshold, &query, &batch_locs)
-                    .iter()
-                    .sum();
-                let header = XHeader::new(word_size).expect("header");
-                let scores = matrix.score_matrix(header.alphabet).expect("matrix");
-                let info = CompressedNeighborInfo::new(&scores, header.alphabet);
-                let words = XWords::new(&header, threshold, &scores, &info);
-                let bound = x_words_upper_bound(&words, word_size, &query, &batch_locs);
-                assert!(
-                    bound >= exact as f64,
-                    "ws {word_size} {matrix:?} T {threshold}: bound {bound} < words {exact}"
-                );
-            }
-        }
-    }
-}
-
-// No NCBI counterpart: the gate of `x_waved_cut` changes the work, never the blocks. With `k_most`
-// at the window's upper bound the gate skips the count (`usize::MAX`), and the count, run with the
-// gate off, closes no block either; with dev's bound (no override) neither closes a block of this
-// small window. Both give the same blocks, tables and largest batch (all waves' words, from the
-// finished waves).
-#[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
-fn waved_cut_gate_keeps_the_blocks() {
-    for (word_size, threshold) in [(6usize, 1300i32), (6, 2100), (7, 1300), (7, 2025)] {
-        let name = format!("ws{word_size}-T{threshold}");
-        let matrix = ScoringMatrix::Blosum62;
-        let (query, locs, batch_ends) =
-            make_query_and_batches(0x2468_1357_aaaa_5555, &[140, 0, 120, 150, 130]);
-        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
-        let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
-        let header = XHeader::new(word_size).expect("header");
-        let scores = matrix.score_matrix(header.alphabet).expect("matrix");
-        let info = CompressedNeighborInfo::new(&scores, header.alphabet);
-        let words = XWords::new(&header, threshold, &scores, &info);
-        let wave0 = x_bucket_wave(0, x_wave_letters(&header, X_WAVE_CELLS), &header);
-        let bound = x_words_upper_bound(
-            &words,
+        let got = build_blocks(
+            name,
+            matrix,
             word_size,
+            threshold,
             &query,
-            &batch_locs[..batch_locs.len() - 1],
+            &batch_locs,
+            Some(k_most),
+            threads,
         );
-        let at_bound = bound.ceil() as usize;
-        for k_most in [None, Some(at_bound)] {
-            let cut = |gate| {
-                x_waved_cut(
-                    &words,
-                    &header,
-                    word_size,
-                    &query,
-                    &batch_locs,
-                    &wave0,
-                    true,
-                    k_most,
-                    gate,
-                )
-            };
-            if k_most.is_some() {
-                assert_eq!(
-                    cut(true),
-                    (usize::MAX, None),
-                    "{name} {k_most:?}: gate skips"
-                );
-            }
-            assert!(cut(false).1.is_some(), "{name} {k_most:?}: no gate counts");
-            let want = vec![0..batch_locs.len()];
-            let want_max = running_max_batch(&all, &want);
-            for threads in [1usize, 3] {
-                let on = build_blocks(
-                    &name,
-                    matrix,
-                    word_size,
-                    threshold,
-                    &query,
-                    &batch_locs,
-                    k_most,
-                    true,
-                    threads,
-                );
-                let off = build_blocks(
-                    &name,
-                    matrix,
-                    word_size,
-                    threshold,
-                    &query,
-                    &batch_locs,
-                    k_most,
-                    false,
-                    threads,
-                );
-                for (side, got) in [("on", &on), ("off", &off)] {
-                    let blocks: Vec<_> = got.iter().map(|(range, _, _)| range.clone()).collect();
-                    let most: Vec<_> = got.iter().map(|&(_, most, _)| most).collect();
-                    assert_eq!(blocks, want, "{name} {k_most:?} t={threads} gate {side}");
-                    assert_eq!(most, want_max, "{name} {k_most:?} t={threads} gate {side}");
-                }
-                flat_table_eq(
-                    &on[0].2,
-                    &off[0].2,
-                    &format!("{name} {k_most:?} t={threads}"),
-                );
-            }
-        }
+        let blocks: Vec<_> = got.iter().map(|(range, _, _)| range.clone()).collect();
+        let most: Vec<_> = got.iter().map(|&(_, most, _)| most).collect();
+        assert_eq!(blocks, want, "{name} t={threads}: blocks");
+        assert_eq!(most, want_max, "{name} t={threads}: largest batch");
     }
 }

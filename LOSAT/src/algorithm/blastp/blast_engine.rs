@@ -12405,23 +12405,27 @@ fn prefetch_call<'a>(
                 crate::blastinput::app::Program::Blastp,
             );
             let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
-            format
-                .refusal
-                .check(crate::report::db_subject::refuse_weak_reads(
-                    if archive { call_believed } else { believed },
-                    lookups,
-                    held.format(index),
-                    batches.report_batches().map(|(batch, one_by_one)| {
-                        (
-                            one_by_one,
-                            crate::report::db_subject::SeqAlignReads::of_report(
-                                reads.format_loads(batch.clone(), rows),
-                            ),
-                            reads.pssm_reads(batch, archive),
-                        )
-                    }),
-                    args.app.name(),
-                ))?;
+            // A PSSM search's archive with `-subject` is NCBI's engine error, which lists no
+            // record and ends the run: nothing of the call is checked.
+            if !(archive && report_write::psi_archive_fails(&args, database.is_some())) {
+                format
+                    .refusal
+                    .check(crate::report::db_subject::refuse_weak_reads(
+                        if archive { call_believed } else { believed },
+                        lookups,
+                        held.format(index),
+                        batches.report_batches().map(|(batch, one_by_one)| {
+                            (
+                                one_by_one,
+                                crate::report::db_subject::SeqAlignReads::of_report(
+                                    reads.format_loads(batch.clone(), rows),
+                                ),
+                                reads.pssm_reads(batch, archive),
+                            )
+                        }),
+                        args.app.name(),
+                    ))?;
+            }
             // The format's run holds what its batches read (`db_subject::FormatRecordHits`).
             let queries = 0..hit_lists.len();
             held.format(index).add(

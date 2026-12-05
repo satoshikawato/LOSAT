@@ -1122,3 +1122,44 @@ fn a_later_format_holds_what_its_own_run_read_for_the_earlier_queries() {
     result.expect("outfmt 6 prefetches");
     assert!(!sinks[0].is_empty());
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:264-288
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-414
+// psiblast's round 2 with `-subject` writes NCBI's engine error as its archive, which lists no
+// record, and the run ends with exit 3 (`report_write::psi_archive_fails`). Probes x.ps.i2.B.p0,
+// p1 and pd and x.ps.i2.C.* (`blastdb-ids-20261021/R/ad77/s7dl/p/`, `run_x.sh`, NCBI BLAST+
+// 2.17.0: round 1's archive, then the error archive): LOSAT refused round 2's call, whose records
+// round 1 had read before its archive looked them up (line DBID s7dl fix 7). `pir||ABCD` first
+// (B), whose archive lists it for `pir|ABCD|`, and `pir|ABCD|` first (A).
+#[test]
+fn a_later_rounds_archive_of_subjects_is_the_engine_error_unchecked() {
+    for subject in [
+        "tests/db_search/x7s7/s_pb.fa",
+        "tests/db_search/x7s7/s_pa.fa",
+    ] {
+        let (result, sinks) = search_formats(
+            &[
+                "losat",
+                "psiblast",
+                "-query",
+                "tests/db_search/x7s7/q_pf.fa",
+                "-subject",
+                subject,
+                "-parse_deflines",
+                "-evalue",
+                "10",
+                "-num_iterations",
+                "2",
+            ],
+            &["11"],
+        );
+        let error = result
+            .expect_err("round 2's archive is the engine error")
+            .to_string();
+        assert!(
+            error.contains("Empty reference") && !error.contains("looks them up"),
+            "{subject}: {error}"
+        );
+        assert!(!sinks[0].is_empty(), "{subject}: round 1's archive");
+    }
+}

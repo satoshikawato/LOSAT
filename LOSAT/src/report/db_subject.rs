@@ -7292,6 +7292,9 @@ pub struct RecordHits {
     /// The records added since `kinds` last took them (`keyed`).
     unkeyed: Vec<usize>,
     kinds: HeldKinds,
+    /// Whether one of the run's calls so far wrote the run's first archive (outfmt 11), whose
+    /// lookups fixed each record's listing for the rest of the run (`refuse_archive_reads`).
+    archived: bool,
 }
 
 impl RecordHits {
@@ -7401,22 +7404,24 @@ pub fn refuse_weak_batches(
     program: &str,
 ) -> anyhow::Result<()> {
     let batches: Vec<(bool, SeqAlignReads)> = batches.into_iter().collect();
-    let mut none_held = RecordHits::default();
-    let earlier =
-        if lookups == RecordLookups::Archive && batches.iter().all(|(one_by_one, _)| *one_by_one) {
-            &mut none_held
-        } else {
-            earlier
-        };
+    // Nothing held, but whether the run's first archive is written (`RecordHits::archived`).
+    let mut none_held = RecordHits {
+        archived: earlier.archived,
+        ..RecordHits::default()
+    };
+    let none =
+        lookups == RecordLookups::Archive && batches.iter().all(|(one_by_one, _)| *one_by_one);
     refuse_weak_reads(
         records,
         Some(lookups),
-        earlier,
+        if none { &mut none_held } else { &mut *earlier },
         batches
             .into_iter()
             .map(|(one_by_one, batch)| (one_by_one, batch, std::iter::empty())),
         program,
-    )
+    )?;
+    earlier.archived |= none_held.archived;
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
@@ -7455,11 +7460,12 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
-    // The archive's list of the records (`archive_listed`), which each batch's archive writes.
+    // The archive's list of the records (`archive_listed`), which each batch's archive writes,
+    // and whether the run's first archive is written (by an earlier call, `RecordHits::archived`).
     let mut archive = match lookups {
         Some(RecordLookups::Archive) => Some(ArchiveCheck {
             listed: archive_listed(records, program)?,
-            loads_checked: false,
+            loads_checked: earlier.archived,
         }),
         _ => None,
     };
@@ -7487,12 +7493,18 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         }
         held.add(records, reads.iter().chain(pssm.iter().copied()));
     }
+    // The run's later calls follow the listing of its first archive, which this call's first
+    // batch wrote or an earlier call did (none where the call has no batch: no archive).
+    if archive.is_some_and(|archive| archive.loads_checked) {
+        earlier.archived = true;
+    }
     Ok(())
 }
 
 /// The archive's list of a call's records (`archive_listed`) and whether the loads before the
-/// call's first archive are checked (`refuse_loaded_before_archive`): the run's first archive
-/// fixes each record's listing, so the loads of the later batches change none.
+/// run's first archive are checked (`refuse_loaded_before_archive`), at the call's first batch or
+/// by an earlier call of the run (`RecordHits::archived`): the run's first archive fixes each
+/// record's listing, so the loads of the later batches and calls change none.
 struct ArchiveCheck {
     listed: Vec<usize>,
     loads_checked: bool,
@@ -7532,9 +7544,15 @@ struct ArchiveCheck {
 ///   (x.ps.i1.VU.B.pm, `pir||ABCD` loaded first, then `pir|ABCD|`: NCBI's bytes, line DBID item
 ///   VUB). Where such a batch makes a PSSM that reaches a file, its reads of the records that it
 ///   includes (`batches`, also in a batch that prefetches) are the next case's (z.ps.sp.VU.B.pm,
-///   whose second PSSM takes the letters of `pir||ABCD` for `pir|ABCD|`: refused). The loads of
-///   the run's earlier calls are checked as this call's at its first archive (an over-refusal
-///   where an earlier call's archive fixed the listing; psiblast with `-subject` runs one call);
+///   whose second PSSM takes the letters of `pir||ABCD` for `pir|ABCD|`: refused). The run's
+///   first archive may be an earlier call's (`RecordHits::archived`): psiblast with
+///   `-num_iterations` other than 1 runs each query, and each round, as its own call, and NCBI's
+///   scope lasts the run (`ResetScopeHistory` keeps it for `-subject`), so a later call's loads
+///   are not checked either (line DBID s7dl review 4, S1: v.ps.i2.0w.B.pm, whose first query has
+///   no hits and whose second query's prefetch loads both records; NCBI lists `pir||ABCD` for
+///   both, as in the cell of one round, `blastdb-ids-20261021/R/ad79/s7dlrv4/work/p/`). Where no
+///   earlier call wrote the archive, the loads of the run's earlier calls are checked as this
+///   call's at its first archive;
 /// - a PSSM made after the archive and written to a file (the next round's, where
 ///   `-num_iterations` makes one and `-out_pssm` or `-out_ascii_pssm` takes it at the top of that
 ///   round, or the last round's, `-save_pssm_after_last_round`; `batches` as `refuse_weak_reads`'s,
@@ -7542,11 +7560,14 @@ struct ArchiveCheck {
 ///   letters: refused. Its reads change no later archive's listing. A next round's PSSM without a
 ///   file reaches only that round's search, whose archive NCBI does not write with `-subject`
 ///   (round 1's archive, then exit 3, `Empty reference for CSearchDatabase`): its reads are not
-///   given (`RecordReads::pssm_reads` of blastp's report preparation; probes x.ps.i2.B and
-///   x.ps.i2.C, `blastdb-ids-20261021/R/ad77/s7dl/p/`, `run_x.sh`: NCBI's bytes and exit 3). deltablast writes its archive after a PSSM of
-///   subjects only
-///   where `-num_iterations` is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s
-///   empty reference), so its later calls' one record (`records`) never meets such a read.
+///   given (`RecordReads::pssm_reads` of blastp's report preparation), and that round's call is
+///   not checked: its archive is NCBI's engine error, which lists no record, and the run ends
+///   there (`report_write::psi_archive_fails` of blastp's engine; probes x.ps.i2.B and x.ps.i2.C,
+///   `blastdb-ids-20261021/R/ad77/s7dl/p/`, `run_x.sh`, at `PRE_FETCH_SEQS_LIMIT` 0, 1 and the
+///   default: NCBI's bytes and exit 3, which LOSAT refused as loaded by round 1, line DBID s7dl
+///   fix 7). deltablast writes its archive after a PSSM of subjects only where `-num_iterations`
+///   is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s empty reference), so
+///   its later calls' one record (`records`) never meets such a read.
 ///
 /// Probes of the merge of line DBID items s7wk-dl and s7wk-a11 (`blastdb-ids-20261021/R/ad76/
 /// s7dl/merge/p/`, `run_x.sh` x.ps.i1.B.pm.f11 and x.ps.i1.C.pm.f11, `run_y.sh` y.ps.sp.B.* and
@@ -7568,8 +7589,8 @@ fn refuse_archive_reads(
     (one_by_one, reads, pssm): (bool, &SeqAlignReads, &[usize]),
     program: &str,
 ) -> anyhow::Result<()> {
-    // The loads before the call's first archive: the run's earlier calls' and the prefetch of its
-    // first batch where that does not read one by one.
+    // The loads before the run's first archive, where it is the call's first: the run's earlier
+    // calls' and the prefetch of the call's first batch where that does not read one by one.
     if !archive.loads_checked {
         archive.loads_checked = true;
         if !one_by_one {

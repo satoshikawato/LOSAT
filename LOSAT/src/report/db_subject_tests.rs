@@ -8224,15 +8224,51 @@ fn the_archive_refuses_the_reads_around_it() {
     assert!(refuse_after(&a_shape, &mut loaded_name, vec![(true, vec![], vec![])]).is_err());
     // A call of no batch writes no archive (blastn's call of the epilog).
     assert!(refuse_after(&a_shape, &mut loaded_name, vec![]).is_ok());
-    // Two queries as two calls (psiblast with `-subject` runs one; probe x.ps.i1.UV.A.pm, NCBI's
-    // bytes): the earlier call's loads are checked at the call's first archive, also where that
-    // call's archive fixed the listing (B: refused, an over-refusal).
+    // Records that the run's earlier calls loaded where none of them wrote the archive are
+    // checked at the call's first archive (probe x.ps.i1.UV.A.pm, NCBI's bytes).
     let mut loaded_acc = RecordHits::default();
     loaded_acc.add([0]);
     assert!(refuse_after(&a_shape, &mut loaded_acc, vec![(false, vec![1], vec![])]).is_ok());
     let mut loaded_name = RecordHits::default();
     loaded_name.add([0]);
     assert!(refuse_after(&b_shape, &mut loaded_name, vec![(false, vec![1], vec![])]).is_err());
+    // psiblast with `-num_iterations` other than 1 runs each query, and each round, as its own
+    // call: the run's first archive, an earlier call's, fixed each record's listing, so a later
+    // call's loads are not checked (line DBID s7dl review 4, S1: v.ps.i2.0w.B.pm, the first query
+    // without hits, NCBI's bytes up to exit 3, `pir||ABCD` listed for both in both archives; and
+    // x.ps.i2.B.p0, round 2 after round 1's reads), but its PSSM's reads are. A call of no batch
+    // writes no archive, nor one refused.
+    let mut run = RecordHits::default();
+    assert!(refuse_after(&b_shape, &mut run, vec![]).is_ok());
+    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![1], vec![])]).is_err());
+    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![], vec![])]).is_ok());
+    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![0, 1], vec![])]).is_ok());
+    run.add([0, 1]);
+    assert!(refuse_after(&b_shape, &mut run, vec![(true, vec![0, 1], vec![])]).is_ok());
+    let error = refuse_after(&b_shape, &mut run, vec![(true, vec![], vec![1])])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(EARLIER_BEFORE_ARCHIVE),
+        "{error}"
+    );
+    // blastn's, blastx's, tblastn's and tblastx's calls, whose batches read one by one, carry it
+    // too (`refuse_weak_batches`).
+    let mut run = RecordHits::default();
+    let batches = |batches: Vec<(bool, Vec<usize>)>| {
+        batches
+            .into_iter()
+            .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads)))
+    };
+    let archive = RecordLookups::Archive;
+    assert!(refuse_weak_batches(&b_shape, archive, &mut run, batches(vec![]), "BLASTN").is_ok());
+    assert!(!run.archived);
+    let first = batches(vec![(true, vec![0, 1])]);
+    assert!(refuse_weak_batches(&b_shape, archive, &mut run, first, "BLASTN").is_ok());
+    assert!(run.archived);
+    run.add([0, 1]);
+    let later = batches(vec![(false, vec![1])]);
+    assert!(refuse_weak_batches(&b_shape, archive, &mut run, later, "BLASTN").is_ok());
     // The same two queries as two batches of one call: each batch's archive follows the loads of
     // the batches before it and its own, not those of the later batches (line DBID s7dl fix 5,
     // D2: x.ps.i1.VU.A.pm, where NCBI lists `pir||ABCD` for both in both archives, was written

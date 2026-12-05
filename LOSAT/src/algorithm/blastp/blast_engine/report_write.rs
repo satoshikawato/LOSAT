@@ -336,6 +336,20 @@ fn report_iteration(args: &ResolvedBlastpArgs, reports: &BlastpReports<'_>) -> O
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:264-288
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-414
+/// Whether psiblast's or deltablast's archive of the call (outfmt 11) is NCBI's engine error
+/// (`psi_archive`): a PSSM search (`-in_pssm`, `-in_msa`, a later round) with `-subject`
+/// (`database` false), whose `CExportStrategy` throws `Empty reference for CSearchDatabase`. That
+/// archive lists no record and ends the run (exit 3) before any later read, so the refusals of
+/// the archive's lookups do not check its call (`prefetch_call`; line DBID s7dl fix 7, probes
+/// x.ps.i2.B and x.ps.i2.C of `blastdb-ids-20261021/R/ad77/s7dl/p/`).
+pub(super) fn psi_archive_fails(args: &ResolvedBlastpArgs, database: bool) -> bool {
+    matches!(args.app, BlastpApp::Psiblast | BlastpApp::Deltablast)
+        && args.psi_search.is_some()
+        && !database
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-271
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:525-561
@@ -360,7 +374,7 @@ fn psi_archive(
     let number = reports.psi_round.map_or(1, |io| io.state.number() as i32);
     let pssm = match (args.psi_search.as_deref(), karlin) {
         (Some(psi), Some(karlin)) => {
-            if !database {
+            if psi_archive_fails(args, database) {
                 return Err(crate::blastinput::app::engine_error(
                     "Empty reference for CSearchDatabase.",
                 ));

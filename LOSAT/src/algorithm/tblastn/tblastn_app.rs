@@ -2015,6 +2015,13 @@ fn refuse_parsed_records(
             sort,
             crate::blastinput::app::Program::Tblastn,
         ) {
+            let batch_reads = |batch: std::ops::Range<usize>| {
+                crate::report::db_subject::SeqAlignReads::of_report(
+                    results[batch]
+                        .iter()
+                        .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects),
+                )
+            };
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_batches(
@@ -2024,16 +2031,7 @@ fn refuse_parsed_records(
                     format_batches
                         .format(index, &prefetch)
                         .report_batches()
-                        .map(|(batch, one_by_one)| {
-                            (
-                            one_by_one,
-                            crate::report::db_subject::SeqAlignReads::of_report(
-                                results[batch].iter().flat_map(
-                                    super::stage_d_results::KappaResultHitList::aligned_subjects,
-                                ),
-                            ),
-                        )
-                        }),
+                        .map(|(batch, one_by_one)| (one_by_one, batch_reads(batch))),
                     "TBLASTN",
                 ))?;
         }

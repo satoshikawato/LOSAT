@@ -1283,7 +1283,10 @@ fn error_archive_fault(before: &[u8], after: &[u8], n: u64) -> Option<u64> {
     if !before.ends_with(b"CObjectOStream: error at ") || !after.starts_with(EMPTY_STACK_FAULT) {
         return None;
     }
-    let line_start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let line_start = before
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
     let posts = saved_posts(&before[..line_start]);
     // The fault of the error archive of `messages`: the bytes of its buffer's first write (the
     // whole archive but the separator of a small one), at most the archive.

@@ -365,7 +365,8 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
 /// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive and then refuses a ranged id as it reads it. The records are checked
+/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
+/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -437,7 +438,7 @@ pub fn register_inputs(
         losat::web_adapter::read_search_inputs(
             program.api(),
             &command,
-            Some(crate::run::keeps_whole_records(words)),
+            Some(crate::run::record_files(words)),
             data_loaders,
             query,
             subject,
@@ -615,7 +616,7 @@ pub fn release(handle: u32) -> Result<(), String> {
 
 /// Calls `work` with the records of a query handle and a subject handle registered for
 /// `program`, for the run of the argv `words`. For a run that writes the BLAST archive or a search
-/// strategy file (`run::keeps_whole_records`), every record of `register` has a source while
+/// strategy file (`run::record_files`), every record of `register` has a source while
 /// `work` runs, as the CLI's reader gives each record when the run writes either
 /// (`ReaderConfig::with_defline`): its defline where `>` and the title do not give it
 /// (`read_deflines`), and a record that a range cuts keeps its whole letters for the Bioseq of the
@@ -713,7 +714,7 @@ pub fn with_inputs<R>(
             ))
         }
     };
-    let whole = !read_together && crate::run::keeps_whole_records(words);
+    let whole = !read_together && crate::run::record_files(words).keeps_deflines();
     let mut handles: Vec<u32> = Vec::with_capacity(2);
     if !file_query {
         handles.push(query);
@@ -1527,5 +1528,64 @@ mod tests {
             |_, _, _| ()
         )
         .is_err());
+    }
+
+    // Two subject records of one name with and without an accession, or of one accession with
+    // and without a version, are read only by a run that writes the BLAST archive (outfmt 11),
+    // whose list of the `-subject` records answers them (`believed::duplicate_id`). A run that
+    // writes a search strategy keeps the deflines too, but its reports list only the first record
+    // in NCBI BLAST+ (outfmt 0 and 5): the reader refuses the family there, as the CLI's reader
+    // does (review 2 of line DBID item s7wk-a11, B1, 2026-12-05).
+    #[test]
+    fn a_weak_id_family_is_read_only_for_the_archive() {
+        let families = [
+            (
+                ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
+                "with and without an accession",
+            ),
+            (
+                ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
+                "with and without a version",
+            ),
+        ];
+        let strategy = ["-export_search_strategy", "s.asn"];
+        let protein = "MKVLAAGIVA";
+        let nucleotide = "ACGTACGTACGTAC";
+        for (program, query, letters) in [
+            ("blastp", protein, protein),
+            ("blastn", nucleotide, nucleotide),
+            ("tblastn", protein, nucleotide),
+        ] {
+            let base = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
+            let query = format!(">q\n{query}\n");
+            for (deflines, family) in families {
+                let subject = deflines
+                    .map(|defline| format!(">{defline}\n{letters}\n"))
+                    .concat();
+                let (query, subject) = (query.as_bytes(), subject.as_bytes());
+                for extra in [
+                    &[][..],
+                    &strategy,
+                    &[&strategy[..], &["-outfmt", "5"]].concat(),
+                ] {
+                    let words = [&base[..], extra].concat();
+                    match register_inputs(&words, query, subject) {
+                        Err(error) => assert!(error.contains(family), "{words:?}: {error}"),
+                        Ok(read) => panic!("{words:?} read the family: {read:?}"),
+                    }
+                }
+                for extra in [
+                    &["-outfmt", "11"][..],
+                    &[&strategy[..], &["-outfmt", "11"]].concat(),
+                ] {
+                    let words = [&base[..], extra].concat();
+                    let (query, subject, response) = register_inputs(&words, query, subject)
+                        .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                    release(query).unwrap();
+                    release(subject).unwrap();
+                    assert!(response.contains(r#""index":1,"#), "{words:?}: {response}");
+                }
+            }
+        }
     }
 }

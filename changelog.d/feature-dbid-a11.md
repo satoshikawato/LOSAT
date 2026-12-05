@@ -1,0 +1,22 @@
+- `-subject` with `-parse_deflines` and `-outfmt 11`: the archive of two subject records whose ids NCBI BLAST+ 2.17.0
+  takes for one sequence (one name under two types, such as `emb||X` and `gb||X`, where X is the name, or that name
+  in lower case) is now written as NCBI writes it, with the earlier record in the later one's place (`blastp`,
+  `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast` and `deltablast`, every query batch). An accession without a
+  version among subject records of that accession with versions is now written too, as the record of the highest
+  version read before it, and so is a name without an accession among records of that name with accessions (such
+  as `gb||N` after `gb|A.1|N` and `emb|B.2|N`: the record of the highest version), or a name with an accession
+  after the record of that name alone (listed as that record), as NCBI writes them. LOSAT refused these by name
+  (exit status 1). Still refused by name: the archive where NCBI's choice among such records is not decided by
+  their ids (versions of one accession under two types of two id families, such as `gb|X.1|` and `tpg|X.2|`, before
+  `gb|X|`, or two accessions of one name with equal versions before the name alone).
+- LOSAT Web reads such subject records as the command line does: only for a run that writes the archive. A run that
+  writes a search strategy (`-export_search_strategy`) without the archive refuses them by name, as there NCBI
+  BLAST+'s pairwise report and XML (`-outfmt 0` and `5`) list only the first of them.
+- `blast_formatter` on NCBI's archives of such searches (one record listed in another's place, or an accession
+  without a version listed as the record of its highest version) now gives NCBI's output: a subject id finds the
+  record NCBI's scope chooses. LOSAT refused these archives (exit status 1). Where one record is then the subject
+  of two hits of a query (ids of it that do not match), the pairwise report (`-outfmt 0`, also with `-html`)
+  shows the two hits as NCBI does, also where they follow each other (LOSAT refused that). The query-anchored
+  formats (`1` to `4`) and the sorts of `-sorthits` and `-sorthsps` (`1` to `4`) of such an archive are refused by
+  name: LOSAT wrote the second hit's rows after the hits between them, where NCBI BLAST+ writes the rows of one
+  sequence together, and kept the hits apart where a sort puts them next to each other and NCBI BLAST+ joins them.

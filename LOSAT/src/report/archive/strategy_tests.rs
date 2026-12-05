@@ -53,6 +53,7 @@ fn request<'a>(queries: &'a [BioseqInput<'a>], lcase_masks: &'a [MaskEntry]) -> 
     RequestInputs {
         queries: crate::report::archive::writer::RequestQueries::Bioseqs(queries),
         subjects: &[],
+        listed_subjects: &[],
         required: None,
         lcase_masks,
     }
@@ -471,6 +472,7 @@ fn a_pssm_query_is_the_pssm_as_read() {
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
             subjects: &[],
+            listed_subjects: &[],
             required: None,
             lcase_masks: &[],
         };

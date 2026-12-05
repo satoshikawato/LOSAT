@@ -63,10 +63,9 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
-use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::id_scope::{scope_finds, weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
-    packed_genbank_family, PackedGenbankFamily,
+    mask_handle_key, mask_handle_key_into, packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
@@ -761,12 +760,63 @@ fn acknowledged_text<'i>(
     title
 }
 
-/// The scope index (`id_scope::ScopeIndex`) of the ids of `bioseqs`, by position.
-pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> ScopeIndex {
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+/// The Bioseq of `index` that NCBI's scope finds for the first id of `bioseq` where `bioseq` is
+/// equal to it (`equal` of its position): a Bioseq added to the scope after an equal one of its
+/// ids. The scope takes one of the two for those ids (the one it resolved first, else the first
+/// added), whose names and letters are the same, so the later adds no ids to `index`.
+fn repeated_bioseq(
+    index: &ScopeIndex,
+    bioseq: Bioseq<'_>,
+    equal: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    match index.finds(bioseq.ids().next()?) {
+        Some(Finds::One(earlier)) if equal(earlier) => Some(earlier),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`
+/// (`ScopeIndex::finds` of `index`, their `scope_index`): where no Bioseq holds `id` itself and it
+/// matches several weakly, the one that the scope takes among the handles found
+/// (`relation::weak_match_choice`: an accession without a version finds its highest version, as
+/// the archive lists it, line DBID item s7wk-a11), a handle's Bioseq being the first added of its
+/// holders, of which equal copies are one (`scope_index`); several where that choice is not sure
+/// or two Bioseqs that are not equal hold one handle.
+fn subject_finds(index: &ScopeIndex, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
+    let found = index.finds(id);
+    if found != Some(Finds::Several) || index.first_holding(id).is_some() {
+        return found;
+    }
+    let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
+    for (at, &bioseq) in subjects.iter().enumerate() {
+        for id_held in bioseq.ids().filter(|id_held| scope_finds(id_held, id)) {
+            match held.iter().find(|&&(other, _)| one_handle(other, id_held)) {
+                None => held.push((id_held, at)),
+                Some(&(_, first)) if subjects[first].value().value == bioseq.value().value => {}
+                Some(_) => return found,
+            }
+        }
+    }
+    weak_match_choice(&held).map_or(found, |at| Some(Finds::One(at)))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
+/// The scope index (`id_scope::ScopeIndex`) of the ids of the `-subject` Bioseqs `subjects`, by
+/// position, which NCBI's blast_formatter adds to its scope one by one: a Bioseq equal to an
+/// earlier one that the scope finds for its first id adds none (`repeated_bioseq`), as the copy
+/// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
+/// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
+/// id stay several.
+pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     let mut index = ScopeIndex::default();
-    for (at, bioseq) in bioseqs.into_iter().enumerate() {
-        for id in bioseq.ids() {
-            index.add(at, id);
+    for (at, &bioseq) in subjects.iter().enumerate() {
+        let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
+        if repeated_bioseq(&index, bioseq, equal).is_none() {
+            for id in bioseq.ids() {
+                index.add(at, id);
+            }
         }
     }
     index
@@ -815,19 +865,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         at: usize,
         bioseq: Bioseq<'r>,
     ) {
-        let repeated = bioseq
-            .ids()
-            .next()
-            .and_then(|id| match query_ids.finds(id) {
-                Some(Finds::One(earlier))
-                    if queries[earlier]
-                        .bioseq()
-                        .is_some_and(|added| added.value().value == bioseq.value().value) =>
-                {
-                    Some(earlier)
-                }
-                _ => None,
-            });
+        let repeated = repeated_bioseq(query_ids, bioseq, |earlier| {
+            queries[earlier]
+                .bioseq()
+                .is_some_and(|added| added.value().value == bioseq.value().value)
+        });
         match repeated {
             Some(earlier) => found[at] = earlier,
             None => {
@@ -877,7 +919,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             row_ids,
             query_of,
             subjects,
-            subject_ids: scope_index(subjects.iter().copied()),
+            subject_ids: scope_index(subjects),
         }
     }
 
@@ -981,9 +1023,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         Ok(at)
     }
 
-    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` (`subject_finds`).
     fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.subject_ids.finds(id)
+        subject_finds(&self.subject_ids, self.subjects, id)
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
@@ -1690,10 +1732,10 @@ impl<'r> QueryLookups<'r> {
     /// resolved a Bioseq of the id, true for each loaded one, whose Bioseq's record in the scope
     /// indexes every id of it; then the blob order, equal for a database's sequences; then the
     /// load index), else of those that it matches weakly, by an accession without a version: of
-    /// the ids by which they hold it, the last of the latest version in the order of NCBI's
-    /// handles (`IsBetter`; a handle that packs before one that does not), the first loaded of its
-    /// holders; refused where two such ids have the same place in that order, which memory
-    /// addresses decide in NCBI BLAST+. `None` where no loaded sequence has it.
+    /// the ids by which they hold it, NCBI's choice (`relation::weak_match_choice`: the highest
+    /// version of one tree), the first loaded of its holders; refused where that choice depends on
+    /// the order of handles of one packed value, which memory addresses decide in NCBI BLAST+.
+    /// `None` where no loaded sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -1733,32 +1775,12 @@ impl<'r> QueryLookups<'r> {
             }
         }
         // NCBI walks those ids in their handles' order and takes each one that the id before
-        // is not better than (`IsBetter`: a version beats none and a higher one a lower), so the
-        // last of the latest version wins: in that order the handles that pack come first, by
-        // their packed value, the others after them (`mask_handle_order`), and two of the same
-        // value by memory address.
-        let latest = held
-            .iter()
-            .map(|(id_held, _)| id_held.textseq().and_then(|text| text.version))
-            .max()
-            .flatten();
-        let last = held
-            .iter()
-            .filter(|(id_held, _)| id_held.textseq().and_then(|text| text.version) == latest)
-            .map(|&(id_held, at)| (mask_handle_order(mask_handle_packed(id_held)), at))
-            .collect::<Vec<_>>();
-        let order = last.iter().map(|&(order, _)| order).max();
-        match last
-            .iter()
-            .filter(|&&(at_order, _)| Some(at_order) == order)
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [(_, at)] => Ok(Some(self.loaded[*at])),
-            _ => Err(
-                "a query id that two loaded database sequences of the same latest version match, \
-                 by an accession without a version, where NCBI BLAST+'s choice between them \
-                 depends on memory addresses",
+        // is not better than (`weak_match_choice`).
+        match weak_match_choice(&held) {
+            Some(at) => Ok(Some(self.loaded[at])),
+            None => Err(
+                "a query id that two loaded database sequences match, by an accession without a \
+                 version, where NCBI BLAST+'s choice between them depends on memory addresses",
             ),
         }
     }
@@ -3352,11 +3374,11 @@ pub(super) fn located_queries<'r>(
         )),
     });
     let Some((name, db)) = database else {
-        let index = scope_index(subjects.iter().copied());
+        let index = scope_index(subjects);
         let mut out = Vec::new();
         for id in ids {
             let id = id?;
-            match index.finds(id) {
+            match subject_finds(&index, subjects, id) {
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }

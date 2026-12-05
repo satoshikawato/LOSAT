@@ -277,6 +277,10 @@ impl RequestRecord for FastaRecord {
         }
     }
 
+    fn scope_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        self.believed()
+    }
+
     fn searched_len(&self) -> usize {
         self.sequence.len()
     }

@@ -1131,7 +1131,10 @@ fn read_subject_set(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_defline(args.archive.is_some() || args.strategy.is_some())
+            .with_record_files(crate::api::input::RecordFiles {
+                archive: args.archive.is_some(),
+                strategy: args.strategy.is_some(),
+            })
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -1521,7 +1524,10 @@ fn search_cli(
     let mut query_source = FastaInputSource::from_file(
         query_file,
         ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-            .with_defline(args.archive.is_some() || args.strategy.is_some())
+            .with_record_files(crate::api::input::RecordFiles {
+                archive: args.archive.is_some(),
+                strategy: args.strategy.is_some(),
+            })
             .with_parse_deflines(args.parse_deflines)
             .with_strand(&args.strand),
     );

@@ -439,6 +439,45 @@ fn a_text_id_matches_without_a_version_and_across_the_genbank_kinds() {
     assert!(!scope_finds(&id("gb|KCW91010|"), &id("gb|KCW91010.1|")));
 }
 
+// NCBI's scope takes, among the handles that an id finds weakly, each that the one taken before is
+// not better than, in the order of the handles (`x_GetSeqMatch`): the highest version of one tree
+// wins in any order (probes s_v3, s_v4, s_ve of line DBID item s7wk-a11, NCBI 2.17.0); two trees
+// of unpacked handles follow memory addresses (s_vo), unless both are one holder's; handles of two
+// packed values follow those values.
+#[test]
+fn a_weak_match_takes_the_better_handle_or_the_later_packed_one() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let choice = |ids: &[ParsedSeqId], holders: &[usize]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_choice(&held)
+    };
+    let versions = ids(&["gb|LOCUSV.1|", "gb|LOCUSV.3|", "gb|LOCUSV.2|"]);
+    assert_eq!(choice(&versions, &[0, 1, 2]), Some(1));
+    assert_eq!(choice(&versions[..1], &[0]), Some(0));
+    assert_eq!(
+        choice(&ids(&["emb|LOCUSE.2|", "gb|LOCUSE.1|"]), &[0, 1]),
+        Some(0)
+    );
+    let trees = ids(&["gb|LOCUSY.1|", "tpg|LOCUSY.2|"]);
+    assert_eq!(choice(&trees, &[0, 1]), None);
+    assert_eq!(choice(&trees, &[4, 4]), Some(4));
+    // Two equal versions of one tree.
+    assert_eq!(
+        choice(&ids(&["gb|LOCUSW.2|", "dbj|LOCUSW.2|N"]), &[0, 1]),
+        None
+    );
+    use crate::seqid::mask_handle::{mask_handle_order, mask_handle_packed};
+    let packed = ids(&["gb|AB000001.1|", "tpg|BK000002.1|"]);
+    let order = |id: &ParsedSeqId| mask_handle_order(mask_handle_packed(id));
+    assert!(packed.iter().all(|id| mask_handle_packed(id) != 0));
+    let later = usize::from(order(&packed[1]) > order(&packed[0]));
+    assert_eq!(choice(&packed, &[0, 1]), Some(later));
+    assert_eq!(
+        choice(&[packed[1].clone(), packed[0].clone()], &[1, 0]),
+        Some(later)
+    );
+}
+
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
 // a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
 #[test]

@@ -316,19 +316,27 @@ impl SeenIds for HashSet<u64> {
 /// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which does not
 /// ask for a query that repeats its earlier record as written, `QueryScope::repeats_record`: the
 /// refusal names a repeat with other letters or another defline). The readers
-/// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
-/// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
-/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// refuse what `refused_id` refuses first. A name with and without an accession count as one id
+/// for two records, and so do an accession with a version and the same accession without one for
+/// two subjects and in BLASTN two queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12):
+/// these two weak families are refused, but in a run that writes the archive (`archive`). Adds the
+/// ids to `seen`, each after its checks (its own keys answer none of them). A record of the other
+/// role is `crate::seqid::id_scope::IdScope::add_record`'s.
 /// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
 /// the name in the refusal (`program`'s, or the running application's where it runs another
-/// program's strategy).
+/// program's strategy). `archive`: the subjects of a run that writes the archive (`-outfmt 11`),
+/// whose list answers both weak families (the record that the scope finds weakly among those read
+/// before, `report::db_subject::archive_listed`; probes of line DBID item s7wk-a11,
+/// `blastdb-ids-20261021/R/ad70/a11/i2/probe/` s_v2 to s_v4, n_v4 of BLASTN, which writes no
+/// warning there, and `R/ad72/a11/fix1/probe/` nd to n2, a name with and without an accession in
+/// either order): they are not refused here.
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
+    archive: bool,
 ) -> Option<anyhow::Error> {
     let fasta = |id: &ParsedSeqId| {
         let mut out = Vec::new();
@@ -371,6 +379,12 @@ pub(crate) fn duplicate_id(
                  ({why}); this is not supported by LOSAT's {name}",
                 fasta(id)
             ));
+        }
+        // The two weak families below (a name with and without an accession, an accession with
+        // and without a version): the archive's list answers them for subjects (`archive`).
+        if role == "subject" && archive {
+            seen.add_id(id, &keys);
+            continue;
         }
         if seen.has_other_name_kind(id) {
             return Some(anyhow::anyhow!(

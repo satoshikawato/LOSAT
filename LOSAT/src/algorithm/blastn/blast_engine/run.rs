@@ -6306,7 +6306,10 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            archive.is_some() || args.strategy.is_some(),
+            crate::api::input::RecordFiles {
+                archive: archive.is_some(),
+                strategy: args.strategy.is_some(),
+            },
         ) {
             Ok(read) => Some(read),
             Err(error) => {
@@ -6479,7 +6482,7 @@ fn read_cli_subjects(
     args: &BlastnArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn std::io::Write + Send),
-    keep_deflines: bool,
+    files: crate::api::input::RecordFiles,
 ) -> Result<CliSubjects> {
     // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
     let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
@@ -6516,7 +6519,7 @@ fn read_cli_subjects(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_defline(keep_deflines)
+            .with_record_files(files)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -6528,7 +6531,7 @@ fn read_cli_subjects(
     let (read_subjects, stores) = {
         let mut warn = |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message);
         // The archive writes the subjects' letters from the records, not from a packed store.
-        if x_bnstore() && subject_range.is_none() && !keep_deflines {
+        if x_bnstore() && subject_range.is_none() && !files.keeps_deflines() {
             x_read_subject_stores(&mut subject_source, &mut warn)?
         } else {
             (
@@ -6761,7 +6764,10 @@ fn search_cli(
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-        .with_defline(args.archive.is_some() || args.strategy.is_some())
+        .with_record_files(crate::api::input::RecordFiles {
+            archive: args.archive.is_some(),
+            strategy: args.strategy.is_some(),
+        })
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     let mut query_source = FastaInputSource::from_file(query_file, query_config);

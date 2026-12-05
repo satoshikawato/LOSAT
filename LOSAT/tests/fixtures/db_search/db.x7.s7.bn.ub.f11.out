@@ -1,0 +1,389 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "nx"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">nx"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 600,
+              seq-data ncbi2na 'F7AE4E05E86B7A746034E58087A17AC6785158E46B8514
+41840E9E03AF61C406EF3BD7B9079BDBBD14AB17D8123619E15B7C7D011C5B391845791AF937D0
+4D0674809C037749B49BDC1DD6877BDE492BD6392EA76FA39EDEF14E877045F4145BC4147978E1
+5EF40C7A851451DF944E8456D19EB379EB7452DFA480DD236F5B1E4DBD63AF7AFDE74ABE8E5818
+1EAEB445E517A7052839'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "LOCUSW"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSW part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 420,
+            seq-data ncbi2na 'DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D
+011377E6BF7DE796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805
+F5E9C1BCE83A87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A
+3715B9'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUSW"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSW part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 420,
+            seq-data ncbi2na 'DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D
+011377E6BF7DE796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805
+F5E9C1BCE83A87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A
+3715B9'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 585648
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 600
+          },
+          {
+            id str "blast_score",
+            value int 600
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 110911008563644, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 600
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "nx",
+            genbank {
+              name "LOCUSW"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            600
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 585648",
+      "Effective search space used: 585648",
+      "Length adjustment: 12"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "ny3"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">ny3"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 450,
+              seq-data ncbi2na 'DD6E8EC45380EA77855B784DF419D603716B45EAC085E4
+4D011377E6BF7DE796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A78
+05F5E9C1BCE83A87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A11408
+7A3715B9DE706146B805BD10'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "LOCUSW"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSW part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 420,
+            seq-data ncbi2na 'DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D
+011377E6BF7DE796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805
+F5E9C1BCE83A87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A
+3715B9'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUSW"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSW part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 420,
+            seq-data ncbi2na 'DD6E8EC45380EA77855B784DF419D603716B45EAC085E44D
+011377E6BF7DE796DB6EBBE16FD3A703979EF4D85E59617ADCEC67EA0E4D3674AB9DE3675A7805
+F5E9C1BCE83A87DE85C5E9C587958E5915BAE9E7A09E137A79B7BD7BADF75AB06F6E03A114087A
+3715B9'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 436248
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 420
+          },
+          {
+            id str "blast_score",
+            value int 420
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 776713148215625, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 420
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 938333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "ny3",
+            embl {
+              name "LOCUSW"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            420
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 436248",
+      "Effective search space used: 436248",
+      "Length adjustment: 12"
+    }
+  }
+}

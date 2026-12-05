@@ -920,7 +920,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
     } = crate::api::input::read_search_inputs(
         crate::api::Program::Blastp,
         &command,
-        Some(false),
+        Some(crate::api::input::RecordFiles::default()),
         true,
         &std::fs::read(&query.0).unwrap(),
         &std::fs::read(&subject.0).unwrap(),

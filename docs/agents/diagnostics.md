@@ -536,6 +536,7 @@ export LOSAT_X_TBXSCANBYTE=1
 export LOSAT_X_TBXSTORE=1
 export LOSAT_X_TBXUNGAPSENT=1
 export LOSAT_X_TBXUNITMASK=256
+export LOSAT_X_WIDEPOOL=1
 ```
 
 Value switches: `LOSAT_X_TBXPREFETCH` (2 to
@@ -7774,6 +7775,24 @@ Scheduling (each value computed by one thread with the original function; order 
   time before it: cDNAs x scer_pep 0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs
   x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
   instead of 1.01 s at 8 threads.
+- `LOSAT_X_WIDEPOOL=1` (BLASTX, BLASTP, TBLASTN and TBLASTX `-word_size 4`, memory; in the strict set from the
+  pull request that added it, 2026-12-06: on unless `=0` or `LOSAT_X_DEFAULT=0`; acts on 64-bit Linux with glibc):
+  the joint builder of 4-letter lookup tables (`tblastx/lookup/x_pair_lut_wide.rs`) takes a range's lists as made
+  (`targets`), their cells by stripe and the counts of its step 3 from two pools shared by all threads
+  (`X_WIDE_LISTS`, `X_WIDE_CELLS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB each) and gives them back when
+  the build is done with them: `targets` at its range's end, the cells and the counts after the tables are written.
+  A new buffer has a capacity above glibc's largest mmap threshold whatever its size (`x_unthresholded_capacity`),
+  so a range of 0.25 MiB at 16 threads and one of 8 MiB at one thread take the same path; a lent `targets` buffer
+  that may grow past its room is first forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does.
+  The ranges and the stripes run on whichever threads of the pool claim them, and the next build's on others; with
+  `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
+  they stayed resident for that thread only: BLASTX `-word_size 4`, a MAKER cDNA set x D. pulex proteins, 267 MiB
+  at 16 threads against 132 at one, 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and 205 with
+  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3, reports equal; NCBI 231 MiB). Other allocators and wasm
+  keep no idle buffer and get `Vec`'s capacity. The tables equal those of `=0` in every field (unit tests
+  `pooled_buffers_give_the_tables_of_vectors_of_their_own` and the others of
+  `tblastx/lookup/x_pair_lut_wide_tests.rs`); reports: `tests/blastx_unit_cap.rs`
+  (`four_letter_tables_give_the_report_without_their_cap`).
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped

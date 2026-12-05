@@ -74,9 +74,12 @@
 //! table, of BLASTX, TBLASTN or TBLASTX's reference frame loop, is one), and
 //! for a while the sources' words in step 1 (20 bytes a query word) and a range's lists as made
 //! before they are put by stripe (step 2). No chain is made: the reference builder holds the chains
-//! and the table at once.
+//! and the table at once. A range's lists as made (`targets`), their cells by stripe and the
+//! counts of step 3 come from pools shared by all threads and go back to them when the build is
+//! done with them (`X_WIDE_LISTS`, `X_WIDE_CELLS`; `LOSAT_X_WIDEPOOL`).
 
 use super::*;
+use crate::utils::x_mapped::{x_pool_idle_bytes, x_unthresholded_capacity, XPool};
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
 /// constant.
@@ -745,8 +748,50 @@ fn x_wide_blocks(
     }
 }
 
+// No NCBI counterpart: the idle buffers of the joint builder, kept between builds.
+/// No NCBI counterpart: placement only. The idle `u32` buffers of the joint builder (a range's
+/// lists as made, `targets`, and the counts of step 3), shared by all threads (`utils/x_mapped.rs`
+/// module header, idle bound `x_pool_idle_bytes`). The ranges and the stripes of a build run on
+/// whichever threads of the pool claim them, and the next build's on others: a buffer freed into
+/// a thread's glibc arena stayed resident there for that thread only (BLASTX `-word_size 4`, a
+/// MAKER cDNA set x D. pulex proteins: 267 MiB at 16 threads, 132 at one, 196 at 16 with
+/// `MALLOC_MMAP_THRESHOLD_=131072`; ws, 2026-12-06). From here any thread takes it, its pages
+/// already resident.
+static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
+
+/// No NCBI counterpart: placement only. The idle `u16` buffers of the joint builder (a range's
+/// cells by stripe, `XWideListPart::cells`), as `X_WIDE_LISTS`.
+static X_WIDE_CELLS: XPool<u16> = XPool::new(x_pool_idle_bytes);
+
+/// No NCBI counterpart (placement only): where a build's lists and counts take their buffers
+/// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pools of `targets`, of the
+/// counts (both `X_WIDE_LISTS` in a search; the unit tests tell them apart) and of the cells, and
+/// the room a new `targets` buffer is made with, which its pool is asked for (`take`: the idle
+/// buffer that touched the most). A new buffer has a capacity glibc maps whatever its size
+/// (`x_unthresholded_capacity`), so that a part of 0.25 MiB and one of 8 MiB take the same path;
+/// elsewhere, and on wasm, it is `Vec`'s and the pools keep nothing.
+#[derive(Clone, Copy)]
+struct XWideBuffers<'p> {
+    targets: &'p XPool<u32>,
+    counts: &'p XPool<u32>,
+    cells: &'p XPool<u16>,
+    room: usize,
+}
+
+/// No NCBI counterpart: the buffers of a build: the pools of the builder while
+/// `LOSAT_X_WIDEPOOL` is on (read once a build), else none.
+fn x_wide_buffers() -> Option<XWideBuffers<'static>> {
+    crate::utils::xswitch::on("LOSAT_X_WIDEPOOL").then(|| XWideBuffers {
+        targets: &X_WIDE_LISTS,
+        counts: &X_WIDE_LISTS,
+        cells: &X_WIDE_CELLS,
+        room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
+    })
+}
+
 /// No NCBI counterpart (the form of step 2): the lists of the sources `range` (each T(s)
-/// ascending, `x_wide_targets`) by stripe, and their offsets' bounds by table (of `groups`).
+/// ascending, `x_wide_targets`) by stripe, and their offsets' bounds by table (of `groups`), in
+/// buffers of `buffers` where given.
 #[allow(clippy::too_many_arguments)]
 fn x_wide_list_part(
     range: std::ops::Range<usize>,
@@ -757,11 +802,33 @@ fn x_wide_list_part(
     threshold: i32,
     stripes: XWideStripes,
     groups: usize,
+    buffers: Option<XWideBuffers<'_>>,
 ) -> XWideListPart {
-    let mut targets: Vec<u32> = Vec::new();
+    // The pool that lent `targets`, while it knows the buffer's address.
+    let mut lent: Option<&XPool<u32>> = None;
+    let mut targets: Vec<u32> = match buffers {
+        Some(b) => match b.targets.take(b.room) {
+            Some(v) => {
+                lent = Some(b.targets);
+                v
+            }
+            None => Vec::with_capacity(b.room),
+        },
+        None => Vec::new(),
+    };
+    // T(s) holds distinct cells of the backbone: at most this many.
+    let list_most = stripes.count << stripes.bits;
     let mut ends: Vec<usize> = Vec::with_capacity(range.len());
     let mut q_bounds = vec![(u32::MAX, 0u32); groups];
     for i in range {
+        if let Some(pool) = lent {
+            if targets.capacity() - targets.len() < list_most {
+                // `targets` may move while T(s) is appended: the pool forgets the address it lent
+                // it at first (`XPool::take`), as `XBucketChunks::open` does.
+                pool.x_disown(&targets);
+                lent = None;
+            }
+        }
         let runs = sources.runs_of(i);
         // blast_aalookup.c:490: query word starting at the first stored offset (`offset_list[2]`).
         let first = usize::try_from(sources.offsets[runs[0].from as usize])
@@ -800,7 +867,19 @@ fn x_wide_list_part(
         cell_starts[j + 1] += cell_starts[j];
         span_starts[j + 1] += span_starts[j];
     }
-    let mut cells: Vec<u16> = vec![0; targets.len()];
+    // The cells: of a buffer of the pool where the build has one (one that touched as many
+    // cells already, if there is one), all set to 0 and then each written below.
+    let mut cells: Vec<u16> = match buffers {
+        Some(b) => {
+            let len = targets.len();
+            let mut cells = b.cells.take(len).unwrap_or_else(|| {
+                Vec::with_capacity(x_unthresholded_capacity(len, std::mem::size_of::<u16>()))
+            });
+            cells.resize(len, 0);
+            cells
+        }
+        None => vec![0; targets.len()],
+    };
     let mut spans: Vec<XWideSpan> = vec![XWideSpan::default(); span_starts[stripes.count] as usize];
     let mut cell_at: Vec<u32> = cell_starts[..stripes.count].to_vec();
     let mut span_at: Vec<u32> = span_starts[..stripes.count].to_vec();
@@ -817,6 +896,10 @@ fn x_wide_list_part(
         };
         span_at[j] += 1;
     });
+    // `targets` is done: back to its pool (`give` frees it where the pool keeps none).
+    if let Some(b) = buffers {
+        b.targets.give(&mut targets);
+    }
     XWideListPart {
         cells,
         cell_starts,
@@ -931,7 +1014,14 @@ impl XPairLutQuery {
         pool: &crate::utils::threading::SearchPool<'_>,
         mapped: bool,
     ) -> Vec<XPairLutGroup> {
-        self.x_build_tables_wide_with(tables, XWideOn::Pool(pool), mapped, None, true)
+        self.x_build_tables_wide_with(
+            tables,
+            XWideOn::Pool(pool),
+            mapped,
+            None,
+            true,
+            x_wide_buffers(),
+        )
     }
 
     /// The lookup table of 4-letter words (`-word_size 4`) of BLASTX (item SC9 of line NP), TBLASTN
@@ -958,15 +1048,18 @@ impl XPairLutQuery {
     /// The body of [`Self::x_build_full_wide`] and [`Self::x_build_full_wide_on`].
     fn x_build_full_wide_with(&self, on: XWideOn<'_, '_>) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
-        let mut built = self.x_build_tables_wide_with(&tables, on, false, None, false);
+        let mut built =
+            self.x_build_tables_wide_with(&tables, on, false, None, false, x_wide_buffers());
         debug_assert!(built.len() == 1 && built[0].rank.is_empty());
         built.pop().expect("one table").table
     }
 
-    // No NCBI counterpart (scheduling only): `x_build_tables_wide` with the stripes' size as an
-    // argument (the unit tests take stripes of 32 cells: as many stripes as the backbone holds).
+    // No NCBI counterpart (scheduling and placement only): `x_build_tables_wide` with the stripes'
+    // size and the buffers as arguments (the unit tests take stripes of 32 cells: as many stripes
+    // as the backbone holds, and pools of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
-    /// and tables compacted only where `compactable`.
+    /// tables compacted only where `compactable`, and the lists and counts in buffers of `buffers`
+    /// where given (`x_wide_buffers`), else in `Vec`s of their own.
     fn x_build_tables_wide_with(
         &self,
         tables: &[Vec<(i32, i32)>],
@@ -974,6 +1067,7 @@ impl XPairLutQuery {
         mapped: bool,
         stripe_bits: Option<u32>,
         compactable: bool,
+        buffers: Option<XWideBuffers<'_>>,
     ) -> Vec<XPairLutGroup> {
         let word_length = self.word_length;
         assert!(
@@ -1028,10 +1122,11 @@ impl XPairLutQuery {
                     threshold,
                     stripes,
                     groups,
+                    buffers,
                 )
             },
         );
-        let lists = XWideLists {
+        let mut lists = XWideLists {
             bounds,
             parts: made,
         };
@@ -1046,7 +1141,15 @@ impl XPairLutQuery {
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
-        let mut counts: Vec<u32> = Vec::with_capacity(counted_len);
+        let mut counts: Vec<u32> = match buffers {
+            Some(b) => b.counts.take(counted_len).unwrap_or_else(|| {
+                Vec::with_capacity(x_unthresholded_capacity(
+                    counted_len,
+                    std::mem::size_of::<u32>(),
+                ))
+            }),
+            None => Vec::with_capacity(counted_len),
+        };
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =
             Vec::with_capacity(stripes.count);
         {
@@ -1298,6 +1401,13 @@ impl XPairLutQuery {
                 }
             },
         );
+        // The counts and the lists' cells are done: back to their pools.
+        if let Some(b) = buffers {
+            b.counts.give(&mut counts);
+            for part in &mut lists.parts {
+                b.cells.give(&mut part.cells);
+            }
+        }
 
         built
             .into_iter()

@@ -1,0 +1,1 @@
+- BLASTX with `-word_size 4` at many threads needs less memory (on Linux). Reports are unchanged.

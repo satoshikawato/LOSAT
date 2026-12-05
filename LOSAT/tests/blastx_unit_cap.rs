@@ -199,6 +199,7 @@ const ALL_OFF: &[(&str, &str)] = &[
     ("LOSAT_X_BXPOOLN1", "0"),
     ("LOSAT_X_BXREDOFLOW", "0"),
     ("LOSAT_X_BXUNITCAP", "0"),
+    ("LOSAT_X_WIDEPOOL", "0"),
 ];
 
 #[test]
@@ -377,7 +378,8 @@ fn a_split_query_gives_the_report_without_the_switches() {
 /// batches and for a split query. Its own K holds with any number of subjects: one subject at 4
 /// threads and 8 subjects at 16 threads are capped at K = 1 too (no `ceil(threads / subjects)`
 /// clause for this table: Owner, 2026-11-14). The switch holds the compressed lookup table's units
-/// the same way since 2026-11-30 (Owner; `tests/blastx_fast_flat.rs`).
+/// the same way since 2026-11-30 (Owner; `tests/blastx_fast_flat.rs`). The tables built in
+/// buffers of their own (`LOSAT_X_WIDEPOOL=0`) give the same report too.
 #[test]
 fn four_letter_tables_give_the_report_without_their_cap() {
     let dir = temp_dir("w4");
@@ -396,7 +398,7 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         reference.iter().filter(|&&b| b == b'\n').count() > 20,
         "too few hits to test"
     );
-    for env in [&[][..], ALL_OFF] {
+    for env in [&[][..], ALL_OFF, &[("LOSAT_X_WIDEPOOL", "0")][..]] {
         assert!(
             blastx(&query, &args, 4, env) == reference,
             "{env:?}: report differs"

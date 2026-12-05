@@ -1259,6 +1259,107 @@ fn a_subject_row_below_and_past_the_escape_writes_its_values() {
     }
 }
 
+/// A query of 9 letters and a subject of 18 letters, each subject letter its own, whose first
+/// is at `.0`; read as protein letters (a minus-strand row's reversed, not complemented).
+struct ShiftedLetters(u64);
+
+impl Sequences for ShiftedLetters {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        let (letters, base): (&[u8], u64) = match seq {
+            SeqKey::Query => (b"STUVWXYZS", 0),
+            SeqKey::Subject(_) => (b"ABCDEFGHIJKLMNOPQR", self.0),
+        };
+        out.extend_from_slice(&letters[(from - base) as usize..=(to - base) as usize]);
+    }
+
+    fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        true
+    }
+}
+
+// Two insertions in a row of a minus-strand subject row (adjacent segments of the subject alone,
+// which `AlnMap::aln_seq_string` merges into one insertion from the second's start) keep the
+// row's escaped insertion starts in order (review R3-3 L1, line RG-D2 item ls): the merged
+// insertion's escaped start replaces the first's, the last one held, so the next insertion reads
+// its own. A Dense-seg of the query (the anchor) and a minus-strand subject, 6 segments of 3
+// letters: query starts 0, -, -, 3, -, 6; subject starts S+15, S+12, S+9, S+6, S+3, S. The
+// subject's insertions: segments 1-2 (at alignment position 3, 6 letters from S+9) and segment 4
+// (at 6, 3 letters from S+3). S = 10^9 (every start stored as its value), 2^32-14 (S+15 and
+// S+12 = 2^32-2 escaped, the merged start S+9 stored as its value), 2^32 and 2^33 (every start
+// escaped). Without the merge's `pop_back`, at S = 2^32 the merged insertion would read S+12 and
+// the next one S+9 (other letters).
+#[test]
+fn merged_minus_strand_insertions_keep_their_escaped_starts() {
+    let run = |s: u64| {
+        let mut wide = WidePositions::default();
+        let mut starts = Vec::new();
+        for (seg, query) in [Some(0), None, None, Some(3), None, Some(6)]
+            .into_iter()
+            .enumerate()
+        {
+            starts.push(query.unwrap_or(DENSEG_GAP));
+            starts.push(wide.encode(seg * 2 + 1, s + 15 - 3 * seg as u64));
+        }
+        let escaped = (0..6)
+            .filter(|seg| starts[seg * 2 + 1] == crate::core::subject_pos::NARROW_ESCAPE)
+            .count();
+        let ds = Denseg {
+            ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+            lens: vec![3; 6],
+            starts,
+            wide,
+            plus: vec![true, false],
+            widths: Vec::new(),
+        };
+        let sequences = ShiftedLetters(s);
+        let mut buffers = aln_vec::MapBuffers::default();
+        let mut map = AlnMap::new_in(&ds, &mut buffers).expect("a map");
+        map.set_anchor(0).expect("the anchor");
+        let mut wide_rows = aln_vec::WideRows::default();
+        let mut row = map
+            .whole_aln_seq_string(1, 60, &sequences, &mut wide_rows)
+            .expect("the row");
+        let line = (
+            row.front_left(1, &wide_rows).map(|left| left - s),
+            row.front_right(1, &wide_rows).map(|right| right - s),
+        );
+        let (mut inserts, mut letters) = (Vec::new(), Vec::new());
+        while let Some((aln, start, len)) = row.pop_insert_before(1, i64::MAX, &mut wide_rows) {
+            inserts.push((aln, start - s, len));
+            let end = start + u64::from(len) - 1;
+            map.seq_string(1, start, end, &sequences, &mut letters)
+                .expect("the insertion's letters");
+            letters.push(b' ');
+        }
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).expect("ASCII");
+        (escaped, text(&row.buffer), line, inserts, text(&letters))
+    };
+    let near = run(1_000_000_000);
+    assert_eq!(
+        near,
+        (
+            0,
+            "RQPIHGCBA".to_string(),
+            (Some(17), Some(0)),
+            vec![(3, 9, 6), (6, 3, 3)],
+            "ONMLKJ FED ".to_string()
+        )
+    );
+    for (s, escaped) in [((1 << 32) - 14, 2), (1 << 32, 6), (1 << 33, 6)] {
+        let mut expected = near.clone();
+        expected.0 = escaped;
+        assert_eq!(run(s), expected, "S = {s}");
+    }
+}
+
 // The per-HSP header of a section (`HspMeta`) and a row's letters and coordinates (`RowString`)
 // keep dev 8f1b8386be's sizes: a subject position is stored as dev's `u32` or escaped
 // (core/subject_pos_tests.rs).

@@ -11,7 +11,7 @@
 //!   `CDisplaySeqalign::x_FillLocList` asks of a mask's id and an alignment row's: a mask goes to
 //!   the first row whose id matches its own and whose range meets it
 //!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
-//! - The scope's finding: [`scope_finds`], [`ScopeIndex`] and the keys they index
+//! - The scope's finding: [`loaded_find`], [`ScopeIndex`] and the keys they index
 //!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`match_form`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
@@ -720,13 +720,15 @@ impl ScopeIndex {
     }
 }
 
-/// Whether NCBI's scope finds a Bioseq that has the id `held` for the id `id` (the lookup of
-/// [`ScopeIndex::finds`] in a data source of that one Bioseq).
+/// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
+/// lookup of [`ScopeIndex::finds`] in a data source of that one Bioseq), before the exact rule of
+/// a weak pair ([`loaded_find`] decides what the scope gets).
+#[cfg(test)]
 pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     scope_find_keys(held, id) != KeysFind::None
 }
 
-/// Which keys of [`scope_finds`] find a Bioseq that has the id `held` for the id `id`.
+/// Which keys of [`ScopeIndex::finds`] find a Bioseq that has the id `held` for the id `id`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeysFind {
     /// None: the scope does not find it.
@@ -758,8 +760,9 @@ pub(crate) enum LoadedFind {
 /// What NCBI's scope finds for the id `id` in the Bioseq of a loaded database sequence, whose ids
 /// are `bioseq` (the definition line that `GetBioseq` builds it from) and whose definition lines
 /// hold the ids that `registered` gives: the Bioseq is found where one of `bioseq` is found
-/// ([`scope_finds`]), by its handle or by a weak match that surely holds ([`weak_match_holds`]).
-/// For a `pir` or `prf` accession alone that packs, the weak match of an id with that name and
+/// by the keys of [`ScopeIndex::finds`]: by its handle or by a weak match that surely holds
+/// ([`weak_match_holds`]); a weak match of the keys that the exact rule of the pair does not
+/// take finds nothing. For a `pir` or `prf` accession alone that packs, the weak match of an id with that name and
 /// nothing else (`eOnlyName`) is skipped where the tree of that id holds an unpacked accession
 /// that starts with the packed accession's prefix (`GoodPrefix`, any letter case): the tree's
 /// `FindMatch` returns before it. The loaded sequence holds a handle of each id of its
@@ -779,12 +782,14 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
             KeysFind::None => {}
             KeysFind::Own => return LoadedFind::Found,
             KeysFind::Weak if weak_match_holds(id, held) => return LoadedFind::Found,
+            // The keys widen the exact rule of the pair: no match, except NCBI's skipped
+            // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
+            // decide.
             KeysFind::Weak => {
-                let blocked = skipped_name_prefix(id, held).is_some_and(|prefix| {
+                if let Some(prefix) = skipped_name_prefix(id, held) {
                     let tree = super::mask_handle::handle_tree(held);
-                    registered().any(|other| holds_unpacked_prefix(other, tree, prefix))
-                });
-                unsure |= !blocked;
+                    unsure |= !registered().any(|other| holds_unpacked_prefix(other, tree, prefix));
+                }
             }
         }
     }
@@ -809,11 +814,14 @@ fn skipped_name_prefix<'i>(id: &'i ParsedSeqId, held: &ParsedSeqId) -> Option<&'
                 .as_deref()
                 .is_some_and(|accession| accession.eq_ignore_ascii_case(name))
         });
-    (matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-        && text.version.is_none()
-        && only_name)
-        .then(|| super::mask_handle::textseq_pack_prefix(text))
-        .flatten()
+    if !matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
+        || text.version.is_some()
+        || !only_name
+    {
+        return None;
+    }
+    // Where the accession does not pack, `weak_match_holds` takes the pair.
+    super::mask_handle::textseq_pack_prefix(text)
 }
 
 /// Whether `id` is a Seq-id of the handle tree `tree` (`mask_handle::handle_tree`) with an

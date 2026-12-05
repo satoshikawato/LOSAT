@@ -64,12 +64,12 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{Finds, ScopeIndex};
-use crate::seqid::relation::{loaded_find, LoadedFind};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
+use crate::seqid::relation::{loaded_find, LoadedFind};
 use crate::seqid::ParsedSeqId;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
@@ -1504,7 +1504,7 @@ impl<'r> QueryLookups<'r> {
         let registered = || {
             self.loaded
                 .iter()
-                .flat_map(|&from| self.ids(scope, subjects, from))
+                .flat_map(move |&from| self.ids(scope, subjects, from))
         };
         match loaded_find(held, registered, id) {
             LoadedFind::Found => Ok(true),

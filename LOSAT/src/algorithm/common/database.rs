@@ -13901,7 +13901,7 @@ pub(crate) fn scope_bioseq(
             if read.unsure {
                 return Err(parsed_refusal(
                     db.oid(ordinal),
-                    &subject.scope_unsure_reason(other),
+                    &subject.scope_unsure_reason(*other),
                     program,
                 ));
             }

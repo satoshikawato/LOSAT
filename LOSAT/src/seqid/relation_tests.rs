@@ -457,8 +457,8 @@ fn a_pdb_id_without_a_chain_finds_no_bioseq_of_another_chain() {
 /// `loaded_find` of the Bioseq of the FASTA ids `bioseq`, of a sequence whose definition lines
 /// also hold `others`, for the FASTA id `asked`.
 fn loaded(bioseq: &[&str], others: &[&str], asked: &str) -> LoadedFind {
-    let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|text| id(text)).collect();
-    let others: Vec<ParsedSeqId> = others.iter().map(|text| id(text)).collect();
+    let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|&text| id(text)).collect();
+    let others: Vec<ParsedSeqId> = others.iter().map(|&text| id(text)).collect();
     loaded_find(&bioseq, || bioseq.iter().chain(&others), &id(asked))
 }
 
@@ -471,7 +471,10 @@ fn a_loaded_bioseq_is_found_by_its_handle_or_a_sure_weak_match() {
     // Its own handle, in any letter case of the accession.
     assert_eq!(loaded(&["gb|AB000001.1|"], &[], "gb|ab000001.1|"), Found);
     // An accession without a version finds every version of it, across the GenBank kinds.
-    assert_eq!(loaded(&["lcl|AB1", "emb|KCW91010.1|"], &[], "gb|KCW91010|"), Found);
+    assert_eq!(
+        loaded(&["lcl|AB1", "emb|KCW91010.1|"], &[], "gb|KCW91010|"),
+        Found
+    );
     // A name alone finds an id of that name with an accession.
     assert_eq!(loaded(&["gb|AAQ00001.1|NAMEQ"], &[], "gb||NAMEQ"), Found);
     // A local form's line that holds no id the scope takes: `gi|888` of `lcl|888 ^A gi|888`,
@@ -503,7 +506,13 @@ fn a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides() {
         );
     }
     // Accessions that pack (with a version too), another prefix or another tree do not block.
-    for other in ["gb|AB34|", "gb|AB34.1|", "gb|AC34|NAMEX", "pir|AB34|NAMEX", "ref|AB34|NAMEX"] {
+    for other in [
+        "gb|AB34|",
+        "gb|AB34.1|",
+        "gb|AC34|NAMEX",
+        "pir|AB34|NAMEX",
+        "ref|AB34|NAMEX",
+    ] {
         assert_eq!(
             loaded(&line, &["pir|AB12|", other], "pir|AB12|"),
             Unsure,
@@ -519,7 +528,10 @@ fn a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides() {
     assert_eq!(loaded(&["pir|AB12|", "gb||AB12"], &[], "pir|AB12|"), Found);
     // An accession that does not pack never skips the match; a GenBank accession alone never
     // takes a name alone.
-    assert_eq!(loaded(&["lcl|PIRW1", "gb||PIRW1"], &[], "pir|PIRW1|"), Found);
+    assert_eq!(
+        loaded(&["lcl|PIRW1", "gb||PIRW1"], &[], "pir|PIRW1|"),
+        Found
+    );
     assert_eq!(loaded(&["gb||AB12"], &[], "gb|AB12|"), NotFound);
 }
 

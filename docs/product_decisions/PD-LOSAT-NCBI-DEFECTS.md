@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.155
+- Version: 1.156
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1346,7 +1346,14 @@
   a7e7d4095e), which brought line PS item PSP1's 1.142 and moved PS-SW to 1.143; 1.143 on
   2026-12-01 after PS-SW's 1.142, which the merge of dev b970293186 moved past
   line RG item X7-1r's 1.141; 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev
-  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140)
+  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140);
+  1.156 2026-12-05 (blast_formatter `-outfmt 1` to `4` of a hand-made archive whose untranslated
+  Seq-align's query id names a query sequence of the other molecule than its subjects, line RG-F3
+  item L2Q: the explicit rejection of a section whose merge NCBI cannot finish there (it writes
+  through a null row and crashes), rule 3 as 1.23, before the object's first byte; the sections of
+  such rows whose merge NCBI finishes reproduced, rule 2; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of
+  the line's record and its coordinator's D48-1; Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3848,6 +3855,25 @@ file would differ, and NCBI's programs still could not open the database).
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
   `db.x2g.bx.of.r11_019.nd0m.3`).
+
+- blast_formatter `-outfmt 1` to `4` of an archive whose untranslated Seq-align's query id names a
+  query sequence of the other molecule than its subjects (version 1.156, 2026-12-05, line RG-F3
+  item L2Q, Owner-delegated, rule 3 as 1.23). The archive is hand-made: the queries of an archive
+  that NCBI's search programs write are all of the program's query molecule. `CAlnMix` tells a
+  row's molecule by its Bioseq (`IsProtein`, `alnseq.cpp:251-258`), so such a section mixes rows
+  of the width 3 and of the width 1 (a nucleotide query row among BLASTP's protein rows, a protein
+  query row among BLASTN's nucleotide rows). A match of one row's letters alone (a gap in the other
+  row) whose start on a row of the width 3 is at a frame that no match of two rows opened opens a
+  row whose first match has no second row, and NCBI writes through that null row
+  (`alnmerger.cpp:499-501`): official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both runs of the
+  fixture rows `l2q_bpng1_1` to `l2q_bpng1_4` (BLASTP, a query letter alone) and `l2q_bnpg2_1` to
+  `l2q_bnpg2_4` (BLASTN, a subject letter alone), after the 17 bytes of its program line. LOSAT
+  runs the same merge and refuses (exit 1) where it fails, before the object's first byte
+  (`report::pairwise::refuse_other_row_section`, `report::query_anchored::refuse_other_row_merge`,
+  asked in blast_formatter's pass over the object's HSPs): NCBI's output before the crash is what
+  its stream had flushed, which depends on its buffer, so no prefix of it is NCBI's (as 1.23). The
+  sections of such rows whose merge NCBI finishes are NCBI's (fixture rows `l2q_bpn_*`,
+  `l2q_bpn1_*`, `l2q_bpng2_*`, `l2q_bpng3_*`, `l5_l2_aa_*`, `l2q_bnpg1_*`, `l2q_bnpg3_*`).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more

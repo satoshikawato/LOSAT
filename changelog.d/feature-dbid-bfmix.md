@@ -14,3 +14,8 @@
   as NCBI BLAST+ does (`-outfmt 0`, also with `-html`, `1` to `4`, `5`, `13` to `16` and the sorts), and where
   `-sorthsps` puts the second sequence's alignment first, the hit is named after that sequence, as NCBI's is.
   LOSAT showed the second sequence's alignments with the first one's letters, rows and name.
+- `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx` with `-subject` records whose ids match (such as
+  `emb||LOCUS4` and `gb||LOCUS4` under `-parse_deflines`, which NCBI BLAST+ shows in one hit): where `-sorthsps` `2`
+  to `4` puts the other record's alignment first, the hit's description line and heading now name that record,
+  as NCBI BLAST+ 2.17.0 does (`-outfmt 0`, also with `-html`). LOSAT named the hit after the record of its best
+  alignment, over the other record's length.

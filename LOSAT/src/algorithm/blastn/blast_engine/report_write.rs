@@ -61,13 +61,7 @@ pub(super) fn refuse_anchored_reports(
             report.num_descriptions,
             q_idx,
             &rows,
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    report.database_parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            crate::report::pairwise::section_joins(report.database_parsed),
         ))
     };
     // The description lines of outfmt 0 to 4 (line RG-KB item 12 review 1) and the display id
@@ -220,13 +214,7 @@ pub(super) fn refuse_described_records(
                         report.num_descriptions,
                         q_idx,
                         &rows,
-                        |previous, s_idx| {
-                            crate::report::db_subject::rank_joins_in_hit(
-                                report.database_parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        },
+                        crate::report::pairwise::section_joins(report.database_parsed),
                     ))
                 },
                 report.database_parsed,

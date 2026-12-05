@@ -7184,8 +7184,9 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
 /// ([`ParsedSubject::in_hit`]) and a `-subject` record ([`ParsedSubject::of_record`]). NCBI BLAST+
 /// 2.17.0 names the hit of `gb|AB000001.1|LOCN` that shows `gb||LOCN` of the same database `LOCN`
 /// under `-sorthsps 4`, and the hit of `-subject` record `gb||LOCUS4 second` that shows record
-/// `emb||LOCUS4 first` under `-sorthsps 2`, `3` and `4` in every search program (line DBID item
-/// bfmix). Copies of one database record are one Bioseq: they keep the hit's name.
+/// `emb||LOCUS4 first` under `-sorthsps 2`, `3` and `4` in BLASTP, BLASTN, BLASTX, TBLASTN and
+/// TBLASTX (line DBID item bfmix; psiblast sorts no HSPs). Copies of one database record are one
+/// Bioseq: they keep the hit's name.
 pub fn rank_names_hit(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
     parsed
         .get(index)

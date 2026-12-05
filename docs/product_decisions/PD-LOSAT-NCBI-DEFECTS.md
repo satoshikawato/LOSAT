@@ -1355,7 +1355,7 @@
   RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
   as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
   TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
+  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155);
   1.158 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a

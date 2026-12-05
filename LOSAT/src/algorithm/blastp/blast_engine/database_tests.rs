@@ -2518,12 +2518,12 @@ fn loader_answers_join_asks_of_one_handle() {
     let section_own = loader_ask(true, true, 1, false);
     for (first, second) in [(section_own, main_own), (main_own, section_own)] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false);
+        answers.next_batch(false, false, false);
         assert_eq!(one_ask(&mut answers, b"pdb|2XYZ|B", first), None);
         assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", second), Some(first));
     }
     let mut answers = LoaderAnswers::default();
-    answers.next_batch(false, false);
+    answers.next_batch(false, false, false);
     assert_eq!(one_ask(&mut answers, b"pdb|1ABC|A", section_own), None);
     assert_eq!(one_ask(&mut answers, b"pdb|1ABC|a", main_own), None);
     // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
@@ -2566,9 +2566,9 @@ fn loader_answers_join_across_batches() {
     let section_db = loader_ask(true, false, 5, false);
     let asks = |keeps_scope: bool, first: (&[u8], LoaderAsk), second: (&[u8], LoaderAsk)| {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, keeps_scope);
+        answers.next_batch(false, keeps_scope, false);
         assert_eq!(one_ask(&mut answers, first.0, first.1), None);
-        answers.next_batch(false, keeps_scope);
+        answers.next_batch(false, keeps_scope, false);
         one_ask(&mut answers, second.0, second.1)
     };
     let lower = b"pdb|2xyz|B".as_slice();
@@ -2614,14 +2614,14 @@ fn loader_answers_join_other_ids_of_a_domain_bioseq() {
         let main_db = loader_ask(false, false, 0, prefetched);
         for section_first in [true, false] {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(sections_first, false);
+            answers.next_batch(sections_first, false, false);
             let ask = |answers: &mut LoaderAnswers, section: bool| match section {
                 true => answers.ask_joins(&main2, held, section_own),
                 false => answers.ask_joins(&lower, [], main_db),
             };
             assert_eq!(ask(&mut answers, section_first), None);
             if batches {
-                answers.next_batch(sections_first, false);
+                answers.next_batch(sections_first, false, false);
             }
             let named = match section_first {
                 true => (&lower, section_own, true),
@@ -2653,7 +2653,7 @@ fn loader_answers_keep_one_record_per_handle() {
     let lower = test_id(b"pdb|1abc|A");
     let mut answers = LoaderAnswers::default();
     for _ in 0..2000 {
-        answers.next_batch(false, false);
+        answers.next_batch(false, false, false);
         assert_eq!(
             answers.ask_joins(&main2, [&main2, &upper], section_own),
             None
@@ -2680,7 +2680,7 @@ fn loader_answers_join_the_latest_batch_of_a_record() {
     for sections_first in [false, true] {
         let mut answers = LoaderAnswers::default();
         for _ in 0..3 {
-            answers.next_batch(sections_first, false);
+            answers.next_batch(sections_first, false, false);
             assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
         }
         let joined = match sections_first {
@@ -2694,7 +2694,7 @@ fn loader_answers_join_the_latest_batch_of_a_record() {
 
 /// `LoaderAnswers`' records give the answers of the registry of fix round 1 of line DBID item
 /// dlzpdb, which kept each batch's ask of a handle (`EveryBatchAsk`), for asks of ids of a few
-/// handles by both databases and both kinds of call over many query batches, in either scope rule.
+/// handles by both databases and both kinds of call over many query batches, in each scope rule.
 #[test]
 fn loader_answers_records_answer_as_every_batch_ask() {
     let ids: Vec<_> = [
@@ -2717,7 +2717,7 @@ fn loader_answers_records_answer_as_every_batch_ask() {
         state % n
     };
     let (mut joined, mut asked) = (0, 0);
-    for keeps_scope in [false, true] {
+    for (keeps_scope, defers) in [(false, false), (true, false), (false, true)] {
         // Short runs, so that the asks of a later batch also find records whose first ask does
         // not join them.
         for _ in 0..400 {
@@ -2725,7 +2725,7 @@ fn loader_answers_records_answer_as_every_batch_ask() {
             let mut reference = EveryBatchAsk::default();
             for _ in 0..24 {
                 if answers.batch == 0 || next(3) == 0 {
-                    answers.next_batch(next(2) == 0, keeps_scope);
+                    answers.next_batch(next(2) == 0, keeps_scope, defers);
                 }
                 let id = &ids[next(ids.len() as u64) as usize];
                 let ask = loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0);
@@ -2792,6 +2792,52 @@ impl EveryBatchAsk {
         }
         None
     }
+}
+
+/// With outfmt 13 to 16 (`LoaderAnswers::defers`), NCBI formats the report of a batch's last query
+/// in the next batch's scope (`x_PrintXML2Report`; probes `xb.ab.f13` and `xh.ab.f15` of fix round
+/// 2 of line DBID item dlzpdb, `BATCH_SIZE=1`: batch 1's `-db` hit `pdb|2xyz|B` shows the domain
+/// sequence of batch 2's domain hit `pdb|2XYZ|B` or `sp|P00002.1|MAIN2|pdb|2XYZ|B`): the asks of
+/// adjacent batches join; those of batches further apart as in the other formats.
+#[test]
+fn loader_answers_join_adjacent_batches_of_deferred_reports() {
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    for (defers, gap) in [(false, 1), (true, 1), (true, 2)] {
+        let joins = defers && gap == 1;
+        let batch_one = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, defers);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+            for _ in 0..gap {
+                answers.next_batch(false, false, defers);
+            }
+            answers
+        };
+        assert_eq!(
+            one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
+            joins.then_some(main_db)
+        );
+        assert_eq!(
+            batch_one().ask_joins(&main2, [&main2, &upper], section_own),
+            joins.then_some((&upper, main_db, true))
+        );
+    }
+    // `-db`'s hit asked in batches 1 to 3: the other id that batch 3's domain section loads joins
+    // its ask of batch 2 (`AskRecord::previous`), not those of batch 1 (further apart) and batch 3
+    // (its prefetch comes before the domain section).
+    let mut answers = LoaderAnswers::default();
+    for _ in 0..3 {
+        answers.next_batch(false, false, true);
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+    }
+    assert_eq!(
+        answers.ask_joins(&main2, [&main2, &upper], section_own),
+        Some((&upper, main_db, true))
+    );
 }
 
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {

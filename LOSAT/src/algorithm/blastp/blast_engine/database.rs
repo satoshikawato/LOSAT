@@ -2157,7 +2157,11 @@ enum LoaderShown {
 /// batch's ask, fix round 1's `xh.ba.*`), but not an ask made before that load (`px.dm7.f6c`: the
 /// prefetch of one round loads the main report's subjects before the domain sections; `xh.ab.*`,
 /// an earlier batch). `-db`'s loader is asked only where the domain's declines
-/// (`py.dm2.*`: EQUAL). LOSAT refuses by name where an ask gets another sequence than an earlier
+/// (`py.dm2.*`: EQUAL). With outfmt 13 to 16, NCBI keeps the report of each query of an iterative
+/// program until the next query's results come or the run ends (`x_PrintXML2Report`), so the
+/// report of a batch's last query reads the scope of the next batch, after that batch's prefetches
+/// (fix round 2 of line DBID item dlzpdb, `xb.ab.f13`, `xh.ab.f15`: batch 1's `-db` hit
+/// `pdb|2xyz|B` shows batch 2's domain sequence). LOSAT refuses by name where an ask gets another sequence than an earlier
 /// one of its handle in NCBI's scope (`LoaderAnswers::joins`), and where the order of the domain
 /// Bioseq's load and the ask of one of its other ids is not known, but for two asks of one kind
 /// of call that its own database answers, whose walk owns them (`report::db_subject::ScopeWalk`).
@@ -2173,6 +2177,9 @@ pub(super) struct LoaderAnswers {
     sections_first: bool,
     /// Whether NCBI keeps the scope through the run (`-outfmt 5`).
     keeps_scope: bool,
+    /// Whether NCBI formats the report of a batch's last query in the next batch's scope (`-outfmt`
+    /// 13 to 16, `x_PrintXML2Report`).
+    defers: bool,
 }
 
 /// One ask of `LoaderAnswers`: the kind of call that asked and the sequence that answered.
@@ -2203,32 +2210,32 @@ struct AskEntry {
 /// The asks in `LoaderAnswers` of the ids of one handle that one sequence answered for one kind of
 /// call, as asked or as held ids: one record per handle and answer whatever the number of query
 /// batches, as each NCBI loader keeps one sequence per handle (`m_Ids`). Of its asks only the
-/// first and the first of the latest batch decide (`AskRecord::first_join`).
+/// first and the first of each of its two latest batches decide (`AskRecord::first_join`), each
+/// with its place among the ids recorded (`LoaderAnswers::recorded`).
 #[derive(Clone, Copy, Debug)]
 struct AskRecord {
-    first: AskEntry,
-    latest: AskEntry,
-    /// The places of `first` and `latest` among the ids recorded (`LoaderAnswers::recorded`).
-    first_at: u64,
-    latest_at: u64,
+    first: (u64, AskEntry),
+    previous: (u64, AskEntry),
+    latest: (u64, AskEntry),
 }
 
 impl AskRecord {
-    /// The record's first ask, in the order recorded, that `joins` holds for: its first, else its
-    /// latest batch's. An ask of a batch between them is of an earlier batch than the ask to come,
-    /// so it joins that ask only where the first does (`LoaderAnswers::joins`).
+    /// The record's first ask, in the order recorded, that `joins` holds for: its first, else the
+    /// first of the batch before its latest, else its latest batch's. The asks of the batches
+    /// before the one before the ask to come join it alike (`LoaderAnswers::joins`), so an ask of
+    /// a batch between the first and the previous joins it only where the first does.
     fn first_join(&self, joins: impl Fn(AskEntry) -> bool) -> Option<(u64, AskEntry)> {
-        [(self.first_at, self.first), (self.latest_at, self.latest)]
+        [self.first, self.previous, self.latest]
             .into_iter()
             .find(|&(_, entry)| joins(entry))
     }
 
     /// Records `later`, an ask of the record's answer, recorded as the `at`th: the first of its
-    /// batch becomes the latest.
+    /// batch becomes the latest, and the latest before it the previous.
     fn record(&mut self, later: AskEntry, at: u64) {
-        if self.latest.batch != later.batch {
-            self.latest = later;
-            self.latest_at = at;
+        if self.latest.1.batch != later.batch {
+            self.previous = self.latest;
+            self.latest = (at, later);
         }
     }
 }
@@ -2265,11 +2272,13 @@ impl LoaderAsk {
 impl LoaderAnswers {
     /// Starts the asks of the next query batch (`search_delta_batch`): `sections_first` where it
     /// formats its domain sections before its main reports load their subjects, `keeps_scope`
-    /// where NCBI keeps the scope through the run (`-outfmt 5`).
-    pub(super) fn next_batch(&mut self, sections_first: bool, keeps_scope: bool) {
+    /// where NCBI keeps the scope through the run (`-outfmt 5`), `defers` where it formats the
+    /// report of a batch's last query in the next batch's scope (`-outfmt` 13 to 16).
+    pub(super) fn next_batch(&mut self, sections_first: bool, keeps_scope: bool, defers: bool) {
         self.batch += 1;
         self.sections_first = sections_first;
         self.keeps_scope = keeps_scope;
+        self.defers = defers;
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
@@ -2331,14 +2340,13 @@ impl LoaderAnswers {
         let answer = |entry: AskEntry| (entry.ask, entry.held);
         match records
             .iter_mut()
-            .find(|record| answer(record.first) == answer(later))
+            .find(|record| answer(record.first.1) == answer(later))
         {
             Some(record) => record.record(later, at),
             None => records.push(AskRecord {
-                first: later,
-                latest: later,
-                first_at: at,
-                latest_at: at,
+                first: (at, later),
+                previous: (at, later),
+                latest: (at, later),
             }),
         }
     }
@@ -2350,7 +2358,9 @@ impl LoaderAnswers {
     /// answers a later ask by the sequence that it found for an earlier one, and `-db`'s
     /// loader a later ask that the domain database does not answer. Another id of a domain
     /// Bioseq joins an id asked after its load, or where that order is not known; two such ids
-    /// are asked for by neither ask.
+    /// are asked for by neither ask. Where NCBI formats the report of a batch's last query in the
+    /// next batch's scope (`defers`), the asks of two adjacent batches join as those of one batch
+    /// whose order is not known.
     fn joins(&self, earlier: AskEntry, later: AskEntry) -> bool {
         let (x, y) = (earlier.ask, later.ask);
         if (x.domain, x.ordinal) == (y.domain, y.ordinal)
@@ -2358,8 +2368,10 @@ impl LoaderAnswers {
         {
             return false;
         }
+        let adjacent = self.defers && earlier.batch.abs_diff(later.batch) == 1;
         match (earlier.held, later.held) {
             (true, true) => false,
+            _ if adjacent => true,
             (true, false) => !later.before(earlier),
             (false, true) => !earlier.before(later),
             (false, false) if earlier.batch == later.batch || self.keeps_scope => true,

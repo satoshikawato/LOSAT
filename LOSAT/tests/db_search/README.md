@@ -3611,3 +3611,6 @@ and the control `dpa`, whose third is `lcl|AB12|pir||AB12 ^A pir|AB12.1` (the na
 letters that hit too, then `aB` or `aBx`). The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
 writes `-db`'s `pir|AB12`, Unknown or warns `Failed to retrieve sequence pir|AB12|`; where no handle blocks the name it
 writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
+The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
+reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
+batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).

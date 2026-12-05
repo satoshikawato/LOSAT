@@ -9852,9 +9852,12 @@ impl<'a> BlastpReports<'a> {
     /// the run's other calls continue holds its reports in them, which hand them on: NCBI makes a
     /// report at the arrival of another query's result, and a result of the same query joins it,
     /// as psiblast's and deltablast's rounds join their query's report and its round 1 joins
-    /// deltablast's domain section (`-show_domain_hits`, a call before the round's).
+    /// deltablast's domain section (`-show_domain_hits`, a call before the round's). A run whose
+    /// calls make their held reports (`HeldCarries::makes_reports`, psiblast's rounds) keeps each
+    /// call's `Search`es and hands them on (`HeldCarries::take_kept`): every call of it makes.
     fn makes_held_reports(&self) -> bool {
-        self.xml2_carries.is_none()
+        self.xml2_carries
+            .is_none_or(crate::algorithm::blastp::held_report::HeldCarries::makes_reports)
     }
 }
 

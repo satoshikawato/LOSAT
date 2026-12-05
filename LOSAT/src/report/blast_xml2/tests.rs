@@ -2339,8 +2339,7 @@ fn a_held_database_report_posts_its_hits_where_it_is_made() {
     put(&mut doc, b"q1\n", &mut master).unwrap();
     doc.hold_hits(vec![held(false, b"h0\n"), held(true, b"h1\n")]);
     doc.arrive(Some(&arrival(Some(1))));
-    let mut carry = doc.take_carry();
-    carry.fail_held(NcbiException::new(
+    doc.fail_held(NcbiException::new(
         ThrowSite {
             file: "src/objtools/blast/seqdb_reader/seqdbimpl.cpp",
             line: 1,
@@ -2349,7 +2348,6 @@ fn a_held_database_report_posts_its_hits_where_it_is_made() {
         },
         "a lookup that throws",
     ));
-    doc.resume(carry);
     put(&mut doc, b"q2\n", &mut master).unwrap();
     let posts = doc.take_posts();
     assert!(posts.ends_run.is_some());

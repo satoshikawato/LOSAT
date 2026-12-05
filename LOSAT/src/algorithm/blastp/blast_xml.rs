@@ -15,8 +15,11 @@
 use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
+use std::sync::Arc;
+
 use super::held_report::{
-    write_held_report, HeldRecord, HeldRecords, HeldSearch, HeldSearchHit, KeptRecords,
+    with_head_params, write_held_report, HeldRecord, HeldRecords, HeldRun, HeldSearch,
+    HeldSearchHit, KeptRecords,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
@@ -25,6 +28,7 @@ use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
 };
+use crate::report::blast_xml2::HeldHitText;
 use crate::report::db_subject::{HeldMade, HitLoad};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
@@ -73,6 +77,11 @@ pub(crate) struct BlastpXml<'a> {
     /// its results into the document's held report (`StructuredXml::hold_hits`), which the run's
     /// other calls continue (psiblast's and deltablast's rounds, deltablast's domain sections).
     pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
+    /// The exception of the `Hit` of the held report that the calls before handed on whose load
+    /// threw where this call made the report (`db_subject::HitLoads::held_failure`): the report
+    /// fails with it (`StructuredXml::fail_held`) after its make, at the first arrival that does
+    /// not join it (or the epilog).
+    pub held_failure: Option<&'a crate::ncbi_exception::NcbiException>,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -330,6 +339,9 @@ fn write_documents<W: StructuredXml>(
     // The `Search`es of the held database report that the call makes itself (`BlastpXml::made`),
     // kept until NCBI makes the report (`make_kept`).
     let mut kept: Vec<KeptSearch<'_>> = Vec::new();
+    // The failure of the held report that the calls before handed on (`BlastpXml::held_failure`),
+    // until the make that applies it.
+    let mut held_failure = xml.held_failure;
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its document (`QueryWarnings`); those of the queries of
         // a PHI-BLAST result's batch before the batch's first result (`XmlResult::warned`).
@@ -376,10 +388,13 @@ fn write_documents<W: StructuredXml>(
             make_kept(
                 xml,
                 (&mut *document, &mut buf),
-                (&mut kept, q_idx),
+                (&mut kept, held.as_deref_mut(), q_idx),
                 (hit_lists, &mut *rows),
                 (&subjects, &mut taxdb_printer, warnings.is_some()),
             )?;
+            if let Some(failure) = held_failure.take() {
+                document.fail_held(failure.clone());
+            }
             document.arrive(
                 warnings
                     .as_deref()
@@ -387,11 +402,6 @@ fn write_documents<W: StructuredXml>(
             );
             if q_idx < reports && xml.made.is_some() {
                 made_written = document.write_made(&mut buf);
-            }
-            // The report that the calls before held is written now from its bytes, which the
-            // document holds (`StructuredXml::hold_hits`): its kept `Search`es end here.
-            if let Some(held) = held.as_deref_mut() {
-                held.clear();
             }
         }
         if q_idx == reports {
@@ -522,17 +532,6 @@ fn write_documents<W: StructuredXml>(
             // The report just made is held with them (an error that the report function does
             // not catch fails the call).
             document.hold_hits(held_texts);
-            // Its `Search`, kept as a later call makes it (`MadeRecords::keep`).
-            if let (true, Some(held)) = (xml.held_hits, held.as_deref_mut()) {
-                let records = MadeRecords {
-                    subjects: &xml.subjects,
-                    names: &subjects,
-                };
-                held.push(records.keep(&MadeSearch {
-                    query,
-                    hits: call_hits(&xml.subjects, hit_list.as_ref(), hit_rows),
-                })?);
-            }
             written
         };
         // A query whose report raised an exception that NCBI's report function catches
@@ -569,29 +568,38 @@ fn write_documents<W: StructuredXml>(
         warnings.after_last_query(queries, &mut *writer)?;
     }
     // A held report that the call keeps is made at a later arrival, the stop or the epilog; one
-    // that a run which stops after the call holds is never made (`written_queries`). The call
-    // that keeps its held reports writes the run's whole documents, so it ends them or stops the
-    // run.
+    // that a run which stops after the call holds is never made (`written_queries`). One that a
+    // later call or the run's epilog makes is handed on to it (`hand_on_kept`); a call that hands
+    // nothing on writes the run's whole documents, so it ends them or stops the run.
     if !(xml.epilog || xml.stops || kept.is_empty()) {
-        bail!(
-            "LOSAT internal error: the held report of a call that writes the run's whole document \
-             is never made"
-        );
+        let Some(held) = held.as_deref_mut() else {
+            bail!(
+                "LOSAT internal error: the held report of a call that writes the run's whole \
+                 document is never made"
+            );
+        };
+        hand_on_kept(
+            xml,
+            &*document,
+            (std::mem::take(&mut kept), held),
+            (hit_lists, &mut *rows),
+            (&subjects, &mut taxdb_printer, warnings.is_some()),
+        )?;
     }
     if xml.epilog {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
         // The epilog makes the held database report.
-        if let Some(held) = held {
-            held.clear();
-        }
         if xml.held_hits {
             make_kept(
                 xml,
                 (&mut *document, &mut buf),
-                (&mut kept, hit_lists.len()),
+                (&mut kept, held, hit_lists.len()),
                 (hit_lists, &mut *rows),
                 (&subjects, &mut taxdb_printer, warnings.is_some()),
             )?;
+            if let Some(failure) = held_failure.take() {
+                document.fail_held(failure.clone());
+            }
             document.arrive(
                 warnings
                     .as_deref()
@@ -638,13 +646,6 @@ enum MadeHit<'c> {
     Kept(&'c HeldSearchHit),
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the rounds hand their Searches on from the next step on"
-    )
-)]
 impl<'c> MadeSearch<'c> {
     /// The `Search` that a call before kept, where this call makes its report.
     fn kept(search: &'c HeldSearch) -> Self {
@@ -674,9 +675,16 @@ impl MadeRecords<'_> {
     }
 
     /// The call's `Search` `search` as a later call makes it (`HeldSearch`): its query's id,
-    /// title and length, and each `Hit` with the record, names, length and rows that the call
-    /// writes for it and its HSPs (copied: the call's hit lists and rows end with it).
-    fn keep(&self, search: &MadeSearch<'_>) -> Result<HeldSearch> {
+    /// title and length, the call's run `run`, and each `Hit` with the record, names, length and
+    /// rows that the call writes for it, its HSPs (copied: the call's hit lists and rows end with
+    /// it), and the text of its lookups that `text` makes of its names and `Hit` (the call's
+    /// `TaxdbPrinter`, in the order of the call's reports).
+    fn keep(
+        &self,
+        search: &MadeSearch<'_>,
+        run: &Arc<HeldRun>,
+        mut text: impl FnMut(&SubjectNames, &XmlHit<'_>) -> Result<Option<HeldHitText>>,
+    ) -> Result<HeldSearch> {
         let hits = search
             .hits
             .iter()
@@ -692,12 +700,15 @@ impl MadeRecords<'_> {
                         "LOSAT internal error: a held report of -subject records is kept for later"
                     );
                 };
+                let names = self.names(hit)?;
+                let len = self.subjects.length(s_idx);
                 Ok(HeldSearchHit {
                     subject: parsed.get(s_idx).cloned().flatten(),
                     ordinal: ordinals[s_idx],
                     record: self.record(hit, None)?,
-                    names: Box::new(self.names(hit)?.clone()),
-                    len: self.subjects.length(s_idx),
+                    text: text(names, &XmlHit::of(names, len))?,
+                    names: Box::new(names.clone()),
+                    len,
                     rows: rows.to_vec(),
                     hsps: lists
                         .iter()
@@ -718,6 +729,7 @@ impl MadeRecords<'_> {
             result: query.result,
             joins: query.joins_held,
             hits,
+            run: Arc::clone(run),
         })
     }
 }
@@ -815,18 +827,24 @@ fn call_hits<'c>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
-/// Makes the held database report of the results `kept` (in order; emptied) into `document`
-/// where NCBI makes it, at the arrival of result `at` that does not join it (the number of the
-/// results: the epilog), by that point's answers (`BlastpXml::made`,
-/// `held_report::write_held_report`) and the rows of the results' HSPs (asked of `rows` now, in
-/// order; those of a result that a later one joins are copied before the later one's are made),
-/// and hands the document the texts of its `Hit`s' lookups (`StructuredXml::hold_hits`, by
-/// `taxdb_printer` where the call posts). Nothing where the call does not make its held reports
-/// itself or keeps nothing.
+/// Makes the held database report of the `Search`es that the calls before handed on (`carried`,
+/// emptied) and the results `kept` (in order; emptied) into `document` where NCBI makes it, at
+/// the arrival of result `at` that does not join it (the number of the results: the epilog), by
+/// that point's answers (`BlastpXml::made`, `held_report::write_held_report`), with the head of
+/// its first `Search`'s call (`held_report::with_head_params`), and the rows of the results' HSPs
+/// (asked of `rows` now, in order; those of a result that a later one joins are copied before the
+/// later one's are made), and hands the document the texts of its `Hit`s' lookups
+/// (`StructuredXml::hold_hits`: those that the keeping calls made, `HeldSearchHit::text`, and by
+/// `taxdb_printer` where the call posts for the call's own). Nothing where the call does not make
+/// its held reports itself or nothing is kept.
 fn make_kept<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     (document, buf): (&mut W, &mut Vec<u8>),
-    (kept, at): (&mut Vec<KeptSearch<'_>>, usize),
+    (kept, carried, at): (
+        &mut Vec<KeptSearch<'_>>,
+        Option<&mut Vec<HeldSearch>>,
+        usize,
+    ),
     (hit_lists, rows): (&[Option<BlastpHitList>], &mut QueryRows<'_>),
     (names, taxdb_printer, posting): (
         &SubjectNameCache<'_, '_>,
@@ -837,28 +855,34 @@ fn make_kept<W: StructuredXml>(
     let Some(made) = xml.made else {
         return Ok(());
     };
+    let carried = carried.map(std::mem::take).unwrap_or_default();
     let kept = std::mem::take(kept);
-    let Some((last, earlier)) = kept.split_last() else {
+    if carried.is_empty() && kept.is_empty() {
         return Ok(());
-    };
-    let mut earlier_rows: Vec<Vec<PairwiseHit>> = Vec::with_capacity(earlier.len());
-    for search in earlier {
+    }
+    let earlier = kept.len().saturating_sub(1);
+    let mut earlier_rows: Vec<Vec<PairwiseHit>> = Vec::with_capacity(earlier);
+    for search in &kept[..earlier] {
         earlier_rows.push(match hit_lists[search.q_idx] {
             Some(_) => rows.query(search.q_idx)?.to_vec(),
             None => Vec::new(),
         });
     }
-    let last_rows: &[PairwiseHit] = match hit_lists[last.q_idx] {
-        Some(_) => rows.query(last.q_idx)?,
-        None => &[],
+    let last_rows: &[PairwiseHit] = match kept.last() {
+        Some(last) if hit_lists[last.q_idx].is_some() => rows.query(last.q_idx)?,
+        _ => &[],
     };
-    let searches: Vec<MadeSearch<'_>> = kept
+    let searches: Vec<MadeSearch<'_>> = carried
         .iter()
-        .zip(earlier_rows.iter().map(Vec::as_slice).chain([last_rows]))
-        .map(|(search, rows)| MadeSearch {
-            query: search.query,
-            hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
-        })
+        .map(MadeSearch::kept)
+        .chain(
+            kept.iter()
+                .zip(earlier_rows.iter().map(Vec::as_slice).chain([last_rows]))
+                .map(|(search, rows)| MadeSearch {
+                    query: search.query,
+                    hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
+                }),
+        )
         .collect();
     let none = HeldMade {
         at,
@@ -871,23 +895,83 @@ fn make_kept<W: StructuredXml>(
         subjects: &xml.subjects,
         names,
     };
+    // The head of the report: its first `Search`'s call's run (the making call's own where the
+    // report starts in the call).
+    let head = carried.first().map(|search| &*search.run);
+    let run = head.map_or(xml.run, HeldRun::xml_run);
+    let flags = head.map_or((xml.query_other_coding, xml.program_type), |head| {
+        head.flags
+    });
     let mut texts = Vec::new();
-    write_held_report(
-        (document, &xml.run),
-        (&records, &searches),
-        made,
-        (xml.query_other_coding, xml.program_type),
-        buf,
-        |hit, written| {
-            // A held report's reads of the definition lines post nothing: psiblast and
-            // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
-            if posting && written.lookup_throws.is_none() {
-                texts.push(taxdb_printer.held_hit(records.names(hit)?)?);
-            }
-            Ok(())
-        },
-    )?;
+    with_head_params(&mut *document, head, |document| {
+        write_held_report(
+            (document, &run),
+            (&records, &searches),
+            made,
+            flags,
+            buf,
+            |hit, written| {
+                match *hit {
+                    MadeHit::Kept(hit) => texts.extend(hit.text.clone()),
+                    // A held report's reads of the definition lines post nothing: psiblast and
+                    // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
+                    MadeHit::Call { .. } if posting && written.lookup_throws.is_none() => {
+                        texts.push(taxdb_printer.held_hit(records.names(hit)?)?);
+                    }
+                    MadeHit::Call { .. } => {}
+                }
+                Ok(())
+            },
+        )
+    })?;
     document.hold_hits(texts);
+    Ok(())
+}
+
+/// Hands the call's results `kept` (in order) of the held database report that a later call or
+/// the run's epilog makes on to it: each kept as `held` keeps it, after those that the calls
+/// before kept (`MadeRecords::keep`, with the call's run and the rows of its HSPs, asked of `rows`
+/// now in order), with the texts of its `Hit`s' lookups by `taxdb_printer` where the call posts
+/// (after those of the reports that the call made, in the order of the call's reports).
+fn hand_on_kept<W: StructuredXml>(
+    xml: &BlastpXml<'_>,
+    document: &W,
+    (kept, held): (Vec<KeptSearch<'_>>, &mut Vec<HeldSearch>),
+    (hit_lists, rows): (&[Option<BlastpHitList>], &mut QueryRows<'_>),
+    (names, taxdb_printer, posting): (
+        &SubjectNameCache<'_, '_>,
+        &mut crate::algorithm::common::database::TaxdbPrinter<'_>,
+        bool,
+    ),
+) -> Result<()> {
+    let run = Arc::new(HeldRun::of(
+        &xml.run,
+        document.run_params().cloned(),
+        (xml.query_other_coding, xml.program_type),
+    ));
+    let records = MadeRecords {
+        subjects: &xml.subjects,
+        names,
+    };
+    for search in kept {
+        let hit_list = hit_lists[search.q_idx].as_ref();
+        let hit_rows: &[PairwiseHit] = match hit_list {
+            Some(_) => rows.query(search.q_idx)?,
+            None => &[],
+        };
+        let made = MadeSearch {
+            query: search.query,
+            hits: call_hits(&xml.subjects, hit_list, hit_rows),
+        };
+        held.push(records.keep(&made, &run, |names, hit| {
+            // A held report's reads of the definition lines post nothing (`make_kept`).
+            if posting && hit.lookup_throws.is_none() {
+                Ok(Some(taxdb_printer.held_hit(names)?))
+            } else {
+                Ok(None)
+            }
+        })?);
+    }
     Ok(())
 }
 

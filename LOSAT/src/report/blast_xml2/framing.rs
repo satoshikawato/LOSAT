@@ -364,18 +364,6 @@ pub struct Xml2Carry {
 }
 
 impl Xml2Carry {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-    /// The held report's `Hit` threw where a later call made the report, at the next query's
-    /// arrival or the epilog (`db_subject::HitLoads::held_failure`): the report fails with
-    /// `exception` where it is written (`Xml2Document::report`, `Xml2Document::epilog`), as one
-    /// whose making threw. A report that already failed keeps its first exception.
-    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
-        if self.has_pending && self.pending_failure.is_none() {
-            self.pending_failure = Some(exception);
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
     /// The start of a document of kind `kind` where the run stops with an error of NCBI's before any
     /// call wrote it (NCBI's exit flushes the start that `PrintProlog` wrote): appended to `out`
@@ -435,6 +423,18 @@ impl Xml2Carries {
 }
 
 impl<F: SideFiles> Xml2Document<F> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    /// The held report's `Hit` threw where NCBI made the report, at the next query's arrival or
+    /// the epilog (`db_subject::HitLoads::held_failure`): the report fails with `exception` where
+    /// it is written (`report`, `epilog`), as one whose making threw. A report that already failed
+    /// keeps its first exception.
+    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        if self.has_pending && self.pending_failure.is_none() {
+            self.pending_failure = Some(exception);
+        }
+    }
+
     /// Takes the state of the run so far, leaving the document as new. A later call's document
     /// takes it up with [`Xml2Document::resume`].
     pub fn take_carry(&mut self) -> Xml2Carry {

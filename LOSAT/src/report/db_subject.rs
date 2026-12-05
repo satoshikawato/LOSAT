@@ -10686,7 +10686,7 @@ impl HitLoads {
 
     /// The exception of the `Hit` among those that the calls before handed on whose load threw
     /// where this call made their report (`carried_thrown`): the report fails with it where it is
-    /// written (`blast_xml2::Xml2Carry::fail_held`).
+    /// written (`blast_xml2::Xml2Document::fail_held`).
     pub fn held_failure(&self) -> Option<&crate::ncbi_exception::NcbiException> {
         self.carried_throws
             .iter()

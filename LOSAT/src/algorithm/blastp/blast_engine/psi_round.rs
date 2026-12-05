@@ -1816,8 +1816,10 @@ fn run_queries(
     let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
-    // `Search`es: `held_report::HeldCarries`).
-    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
+    // `Search`es: `held_report::HeldCarries`). psiblast's calls make their held reports from the
+    // kept `Search`es; deltablast's write them into the documents' held reports, as its round 1
+    // calls and domain sections hand theirs on in the documents.
+    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::making(delta.is_none());
     // The `Hit`s of the XML2 and JSON report held across the calls, which the next query's first
     // round or the epilog makes (`HitLoads::held_out`, `CallReads::held_in`).
     let mut held = crate::report::db_subject::HeldCarry::default();
@@ -2499,13 +2501,13 @@ fn write_round_epilogs(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
     // The epilog makes the held report after the last query's `ResetScopeHistory`: its `Hit`s load
     // their subjects in a new scope, and the first whose lookup throws fails the report
-    // (`Xml2Carry::fail_held`). The first format, where it is one of these documents, writes the
+    // (`Xml2Document::fail_held`). The first format, where it is one of these documents, writes the
     // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a call's).
     let first_xml2 = outputs
         .formats
         .first()
         .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
-    let (held_failure, held_arrival) = match subject_source.database() {
+    let (held_failure, held_arrival, held_made) = match subject_source.database() {
         Some(database) if !ends.held.hits.is_empty() => {
             let call = crate::report::db_subject::CallReads {
                 held: true,
@@ -2531,9 +2533,13 @@ fn write_round_epilogs(
                 }
                 None => None,
             };
-            (loads.held_failure().cloned(), arrival)
+            (
+                loads.held_failure().cloned(),
+                arrival,
+                loads.made().first().cloned(),
+            )
         }
-        _ => (None, None),
+        _ => (None, None, None),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
@@ -2582,13 +2588,10 @@ fn write_round_epilogs(
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");
-                let mut carry = ends.xml2_carries.xml2.take(format_index);
-                // The held report is written from its bytes, which the carry holds: its kept
-                // `Search`es (`HeldCarries::take_kept`) end here.
-                drop(ends.xml2_carries.take_kept(format_index));
-                if let Some(exception) = held_failure.as_ref() {
-                    carry.fail_held(exception.clone());
-                }
+                // The held report: the `Search`es that the rounds kept (`HeldCarries::take_kept`),
+                // made here, or its bytes, which the carry holds.
+                let carry = ends.xml2_carries.xml2.take(format_index);
+                let kept = ends.xml2_carries.take_kept(format_index);
                 let ended = if ends.xml_fails_at_end {
                     Err(crate::report::blast_xml::matrix::unsupported_score_matrix())
                 } else {
@@ -2602,7 +2605,11 @@ fn write_round_epilogs(
                     super::report_write::write_xml2_round_end(
                         args,
                         (kind, params),
-                        (carry, held_arrival.as_ref().filter(|_| format_index == 0)),
+                        (carry, kept, held_made.as_ref()),
+                        (
+                            held_failure.as_ref(),
+                            held_arrival.as_ref().filter(|_| format_index == 0),
+                        ),
                         format,
                         &mut *outputs.diagnostics,
                     )

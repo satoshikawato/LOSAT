@@ -113,7 +113,10 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             rows: &rows,
         }],
     };
-    let kept = records.keep(&call).unwrap();
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let held_run = Arc::new(HeldRun::of(&run, None, (None, None)));
+    let kept = records.keep(&call, &held_run, |_, _| Ok(None)).unwrap();
     assert_eq!((kept.hits[0].ordinal, kept.hits[0].hsps.len()), (7, 2));
     let made = HeldMade {
         at: 1,
@@ -121,8 +124,6 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         answers: vec![HitLoad::Loaded],
         thrown: None,
     };
-    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
-    let run = run(&matrix);
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let bytes = |search: &MadeSearch<'_>| {
             let mut document = held_writer(kind);
@@ -145,5 +146,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         assert!(String::from_utf8_lossy(&own).contains("MKVLTAGIVG"));
         assert_eq!(bytes(&MadeSearch::kept(&kept)), own);
     }
-    assert!(records.keep(&MadeSearch::kept(&kept)).is_err());
+    assert!(records
+        .keep(&MadeSearch::kept(&kept), &held_run, |_, _| Ok(None))
+        .is_err());
 }

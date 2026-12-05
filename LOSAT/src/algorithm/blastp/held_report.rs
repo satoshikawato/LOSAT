@@ -9,24 +9,30 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 
+use std::sync::Arc;
+
 use anyhow::{bail, Result};
 
 use super::blast_xml::write_hsp;
 use super::hsp::BlastpHsp;
+use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
+use crate::report::blast_xml2::{HeldHitText, Xml2Run};
 use crate::report::db_subject::{HeldMade, HitLoad, ParsedSubject};
 use crate::report::pairwise::PairwiseHit;
+use crate::report::record::ProgramType;
 use crate::seqdb::DbSequence;
 
 /// One round's `Search` of a held database report, as LOSAT keeps it until NCBI makes the report,
 /// which can be in a later call whose queries are others: the id, title and length that its
 /// query shows (`id`, `title`, `len`), its statistics, message and masks, its result set
 /// (`ResultSet::of_batch`: whether its batch was searched), whether it joins the report of the round before (`joins`,
-/// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), and its `Hit`s
-/// in the order of the report.
+/// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), its `Hit`s
+/// in the order of the report, and the run of the call that found it (`run`: a made report's
+/// head is its first `Search`'s, [`with_head_params`]).
 pub(crate) struct HeldSearch {
     pub id: Vec<u8>,
     pub title: Vec<u8>,
@@ -37,13 +43,117 @@ pub(crate) struct HeldSearch {
     pub result: ResultSet,
     pub joins: bool,
     pub hits: Vec<HeldSearchHit>,
+    pub run: Arc<HeldRun>,
+}
+
+/// The run of the call that kept a [`HeldSearch`], as the call's documents read it: its
+/// `XmlRun` (owned: the call's arguments end with it, [`HeldRun::xml_run`]), the parameters of
+/// its XML2 and JSON writer (`params`, `StructuredXml::run_params`; `None` for BLAST XML), and
+/// the flags of its HSPs (`flags`: `BlastpXml::query_other_coding` and
+/// `BlastpXml::program_type`, `write_held_report`).
+pub(crate) struct HeldRun {
+    program: &'static str,
+    app: &'static str,
+    version: String,
+    reference: &'static str,
+    db_name: Vec<u8>,
+    matrix: Option<String>,
+    expect: f64,
+    gap_open: i32,
+    gap_extend: i32,
+    reward_penalty: Option<(i32, i32)>,
+    filter: Vec<u8>,
+    pattern: Option<Vec<u8>>,
+    db_num: i64,
+    db_len: i64,
+    db_len_overflow: bool,
+    db_lines: Vec<Vec<u8>>,
+    positives: Option<FormattingMatrix>,
+    pub params: Option<Xml2Run>,
+    pub flags: (Option<i32>, Option<ProgramType>),
+}
+
+impl HeldRun {
+    /// The run `run` of a call whose writer has the parameters `params`, with the flags `flags`.
+    pub(crate) fn of(
+        run: &XmlRun<'_>,
+        params: Option<Xml2Run>,
+        flags: (Option<i32>, Option<ProgramType>),
+    ) -> Self {
+        HeldRun {
+            program: run.program,
+            app: run.app,
+            version: run.version.to_owned(),
+            reference: run.reference,
+            db_name: run.db_name.to_vec(),
+            matrix: run.matrix.map(str::to_owned),
+            expect: run.expect,
+            gap_open: run.gap_open,
+            gap_extend: run.gap_extend,
+            reward_penalty: run.reward_penalty,
+            filter: run.filter.to_vec(),
+            pattern: run.pattern.map(<[u8]>::to_vec),
+            db_num: run.db_num,
+            db_len: run.db_len,
+            db_len_overflow: run.db_len_overflow,
+            db_lines: run.db_lines.to_vec(),
+            positives: run.positives.cloned(),
+            params,
+            flags,
+        }
+    }
+
+    /// The `XmlRun` that the call's documents read.
+    pub(crate) fn xml_run(&self) -> XmlRun<'_> {
+        XmlRun {
+            program: self.program,
+            app: self.app,
+            version: &self.version,
+            reference: self.reference,
+            db_name: &self.db_name,
+            matrix: self.matrix.as_deref(),
+            expect: self.expect,
+            gap_open: self.gap_open,
+            gap_extend: self.gap_extend,
+            reward_penalty: self.reward_penalty,
+            filter: &self.filter,
+            pattern: self.pattern.as_deref(),
+            db_num: self.db_num,
+            db_len: self.db_len,
+            db_len_overflow: self.db_len_overflow,
+            db_lines: &self.db_lines,
+            positives: self.positives.as_ref(),
+        }
+    }
+}
+
+/// Runs `write` on `document` with the XML2 parameters of `head` (the call of a held report's
+/// first `Search`, [`HeldRun::params`]) in place of the document's own, which it has again
+/// after `write`: a report's head is written by the call that found its first `Search`. The
+/// document's own where `head` is `None` (the making call's).
+pub(crate) fn with_head_params<W: StructuredXml, T>(
+    document: &mut W,
+    head: Option<&HeldRun>,
+    write: impl FnOnce(&mut W) -> T,
+) -> T {
+    let mut params = head.and_then(|head| head.params.clone());
+    if let Some(params) = params.as_mut() {
+        document.swap_params(params);
+    }
+    let written = write(document);
+    if let Some(params) = params.as_mut() {
+        document.swap_params(params);
+    }
+    written
 }
 
 /// A `Hit` of a [`HeldSearch`]: the subject that its load asks for (`report::db_subject::HeldHit`:
 /// `None` for one without parsed Seq-ids), its ordinal id in the database, and the `Hit` as the
 /// call that found it wrote it: its record (`record`, `HeldHit::written`), that record's names
 /// and length (`Hit_len`), the rows of its HSPs and its HSPs (the reported ones, in the order of
-/// the report; counted on the holder's letters for a holder's record, `HeldLetters::recounted`).
+/// the report; counted on the holder's letters for a holder's record, `HeldLetters::recounted`),
+/// and the text of its lookups that the call made for it (`text`, `StructuredXml::hold_hits`;
+/// `None` where the call posts nothing or the lookup throws).
 pub(crate) struct HeldSearchHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
@@ -52,20 +162,38 @@ pub(crate) struct HeldSearchHit {
     pub len: i32,
     pub rows: Vec<PairwiseHit>,
     pub hsps: Vec<BlastpHsp>,
+    pub text: Option<HeldHitText>,
 }
 
 /// What a run whose reports are written by several calls (psiblast's and deltablast's rounds,
 /// deltablast's domain sections, the experimental block search's blocks) hands from call to call:
 /// the states of its XML2 and JSON documents (`xml2`), and, by the format's place in the run's
 /// outputs, the `Search`es of the held database report that a later call or the rounds' epilog
-/// makes (`take_kept`, `put_kept`).
+/// makes (`take_kept`, `put_kept`), and whether the run's calls make their held reports
+/// (`makes`, `makes_reports`).
 #[derive(Default)]
 pub(crate) struct HeldCarries {
     pub xml2: crate::report::blast_xml2::Xml2Carries,
     kept: std::sync::Mutex<Vec<Vec<HeldSearch>>>,
+    makes: bool,
 }
 
 impl HeldCarries {
+    /// The carries of a run whose calls make their held reports where `makes` (each call keeps
+    /// its `Search`es and makes them where NCBI makes the report, `BlastpXml::made`), else write
+    /// them into the documents' held reports: one path for every call of a run.
+    pub(crate) fn making(makes: bool) -> Self {
+        HeldCarries {
+            makes,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the run's calls make their held reports (`making`).
+    pub(crate) fn makes_reports(&self) -> bool {
+        self.makes
+    }
+
     /// The `Search`es that the calls before kept for the format at `format`, leaving none.
     pub(crate) fn take_kept(&self, format: usize) -> Vec<HeldSearch> {
         let mut kept = self
@@ -166,7 +294,13 @@ impl HeldRecords for KeptRecords {
         (search.xml_query(), &search.hits)
     }
 
+    // A `Hit` without an answer writes the record of the call that found it: a run whose formats
+    // refuse a lookup that throws loads nothing (`HitLoads::held_unordered`), and a failed
+    // report's `Hit`s past the throw load nothing.
     fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
+        if answer.is_none() {
+            return Ok(hit.record);
+        }
         let record = hit.record(answer, |reason| {
             anyhow::anyhow!(
                 "LOSAT internal error: the held report's Hit of database sequence {} is refused \

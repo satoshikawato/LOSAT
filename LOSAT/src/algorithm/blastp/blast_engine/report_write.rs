@@ -776,6 +776,7 @@ fn write_xml_of<const PHI: bool>(
             ),
         // A call that writes the run's whole documents makes its held reports itself.
         made: reports.makes_held_reports().then(|| hit_loads.made()),
+        held_failure: hit_loads.held_failure(),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -872,13 +873,9 @@ fn write_xml_of<const PHI: bool>(
             // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
             // document of the calls before it and hands its state on (`Xml2Carries`).
             if let Some(carries) = reports.xml2_carries {
-                let mut carry = carries.xml2.take(format_index);
-                // The report that the calls before held fails where a `Hit` of it threw at this
-                // call's arrival (`HitLoads::held_failure`).
-                if let Some(exception) = hit_loads.held_failure() {
-                    carry.fail_held(exception.clone());
-                }
-                document.document_mut().resume(carry);
+                document
+                    .document_mut()
+                    .resume(carries.xml2.take(format_index));
             }
             // The `Search`es of the held report that the calls before kept, which the call
             // makes or hands on with its own (`held_report::HeldCarries`).
@@ -1124,23 +1121,31 @@ pub(super) fn blastp_xml2_run(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2230
 /// The end of psiblast's XML2 or JSON document of kind `kind` after the last round of its last
-/// query (`PrintEpilog`): the held report of that query's rounds (`carry`, the state that the
-/// rounds' calls handed on, `Xml2Carries`), then the document's end, with the posts of the held
-/// report on the run's diagnostics (`write_document_end`). `params` is the run's
-/// (`blastp_xml2_run`).
+/// query (`PrintEpilog`): the held report of that query's rounds (the state that the rounds'
+/// calls handed on, `carry`, `Xml2Carries`, and the `Search`es that they kept, `kept`,
+/// `HeldCarries::take_kept`, made with the epilog's answers `made`), which fails with `failure`
+/// where a `Hit` of it threw there (`HitLoads::held_failure`), then the document's end, with the
+/// posts of the held report on the run's diagnostics (`write_document_end`). `params` is the
+/// run's (`blastp_xml2_run`).
 pub(super) fn write_xml2_round_end(
     args: &ResolvedBlastpArgs,
     (kind, params): (
         crate::report::blast_xml2::Xml2Kind,
         crate::report::blast_xml2::Xml2Run,
     ),
-    (carry, arrival): (
+    (carry, kept, made): (
         crate::report::blast_xml2::Xml2Carry,
+        Vec<crate::algorithm::blastp::held_report::HeldSearch>,
+        Option<&crate::report::db_subject::HeldMade>,
+    ),
+    (failure, arrival): (
+        Option<&crate::ncbi_exception::NcbiException>,
         Option<&crate::report::blast_xml2::HeldArrival>,
     ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<()> {
+    use crate::algorithm::blastp::held_report;
     let side_sink = format.sink.side_files().cloned();
     let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
         kind,
@@ -1149,10 +1154,39 @@ pub(super) fn write_xml2_round_end(
         side_sink.as_ref(),
     );
     document.document_mut().resume(carry);
+    let mut buf = Vec::new();
+    // NCBI makes the held report at the epilog: its kept `Search`es, with the head of the first
+    // one's call and the texts of the lookups that the keeping calls made.
+    if let Some(head) = kept.first().map(|search| &*search.run) {
+        let none = crate::report::db_subject::HeldMade {
+            at: 0,
+            hits: Vec::new(),
+            answers: Vec::new(),
+            thrown: None,
+        };
+        let run = head.xml_run();
+        let mut texts = Vec::new();
+        held_report::with_head_params(&mut document, Some(head), |document| {
+            held_report::write_held_report(
+                (document, &run),
+                (&held_report::KeptRecords, &kept),
+                made.unwrap_or(&none),
+                head.flags,
+                &mut buf,
+                |hit, _| {
+                    texts.extend(hit.text.clone());
+                    Ok(())
+                },
+            )
+        })?;
+        document.document_mut().hold_hits(texts);
+    }
+    if let Some(exception) = failure {
+        document.document_mut().fail_held(exception.clone());
+    }
     // NCBI makes the held report at the epilog (`Xml2Document::arrive`).
     document.document_mut().arrive(arrival);
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
-    let mut buf = Vec::new();
     let written = crate::report::blast_xml::StructuredXml::finish(&mut document, &mut buf);
     let mut warnings = QueryWarnings::of_posts(&[], args.archive.as_ref(), diagnostics);
     crate::report::query_warnings::write_document_end(

@@ -27,6 +27,7 @@ const IUPACAA_LETTERS: &[u8; 26] = b"ABCDEFGHIKLMNPQRSTVWXYZUOJ";
 
 /// The scores of `CBlastFormattingMatrix` for a pair of letters, `i32::MIN` for a pair with a
 /// letter that has no entry.
+#[derive(Clone)]
 pub struct FormattingMatrix {
     scores: Box<[i32]>,
 }

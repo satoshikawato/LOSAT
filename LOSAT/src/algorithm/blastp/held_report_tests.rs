@@ -198,6 +198,7 @@ impl HeldRecords for Records {
 /// The `Search` of round `joins` (the second where set) with S's `Hit` twice, as two rounds'
 /// `Hit`s of one subject are kept.
 fn search(joins: bool) -> HeldSearch {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let hit = || HeldSearchHit {
         subject: None,
         ordinal: 1,
@@ -206,6 +207,7 @@ fn search(joins: bool) -> HeldSearch {
         len: 120,
         rows: Records::new().own.to_vec(),
         hsps: vec![hsp(1)],
+        text: None,
     };
     HeldSearch {
         id: b"Query_1".to_vec(),
@@ -217,6 +219,7 @@ fn search(joins: bool) -> HeldSearch {
         result: ResultSet::Searched,
         joins,
         hits: vec![hit(), hit()],
+        run: Arc::new(HeldRun::of(&run(&matrix), None, (None, None))),
     }
 }
 

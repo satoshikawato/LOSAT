@@ -1070,6 +1070,18 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         self.document.write_made(out)
     }
 
+    fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        self.document.fail_held(exception);
+    }
+
+    fn run_params(&self) -> Option<&Xml2Run> {
+        Some(&self.params)
+    }
+
+    fn swap_params(&mut self, params: &mut Xml2Run) {
+        std::mem::swap(&mut self.params, params);
+    }
+
     fn hold_refused(
         &mut self,
         out: &mut Vec<u8>,

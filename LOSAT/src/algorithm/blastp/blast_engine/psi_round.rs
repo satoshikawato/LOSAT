@@ -1081,9 +1081,9 @@ fn write_delta_batch_archive(
 struct DeltaCall<'s> {
     query: usize,
     ordinal: usize,
-    /// With one round, the input position of the batch's first query, whose scope the calls of
-    /// the batch share (`BlastpRanges::shared_batch`); with rounds `None`.
-    shared_batch: Option<usize>,
+    /// The input position of the batch's first query, whose scope the round-1 calls of the batch
+    /// share (`BlastpRanges::shared_batch`).
+    batch_base: usize,
     /// The results that the run formatted before this one's (`search_delta_batch`).
     formatted: usize,
     io: PsiRoundIo,
@@ -1100,7 +1100,7 @@ impl DeltaCall<'_> {
             query_input: &self.query_input,
             subject_placements: &self.call_placements,
             x_ordinal_base: self.ordinal,
-            shared_batch: self.shared_batch,
+            shared_batch: Some(self.batch_base),
             searched_base: self.query,
             split_search_spaces: None,
         }
@@ -1397,7 +1397,7 @@ fn search_delta_batch(
         let delta_call = |result_index: usize, call_source, call_placements| DeltaCall {
             query,
             ordinal,
-            shared_batch: one_round.then(|| query_input.ordinal(batch_queries.start)),
+            batch_base: query_input.ordinal(batch_queries.start),
             formatted: round_formatted(index, result_index),
             io: PsiRoundIo {
                 later_subject: result_index > 0,

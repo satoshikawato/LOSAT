@@ -6327,12 +6327,16 @@ struct BlastpRanges<'a> {
     /// of `x_ordinal_base` unless `-query_loc` skips records before the call's queries (a range
     /// that starts past the end of its record: psiblast's rounds of a query after such a record).
     searched_base: usize,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-240
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
-    /// deltablast's round 1 with one round, whose calls are the batch's queries' (`psi_round`'s
-    /// `DeltaCall`): the input position of the batch's first query. NCBI's one prefetch of the
-    /// round's results loads every query's subjects into the batch's one scope before the first
-    /// report, so the calls number their loads in the run's record by the batch, not by their
-    /// query (`batch_base`); `None` for every other call.
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:487-501
+    /// deltablast's round 1, whose calls are the batch's queries' (`psi_round`'s `DeltaCall`):
+    /// the input position of the batch's first query. NCBI's one prefetch of the round's results
+    /// (with one round, and in `DoPsiBlastIterations` with `-num_iterations 0`, whose batch keeps
+    /// several queries; other round counts have batches of one query) loads every query's
+    /// subjects into the batch's one scope before the first report, so the calls number their
+    /// loads in the run's record by the batch, not by their query (`batch_base`); `None` for
+    /// every other call.
     shared_batch: Option<usize>,
     /// A query chunk's search (`search_split_query_batches`): the options' search space of each
     /// context of the chunk's whole batch, which NCBI sets as the chunk's options

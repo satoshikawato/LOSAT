@@ -776,12 +776,12 @@ pub(super) fn prefetch_reported_subjects(
     // (step 0); the PSSM's reads still read it (X7-2d), where `query_bioseq::check` keeps its
     // refusal (`SeenRun::loads_found`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-    // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held`), which every call
-    // of `-db` whose reports are held takes and hands on, in the order NCBI's formatter receives
-    // their results: psiblast's rounds, deltablast's results of round 1 and its later rounds. Not
-    // a domain section of deltablast's `-show_domain_hits`, whose `Hit`s are the domain database's:
-    // the `-db` report held before it is made at the arrival of its query's round 1, after the
-    // same prefetch (`PsiRoundIo::follows_section`).
+    // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held_hits`), which every
+    // call of `-db` whose reports are held takes and hands on, in the order NCBI's formatter
+    // receives their results: psiblast's rounds, deltablast's results of round 1 and its later
+    // rounds. Not a domain section of deltablast's `-show_domain_hits`, whose `Hit`s are the domain
+    // database's: the `-db` report held before it is made at the arrival of its query's round 1,
+    // after the same prefetch (`PsiRoundIo::follows_section`).
     let held_carry = reports
         .xml2_carries
         .filter(|_| held && reports.domain_results.is_none());
@@ -814,7 +814,7 @@ pub(super) fn prefetch_reported_subjects(
         later: reports.xml2_carries.is_some() || !reports.last_call,
         // The `Hit`s of the held report that the calls before handed on (`held_carry`).
         held_in: held_carry
-            .map(|carries| carries.take_held().hits)
+            .map(|carries| carries.take_held_hits().hits)
             .unwrap_or_default(),
     };
     if let Some(titles) = &listed_titles {
@@ -887,7 +887,7 @@ pub(super) fn prefetch_reported_subjects(
     // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
     if let Some(carries) = held_carry {
         let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
-        carries.put_held(crate::report::db_subject::HeldCarry {
+        carries.put_held_hits(crate::report::db_subject::HeldCarry {
             hits,
             run: after_throw,
         });

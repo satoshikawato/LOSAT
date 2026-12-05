@@ -6853,14 +6853,16 @@ fn blastp_xml_failing_query(
 /// Seq-id, after that query's search and prefetch, or at the epilog: LOSAT's refusals before the
 /// search.
 ///
-/// - deltablast's, against a database whose loads write texts or throw (a damaged taxonomy
-///   database on the search path, `BlastpDatabase::loads_write_texts`): NCBI writes the texts of
-///   the held report's loads there, after the next query's (or none, where that query's prefetch
-///   stops the run first). psiblast's held report makes its loads and writes their texts there
-///   (`BlastpDatabase::held_arrival`, its rounds hand it on: `psi_round::run_queries`), but
-///   deltablast's round 1 of a batch (`psi_round::search_delta_batch`) hands none on, so its
-///   loads would write them where LOSAT makes the report (probe corpus `ht` of line PS item
-///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
+/// - deltablast's with `-show_domain_hits` (the domain database in the scope, `domain`) and
+///   rounds (`-num_iterations` other than 1), against a database whose loads write texts or throw
+///   (a damaged taxonomy database on the search path, `BlastpDatabase::loads_write_texts`): NCBI
+///   formats a batch's domain sections before round 1's prefetch (`deltablast_app.cpp:404-416`),
+///   so the arrival of the first section makes the `-db` report that the batch before held, and
+///   writes the texts of its loads, before that prefetch's texts; LOSAT makes it at the arrival
+///   of the batch's round 1, after the prefetch (`PsiRoundIo::follows_section`). Elsewhere every
+///   call of `-db` takes the held report's `Hit`s and hands its own on (psiblast's rounds,
+///   deltablast's results of round 1 and its later rounds: `held_report::HeldCarries`), and the
+///   report's loads write their texts where NCBI makes it (`BlastpDatabase::held_arrival`).
 /// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
 ///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id the
 ///   database holds (`report::query_bioseq::refuse_found_dropped_query`); the reports before it
@@ -6900,13 +6902,22 @@ fn refuse_held_xml2_reports(
     if !xml2 || !crate::report::blast_xml2::reports_held(false, iterative) {
         return Ok(());
     }
-    if args.app == BlastpApp::Deltablast && database.loads_write_texts() {
+    let rounds = args
+        .psi_rounds
+        .as_ref()
+        .is_some_and(|plan| plan.num_iterations != 1);
+    if args.app == BlastpApp::Deltablast
+        && domain.is_some()
+        && rounds
+        && database.loads_write_texts()
+    {
         anyhow::bail!(
-            "-outfmt 13 to 16 against a database with a damaged taxonomy database on the search \
-             path (its lookups write messages or fail): NCBI BLAST+ makes the XML2 and JSON \
-             report of a query when the next query's first result arrives or at the end of the \
-             run, and writes those messages as it loads the report's sequences there; this is \
-             not supported by LOSAT's {}",
+            "-outfmt 13 to 16 with -show_domain_hits and -num_iterations other than 1 against a \
+             database with a damaged taxonomy database on the search path (its lookups write \
+             messages or fail): NCBI BLAST+ makes the XML2 and JSON report that the query batch \
+             before holds when the batch's first domain section arrives, before the batch's \
+             prefetch, and writes those messages as it loads the report's sequences there; this \
+             is not supported by LOSAT's {}",
             args.app.name()
         );
     }
@@ -6946,10 +6957,6 @@ fn refuse_held_xml2_reports(
         lookup: main.0.as_ref(),
         indexed: main.1.as_ref(),
     });
-    let rounds = args
-        .psi_rounds
-        .as_ref()
-        .is_some_and(|plan| plan.num_iterations != 1);
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
     for &(_, first) in &batches.starts {
         let span = batches.searched_span(first);

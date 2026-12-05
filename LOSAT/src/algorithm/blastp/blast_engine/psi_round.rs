@@ -1826,8 +1826,9 @@ fn run_queries(
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`), and the `Hit`s of the
     // report held across the calls, which the next query's first result or the epilog makes
-    // (`HeldCarries::take_held`; `HitLoads::held_out`, `CallReads::held_in`): every call of the
-    // run takes and hands them on, deltablast's round 1 and domain sections too.
+    // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
+    // `-db` of the run takes and hands them on, deltablast's results of round 1 too (not its domain
+    // sections, whose `Hit`s are the domain database's).
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
@@ -2251,7 +2252,7 @@ fn run_queries(
     }
     if epilog {
         // The `Hit`s of the report that the last call held, which the epilog makes.
-        let held = xml2_carries.take_held();
+        let held = xml2_carries.take_held_hits();
         let ends = RoundEnds {
             rounds: formatted,
             result_sets,

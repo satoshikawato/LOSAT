@@ -87,17 +87,20 @@ impl InsertedText {
 }
 
 /// The `ofstream` of one save of the ASCII PSSM: its file (`None` where it did not open, or after
-/// a failed write: NCBI's stream then takes nothing more, unchecked) and what its buffer holds.
+/// a failed write: NCBI's stream then takes nothing more, unchecked), what its buffer holds, and
+/// whether its open or a write failed (`failed`, which ends LOSAT's run: `AsciiStream`).
 #[derive(Debug)]
 pub(crate) struct AsciiFile {
     file: Option<std::fs::File>,
     held: Vec<u8>,
     buffer: NcbiBuffer,
+    failed: bool,
 }
 
 impl AsciiFile {
     fn new(file: Option<std::fs::File>) -> Self {
         Self {
+            failed: file.is_none(),
             file,
             held: Vec::new(),
             buffer: NcbiBuffer::new(NcbiStdio::File),
@@ -129,6 +132,7 @@ impl AsciiFile {
         if let Some(file) = self.file.as_mut() {
             if !self.held.is_empty() && file.write_all(&self.held).is_err() {
                 self.file = None;
+                self.failed = true;
             }
         }
         self.held.clear();
@@ -137,11 +141,20 @@ impl AsciiFile {
 }
 
 impl Drop for AsciiFile {
-    /// The stream's deletion: the next save's `GetStream`, or the run's end (NCBI's argument
-    /// object, after the report's last write).
+    /// The stream's deletion where no one asks for its end (`AsciiStream::end`): a run that ends
+    /// with an error of its own (`cli::exit_on_native_error_deleting`), or a library call's
+    /// arguments.
     fn drop(&mut self) {
         self.write_held();
     }
+}
+
+/// A run's PSSM saves (`AsciiStream`): the `ofstream` of `-out_ascii_pssm`'s last save, and
+/// whether a save of the run failed where NCBI's run goes on (`failed`).
+#[derive(Debug, Default)]
+struct Saves {
+    ascii: Option<AsciiFile>,
+    failed: bool,
 }
 
 /// A run's ASCII PSSM stream (`CAutoOutputFileReset` of `-out_ascii_pssm`): the `ofstream` of its
@@ -149,14 +162,50 @@ impl Drop for AsciiFile {
 /// is the stream's deletion. On the command line that holder is NCBI's application object
 /// (`cli::exit_on_native_error_deleting`), which ends after the run's report, posts and error
 /// archive.
+///
+/// It also holds whether a PSSM save of the run failed where NCBI's run goes on: an ASCII file
+/// that does not open or whose write fails (NCBI's `ofstream` is never checked), and an ASN.1
+/// file whose object stream fails only at its `Close` (`report::ostream::write_object_file`).
+/// NCBI BLAST+ 2.17.0 ends such a run with exit status 0; LOSAT's ends with `BLAST failed to
+/// write output`, exit status 6 (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
+/// 2026-12-04, Q-RGCUT=A, and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), after its reports
+/// (`failure`, `rounds::RoundFiles::end`), or where the failed write is the stream's deletion,
+/// after it (`end`).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct AsciiStream(std::sync::Arc<std::sync::Mutex<Option<AsciiFile>>>);
+pub(crate) struct AsciiStream(std::sync::Arc<std::sync::Mutex<Saves>>);
 
 impl AsciiStream {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<AsciiFile>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Saves> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A save of the run failed where NCBI's run goes on.
+    pub(crate) fn note_failure(&self) {
+        self.lock().failed = true;
+    }
+
+    /// The end of a run's saves, after its reports: `Err` (`BLAST failed to write output`, exit
+    /// status 6) where one failed. What the stream's buffer holds stays there.
+    pub(crate) fn failure(&self) -> Result<()> {
+        if self.lock().failed {
+            return Err(crate::cli::NativeError::write_failure().into());
+        }
+        Ok(())
+    }
+
+    /// The stream's deletion by the command line's application object, after a run that ended
+    /// without an error: its buffer writes what it holds, then `failure`.
+    pub(crate) fn end(&self) -> Result<()> {
+        let last = self.lock().ascii.take();
+        if let Some(mut last) = last {
+            last.write_held();
+            if last.failed {
+                self.note_failure();
+            }
+        }
+        self.failure()
     }
 }
 
@@ -189,44 +238,57 @@ impl<'a> AsnText<'a> {
     }
 }
 
-/// The ASN.1 save into `file` (the PSSM's ASN.1 text into `GetCheckpointStream`) for the program
-/// `app` (`BlastpApp::ncbi_name`): NCBI's writes of the report so far are made, then the file is
-/// opened anew and written whole; one that cannot be written ends the run as NCBI's
-/// (`write_object_file`: exit status 0 with NCBI's post, the report cut at the save). A library
-/// call, which has no stream of NCBI's, refuses it (no partial file).
-pub(crate) fn save_asn(file: &PssmFile, asn: AsnText<'_>, app: &'static str) -> Result<()> {
+/// The ASN.1 save into `file` (the PSSM's ASN.1 text into `GetCheckpointStream`) by the program
+/// `app` (`BlastpApp::ncbi_name`) of the run whose saves are `saves`: NCBI's writes of the report
+/// so far are made, then the file is opened anew and written whole (`write_object_file`). A file
+/// that cannot be opened or written ends the run there with NCBI's post and `BLAST failed to write
+/// output`, exit status 6, or, where NCBI's object stream fails only at its `Close`, after NCBI's
+/// posts the run goes on and ends so after its reports (`AsciiStream::note_failure`).
+pub(crate) fn save_asn(
+    saves: &AsciiStream,
+    file: &PssmFile,
+    asn: AsnText<'_>,
+    app: &'static str,
+) -> Result<()> {
     // NCBI's writes of the report so far come before its `GetStream`: one that fails ends the
     // run there (`BLAST failed to write output`) with no file opened, and a report stream that
     // is the PSSM file takes them before the open truncates it.
     crate::report::ostream::sync_report()?;
-    let opened = file.open();
-    // Only a file that this save opened (and so emptied) and could not fill is removed: an
-    // existing file that does not open stays as it is.
-    let made = opened.is_ok();
-    crate::report::ostream::write_object_file(
-        opened,
-        asn.bytes,
-        || asn.pieces(),
-        |error| {
-            if made && super::pssm::is_regular_file(&file.path) {
-                let _ = std::fs::remove_file(&file.path);
-            }
-            super::rounds::unwritable("-out_pssm", &file.path, &error, app)
-        },
-    )
+    save_asn_into(saves, file.open(), asn, app)
+}
+
+/// `save_asn` into `opened`, the open of the file (the command line's, or LOSAT Web's run file,
+/// `rounds::RoundFiles::write`).
+pub(crate) fn save_asn_into(
+    saves: &AsciiStream,
+    opened: std::io::Result<impl std::io::Write>,
+    asn: AsnText<'_>,
+    app: &'static str,
+) -> Result<()> {
+    let whole = crate::report::ostream::write_object_file(opened, asn.bytes, || asn.pieces(), app)?;
+    if !whole {
+        saves.note_failure();
+    }
+    Ok(())
 }
 
 /// The ASCII save into `file` (`PrintAsciiPssm` into `GetAsciiPssmStream`) of the run's stream
 /// `stream`: NCBI's writes of the report so far are made, the file opens (a failed open takes
 /// nothing), then the last save's stream is deleted (its buffer writes what it holds), and the
-/// text goes into the new stream's buffer.
+/// text goes into the new stream's buffer. A failed open or write is noted for the run's end
+/// (`AsciiStream`).
 pub(crate) fn save_ascii(stream: &AsciiStream, file: &PssmFile, text: &InsertedText) -> Result<()> {
     crate::report::ostream::sync_report()?;
     let opened = AsciiFile::new(file.open().ok());
-    let mut current = stream.lock();
-    drop(current.replace(opened));
-    if let Some(open) = current.as_mut() {
+    let mut saves = stream.lock();
+    if let Some(mut last) = saves.ascii.replace(opened) {
+        last.write_held();
+        saves.failed |= last.failed;
+    }
+    if let Some(open) = saves.ascii.as_mut() {
         open.insert(text);
+        let failed = open.failed;
+        saves.failed |= failed;
     }
     Ok(())
 }

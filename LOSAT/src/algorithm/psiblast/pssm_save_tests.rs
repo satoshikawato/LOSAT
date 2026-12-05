@@ -222,6 +222,7 @@ fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
         replaced: true,
     };
     let error = save_asn(
+        &AsciiStream::default(),
         &file,
         AsnText::of(b"PssmWithParameters ::= {}\n", None),
         "psiblast",
@@ -236,7 +237,13 @@ fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
         path: dir.join("p.asn"),
         replaced: true,
     };
-    save_asn(&written, AsnText::of(b"text\n", None), "psiblast").unwrap();
+    save_asn(
+        &AsciiStream::default(),
+        &written,
+        AsnText::of(b"text\n", None),
+        "psiblast",
+    )
+    .unwrap();
     assert_eq!(std::fs::read(&written.path).unwrap(), b"text\n");
 }
 
@@ -265,9 +272,14 @@ fn a_name_that_ends_in_a_directory_is_refused_with_its_open_error() {
             path: path.clone(),
             replaced: true,
         };
-        let error = save_asn(&file, AsnText::of(b"pssm\n", None), "psiblast")
-            .unwrap_err()
-            .to_string();
+        let error = save_asn(
+            &AsciiStream::default(),
+            &file,
+            AsnText::of(b"pssm\n", None),
+            "psiblast",
+        )
+        .unwrap_err()
+        .to_string();
         assert_eq!(
             error,
             format!(

@@ -6,6 +6,7 @@
 // downloads at a time: another click, Cancel, or a failure ends it, and a failure names the site and
 // leaves what was saved. A tab that keeps nothing across sessions holds the file it downloaded
 // in this tab only.
+import { failureName, failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
 import {
@@ -264,7 +265,7 @@ export class CountsLoader {
     try {
       token = await begin(replace);
     } catch (error) {
-      if (errorName(error) === COUNTS_EXISTS) {
+      if (failureName(error) === COUNTS_EXISTS) {
         const existing = accepted(await this.deps.store.readCounts(taxid).catch(() => undefined), taxid);
         if (existing !== undefined) {
           return { ok: false, reason: 'exists', existing: existing.copy };
@@ -349,7 +350,7 @@ export class CountsLoader {
       this.deps.changes?.announce(taxid);
       await this.reloadList();
       const gone = replacing ? ` The counts saved before for ${taxid} are no longer kept.` : '';
-      return { ok: false, reason: 'failed', message: `${messageOf(error)}${gone}` };
+      return { ok: false, reason: 'failed', message: `${failureText(error).message}${gone}` };
     } finally {
       clearSave();
     }
@@ -368,7 +369,7 @@ export class CountsLoader {
       // Refused in place (a queued or running run reads the copy, or another writer holds it): the copy stays.
       const refusal = inUseOrBusy(error, taxid, this.writerOf(taxid));
       if (refusal !== undefined) this.update({ refusal: { taxid, text: refusal } });
-      else this.update({ note: { taxid, text: `The saved counts could not be removed: ${messageOf(error)}` } });
+      else this.update({ note: { taxid, text: `The saved counts could not be removed: ${failureText(error).message}` } });
       // Not reread: it waits for the deletions of the ID, and this is one of them.
       await this.readBack(taxid);
       await this.reloadList();
@@ -476,7 +477,7 @@ export class CountsLoader {
       } catch (error) {
         releaseWriting();
         // A stop (Cancel, or another download) left what came; a failure names the site.
-        if (!signal.aborted) fail(`The counts could not be downloaded from ${COUNTS_HOST}: ${messageOf(error)}`);
+        if (!signal.aborted) fail(`The counts could not be downloaded from ${COUNTS_HOST}: ${failureText(error).message}`);
         await this.reread(taxid);
         return;
       }
@@ -620,13 +621,9 @@ function inUseSentence(taxid: number, action: CountsAction): string {
   return refusalSentence(action, `a run that reads the counts for ${taxid} was queued or running.`);
 }
 
-function errorName(error: unknown): unknown {
-  return (error as { name?: unknown } | null)?.name;
-}
-
 /** The sentence of a refusal in place (the ID's lock is held), or undefined for another error. */
 function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string | undefined {
-  const name = errorName(error);
+  const name = failureName(error);
   if (name === COUNTS_IN_USE) return inUseSentence(taxid, 'delete');
   if (name === COUNTS_BUSY) return busySentence(taxid, 'delete', writer);
   return undefined;
@@ -634,12 +631,9 @@ function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string 
 
 /** A save that could not start: refused in place (the ID's lock is held), or failed. */
 function refusedSave(error: unknown, taxid: number, writer: BusyWriter): Extract<SaveCountsResult, { ok: false }> {
-  const name = errorName(error);
+  const name = failureName(error);
   if (name === COUNTS_IN_USE) return { ok: false, reason: 'in-use', message: inUseSentence(taxid, 'replace') };
   if (name === COUNTS_BUSY) return { ok: false, reason: 'busy', message: busySentence(taxid, 'save', writer) };
-  return { ok: false, reason: 'failed', message: messageOf(error) };
+  return { ok: false, reason: 'failed', message: failureText(error).message };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

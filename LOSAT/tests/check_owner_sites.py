@@ -30,22 +30,26 @@ Families (key: what is counted):
   `xdiag::`, and a site inside a call, macro call, tuple or array, up to the enclosing block, that
   has a string literal starting `LOSAT_` as an argument
   (`eprintln!("LOSAT_X_DPCAPTURE: {}", p.display())`), and a site anywhere inside the arguments of
-  `eprintln!`, `eprint!`, `format!`, `println!` or `print!` whose first argument is a string
-  literal that starts with a bracketed tag of upper-case letters, digits and `_` that starts with
-  a letter (`eprintln!("[X_REACH] {}", p.display())`; not `"[11] ..."`, an SQLite code).
+  `eprintln!`, `eprint!`, `format!`, `println!`, `print!` or `diag_line!` (LOSAT's diagnostic
+  line, `report::ostream`) whose first argument is a string literal that starts with a bracketed
+  tag of upper-case letters, digits and `_` that starts with a letter
+  (`eprintln!("[X_REACH] {}", p.display())`; not `"[11] ..."`, an SQLite code).
 - `direct-io`: output written, or a closed pipe judged, outside the output owners
   `LOSAT/src/report/ostream.rs` (`ReportStream`, `ends_like_sigpipe`), `LOSAT/src/ncbi_app/files.rs`
   (`open_output_file`), `LOSAT/src/report/run_files.rs` and
   `LOSAT/src/algorithm/psiblast/pssm_save.rs` (the -out_pssm writer that line WQA's D48 adds;
   listed ahead of it). #1508, #1563, #1604, #1620, #1667, #1734, #1786, #1809 and #1812 moved the
   tools onto the owners one group at a time. Keys: `stdout` (`io::stdout` with or without
-  `std::`, through an alias of `std::io` or a bare import; `print!` and `println!`, also with
-  `std::`), `stderr` (`io::stderr` in the same forms), `file-create` (`File::create`,
-  `File::create_new`, `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
+  `std::`, through an alias of `std::io` or a bare import), `stderr` (`io::stderr` in the same
+  forms), `print` (`print!`, `println!`, `eprint!` and `eprintln!`, also with `std::`; counted in
+  the owners too, which own the other four keys only, as these macros panic when the write
+  fails, on a full device or into a pipe whose reader has gone; line RG-T item W2h moved the last
+  ones, LOSAT's own standard error lines, onto `report::ostream::diag_line!`, which drops a line
+  that cannot be written without touching the report or NCBI's posts, and NCBI's posts stay on
+  `report::ostream::cerr_post`), `file-create` (`File::create`, `File::create_new`,
+  `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
   (`ErrorKind::BrokenPipe`, a mention of `ends_like_sigpipe` other than its definition and
-  imports). `eprintln!` and `eprint!` are not counted: most of the some 360 outside test code are
-  LOSAT's debug lines behind `LOSAT_*` variables or `verbose`, and the user-visible ones cannot be
-  told from those here.
+  imports).
 - `db-u32`: `as u32` and `as i32` (the keys) in the database readers and writers, as a preventive
   count (#1593, #1616, #1660 and #1781 widened 32-bit lengths reader by reader): the files under
   `LOSAT/src/seqdb/`, `writedb/`, `dbindex/`, `seqmasks_io/`, `blastdbcmd/`, `blastdbcheck/` and
@@ -121,7 +125,7 @@ Families (key: what is counted):
   `loop`: the module that defines the reader, which the driver calls). The matching is simple on
   purpose and over- or under-counts at the margins (a macro that builds a name is not seen); the
   number only has to move when someone adds a loop or a wrap, and fall when one goes. Policy
-  `reasons` until the v0.2.0 cut (2026-12-04 18:00 JST), as for the others: until then other
+  `reasons` until the v0.2.0 cut (C5), as for the others: until then other
   changes still fix v0.2.0 defects in their own program and may raise a row naming their pull
   request in `case`; after it, move the code onto the one batch driver instead.
 - `scope`: the places that decide which holder a Seq-id resolves to, or whether a query of the
@@ -185,7 +189,7 @@ are not sites. A site beyond an exemption's count is counted. Policy `reasons`: 
 a site by raising the `count` of its row (or adding a row with `frozen` 0) and naming its pull
 request at the start of `case` (then the NCBI reference, or why the site cannot go through the
 owner); a reviewer reads `case`. Policy `shrink-only`: no count may rise above `frozen`, case or
-not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is `reasons`; after it a pull
+not. Until v0.2.0's cut (C5, which has no fixed date) every family is `reasons`; after it a pull
 request flips the families that have an owner to `shrink-only`. That pull request runs `--list` on
 its base, which gives each row the count found there, and then sets `frozen` to `count` by hand in
 each row of the families it flips: the one time `frozen` rises, and `--base` accepts it only in
@@ -196,9 +200,10 @@ found. The check holds no date: it compares counts and reads the policy lines.
 
 `--base <commit>` compares the list with its copy at a pull request's base, read by the names of
 its header's columns (CI passes the base of a pull request into dev and fetches it first; the
-check reads it with `git show` and never fetches). Without it (a local run, a push) only `count`,
-`frozen` and `case` are checked. A list that is not at the base, or a family with no policy line
-there, is not compared, and a NOTE line says so. For each family that is compared:
+check reads it with `git show` and `git archive` and never fetches). Without it (a local run, a
+push) only `count`, `frozen` and `case` are checked. A list that is not at the base, or a family
+with no policy line there, is not compared, and a NOTE line says so. For each family that is
+compared:
 - its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself),
   and a policy line set back from `shrink-only` to `reasons` is refused (it would open the family
   for the next pull request);
@@ -216,14 +221,22 @@ there, is not compared, and a NOTE line says so. For each family that is compare
   `frozen` lowered on a cased row to free counts elsewhere);
 - an `#exempt` line added or raised is refused under `shrink-only`; under `reasons` a raised one
   needs a reason other than the base's;
-- and the family's own data is compared with its copy at the base (`scope`: scope_owners.tsv).
+- the family's own data is compared with its copy at the base (`scope`: scope_owners.tsv);
+- and, when the family is `shrink-only` here or at the base, the sites found per family and key,
+  summed over the files, and the matches each exemption takes, may not rise above those found in
+  the tree at the base (the paths that the walk reads, taken out of the commit with `git archive`
+  into a temporary directory and counted with the base list's exemptions and the family's data
+  there; not read when no family is `shrink-only`), so that a row or an exemption left above
+  what is found (STALE) gives no room for a new site, a site that moves to another file keeps
+  the sum, and the flip adds no site.
 
 The ratchet prints one tab-separated line per finding, with every site of the row (a new site may
 be any of them: the site after the listed count in file order is not necessarily the new one):
 - UNEXPECTED (exit 1): a count above `count` (or a family, file and key not listed), or above
   `frozen` with a `case` that does not start with a pull request or branch or under
   `shrink-only`: a new site; or, with `--base`, a rule above broken. The line names the owner to
-  go through and what to do instead.
+  go through and what to do instead; the one of the comparison with the base's tree has `-` for
+  its file and every site of the family and key (or, for an exemption, its file and `-`).
 - NOTE (with `--base`): what was not compared with the base, and why.
 - STALE: a count below `count`, or an exemption that takes fewer sites than its count (lower it,
   or remove the line when none is left). It is printed, with a GitHub `::warning file=...::`
@@ -244,8 +257,8 @@ Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        another list. A list that exists and is malformed exits 2.)
 Exit status: 0 clean (STALE and NOTE are printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a
 source file or a list (here, or a header at the base) could not be read or is malformed, the base
-commit is not in the clone (fetch it), a `mod x;` cannot be followed, or
-`ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
+commit is not in the clone (fetch it) or its tree cannot be read, a `mod x;` cannot be followed,
+or `ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
 """
 
 from __future__ import annotations
@@ -256,6 +269,8 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -300,6 +315,10 @@ SPACES_RE = re.compile(r"\s+")
 # branch (`feature/rg-x7`; check_scope_sites.BRANCH_PREFIXES has the prefixes) that raised it; the
 # owners' table of family `scope` names its cases the same way.
 CASE_RE = re.compile(rf"(?:{scope_sites.PULL_RE})(?![A-Za-z0-9_])")
+
+# tarfile's extraction filter where this Python has one (3.12, and the backports): no member or
+# link outside the target (the tree at a pull request's base, read with `git archive`).
+EXTRACT: dict[str, str] = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
 
 # What a family's finder yields per site: (offset, key, detail). The detail is what an `#exempt`
 # line names (a batch-driver loop's iterated expression), or "" when the site has none.
@@ -690,7 +709,7 @@ LOSAT_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"LOSAT_')
 # "[X_REACH] ...": a debug tag. Not "[11] database disk image is malformed" (an SQLite code the
 # user reads, seqdb/tax_sqlite.rs), so the tag starts with a letter.
 TAG_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"\[[A-Z][A-Z0-9_]*\]')
-TAG_MACROS = frozenset({"eprintln", "eprint", "format", "println", "print"})
+TAG_MACROS = frozenset({"eprintln", "eprint", "format", "println", "print", "diag_line"})
 MACRO_BEFORE_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*!\s*$")
 
 
@@ -733,7 +752,7 @@ def names_debug(condition: str) -> bool:
 
 def tagged_macro(source: Text, open_: int) -> bool:
     """Whether the group at `open_` is the arguments of `eprintln!`, `eprint!`, `format!`,
-    `println!` or `print!` (any path before it) whose first argument is a string literal that
+    `println!`, `print!` or `diag_line!` (any path before it) whose first argument is a string literal that
     starts with a bracketed tag (`eprintln!("[X_REACH] cannot write {}", ..)`)."""
     m = MACRO_BEFORE_RE.search(source.masked, max(0, open_ - 40), open_)
     if m is None or m.group(1) not in TAG_MACROS or not name_starts(source.masked, m.start()):
@@ -767,7 +786,7 @@ def os_text_sites(source: Text) -> Iterator[Hit]:
             yield m.start(1), m.group(1), ""
 
 
-PRINT_RE = re.compile(r"print(?:ln)?\s*!(?!=)")
+PRINT_RE = re.compile(r"e?print(?:ln)?\s*!(?!=)")
 FILE_CREATE_RE = re.compile(r"File\s*::\s*(?:create|create_new|options)\b|OpenOptions\s*::\s*new\b")
 FS_WRITE_RE = re.compile(r"fs\s*::\s*write\b")
 CLOSED_PIPE_RE = re.compile(r"ErrorKind\s*::\s*BrokenPipe\b|ends_like_sigpipe\b")
@@ -780,7 +799,7 @@ def direct_io_sites(source: Text) -> Iterator[Hit]:
     for m in PRINT_RE.finditer(masked):
         at = path_start(masked, m.start())
         if at is not None and masked[at - 1 : at] != ".":
-            yield at, "stdout", ""
+            yield at, "print", ""
     for m in FILE_CREATE_RE.finditer(masked):
         if name_starts(masked, m.start()) and not source.in_use(m.start()):
             yield m.start(), "file-create", ""
@@ -1065,7 +1084,8 @@ def under(rel: str, paths: Sequence[str]) -> str | None:
 @dataclass(frozen=True)
 class Family:
     name: str
-    language: str  # "rs": every .rs under LOSAT/src; "ts": every .ts under web/app/tests
+    # A key of WALKS: "rs", every .rs under LOSAT/src; "ts", every .ts under web/app/tests.
+    language: str
     scope: tuple[str, ...]  # from the repository root; a directory ends in `/`; empty: all
     # owner file, or directory ending in `/` (every file under it) -> the keys it owns (empty:
     # every key)
@@ -1083,6 +1103,9 @@ class Family:
     # A family's own data (a table its finder reads) compared with its copy at a pull request's
     # base (`--base`): (root, the base (`BaseCommit`), the family's policy) -> (findings, notes).
     compare: Callable[[Path, BaseCommit, str], tuple[list[str], list[str]]] | None = None
+    # The files of the family's own data that its finder (`derive`) reads, from the repository
+    # root: with the walk's directory, the paths taken out of the tree at a pull request's base.
+    data: tuple[str, ...] = ()
 
     def covers(self, rel: str) -> bool:
         return not self.scope or under(rel, self.scope) is not None
@@ -1092,6 +1115,9 @@ class Family:
         at = under(rel, tuple(self.owners))
         return None if at is None else self.owners[at]
 
+
+# The keys of `direct-io` that its owners own: all but `print` (the print macros).
+DIRECT_IO_OWNED = ("stdout", "stderr", "file-create", "closed-pipe")
 
 DB_SCOPE = (
     "LOSAT/src/seqdb/", "LOSAT/src/writedb/", "LOSAT/src/dbindex/", "LOSAT/src/seqmasks_io/",
@@ -1134,21 +1160,25 @@ FAMILIES = (
         name="direct-io",
         language="rs",
         scope=(),
+        # Every key but `print`: a print macro panics when its write fails, in an owner too.
         owners={
-            "LOSAT/src/report/ostream.rs": (),
-            "LOSAT/src/ncbi_app/files.rs": (),
-            "LOSAT/src/report/run_files.rs": (),
+            "LOSAT/src/report/ostream.rs": DIRECT_IO_OWNED,
+            "LOSAT/src/ncbi_app/files.rs": DIRECT_IO_OWNED,
+            "LOSAT/src/report/run_files.rs": DIRECT_IO_OWNED,
             # The -out_pssm writer that line WQA's D48 adds as an owner (not on dev yet).
-            "LOSAT/src/algorithm/psiblast/pssm_save.rs": (),
+            "LOSAT/src/algorithm/psiblast/pssm_save.rs": DIRECT_IO_OWNED,
         },
-        keys=("stdout", "stderr", "file-create", "closed-pipe"),
+        keys=(*DIRECT_IO_OWNED, "print"),
         needles=("stdout", "stderr", "print", "File", "OpenOptions", "write", "BrokenPipe",
                  "ends_like_sigpipe"),
         find=direct_io_sites,
         owner_text="LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs, "
                    "LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs",
         advice="write through ReportStream (report/ostream.rs) or ncbi_app::files "
-               "(open_output_file), and judge a closed pipe with report::ostream",
+               "(open_output_file), write LOSAT's own standard error line with "
+               "report::ostream::diag_line! (NCBI's posts with cerr_post; no print!, println!, "
+               "eprint! or eprintln!, in the owners too: they panic when the write fails), and "
+               "judge a closed pipe with report::ostream",
     ),
     Family(
         name="db-u32",
@@ -1220,6 +1250,7 @@ FAMILIES = (
                f"{scope_sites.OWNERS_PATH} with its case",
         derive=scope_sites.bind,
         compare=scope_sites.compare,
+        data=(scope_sites.OWNERS_PATH,),
     ),
 )
 FAMILY_BY_NAME = {family.name: family for family in FAMILIES}
@@ -1294,6 +1325,20 @@ def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
         yield path, text, load
 
 
+# Each language's walk: the directory it reads (from the repository root) and the walk itself.
+WALKS: dict[str, tuple[str, Callable[[Path], Iterator[Code]]]] = {
+    "rs": (RUST_SRC, rust_code),
+    "ts": (WEB_TESTS, web_tests),
+}
+
+
+def walked(families: Sequence[Family]) -> list[str]:
+    """The paths (from the repository root) that `count` reads for `families`: the directory of
+    each one's walk and its own data (`Family.data`), sorted."""
+    return sorted({WALKS[family.language][0] for family in families}
+                  | {path for family in families for path in family.data})
+
+
 # ---- The count and the list -----------------------------------------------------------------------
 
 Key = tuple[str, str, str]  # (family, file, key)
@@ -1318,7 +1363,7 @@ def count(
     exempt = exempt or {}
     counts: dict[Key, Count] = {}
     used: dict[ExemptKey, int] = {}
-    for language, files in (("rs", rust_code), ("ts", web_tests)):
+    for language, (_, files) in WALKS.items():
         mine = [family for family in families if family.language == language]
         if not mine:
             continue
@@ -1467,8 +1512,8 @@ def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]
 
 
 class BaseCommit:
-    """A pull request's base commit, read with `git show` only: the check never fetches (CI
-    fetches the commit before it runs the check)."""
+    """A pull request's base commit, read with `git show` and `git archive` only: the check
+    never fetches (CI fetches the commit before it runs the check)."""
 
     def __init__(self, root: Path, sha: str) -> None:
         self.root = root
@@ -1501,6 +1546,53 @@ class BaseCommit:
         """`columns` of the table `path` at the base (None: not in it)."""
         text = self.show(path)
         return None if text is None else columns(text, f"{self.sha}:{path}", names)
+
+    def tree_counts(self, families: Sequence[Family], exempt: Mapping[ExemptKey, int]
+                    ) -> tuple[dict[Key, Count], dict[ExemptKey, int]]:
+        """`count` of `families` on the tree at the base, with the base list's exemptions (the
+        sites, and the matches each exemption took there): the
+        paths that the walk reads for them (`walked`; those the base has) are taken out of the
+        commit with `git archive` into a temporary directory, removed afterwards. A tree that
+        cannot be read, or whose files the walk cannot read, raises ValueError naming the
+        commit."""
+        tree = self.git("rev-parse", "--verify", "--quiet", "--end-of-options",
+                        f"{self.sha}^{{tree}}")
+        if tree.returncode != 0:
+            raise ValueError(f"base {self.sha}: its tree could not be found")
+        tree_id = tree.stdout.decode("ascii", "replace").strip()
+        shown = self.git("ls-tree", "--name-only", "-z", tree_id, "--", *walked(families))
+        if shown.returncode != 0:
+            raise ValueError(f"base {self.sha}: its tree could not be read: "
+                             f"{shown.stderr.decode('utf-8', 'replace').strip()}")
+        paths = [path for path in shown.stdout.decode("utf-8", "replace").split("\0") if path]
+        with tempfile.TemporaryDirectory(prefix="owner-sites-base-") as tmp:
+            if paths:
+                archive = subprocess.Popen(
+                    ["git", "-C", str(self.root), "archive", "--format=tar", tree_id, "--",
+                     *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                assert archive.stdout is not None and archive.stderr is not None
+                failed = ""
+                try:
+                    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+                        tar.extractall(tmp, **EXTRACT)
+                    # Read to the end: tarfile stops at the first zero block, and git may still
+                    # write the rest of its trailer (a closed pipe would kill it with SIGPIPE).
+                    archive.stdout.read()
+                except (tarfile.TarError, OSError) as error:
+                    failed = str(error)
+                finally:
+                    archive.stdout.close()  # git stops if the extraction did
+                    stderr = archive.stderr.read().decode("utf-8", "replace").strip()
+                    archive.stderr.close()
+                    status = archive.wait()
+                if status != 0 or failed:
+                    raise ValueError(f"base {self.sha}: its tree could not be read with git "
+                                     f"archive: {stderr or failed or f'exit status {status}'}")
+            try:
+                return count(Path(tmp), families, exempt)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"base {self.sha}: "
+                                 + str(error).replace(f"{tmp}/", f"{self.sha}:")) from error
 
 
 @dataclass
@@ -1629,6 +1721,12 @@ def annotate(path: Path, root: Path, message: str) -> None:
     print(f"::warning file={shown}::STALE {text}")
 
 
+def go_instead(family: Family) -> str:
+    """What to do instead of a new site of `family`, for the UNEXPECTED lines."""
+    return (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
+            else f"no owner: {family.advice}")
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root")
@@ -1683,6 +1781,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             notes += [f"{name} has no {POLICY_MARK} line at the base {args.base} (this pull "
                       "request adds the family): its rows are not compared with the base"
                       for name in listed.policies if name not in compared]
+        # The compared families that are shrink-only here or at the base: their sites per family
+        # and key, and the matches each of their exemptions takes, may not rise above those in
+        # the tree at the base, so that a row or an exemption left above what is found (STALE)
+        # gives no room for a new site. No other family reads it.
+        by_tree = [family for family in FAMILIES
+                   if family.name in compared and policies[family.name] == "shrink-only"]
+        base_sums: dict[tuple[str, str], int] = {}  # (family, key) -> the sites at the base
+        used_then: dict[ExemptKey, int] = {}  # an exemption -> the matches it took at the base
+        if base is not None and base_list is not None and by_tree:
+            spare_then = {spare: n for spare, (n, _) in base_list.exempt.items()}
+            counts_then, used_then = base.tree_counts(by_tree, spare_then)
+            for (family_name, _, key), found in counts_then.items():
+                base_sums[(family_name, key)] = base_sums.get((family_name, key), 0) + found.n
         if base is not None:
             for family in FAMILIES:
                 if family.compare is not None:
@@ -1702,8 +1813,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
         old = base_list.rows.get(key) if base_list and key[0] in compared else None
-        instead = (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
-                   else f"no owner: {family.advice}")
+        instead = go_instead(family)
         name_it = (f"name the pull request (`#<number>`) or branch at the start of the row's "
                    f"column case in {name} (then the NCBI reference, or why the site cannot go "
                    "through the owner)")
@@ -1735,6 +1845,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         unexpected += 1
         print("UNEXPECTED\t" + "\t".join(key) + f"\tfound={found.n} listed={row.count}\t"
               f"{'; '.join(found.sites)}\t{why}; the new site is one of those listed")
+    # The sites of a shrink-only family per key, summed over the files, against the base's tree.
+    tree_sites: dict[tuple[str, str], list[str]] = {}
+    for (family_name, _, key), found in counts.items():
+        if any(family.name == family_name for family in by_tree):
+            tree_sites.setdefault((family_name, key), []).extend(found.sites)
+    for (family_name, key), sites in tree_sites.items():
+        was = base_sums.get((family_name, key), 0)
+        if len(sites) <= was:
+            continue
+        unexpected += 1
+        closed_at = "" if listed.policies[family_name] == "shrink-only" else at_base
+        print(f"UNEXPECTED\t{family_name}\t-\t{key}\tfound={len(sites)} base={was}\t"
+              f"{'; '.join(sites)}\t{family_name} is shrink-only{closed_at} (its counts may only "
+              f"fall), and its {key} sites, summed over the files, rose from {was} in the tree"
+              f"{at_base} to {len(sites)} here (a row's count or frozen above the sites found "
+              f"leaves no room for a new site): {go_instead(FAMILY_BY_NAME[family_name])}; the "
+              "new site is one of those listed")
+    # The matches an exemption of a shrink-only family takes, against the base's tree.
+    for spare, n in used.items():
+        was = used_then.get(spare, 0)
+        if n <= was or not any(family.name == spare[0] for family in by_tree):
+            continue
+        unexpected += 1
+        closed_at = "" if listed.policies[spare[0]] == "shrink-only" else at_base
+        print(f"UNEXPECTED\t{spare[0]}\t{spare[1]}\t{EXEMPT_MARK} `{spare[2]}`\tfound={n} "
+              f"base={was}\t-\t{spare[0]} is shrink-only{closed_at} (its counts may only fall), "
+              f"and this exemption took {n} matches here, {was} in the tree{at_base} (an "
+              "exemption above the matches found leaves no room for a new one): the new match "
+              f"is a new site: {go_instead(FAMILY_BY_NAME[spare[0]])}")
     if base_list is not None:
         for family_name in sorted(compared):
             if (base_list.policies[family_name] == "shrink-only"

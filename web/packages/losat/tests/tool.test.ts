@@ -1038,9 +1038,9 @@ describe('WasmEngine.runTool', () => {
         (error: Error) => error.message,
       );
       await vi.waitFor(() => expect(workers[0]?.validations).toHaveLength(1));
-      const channel = new MessageChannel();
+      const sink = { postMessage: () => undefined };
       const request = { runId: 'search-1', argv: ['blastp'], query: { bytes: new Uint8Array(1), records: [], sha256: 'q', revisionIds: [] } } as unknown as EngineRunRequest;
-      const searched = engine.run(request, channel.port1, () => undefined).then(
+      const searched = engine.run(request, sink, () => undefined).then(
         () => 'resolved',
         (error: Error) => error.message,
       );
@@ -1051,11 +1051,8 @@ describe('WasmEngine.runTool', () => {
       expect(await checked).toBe('the engine stopped');
       expect(await searched).toBe(ENGINE_ENDED);
       // The engine is free: the next search is accepted and goes to a new worker.
-      const second = new MessageChannel();
-      void engine.run({ ...request, runId: 'search-2' }, second.port1, () => undefined).catch(() => undefined);
+      void engine.run({ ...request, runId: 'search-2' }, sink, () => undefined).catch(() => undefined);
       await vi.waitFor(() => expect(workers[1]?.posted.some((command) => command.type === 'run')).toBe(true));
-      second.port2.close();
-      channel.port2.close();
     });
 
     it('keeps the result of a run whose status arrived when a later check stops the worker', async () => {

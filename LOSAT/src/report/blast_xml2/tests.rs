@@ -5,7 +5,8 @@
 use super::*;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::{
-    QueryMask, StructuredXml, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
+    QueryMask, ResultSet, StructuredXml, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+    REFERENCE_GAPPED_BLAST,
 };
 use crate::report::serial::encoder::Encoder;
 use crate::report::serial::json::JsonEncoder;
@@ -168,7 +169,7 @@ fn invalid_query(message: &[u8]) -> XmlQuery<'_> {
         len: 30,
         stats: XmlStats::NONE,
         message: Some(message),
-        searched: false,
+        result: ResultSet::Unsearched,
         masks: &[],
         joins_held: false,
     }
@@ -238,6 +239,57 @@ fn an_unsearched_query_lists_no_masks() {
         writer.finish(&mut out).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_trimmed_result_has_no_hits_member_and_keeps_its_masks() {
+    // Item 5NH (probes of agent 5NH-1, 2026-12-04, NCBI BLAST+ 2.17.0 blast_formatter
+    // `-num_alignments 0` on in/mask_p.asn): `TrimSeqAlign` to a hitlist size of 0 resets the
+    // alignment set of a result with alignments; its `Search` lists the query's masks, has no
+    // `hits` member and ` \nNo hits found` after its message "No hits found".
+    let masks = [QueryMask {
+        from: 10,
+        to: 19,
+        frame: 0,
+    }];
+    for (kind, masking, message, hits) in [
+        (
+            Xml2Kind::Single16,
+            ["<query-masking>", "<from>10</from>", "<to>19</to>"],
+            "<message>No hits found &#xa;No hits found</message>",
+            "<hits>",
+        ),
+        (
+            Xml2Kind::Single15,
+            ["\"query_masking\": [", "\"from\": 10,", "\"to\": 19"],
+            "\"message\": \"No hits found \\u000ANo hits found\"",
+            "\"hits\"",
+        ),
+    ] {
+        let run = run(None, "");
+        let mut writer = Xml2Writer::new(kind, params(Xml2Target::Subjects(1)));
+        let mut out = Vec::new();
+        let query = XmlQuery {
+            message: Some(b"No hits found"),
+            result: ResultSet::Trimmed,
+            masks: &masks,
+            ..invalid_query(b"")
+        };
+        writer
+            .query(&run, &query, &mut out, |_| {
+                panic!("a trimmed result has no hits")
+            })
+            .unwrap();
+        writer.finish(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(masking.iter().all(|part| text.contains(part)), "{text}");
+        assert!(text.contains(message), "{text}");
+        assert!(!text.contains(hits), "{text}");
+    }
+    assert!(ResultSet::Trimmed.has_masks() && !ResultSet::Trimmed.has_alignment_set());
+    assert_eq!(ResultSet::trimmed_to(0, true), ResultSet::Trimmed);
+    assert_eq!(ResultSet::trimmed_to(0, false), ResultSet::Searched);
+    assert_eq!(ResultSet::trimmed_to(1, true), ResultSet::Searched);
 }
 
 // Line PS, PS15b-2: an iterative search (`Xml2Run::iterative`, tblastn `-in_pssm`) holds its
@@ -1062,6 +1114,19 @@ fn one_hsp_named(
     kind: Xml2Kind,
     taxonomy: &crate::report::blast_xml::HitTaxonomy,
 ) -> String {
+    one_hsp_framed(hits_title, target, taxid, kind, taxonomy, [false, false])
+}
+
+/// `one_hsp_named` of an HSP that sets the frames `framed` (`XmlHsp::framed`): query frame 2,
+/// hit frame -1 where set.
+fn one_hsp_framed(
+    hits_title: &'static [u8],
+    target: Xml2Target,
+    taxid: i32,
+    kind: Xml2Kind,
+    taxonomy: &crate::report::blast_xml::HitTaxonomy,
+    framed: [bool; 2],
+) -> String {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(
         Some(&matrix),
@@ -1090,7 +1155,7 @@ fn one_hsp_named(
         len: 12,
         stats: XmlStats::NONE,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
     };
@@ -1119,8 +1184,9 @@ fn one_hsp_named(
                         query_to: 8,
                         hit_from: 5,
                         hit_to: 10,
-                        query_frame: 0,
-                        hit_frame: 0,
+                        query_frame: if framed[0] { 2 } else { 0 },
+                        hit_frame: if framed[1] { -1 } else { 0 },
+                        framed,
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
@@ -1135,6 +1201,45 @@ fn one_hsp_named(
         .unwrap();
     writer.finish(&mut out).unwrap();
     String::from_utf8(out).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+/// XML2 and JSON write the query's and the hit's frame only where the HSP sets it
+/// (`XmlHsp::framed`): the query's of BLASTX, the hit's of TBLASTN, both of TBLASTX, neither of a
+/// Dense-seg program's HSP.
+#[test]
+fn frames_are_written_only_where_the_hsp_sets_them() {
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let (query_frame, hit_frame) = match kind {
+            Xml2Kind::Single16 => ("<query-frame>2</query-frame>", "<hit-frame>-1</hit-frame>"),
+            _ => ("\"query_frame\": 2", "\"hit_frame\": -1"),
+        };
+        for framed in [[false, false], [true, false], [false, true], [true, true]] {
+            let text = one_hsp_framed(
+                b"",
+                Xml2Target::Database,
+                0,
+                kind,
+                crate::report::blast_xml::records::UNNAMED,
+                framed,
+            );
+            assert_eq!(
+                text.contains(query_frame),
+                framed[0],
+                "{kind:?} {framed:?}: {text}"
+            );
+            assert_eq!(
+                text.contains(hit_frame),
+                framed[1],
+                "{kind:?} {framed:?}: {text}"
+            );
+            assert_eq!(
+                text.contains("frame"),
+                framed[0] || framed[1],
+                "{kind:?} {framed:?}: {text}"
+            );
+        }
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits (review C of line RG
@@ -1157,7 +1262,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
             len: 12,
             stats: XmlStats::NONE,
             message: None,
-            searched: true,
+            result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
         };
@@ -1249,7 +1354,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
         len: 12,
         stats: XmlStats::NONE,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
     };
@@ -1281,6 +1386,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
                         hit_to,
                         query_frame: 1,
                         hit_frame: if minus { -1 } else { 1 },
+                        framed: [false, false],
                         qrow: b"ACGTAC",
                         srow: b"ACGTAC",
                         ops: None,
@@ -1844,7 +1950,7 @@ fn many_hits_16(
         len: 12,
         stats: XmlStats::NONE,
         message,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -1884,6 +1990,7 @@ fn many_hits_16(
                             hit_to: 10,
                             query_frame: 0,
                             hit_frame: 0,
+                            framed: [false, false],
                             qrow: b"WCNYFW",
                             srow: b"WENYCW",
                             ops: None,
@@ -1969,7 +2076,7 @@ fn a_16_report_posts_its_control_characters_and_its_exception_as_ncbi_writes_the
     assert!(post.starts_with(&*first), "{post}");
     assert!(
         post.ends_with(&*crate::wording::losat_text(
-            "Object type= BlastOutput2 (m_Pos = 0)\n\n"
+            " Frame type= eFrameNamed, Object type= BlastOutput2 (m_Pos = 0)\n\n"
         )),
         "{post}"
     );
@@ -2224,10 +2331,12 @@ fn a_json_report_of_a_nan_or_infinite_expect_is_cut_at_its_key_with_ncbis_two_po
             .map(|post| String::from_utf8_lossy(&post.text).into_owned())
             .collect();
         assert_eq!(texts.len(), 4, "{texts:?}");
-        let stream = format!(
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        let stream = crate::wording::losat_text(&format!(
             "Error: (802.5) [blastp] CObjectOStream: error at line 11: \
              BlastOutput2.report.params.expect: invalid double: {words}\n"
-        );
+        ))
+        .into_owned();
         assert_eq!(texts[0], stream);
         assert_eq!(texts[2], stream);
         let caught = &texts[1];
@@ -2267,10 +2376,13 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
     let thrown = enc.take_thrown().expect("the stream threw");
     assert_eq!(thrown.trace, "Doc.a-list.E.pick");
     assert_eq!(thrown.line, 8);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(thrown.post(Some("blastp"))).unwrap(),
-        "Error: (802.5) [blastp] CObjectOStream: error at line 8: Doc.a-list.E.pick: invalid \
-         double: infinite\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at line 8: Doc.a-list.E.pick: invalid \
+             double: infinite\n"
+        )
     );
     let exception = thrown.exception();
     assert_eq!(exception.get_msg(), b"line 8: invalid double: infinite");

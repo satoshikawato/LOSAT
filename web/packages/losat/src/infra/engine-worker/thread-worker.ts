@@ -1,14 +1,15 @@
 // A thread worker of the ThreadHost (thread-host.ts): it instantiates the threaded module
 // on the shared memory, waits until the host starts a thread in it, runs that thread
 // (`wasi_thread_start`), counts it off the instance's use count (instance-use.ts), and then
-// prepares itself again for the next thread. It is ready only once its link to the main thread
-// carries messages (link.ts): a thread that stops is reported there.
+// prepares itself again for the next thread. A thread that stops is reported to the main thread on the generation's
+// shared buffer (signals.ts).
+import { failureString } from '../../domain/failure.js';
 import { stopMessage } from '../reactor/abi.js';
 import { instantiateThread } from '../reactor/instance.js';
 import { RunDirectory } from '../reactor/run-directory.js';
 import { createWasi, type WasiContext } from '../reactor/wasi.js';
 import { InstanceUse } from './instance-use.js';
-import { openLink } from './link.js';
+import { EngineSignals } from './signals.js';
 import {
   SLOT_FAILED,
   SLOT_PREPARING,
@@ -29,9 +30,7 @@ const scope = self as unknown as {
 
 let config: ThreadPrepare | undefined;
 let state: Int32Array | undefined;
-let faults: MessagePort | undefined;
-/** Resolves once the link to the main thread carries messages (openLink); the slot is ready only then. */
-let linked: Promise<void> = Promise.resolve();
+let signals: EngineSignals | undefined;
 let use: InstanceUse | undefined;
 /** The run's working directory, on the table that the instance's threads share (run-directory.ts). */
 let directory: RunDirectory | undefined;
@@ -59,10 +58,9 @@ async function prepare(): Promise<void> {
     const wasi = createWasi(directory);
     const thread = await instantiateThread(config.module, config.memory, wasi);
     prepared = { start: thread.start, wasi };
-    await linked;
     setState(SLOT_READY);
   } catch (error) {
-    scope.postMessage({ type: 'failed', message: `a thread worker could not be prepared: ${String(error)}` });
+    scope.postMessage({ type: 'failed', message: `a thread worker could not be prepared: ${failureString(error)}` });
     setState(SLOT_FAILED);
   }
 }
@@ -87,7 +85,7 @@ function start(command: ThreadStart): void {
     // The search cannot finish: the Engine worker may wait for this thread for ever, and
     // its own thread is inside the engine, so the main thread ends the runtime.
     const fault: ThreadFault = { type: 'fault', tid: command.tid, message: stopMessage(error, thread.wasi.output()) };
-    faults?.postMessage(fault);
+    signals?.fault(fault);
     // Its files and its place in the run's kept bytes go back, as when a thread returns (review of R3, nit 5).
     try {
       directory?.take([], undefined);
@@ -107,8 +105,7 @@ scope.onmessage = (event) => {
   if (command.type === 'prepare') {
     config = command;
     state = new Int32Array(command.slot);
-    faults = command.faults;
-    linked = openLink(command.faults);
+    signals = new EngineSignals(command.use);
     use = new InstanceUse(command.use);
     directory = new RunDirectory(command.directory);
     void prepare();

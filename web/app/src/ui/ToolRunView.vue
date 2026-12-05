@@ -9,6 +9,7 @@
 // them listed, each to download and all in one tar archive, and its database offers "Use as Database
 // (-db)" and, for a nucleotide one, "Use as Repeats database (-filtering_db)".
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
+import { failureText } from 'losat/domain';
 import { activeSavedCountsTaxid, savedTabCopyOf, type CountsLoader, type SavedTabCopy } from '../application/counts';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionCountsEntry, ToolRunView } from '../application/coordinator';
 import { primaryBlastDb } from '../domain/blast-db';
@@ -174,14 +175,14 @@ watch(
       }
     } catch (error) {
       if (token !== readToken) return;
-      preview.value = { state: 'error', message: error instanceof Error ? error.message : String(error) };
+      preview.value = { state: 'error', message: failureText(error).message };
     }
   },
   { immediate: true },
 );
 
 function setActionError(error: unknown): void {
-  actionError.value = error instanceof Error ? error.message : String(error);
+  actionError.value = failureText(error).message;
 }
 
 async function downloadActive(): Promise<void> {
@@ -246,7 +247,7 @@ async function saveForTaxid(): Promise<void> {
     saveError.value = result.message;
     announce(result.message, 'alert');
   } catch (error) {
-    saveError.value = error instanceof Error ? error.message : String(error);
+    saveError.value = failureText(error).message;
     announce(saveError.value, 'alert');
   } finally {
     saving.value = false;
@@ -270,7 +271,7 @@ async function confirmReplace(): Promise<void> {
       announce(result.message, 'alert');
     }
   } catch (error) {
-    saveError.value = error instanceof Error ? error.message : String(error);
+    saveError.value = failureText(error).message;
     announce(saveError.value, 'alert');
   } finally {
     saving.value = false;

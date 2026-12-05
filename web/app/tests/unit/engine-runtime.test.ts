@@ -43,15 +43,6 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
-import type { MainLinks } from '../../../packages/losat/src/infra/engine-worker/link';
-
-/** The runtime's links to the main thread (link.ts): these tests start no threaded instance. */
-const NO_LINKS: MainLinks = {
-  link: () => {
-    throw new Error('unused');
-  },
-  fault: () => undefined,
-};
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -287,7 +278,6 @@ describe('EngineRuntime.prepare', () => {
         throw new Error('unused');
       },
       builds: { serial: 'serial', threads: 'threads' },
-      main: NO_LINKS,
       use,
     });
     return { runtime, calls };
@@ -337,6 +327,26 @@ describe('EngineRuntime.prepare', () => {
     await expect(runtime.prepare(4)).rejects.toThrow(/cross-origin isolated/);
     await runtime.prepare(4);
     expect(calls).toEqual({ serial: 1, threads: 0 });
+  });
+
+  // Line WQA, D49b: such a browser (Firefox before 145) was told "this page cannot share memory with the engine worker".
+  it('gives a browser without Atomics.waitAsync its own reason, and then prepares the serial engine', async () => {
+    const { runtime, calls } = setup();
+    const atomics = Atomics as { waitAsync?: unknown };
+    const waitAsync = atomics.waitAsync;
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('Worker', class {});
+    atomics.waitAsync = undefined;
+    try {
+      await expect(runtime.prepare(4)).rejects.toThrow(
+        'this browser version cannot run a search on several threads; a newer version can',
+      );
+      await runtime.prepare(4);
+      expect(calls).toEqual({ serial: 1, threads: 0 });
+    } finally {
+      atomics.waitAsync = waitAsync;
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -596,7 +606,6 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
         throw new Error('unused');
       },
       builds: { serial: 'serial', threads: 'threads' },
-      main: NO_LINKS,
       use: undefined,
     });
     const encoder = new TextEncoder();
@@ -607,25 +616,21 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
       { id: 'q2', length: 99 },
     ];
     const runWith = async (assembled: boolean) => {
-      const channel = new MessageChannel();
-      try {
-        return await runtime.run(
-          {
-            type: 'run',
-            generation: 1,
-            runId: assembled ? 'r-assembled' : 'r-plain',
-            program: 'blastn',
-            argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
-            threads: 1,
-            query: { bytes: queryBytes, records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-            subject: { bytes: subjectBytes, records: [{ id: 's1', length: 20 }], key: 's' },
-            output: channel.port1,
-          },
-          () => undefined,
-        );
-      } finally {
-        channel.port2.close();
-      }
+      const sink = { postMessage: () => undefined };
+      return await runtime.run(
+        {
+          type: 'run',
+          generation: 1,
+          runId: assembled ? 'r-assembled' : 'r-plain',
+          program: 'blastn',
+          argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
+          threads: 1,
+          query: { bytes: queryBytes, records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
+          subject: { bytes: subjectBytes, records: [{ id: 's1', length: 20 }], key: 's' },
+        },
+        sink,
+        () => undefined,
+      );
     };
     await expect(runWith(false)).rejects.toBeInstanceOf(InputMismatchError);
     const result = await runWith(true);

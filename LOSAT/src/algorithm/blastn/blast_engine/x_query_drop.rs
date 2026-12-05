@@ -32,8 +32,8 @@
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
 //! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
 //! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! without `-parse_deflines` (`Rule::found_queries`), whose subject letters line RG item X7-1
-//! compares with a query's that NCBI finds for the subject) and no caller takes the hits' records
+//! (`Rule::found_queries`), whose SEQ of a subject that NCBI finds as a query is that query's
+//! letters, line RG item X7-2b) and no caller takes the hits' records
 //! (their query rows), without `-query_loc` (its input records keep their letters), and for the
 //! records read before the search only (not a streamed search, and not `run_local`, whose caller
 //! holds its records).
@@ -131,11 +131,12 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`) without
-    /// `-parse_deflines`: a reported sequence can have a query's generated id, whose letters a
-    /// report reads in its place (`BlastnOutputFormat::reads_found_letters`). A sequence with
-    /// such an id in a volume whose first header has none finds no letters kept, and LOSAT
-    /// refuses it there (`report::query_bioseq::compare_found`).
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
+    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
+    /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
+    /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
+    /// first header has none finds no letters kept, and LOSAT refuses it there
+    /// (`report::query_bioseq::compare_found`).
     pub found_queries: bool,
 }
 
@@ -145,9 +146,10 @@ impl Rule<'_> {
         !self.query_range
             && !self.hit_records
             && !self.strategy
-            && !self.formats.iter().any(|format| {
-                format.reads_query_letters() || (self.found_queries && format.reads_found_letters())
-            })
+            && !self
+                .formats
+                .iter()
+                .any(|format| format.reads_letters(self.found_queries))
     }
 }
 
@@ -407,7 +409,7 @@ impl Drop for Store {
             return;
         }
         let parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] BNQPARTS records={} parts={} in_parts={}",
             self.query_input.input_lengths.len(),
             parts.count,
@@ -874,7 +876,7 @@ static UNPACK_NANOS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn print_summary() {
     let batches = BATCHES.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && batches > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_drop: batches={batches} records={} letters={}",
             RECORDS.load(Ordering::Relaxed),
             LETTERS.load(Ordering::Relaxed)
@@ -882,7 +884,7 @@ pub(super) fn print_summary() {
     }
     let packed = PACKED.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && packed > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_pack: records={packed} letters={} bytes={} unpack_s={:.3}",
             PACKED_LETTERS.load(Ordering::Relaxed),
             PACKED_BYTES.load(Ordering::Relaxed),

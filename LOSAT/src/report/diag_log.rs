@@ -423,13 +423,19 @@ impl DiagLog {
 /// `code 2`; `Warning: (803.10) [blastp] ...`); a line without such a header (a reader's message)
 /// is a warning.
 fn line_severity(line: &[u8]) -> i32 {
-    if line.starts_with(b"Error: ") {
-        ERROR
-    } else if line.starts_with(b"Critical: ") {
-        CRITICAL
-    } else {
-        WARNING
-    }
+    severity_header(line).unwrap_or(WARNING)
+}
+
+/// The severity whose header starts `line` (`Warning: `, `Error: `, `Critical: `), or `None`
+/// when no header starts it.
+pub(crate) fn severity_header(line: &[u8]) -> Option<i32> {
+    [
+        (&b"Warning: "[..], WARNING),
+        (&b"Error: "[..], ERROR),
+        (&b"Critical: "[..], CRITICAL),
+    ]
+    .into_iter()
+    .find_map(|(header, severity)| line.starts_with(header).then_some(severity))
 }
 
 /// `NStr::Sanitize` of `str` with its default flags (`fSS_print`): a printable ASCII byte stays,

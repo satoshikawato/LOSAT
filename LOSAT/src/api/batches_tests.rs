@@ -80,9 +80,12 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
         .filter(|line| !line.starts_with('>'))
         .collect();
     let record = |name: &str, seq: &str| FastaRecord::new(name.to_string(), b"", seq.as_bytes());
-    let warning = "Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for \
-                   VisibleString member Blast-def-line-set.E.title, ASN.1 specification may \
-                   need an update\n";
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    let warning = crate::wording::losat_text(
+        "Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for \
+         VisibleString member Blast-def-line-set.E.title, ASN.1 specification may \
+         need an update\n",
+    );
     let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
     // One batch: q0 reports OID 0, q1 reads OID 1 (the warning), q2 OID 2 (the end).
     let one: Vec<FastaRecord> = (0..3)

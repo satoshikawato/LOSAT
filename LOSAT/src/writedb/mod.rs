@@ -38,6 +38,7 @@
 //! shuffle (`crate::utils::std_shuffle`).
 
 pub(crate) mod alias_file;
+pub(crate) mod asn_autodef;
 pub(crate) mod asn_defline;
 pub(crate) mod asn_source;
 pub(crate) mod binary_list;
@@ -131,7 +132,9 @@ pub enum WriteDbError {
     /// writes the report through `cli::catch_all_text`): on the ASN.1 input, a null pointer that
     /// NCBI dereferences after the main thread's diagnostic stream failed (the report is its line
     /// feed alone; `asn_source::null_pointer`) and the failed write of an object's text, which
-    /// ends the run with no report and exit status 0 (`objmgr::annot_index::End`). The volumes
+    /// NCBI ends with no report and exit status 0 and LOSAT as a failed write, its line feed and
+    /// exit status 6 (`objmgr::annot_index::End`; Owner decision RGCUT-1, 2026-12-04,
+    /// Q-RGCUT=A). The volumes
     /// written so far stay, as at an `Exception`.
     Native(crate::cli::NativeError),
     /// NCBI's `CSeqDBException` (the LMDB environment that could not be opened, `CBlastEnv`):
@@ -176,9 +179,11 @@ pub enum WriteDbError {
         source: std::io::Error,
     },
     /// A line of the log found the pipe closed where SIGPIPE ends NCBI's process
-    /// (`build_db::endl`): makeblastdb ends at once with exit status 0 and no message, and
-    /// nothing more is read, written, removed or reported (no `EndBuild`, no close of the
-    /// writer, no message of `~CBuildDatabase`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+    /// (`build_db::endl`): makeblastdb ends at once with LOSAT's end of a failed write ("BLAST
+    /// failed to write output", exit status 6; Owner 2026-12-04 Q-RGT-PIPE=A) and no message of
+    /// its own, and nothing more is read, written, removed or reported (no `EndBuild`, no close of
+    /// the writer, no message of `~CBuildDatabase`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+    /// 10).
     ClosedPipe,
 }
 

@@ -264,10 +264,12 @@ fn the_reports_without_query_letters_do_not_depend_on_the_drop() {
 
 // The formats that show the queries' letters, and `-query_loc`, keep them (no line); the reports
 // are those of `LOSAT_X_BNQPACK=0`. SAM's `SQ` without `SR` shows the subject's letters, which a
-// query that NCBI finds for a database sequence by its generated id replaces (line RG item X7-1
-// compares them, `BlastnOutputFormat::reads_found_letters`): only a database with parsed Seq-ids
-// read without `-parse_deflines` keeps them for it. A `-subject` sequence's id is generated as
-// `Subject_N` (NCBI 2.17.0 blast_input_aux.cpp:237), never a query's: NCBI 2.17.0 writes the
+// query that NCBI finds for a database sequence by its generated id, or by its own id under
+// `-parse_deflines`, replaces (line RG item X7-1 compares them,
+// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `Rule::found_queries`): a
+// database with parsed Seq-ids keeps them for it, with or without `-parse_deflines`. A
+// `-subject` sequence's id is generated as `Subject_N` (NCBI 2.17.0 blast_input_aux.cpp:237),
+// never a query's: NCBI 2.17.0 writes the
 // subject's letters in all 17 SEQ fields of `-outfmt "17 SQ"` on these inputs, and LOSAT, which
 // drops the letters there, writes the same bytes but `@PG` (2026-11-28, X7-1 fix round 3).
 #[test]
@@ -286,7 +288,7 @@ fn the_reports_with_query_letters_keep_them() {
         (subject, &["-outfmt", "17 SQ"], false),
         (("-db", db.as_path()), &["-outfmt", "17 SQ"], false),
         (parsed, &["-outfmt", "17 SQ"], true),
-        (parsed, &["-outfmt", "17 SQ", "-parse_deflines"], false),
+        (parsed, &["-outfmt", "17 SQ", "-parse_deflines"], true),
         (parsed, &["-outfmt", "17"], false),
     ];
     for (subjects, words, keeps) in cases {

@@ -286,9 +286,9 @@ pub(crate) struct PsiRoundIo {
     /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
     /// writes none.
     pub(crate) later_subject: bool,
-    /// deltablast: the letters of the next PSSM's query, the query of the domains' PSSM (the
-    /// record's with the lower case of `-lcase_masking` as X, `delta_hooks::CddPssm`); `None` for
-    /// psiblast (the record's).
+    /// deltablast: the letters of the round's query and of the next PSSM's, the query of the
+    /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
+    /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
     pub(crate) pssm_letters: Option<Vec<u8>>,
     /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
     /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
@@ -320,6 +320,22 @@ impl PsiRoundIo {
         !self.extra_result
             && (self.save_last || self.state.total == 0 || self.state.done + 1 < self.state.total)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:114-119,172-181
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:608-623,893-896
+/// The letters of the query that the search of query record `record` (`record.seq()`) searched,
+/// whose O letters its result's messages name (`query_messages`): the set-up of the search's query
+/// factory replaces each O with X and adds that message to the query's. deltablast's rounds
+/// (`round`) search the query of the PSSM's Bioseq (`CPsiBlast` and `CPsiBl2Seq` make their query
+/// factory of it), whose letters are the domain search's query block, where every O is already X
+/// (`PsiRoundIo::pssm_letters`), so their results carry no O message; psiblast's later rounds keep
+/// round 1's query factory (`SetPssm`), and every other search searches the record.
+pub(crate) fn searched_letters<'a>(round: Option<&'a PsiRoundIo>, record: &'a [u8]) -> &'a [u8] {
+    round
+        .and_then(|io| io.pssm_letters.as_deref())
+        .unwrap_or(record)
 }
 
 /// The outcome of a round: whether it has alignments (`HasAlignments`), its inclusion set
@@ -366,12 +382,12 @@ pub(crate) struct RoundFiles {
     ascii: Option<OutputFileReset>,
     check: PssmFileCheck,
     run_files: crate::report::run_files::RunFiles,
-    /// The run's `-out_ascii_pssm` stream (`pssm_save::save_ascii`).
+    /// The run's `-out_ascii_pssm` stream and its failed saves (`pssm_save::AsciiStream`).
     ascii_stream: super::pssm_save::AsciiStream,
 }
 
 impl RoundFiles {
-    /// `app`: the program's name in the refusals (`BlastpApp::ncbi_name`).
+    /// `app`: the program's name in NCBI's posts and the refusals (`BlastpApp::ncbi_name`).
     pub(crate) fn new(request: &PssmRequest, app: &'static str) -> Self {
         let [asn, ascii] = request.streams();
         Self {
@@ -384,74 +400,43 @@ impl RoundFiles {
     }
 
     /// `SavePssmToFile` of a PSSM whose ASN.1 text is `asn` and ASCII PSSM `ascii` (each as
-    /// requested), on the command line through `pssm_save`: an ASN.1 file that cannot be written
-    /// ends the run as NCBI's (exit status 0 with NCBI's post, after the report of the round
-    /// before, or with `-in_pssm` before round 1, after the prolog); an ASCII file that cannot be opened gets nothing, as
-    /// NCBI's unchecked `ofstream`. LOSAT Web's run gives the bytes to its run files.
+    /// requested), through `pssm_save`. An ASN.1 file that cannot be opened or written ends the
+    /// run with NCBI's post and `BLAST failed to write output`, exit status 6, where NCBI's run
+    /// stops with exit status 0 (after the report of the round before, or with `-in_pssm` before
+    /// round 1, after the prolog; `pssm_save::save_asn`). An ASCII file that cannot be opened or
+    /// written gets nothing and the run goes on, as with NCBI's unchecked `ofstream`, to end with
+    /// the write failure after its reports (`end`). LOSAT Web's run gives the bytes to its run
+    /// files, where the null device takes them and `/dev/full` or a name that the command line
+    /// cannot open fails as there.
     pub(crate) fn write(
         &mut self,
         asn: Option<super::pssm_save::AsnText<'_>>,
         ascii: Option<&super::pssm_save::InsertedText>,
     ) -> Result<()> {
-        use crate::report::run_files::{Opening, PssmTarget, RunFileOption, RunFiles};
+        use crate::report::run_files::RunFiles;
+        let app = self.check.app();
         if let RunFiles::Receiver(_) = &self.run_files {
-            let deliver = |option: RunFileOption,
-                           file: &super::pssm::PssmFile,
-                           bytes: &[u8],
-                           checked: bool|
-             -> Result<()> {
-                let path = &file.path;
-                let flag = option.flag();
-                let app = self.check.app();
-                let cannot_write = |error: std::io::Error| unwritable(flag, path, &error, app);
-                match self.run_files.pssm_target(flag, path.as_os_str()) {
-                    PssmTarget::File(target) => {
-                        let written = file
-                            .open_in(&self.run_files, &target, option)
-                            .and_then(|mut out| out.write_all(bytes));
-                        if checked {
-                            written.map_err(cannot_write)?;
-                        }
-                    }
-                    // The standard output or the standard error, a pipe in LOSAT Web: every save
-                    // appends to the run's file of the stream.
-                    PssmTarget::Stream(target) => {
-                        let written = self
-                            .run_files
-                            .open_file(&target, Opening::Append, option)
-                            .and_then(|mut out| out.write_all(bytes));
-                        if checked {
-                            written.map_err(cannot_write)?;
-                        }
-                    }
-                    PssmTarget::Discard => {}
-                    PssmTarget::Full if checked => {
-                        return Err(cannot_write(crate::utils::os_error_text::oracle_error(
-                            crate::utils::os_error_text::NO_SPACE,
-                        )));
-                    }
-                    PssmTarget::Unopened(failure) if checked => {
-                        return Err(cannot_write(failure.error()));
-                    }
-                    PssmTarget::Full | PssmTarget::Unopened(_) => {}
-                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
-                }
-                Ok(())
-            };
             if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutPssm, &file, asn.bytes, true)?;
+                let opened =
+                    self.receiver_open(crate::report::run_files::RunFileOption::OutPssm, &file)?;
+                super::pssm_save::save_asn_into(&self.ascii_stream, opened, asn, app)?;
             }
             if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file, &text.bytes, false)?;
+                let written = self
+                    .receiver_open(crate::report::run_files::RunFileOption::OutAsciiPssm, &file)?
+                    .and_then(|mut out| out.write_all(&text.bytes));
+                if written.is_err() {
+                    self.ascii_stream.note_failure();
+                }
             }
             return Ok(());
         }
         if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
             let file = stream.next_file();
             self.check.check("-out_pssm", &file.path)?;
-            super::pssm_save::save_asn(&file, asn, self.check.app())?;
+            super::pssm_save::save_asn(&self.ascii_stream, &file, asn, app)?;
         }
         if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();
@@ -460,28 +445,56 @@ impl RoundFiles {
         }
         Ok(())
     }
+
+    /// The open of `file` of `option` in LOSAT Web's run (`RunFiles::pssm_target`): its run file
+    /// (the standard output or the standard error, a pipe there: every save appends to the run's
+    /// file of the stream), the null device (`io::sink`), `/dev/full` (every write fails) or the
+    /// command line's open error. `Err`: LOSAT Web's refusal of the name (also before the search,
+    /// `check_pssm_files`).
+    fn receiver_open(
+        &self,
+        option: crate::report::run_files::RunFileOption,
+        file: &super::pssm::PssmFile,
+    ) -> Result<std::io::Result<Box<dyn std::io::Write>>> {
+        use crate::report::run_files::{Opening, PssmTarget};
+        let opened: std::io::Result<Box<dyn std::io::Write>> = match self
+            .run_files
+            .pssm_target(option.flag(), file.path.as_os_str())
+        {
+            PssmTarget::File(target) => file
+                .open_in(&self.run_files, &target, option)
+                .map(|out| Box::new(out) as Box<dyn std::io::Write>),
+            PssmTarget::Stream(target) => self
+                .run_files
+                .open_file(&target, Opening::Append, option)
+                .map(|out| Box::new(out) as Box<dyn std::io::Write>),
+            PssmTarget::Discard => Ok(Box::new(std::io::sink())),
+            PssmTarget::Full => Ok(Box::new(FullDevice)),
+            PssmTarget::Unopened(failure) => Err(failure.error()),
+            PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
+        };
+        Ok(opened)
+    }
+
+    /// The end of the run's rounds, after its reports and the stop of its last batch: `Err`
+    /// (`BLAST failed to write output`, exit status 6) where a save of the run failed and the run
+    /// went on (`pssm_save::AsciiStream::failure`).
+    pub(crate) fn end(&self) -> Result<()> {
+        self.ascii_stream.failure()
+    }
 }
 
-/// LOSAT's refusal of a `flag` file of the rounds (`-out_pssm`) at `path` that cannot be written
-/// (`error`) in a run of `app` (psiblast or deltablast): one text for the native CLI and LOSAT Web
-/// (`RoundFiles::write`).
-pub(super) fn unwritable(
-    flag: &str,
-    path: &std::path::Path,
-    error: &std::io::Error,
-    app: &str,
-) -> anyhow::Error {
-    if app != "psiblast" {
-        return anyhow::anyhow!(
-            "a {flag} file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-            path.display(),
-            app.to_ascii_uppercase()
-        );
+/// `/dev/full` in LOSAT Web's run: every write fails.
+struct FullDevice;
+
+impl std::io::Write for FullDevice {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
     }
-    anyhow::anyhow!(
-        "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-        path.display()
-    )
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

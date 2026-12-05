@@ -150,6 +150,13 @@ impl Default for PssmVersions {
 }
 
 impl PssmVersions {
+    /// The deletion of the run's `-out_ascii_pssm` stream by the command line's application
+    /// object after a run that ended without an error (`pssm_save::AsciiStream::end`): `Err`
+    /// (`BLAST failed to write output`, exit status 6) where a save of the run failed.
+    pub(crate) fn end(&self) -> Result<()> {
+        self.ascii_stream.end()
+    }
+
     /// The next numbers of the two streams.
     fn next(&self) -> [u32; 2] {
         use std::sync::atomic::Ordering;
@@ -280,7 +287,7 @@ pub(crate) struct PssmStop {
     pub(crate) query: usize,
     pub(crate) error: anyhow::Error,
     /// The PSSM files of the queries before it, which NCBI has written: LOSAT writes them after
-    /// the reports of the queries up to it (`PssmFiles::commit`).
+    /// the reports of the queries up to it (`PssmFiles::take_read_warnings`).
     pub(crate) files: PssmFiles,
 }
 
@@ -1341,8 +1348,7 @@ impl PssmFile {
     }
 }
 
-/// What a PSSM file's name is before the run: what `PssmFileCheck::check` refuses and what
-/// `is_regular_file` asks.
+/// What a PSSM file's name is before the run: what `PssmFileCheck::check` refuses.
 #[derive(Debug)]
 enum TargetKind {
     /// A regular file, also through a symbolic link.
@@ -1429,6 +1435,9 @@ pub(crate) struct PssmFiles {
     /// query in the order of the queries: NCBI writes them when it writes the file, after the
     /// query's read messages.
     file_posts: Vec<(usize, Posts)>,
+    /// The files of the queries before a PSSM's stop (`stopped`): the run ends with the stop's
+    /// error after them, which a failed ASCII file does not replace (`end`).
+    stopped: bool,
 }
 
 impl std::fmt::Debug for PssmFiles {
@@ -1525,7 +1534,17 @@ impl PssmFiles {
             saves: Vec::new(),
             read_warnings: Vec::new(),
             file_posts: Vec::new(),
+            stopped: false,
         }
+    }
+
+    /// The files of the queries before the PSSM that stops the run (`PssmStop`), written after
+    /// the reports of the queries up to it; the run then ends with the stop's error, also where
+    /// one of their ASCII files failed (`end`), as a stop error comes before them in the
+    /// rounds (`psi_round::search_rounds`).
+    pub(crate) fn stopped(mut self) -> Self {
+        self.stopped = true;
+        self
     }
 
     /// The warnings of the reads of the searched query `query`'s PSSM (`read_warnings`), made in
@@ -1603,6 +1622,20 @@ impl PssmFiles {
             ascii,
         };
         self.saves.push((query, pending));
+    }
+
+    /// The end of the call's saves, after its reports and the last query's posts: `Err` (`BLAST
+    /// failed to write output`, exit status 6) where a save failed and the run went on
+    /// (`rounds::RoundFiles::end`), unless a PSSM's stop follows these files (`stopped`), whose
+    /// error ends the run.
+    pub(crate) fn end(&self) -> Result<()> {
+        if self.stopped {
+            return Ok(());
+        }
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .end()
     }
 }
 
@@ -1691,12 +1724,6 @@ impl PssmFileCheck {
         }
         Ok(())
     }
-}
-
-/// Whether `path` names a regular file (also through a symbolic link), which a failed write
-/// leaves partly written (`rounds::RoundFiles`).
-pub(crate) fn is_regular_file(path: &std::path::Path) -> bool {
-    matches!(target_kind(path), TargetKind::Regular)
 }
 
 #[cfg(test)]

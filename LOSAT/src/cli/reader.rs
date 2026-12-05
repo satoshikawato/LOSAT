@@ -314,7 +314,8 @@ pub(crate) fn read_argv(
                 String::from_utf8_lossy(&out).into_owned(),
             ))
         }
-        Err(ReadEnd::Exit(_)) => {
+        // `out` is memory, whose write does not fail (`ReadEnd::WriteFailed`).
+        Err(ReadEnd::Exit(_) | ReadEnd::WriteFailed(_)) => {
             drop(diag);
             return Err(ArgvError::Report(stderr));
         }

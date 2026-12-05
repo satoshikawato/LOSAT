@@ -4777,14 +4777,16 @@ pub(crate) fn x_bp_build_compressed_lookup(
     locations: &[(i32, i32)],
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
         return None;
     }
-    let reference =
-        || try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations);
+    let reference = || {
+        try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
+            .map(|built| built.map(XCompressedLookup::Reference))
+    };
     if !x_bpclut_on() {
-        return reference().map(XCompressedLookup::Reference);
+        return reference();
     }
     match x_build_flat_in_pool(
         word_size,
@@ -4794,11 +4796,11 @@ pub(crate) fn x_bp_build_compressed_lookup(
         pool,
         x_flat_args,
     )? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
         // builds its table itself (`XFlatArgs::x_ahead`).
         XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
-        XFlatBuild::TooLarge => reference().map(XCompressedLookup::Reference),
+        XFlatBuild::TooLarge => reference(),
     }
 }
 
@@ -4873,7 +4875,7 @@ pub(crate) fn x_tbn_build_compressed_lookup(
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     x_build_compressed_on(word_size, scaled_threshold, query, locations, false, 1)
 }
 
@@ -4889,10 +4891,10 @@ pub(crate) fn x_tbn_build_compressed_lookup_of(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     let reference = || {
         try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-            .map(XCompressedLookup::Reference)
+            .map(|built| built.map(XCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -4937,7 +4939,7 @@ pub(crate) fn x_tbn_build_compressed_lookup_of(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
     }
 }
@@ -4962,11 +4964,13 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XBxCompressedLookup> {
-    let wide = |built: Option<XCompressedLookup>| {
-        built.map(|table| match table {
-            XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-            XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+) -> Option<Result<XBxCompressedLookup, NativeError>> {
+    let wide = |built: Option<Result<XCompressedLookup, NativeError>>| {
+        built.map(|built| {
+            built.map(|table| match table {
+                XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
+                XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+            })
         })
     };
     if query.len() > X_U16_LETTERS || !x_bpclut_on() {
@@ -4996,12 +5000,12 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
     };
     let reference = || {
         try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-            .map(XBxCompressedLookup::Reference)
+            .map(|built| built.map(XBxCompressedLookup::Reference))
     };
     let wide_built = match bucket {
         XBucketBuild::Built(built) => {
             return match built? {
-                XFlatBuild::Table(table) => Some(XBxCompressedLookup::Flat(table)),
+                XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
                 XFlatBuild::TooLarge => reference(),
             };
         }
@@ -5026,7 +5030,7 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
         }),
     };
     match wide_built? {
-        XFlatBuild::Table(table) => Some(XBxCompressedLookup::Wide(table)),
+        XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Wide(table))),
         XFlatBuild::TooLarge => reference(),
     }
 }
@@ -5050,7 +5054,7 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
     locations: &[(i32, i32)],
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
         return None;
     }
@@ -5080,13 +5084,13 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
             )
         });
         return match built? {
-            XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+            XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
             // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
             // builds its table itself (`XFlatArgs::x_ahead`).
             XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
             XFlatBuild::TooLarge => {
                 try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-                    .map(XCompressedLookup::Reference)
+                    .map(|built| built.map(XCompressedLookup::Reference))
             }
         };
     }
@@ -5114,7 +5118,7 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XBxCompressedLookup> {
+) -> Option<Result<XBxCompressedLookup, NativeError>> {
     let word_size = WORD;
     if query.len() > X_U16_LETTERS {
         return x_build_compressed_on(
@@ -5125,14 +5129,16 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
             x_bx_clut_pool(),
             parts,
         )
-        .map(|table| match table {
-            XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-            XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+        .map(|built| {
+            built.map(|table| match table {
+                XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
+                XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+            })
         });
     }
     let reference = || {
         try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
-            .map(XBxCompressedLookup::Reference)
+            .map(|built| built.map(XBxCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -5169,7 +5175,7 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XBxCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
     }
 }
@@ -5242,10 +5248,10 @@ fn x_build_compressed_on(
     locations: &[(i32, i32)],
     pooled: bool,
     parts: usize,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     let reference = || {
         try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
-            .map(XCompressedLookup::Reference)
+            .map(|built| built.map(XCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -5290,7 +5296,7 @@ fn x_build_compressed_on(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
     }
 }

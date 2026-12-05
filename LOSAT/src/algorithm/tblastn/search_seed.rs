@@ -235,11 +235,11 @@ fn x_build_compressed(
     } else {
         x_tbn_build_compressed_lookup_of(matrix, word_length, threshold, &query, &locations, 1)
     };
-    built.ok_or_else(|| {
+    Ok(built.ok_or_else(|| {
         anyhow::anyhow!(
             "-word_size {word_length} (the compressed lookup table) is not supported by LOSAT's TBLASTN"
         )
-    })
+    })??)
 }
 
 /// The compressed table of a scan plan (`x_scan_plan`, word sizes 5 to 7) and its longest chain,

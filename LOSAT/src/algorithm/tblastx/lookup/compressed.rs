@@ -8,6 +8,7 @@
 
 use super::{ilog2, PV_ARRAY_BTS, PV_ARRAY_MASK};
 use crate::algorithm::tblastx::scan::OffsetPair;
+use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::build_matrix_info;
 use crate::stats::{compute_std_aa_composition, lookup_protein_params_ungapped};
@@ -131,6 +132,9 @@ pub struct BlastCompressedAaLookupTable {
     pub(crate) scaled_compress_table_u8: [i32; 256],
     pub neighbor_matches: i32,
     pub exact_matches: i32,
+    // No NCBI counterpart: the overflow cells could not grow (`x_reserve_overflow_cells`); the
+    // table lacks offsets, and its builder ends the search out of memory.
+    x_cells_out_of_memory: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:935-952
@@ -177,6 +181,7 @@ impl BlastCompressedAaLookupTable {
             scaled_compress_table_u8,
             neighbor_matches: 0,
             exact_matches: 0,
+            x_cells_out_of_memory: false,
         })
     }
 
@@ -189,18 +194,34 @@ impl BlastCompressedAaLookupTable {
     // `overflow_banks` (heap corruption; NCBI survives only when glibc's calloc slack takes
     // that pointer). LOSAT's cells grow without a limit: the table is the one NCBI builds with
     // enough banks, and where NCBI survives, the one it builds. The cells are taken in NCBI's
-    // order.
-    fn compressed_list_get_new_cell(&mut self) -> usize {
+    // order. `None` where the cells cannot grow (`x_reserve_overflow_cells`).
+    fn compressed_list_get_new_cell(&mut self) -> Option<usize> {
         let cell_index = self.overflow_cells.len();
-        if cell_index == self.overflow_cells.capacity() {
-            // No NCBI counterpart: the cells grow geometrically, so that they are not copied
-            // once per bank on platforms whose `realloc` copies. Only the capacity differs;
-            // the cells are the same.
-            self.overflow_cells
-                .reserve_exact(cell_index.max(COMPRESSED_OVERFLOW_CELLS_IN_BANK));
+        if cell_index == self.overflow_cells.capacity() && !self.x_reserve_overflow_cells(cell_index)
+        {
+            return None;
         }
         self.overflow_cells.push(CompressedOverflowCell::default());
-        cell_index
+        Some(cell_index)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:763-767
+    // Room for more cells: the cells grow geometrically (no NCBI counterpart), so that they are
+    // not copied once per bank on platforms whose `realloc` copies; only the capacity differs, the
+    // cells are the same. NCBI `ASSERT`s its bank's `malloc` only (the release build writes
+    // through a null pointer). LOSAT's room that cannot be had (more than `isize::MAX` bytes, as
+    // on wasm32 when the cells double past 107,371,520 cells of 20 bytes, or memory the allocator
+    // does not give) is `false` and is kept in `x_cells_out_of_memory`: the table then takes no
+    // cell, and its builder ends the search out of memory (`build_compressed_lookup_of`).
+    #[cold]
+    #[inline(never)]
+    fn x_reserve_overflow_cells(&mut self, cell_index: usize) -> bool {
+        let additional = cell_index.max(COMPRESSED_OVERFLOW_CELLS_IN_BANK);
+        #[cfg(test)]
+        let additional = x_test_overflow_request(cell_index, additional);
+        self.x_cells_out_of_memory = self.x_cells_out_of_memory
+            || self.overflow_cells.try_reserve_exact(additional).is_err();
+        !self.x_cells_out_of_memory
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:782-849
@@ -215,7 +236,10 @@ impl BlastCompressedAaLookupTable {
             }
             5 => {
                 let query_offsets = self.backbone[index].payload;
-                let new_cell = self.compressed_list_get_new_cell();
+                // A table whose cells cannot grow drops the offset (`x_cells_out_of_memory`).
+                let Some(new_cell) = self.compressed_list_get_new_cell() else {
+                    return;
+                };
                 let cell = &mut self.overflow_cells[new_cell];
                 cell.next = COMPRESSED_NO_CELL;
                 cell.query_offsets[0] = query_offsets[2];
@@ -229,7 +253,9 @@ impl BlastCompressedAaLookupTable {
                     & COMPRESSED_HITS_CELL_MASK;
                 let head = self.backbone[index].overflow_head();
                 let head = if cell_index == 0 {
-                    let new_cell = self.compressed_list_get_new_cell();
+                    let Some(new_cell) = self.compressed_list_get_new_cell() else {
+                        return;
+                    };
                     self.overflow_cells[new_cell].next = head;
                     self.backbone[index].set_overflow_head(new_cell);
                     new_cell
@@ -377,6 +403,11 @@ impl BlastCompressedAaLookupTable {
     ) {
         let word_size = self.word_length;
         for &(left, right) in locations {
+            // No NCBI counterpart: a table whose cells cannot grow takes no more segments (its
+            // builder ends the search out of memory).
+            if self.x_cells_out_of_memory {
+                return;
+            }
             let to = right - word_size + 1;
             for offset in left..=to {
                 let start = usize::try_from(offset)
@@ -892,13 +923,14 @@ pub fn build_blosum62_compressed_lookup(
 /// x86-64 build does), built once for the queries of several of NCBI's tables: `locations`
 /// are the lookup segments of all queries in query order (BLASTP's query batches). The table
 /// has no limit on its overflow cells (`compressed_list_get_new_cell`), and its cells hold
-/// their offsets in NCBI's order.
+/// their offsets in NCBI's order. `None` for a word size without a compressed table, and an error
+/// (LOSAT's out-of-memory failure, `NativeError::out_of_memory`) where the cells cannot grow.
 pub fn try_build_blosum62_compressed_lookup(
     word_size: usize,
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-) -> Option<BlastCompressedAaLookupTable> {
+) -> Option<Result<BlastCompressedAaLookupTable, NativeError>> {
     build_compressed_lookup_of(
         Blosum62Compressed,
         word_size,
@@ -916,7 +948,7 @@ pub fn try_build_compressed_lookup(
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-) -> Option<BlastCompressedAaLookupTable> {
+) -> Option<Result<BlastCompressedAaLookupTable, NativeError>> {
     build_compressed_lookup_of(matrix, word_size, scaled_threshold, query, locations)
 }
 
@@ -947,21 +979,26 @@ impl CompressedScores for ScoringMatrix {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-213
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:798-834
 // NCBI builds a table for each query batch; this is one table for all of them, whose
-// cells hold the offsets of each batch in the batch's order, one batch after another.
+// cells hold the offsets of each batch in the batch's order, one batch after another. A table
+// whose cells could not grow (`x_reserve_overflow_cells`) is dropped here, once after its words:
+// the search ends out of memory.
 fn build_compressed_lookup_of<S: CompressedScores>(
     scores: S,
     word_size: usize,
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-) -> Option<BlastCompressedAaLookupTable> {
+) -> Option<Result<BlastCompressedAaLookupTable, NativeError>> {
     let mut lookup = BlastCompressedAaLookupTable::new(word_size, 0.0)?;
     lookup.threshold = scaled_threshold;
     let matrix = scores.score_matrix(lookup.compressed_alphabet_size as usize)?;
     let info = CompressedNeighborInfo::new(&matrix, lookup.compressed_alphabet_size as usize);
     lookup.add_location_words(&info, &matrix, query, locations);
+    if lookup.x_cells_out_of_memory {
+        return Some(Err(NativeError::out_of_memory()));
+    }
     lookup.finalize();
-    Some(lookup)
+    Some(Ok(lookup))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1071-1121
@@ -1288,6 +1325,27 @@ pub fn compressed_pv_test(pv: &[u32], index: usize, pv_array_bts: usize) -> bool
 #[inline(always)]
 pub fn compressed_pv_set(pv: &mut [u32], index: usize, pv_array_bts: usize) {
     pv[index >> pv_array_bts] |= 1u32 << (index & PV_ARRAY_MASK);
+}
+
+// No NCBI counterpart: a test's limit on the overflow cells of the tables built on its thread
+// (`usize::MAX`: none), so that a test on a 64-bit target meets the room that cannot be had
+// (`x_reserve_overflow_cells`): a growth past the limit asks for `usize::MAX` more cells, which no
+// `Vec` takes (`try_reserve_exact` fails as on wasm32 past `isize::MAX` bytes).
+#[cfg(test)]
+thread_local! {
+    static X_TEST_MAX_OVERFLOW_CELLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(usize::MAX) };
+}
+
+// No NCBI counterpart: the growth `x_reserve_overflow_cells` asks for under the test's limit
+// (`X_TEST_MAX_OVERFLOW_CELLS`).
+#[cfg(test)]
+fn x_test_overflow_request(cell_index: usize, additional: usize) -> usize {
+    if cell_index + additional > X_TEST_MAX_OVERFLOW_CELLS.with(std::cell::Cell::get) {
+        usize::MAX
+    } else {
+        additional
+    }
 }
 
 #[cfg(test)]

@@ -74,7 +74,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
             locations.push((cut, left + length as i32 - 1));
             query.push(0);
         }
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         let flat = match x_try_build_flat_compressed_lookup(5, threshold, &query, &locations) {
             Some(XFlatBuild::Table(table)) => table,

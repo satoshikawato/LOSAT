@@ -521,7 +521,7 @@ fn flat_table_equals_reference_on_random_queries() {
         };
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 1 + rng.below(300)).collect();
         let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         let flat = flat_table(x_try_build_flat_compressed_lookup(
             5, threshold, &query, &locations,
@@ -533,7 +533,7 @@ fn flat_table_equals_reference_on_random_queries() {
     // No words at all (every segment shorter than a word).
     let (query, locations, _) = queries(&mut rng, &[3, 4, 2], &FEW_LETTERS, 0);
     let reference =
-        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).expect("word size 5");
+        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).map(Result::unwrap).expect("word size 5");
     let flat = flat_table(x_try_build_flat_compressed_lookup(
         5, 1100, &query, &locations,
     ));
@@ -574,7 +574,7 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
                 let (query, locations, _) = queries(&mut rng, &lengths, letters, 1);
                 let what = format!("{matrix:?} word {word} threshold {threshold}");
                 let reference =
-                    try_build_compressed_lookup(matrix, word, threshold, &query, &locations)
+                    try_build_compressed_lookup(matrix, word, threshold, &query, &locations).map(Result::unwrap)
                         .expect("word size");
                 let counted =
                     x_try_build_flat_of(matrix, word, threshold, &query, &locations, X_COUNT_CHUNK);
@@ -595,7 +595,7 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
                 };
                 x_assert_same_compressed_table(&flat, &reference);
                 larger_shift_seen |= flat.pv_array_bts > PV_ARRAY_BTS as i32;
-                let Some(XCompressedLookup::Flat(flat)) = x_tbn_build_compressed_lookup_of(
+                let Some(Ok(XCompressedLookup::Flat(flat))) = x_tbn_build_compressed_lookup_of(
                     matrix, word, threshold, &query, &locations, 1,
                 ) else {
                     panic!("{what}: no flat table")
@@ -706,7 +706,7 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
     ] {
         let (query, locations, _) = queries(&mut rng, &[length], letters, masked);
         let what = format!("{length} letters");
-        let want = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let want = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         assert!(want.overflow_cells.len() > 1, "{what}: overflow cells");
         let counted =
@@ -753,7 +753,7 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
     };
     x_assert_same_flat_tables(&got, &want);
     let reference =
-        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).expect("word size 5");
+        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).map(Result::unwrap).expect("word size 5");
     assert!(
         reference.overflow_cells.len() > COMPRESSED_OVERFLOW_CELLS_IN_BANK,
         "{} overflow cells",
@@ -1010,7 +1010,7 @@ fn flat_scans_give_the_reference_scans_hits() {
     ] {
         let lengths = [120usize, 75, 200, 33];
         let (query, locations, _) = queries(&mut rng, &lengths, letters, 1);
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         let flat = flat_table(x_try_build_flat_compressed_lookup(
             5, threshold, &query, &locations,
@@ -1305,12 +1305,12 @@ fn blastx_tables_take_u16_offsets_up_to_their_letters() {
     let all = [(0, query.len() as i32 - 1)];
     assert!(matches!(
         x_bx_build_compressed_lookup::<5>(1100, &query, &all, 1),
-        Some(XBxCompressedLookup::Wide(_))
+        Some(Ok(XBxCompressedLookup::Wide(_)))
     ));
     let query = &query[..X_U16_LETTERS];
     assert!(matches!(
         x_bx_build_compressed_lookup::<5>(1100, query, &[(0, query.len() as i32 - 1)], 1),
-        Some(XBxCompressedLookup::Flat(_))
+        Some(Ok(XBxCompressedLookup::Flat(_)))
     ));
     let swapped = [(5_000, 9_999), (0, 4_999)];
     let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
@@ -2335,7 +2335,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
 fn blastx_tables_built_in_parts_are_the_one_part_tables() {
     // The table's fields, and whether its offsets are `u16`.
     type Fields = ((i32, i32, i32, Vec<u32>, Vec<u32>, Vec<u32>, i32), bool);
-    fn fields(built: Option<XBxCompressedLookup>) -> Fields {
+    fn fields(built: Option<Result<XBxCompressedLookup, NativeError>>) -> Fields {
         fn of<H: XQueryOffset>(
             table: &mut XFlatCompressedLookup<H>,
             poison: H,
@@ -2356,12 +2356,12 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
             (fields, narrow)
         }
         match built {
-            Some(XBxCompressedLookup::Flat(mut table)) => {
+            Some(Ok(XBxCompressedLookup::Flat(mut table))) => {
                 let got = of(&mut table, u16::MAX, true);
                 x_give_back_flat(&mut table);
                 got
             }
-            Some(XBxCompressedLookup::Wide(mut table)) => {
+            Some(Ok(XBxCompressedLookup::Wide(mut table))) => {
                 let got = of(&mut table, i32::MIN, false);
                 x_give_back_wide_flat(&mut table);
                 got

@@ -314,7 +314,7 @@ fn parallel_table_equals_serial_on_random_queries() {
         let serial = flat(x_try_build_flat_compressed_lookup(
             5, threshold, &query, &locations,
         ));
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         x_assert_same_compressed_table(&serial, &reference);
         overflow_seen |= serial.longest_chain > 5;
@@ -379,7 +379,7 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
             let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 5 + rng.below(250)).collect();
             let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
             let what = format!("{matrix:?} threshold {threshold}");
-            let reference = try_build_compressed_lookup(matrix, 5, threshold, &query, &locations)
+            let reference = try_build_compressed_lookup(matrix, 5, threshold, &query, &locations).map(Result::unwrap)
                 .expect("word size 5");
             let Some(XFlatBuild::Table(serial)) =
                 x_try_build_flat_of(matrix, 5, threshold, &query, &locations, X_COUNT_CHUNK)
@@ -478,7 +478,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
                 ))
             })
             .expect("pool");
-            let Some(XCompressedLookup::Flat(built)) = built else {
+            let Some(Ok(XCompressedLookup::Flat(built))) = built else {
                 panic!("{matrix:?} n{threads}: no flat table")
             };
             x_assert_same_flat_tables(&built, &serial);
@@ -496,7 +496,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
         };
         // The one-latch passes on a spare of garbage.
         let spare = garbage_spare(&mut rng);
-        let Some(XCompressedLookup::Flat(built)) = build(XFlatArgs {
+        let Some(Ok(XCompressedLookup::Flat(built))) = build(XFlatArgs {
             mode: XLkpFlat::On,
             spare: Some(&spare),
             extra: None,
@@ -528,7 +528,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
         };
         let spare = ready(&mut rng);
         let given = spare_addresses(&spare);
-        let Some(XCompressedLookup::Flat(built)) = build(XFlatArgs {
+        let Some(Ok(XCompressedLookup::Flat(built))) = build(XFlatArgs {
             mode: XLkpFlat::On,
             spare: Some(&spare),
             extra: None,
@@ -669,7 +669,7 @@ fn parallel_tables_and_bound_are_the_serial_ones() {
         let threshold = [1100, 1600, 2000][round % 3];
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 5 + rng.below(350)).collect();
         let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
             .expect("word size 5");
         for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 1, 50][..]), (7, &[1][..])] {
             for (one_latch, stripe_fill) in [(false, false), (true, false), (true, true)] {

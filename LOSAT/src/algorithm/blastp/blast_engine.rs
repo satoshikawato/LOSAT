@@ -10374,7 +10374,7 @@ fn blastp_compressed_lookup(
         blastp_parallel_pool,
         x_flat.build_args(x_appends),
     )
-    .context("failed to build NCBI compressed amino-acid lookup table")?;
+    .context("failed to build NCBI compressed amino-acid lookup table")??;
     let lookup = match lookup {
         XCompressedLookup::Reference(lookup) => {
             // The flat build declined (a backbone past its stripes): the reference builder ran.
@@ -10442,7 +10442,7 @@ fn blastp_matrix_compressed_lookup(
             "-word_size {} (the compressed lookup table) is not supported by LOSAT's BLASTP",
             args.word_size
         )
-    })?;
+    })??;
     let lookup = match lookup {
         XCompressedLookup::Reference(lookup) => {
             // The flat builders declined: the reference builder ran.

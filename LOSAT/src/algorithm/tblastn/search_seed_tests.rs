@@ -1687,7 +1687,7 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         let mut tables = vec![flat];
         if word == 5 {
             let reference =
-                try_build_blosum62_compressed_lookup(word, threshold, &query, &locations).unwrap();
+                try_build_blosum62_compressed_lookup(word, threshold, &query, &locations).map(Result::unwrap).unwrap();
             let XCompressedLookup::Flat(flat) = &*tables[0] else {
                 unreachable!()
             };

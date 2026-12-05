@@ -53,6 +53,11 @@ pub struct ReaderConfig {
     /// (`keep_defline`), and refuses what the archive cannot write as it reads
     /// (`refuse_range_in_archive`). The library API reads before it knows the formats.
     pub archive_known: bool,
+    /// Whether the run writes the archive (`-outfmt 11`), whose list of the `-subject` records
+    /// answers two records of one accession with and without a version, or of one name with and
+    /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
+    /// to it (`believed::duplicate_id`).
+    pub writes_archive: bool,
 }
 
 impl ReaderConfig {
@@ -69,6 +74,20 @@ impl ReaderConfig {
     pub fn with_archive_unknown(mut self) -> Self {
         self.archive_known = false;
         self
+    }
+
+    /// The reader of a run that writes the archive (`-outfmt 11`) or does not (`writes_archive`).
+    pub fn with_archive(mut self, writes: bool) -> Self {
+        self.writes_archive = writes;
+        self
+    }
+
+    /// The reader of a run that writes `files` of its records: the deflines kept for the archive
+    /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
+    /// (`with_archive`).
+    pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
+        self.with_defline(files.keeps_deflines())
+            .with_archive(files.archive)
     }
 
     /// The reader with `-parse_deflines` or without it (`believed`).
@@ -95,6 +114,7 @@ impl ReaderConfig {
             role: "query",
             keep_defline: false,
             archive_known: true,
+            writes_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -116,6 +136,7 @@ impl ReaderConfig {
             role: "subject",
             keep_defline: false,
             archive_known: true,
+            writes_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown

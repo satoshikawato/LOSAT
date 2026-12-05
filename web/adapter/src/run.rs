@@ -444,17 +444,23 @@ pub fn inputs_together(words: &[&str]) -> bool {
         })
 }
 
-/// Whether the run of `words` writes the BLAST archive (outfmt 11) or a search strategy file
-/// (`-export_search_strategy`), whose Bioseqs show the whole records, as the command line's reader
-/// keeps them for either (`store::with_inputs`).
-pub fn keeps_whole_records(words: &[&str]) -> bool {
-    parse_run(words).is_ok_and(|(_, command, requested)| {
-        losat::web_adapter::export_search_strategy_of(&command).is_some()
-            || requested.custom.is_some_and(|outfmt| {
+/// Whether the run of `words` writes the BLAST archive (outfmt 11) and whether it writes a search
+/// strategy file (`-export_search_strategy`), two facts the reader keeps apart: the Bioseqs of
+/// either show the whole records, as the command line's reader keeps them for either
+/// (`store::with_inputs`), and only the archive's list answers two subject records of one weak id
+/// family (`register_inputs`; review 2 of line DBID item s7wk-a11, B1, 2026-12-05). Neither for an
+/// argv that the CLI's parser rejects.
+pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
+    parse_run(words).map_or_else(
+        |_| losat::web_adapter::RecordFiles::default(),
+        |(_, command, requested)| losat::web_adapter::RecordFiles {
+            archive: requested.custom.is_some_and(|outfmt| {
                 losat::web_adapter::parse_formatting_string(&outfmt)
                     .is_ok_and(|choice| choice.number == losat::web_adapter::ARCHIVE_FORMAT)
-            })
-    })
+            }),
+            strategy: losat::web_adapter::export_search_strategy_of(&command).is_some(),
+        },
+    )
 }
 
 /// Makes the process's environment the one that the host gives at this call (WASI's

@@ -230,11 +230,13 @@ fn plan_of(
     hits: usize,
     joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
+    let hits_by_runs = !joined_aligns.is_empty() || bioseq_in_hits(&runs[..hits]);
     PlannedQuery {
         aligns: Vec::new(),
         align_s_idx,
         runs,
         hits,
+        hits_by_runs,
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
@@ -312,6 +314,31 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     // Runs of the copies 0 and 1 follow each other: the writer joins them, NCBI does not.
     let copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
     assert!(refuse_writer_groups(&[copies], &shown).is_err());
+    // Two runs of the source 0 (ids of one Bioseq that do not match) follow each other: two hits,
+    // as NCBI's, which the writer keeps apart by their hits (`hits_by_runs`).
+    let one_bioseq = plan_of(vec![0, 1], vec![0, 0], 2, Vec::new());
+    assert!(one_bioseq.hits_by_runs);
+    assert!(refuse_writer_groups(&[one_bioseq], &shown).is_ok());
+}
+
+#[test]
+fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
+    use crate::report::hit_sort::ReportSort;
+    assert!(bioseq_in_hits(&[0, 2, 0]));
+    assert!(bioseq_in_hits(&[1, 1]));
+    assert!(!bioseq_in_hits(&[0, 1, 2]));
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    assert!(refuse_bioseq_in_hits(anchored, ReportSort::default()).is_err());
+    assert!(refuse_bioseq_in_hits(PairwiseView::Pairwise, ReportSort::default()).is_ok());
+    let sorted = ReportSort {
+        hits: Some(4),
+        ..ReportSort::default()
+    };
+    assert!(sorted.sorts());
+    assert!(refuse_bioseq_in_hits(PairwiseView::Pairwise, sorted).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

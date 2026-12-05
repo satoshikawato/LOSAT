@@ -173,6 +173,43 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
+// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
+// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
+// and without a version, or of one name with and without an accession (either order), are
+// refused, but in a run that writes the archive, whose list answers them
+// (`report::db_subject::archive_listed`), BLASTN's too.
+#[test]
+fn subjects_of_a_weak_family_are_left_to_the_archive() {
+    for (fasta, refusal) in [
+        (
+            &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+            "with and without a version",
+        ),
+        (
+            b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+        (
+            b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let read = |archive: bool| {
+                let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                    .with_parse_deflines(true)
+                    .with_defline(archive)
+                    .with_archive(archive);
+                let mut source = FastaInputSource::from_bytes(fasta, config);
+                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
+            };
+            let error = read(false).unwrap_err();
+            assert!(error.contains(refusal), "{error}");
+            assert_eq!(read(true).unwrap().len(), 2);
+        }
+    }
+}
+
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.
 #[test]
 fn the_invalid_letters_message_names_the_molecule_of_the_accession() {

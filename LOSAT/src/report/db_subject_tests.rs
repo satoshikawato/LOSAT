@@ -7646,37 +7646,38 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
     );
 }
 
-// Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1): NCBI 2.17.0's
-// archive lists each `-subject` record with the first record before it in the file that its ids
-// find weakly, whatever the hits (`emb||LOCUSY` then `gb||LOCUSY`: n_o11, v1 the other order, v7
-// with `gb||MIDDLE` between them); two accessions (v5) find nothing. An accession without a version
-// finds its versions only (`seqid::relation::weak_keys`), so only a record after the versioned one
-// is found there. LOSAT refuses each such pair by its names.
+// Line DBID items S7 and s7wk-a11 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1, and
+// `R/ad70/a11/i1/probe/`, NOTES.md section 1): NCBI 2.17.0's archive lists in each `-subject`
+// record's place the record read before it that its best id finds weakly, whatever the hits
+// (`emb||LOCUSY` then `gb||LOCUSY`: n_o11, v1 the other order, v7 with `gb||MIDDLE` between them;
+// p3 a third member in lower case); two accessions (v5) find nothing. An accession without a
+// version finds its versions only (`seqid::relation::weak_keys`), so only a record after the
+// versioned one is found there; of several read versions, the highest in any of GenBank, EMBL and
+// DDBJ (`R/ad70/a11/i2/probe/`, s_v3, s_v3r, s_v4, s_ve, s_vm). LOSAT refuses an id that finds read
+// records of two trees (s_vo: the scope's order of their handles decides).
 #[test]
-fn the_archive_refuses_a_record_whose_ids_find_an_earlier_record_weakly() {
-    let archive =
-        |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>]| {
-            refuse_weak_records(records, |_| false, RecordLookups::Archive, "blastp")
-        };
+fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
+    let archive = |records: &[Option<
+        &crate::blastinput::fasta_reader::believed::BelievedIds,
+    >]| { archive_listed(records, "blastp") };
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
+    let dbj_y = believed(vec![name_alone(ParsedSeqId::Ddbj, "locusy")]);
     let middle = believed(vec![name_alone(ParsedSeqId::Genbank, "MIDDLE")]);
-    for records in [
-        vec![Some(&emb_y), Some(&gb_y)],
-        vec![Some(&gb_y), Some(&emb_y)],
-        vec![Some(&emb_y), None, Some(&middle), Some(&gb_y)],
-    ] {
-        let error = archive(&records).unwrap_err().to_string();
-        assert!(
-            error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
-            "{error}"
-        );
-        assert!(error.contains("the archive (-outfmt 11)"), "{error}");
-        assert!(
-            error.ends_with("not supported by LOSAT's blastp"),
-            "{error}"
-        );
-    }
+    assert_eq!(archive(&[Some(&emb_y), Some(&gb_y)]).unwrap(), [0, 0]);
+    assert_eq!(archive(&[Some(&gb_y), Some(&emb_y)]).unwrap(), [0, 0]);
+    assert_eq!(
+        archive(&[Some(&emb_y), None, Some(&middle), Some(&gb_y), Some(&dbj_y)]).unwrap(),
+        [0, 1, 2, 0, 0]
+    );
+    // The archive's refusal of the records is `archive_listed`'s.
+    assert!(refuse_weak_records(
+        &[Some(&emb_y), Some(&gb_y)],
+        |_| false,
+        RecordLookups::Archive,
+        "blastp"
+    )
+    .is_ok());
     let named = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, accession: &str| {
         believed(vec![kind(crate::seqid::model::TextseqId {
             accession: Some(accession.as_bytes().to_vec()),
@@ -7689,14 +7690,112 @@ fn the_archive_refuses_a_record_whose_ids_find_an_earlier_record_weakly() {
         named(ParsedSeqId::Embl, "AB000001"),
         named(ParsedSeqId::Genbank, "AB000002"),
     );
-    assert!(archive(&[Some(&emb_a), Some(&gb_b)]).is_ok());
-    assert!(archive(&[Some(&emb_y), Some(&middle), None]).is_ok());
-    let (versioned, unversioned) = (
+    assert_eq!(archive(&[Some(&emb_a), Some(&gb_b)]).unwrap(), [0, 1]);
+    assert_eq!(
+        archive(&[Some(&emb_y), Some(&middle), None]).unwrap(),
+        [0, 1, 2]
+    );
+    let (versioned, unversioned, second) = (
         believed(vec![gb("CCC00020", 1)]),
         believed(vec![gb_unversioned("CCC00020")]),
+        believed(vec![gb("CCC00020", 2)]),
     );
-    assert!(archive(&[Some(&versioned), Some(&unversioned)]).is_err());
-    assert!(archive(&[Some(&unversioned), Some(&versioned)]).is_ok());
+    assert_eq!(
+        archive(&[Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 0]
+    );
+    assert_eq!(
+        archive(&[Some(&unversioned), Some(&versioned)]).unwrap(),
+        [0, 1]
+    );
+    // Several read versions: the scope takes the highest, whatever the order.
+    let third = believed(vec![gb("CCC00020", 3)]);
+    assert_eq!(
+        archive(&[Some(&versioned), Some(&second), Some(&unversioned)]).unwrap(),
+        [0, 1, 1]
+    );
+    assert_eq!(
+        archive(&[Some(&second), Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 1, 0]
+    );
+    assert_eq!(
+        archive(&[
+            Some(&versioned),
+            Some(&third),
+            Some(&second),
+            Some(&unversioned)
+        ])
+        .unwrap(),
+        [0, 1, 2, 1]
+    );
+    assert_eq!(
+        archive(&[Some(&second), Some(&unversioned), Some(&third)]).unwrap(),
+        [0, 0, 2]
+    );
+    // GenBank, EMBL and DDBJ are one tree.
+    let embl_second = believed(vec![ParsedSeqId::Embl(crate::seqid::model::TextseqId {
+        accession: Some(b"CCC00020".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    })]);
+    assert_eq!(
+        archive(&[Some(&embl_second), Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 1, 0]
+    );
+    // Two trees: no version ranks the handles, which LOSAT refuses.
+    let tpg_second = believed(vec![ParsedSeqId::Tpg(crate::seqid::model::TextseqId {
+        accession: Some(b"CCC00020".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    })]);
+    let error = archive(&[Some(&versioned), Some(&tpg_second), Some(&unversioned)])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("gb|CCC00020|") && error.contains("several subject records"),
+        "{error}"
+    );
+    assert!(error.contains("the archive (-outfmt 11)"), "{error}");
+    assert!(
+        error.ends_with("not supported by LOSAT's blastp"),
+        "{error}"
+    );
+    // A name with and without an accession (fix round 1 of s7wk-a11, `R/ad72/a11/fix1/probe/`):
+    // the name without one finds every read record of the name, and a record of the name with an
+    // accession finds the read one without; of several, the highest version in one tree (nd), and
+    // LOSAT refuses equal versions (ne) and two trees (nt).
+    let locn = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId,
+                accession: Option<&str>,
+                version: Option<i32>| {
+        believed(vec![kind(crate::seqid::model::TextseqId {
+            accession: accession.map(|accession| accession.as_bytes().to_vec()),
+            name: Some(b"LOCN".to_vec()),
+            version,
+            ..Default::default()
+        })])
+    };
+    let gb_1 = locn(ParsedSeqId::Genbank, Some("AB000001"), Some(1));
+    let emb_2 = locn(ParsedSeqId::Embl, Some("XY000002"), Some(2));
+    let gb_3 = locn(ParsedSeqId::Genbank, Some("AB000003"), Some(1));
+    let tpg_2 = locn(ParsedSeqId::Tpg, Some("XY000002"), Some(2));
+    let gb_1v2 = locn(ParsedSeqId::Genbank, Some("AB000001"), Some(2));
+    let name = locn(ParsedSeqId::Genbank, None, None);
+    for (records, listed) in [
+        (&[&gb_1, &emb_2, &name][..], &[0, 1, 1][..]),
+        (&[&gb_1, &name], &[0, 0]),
+        (&[&name, &gb_1], &[0, 0]),
+        (&[&name, &gb_1, &emb_2], &[0, 0, 0]),
+        (&[&name, &gb_1, &gb_1v2], &[0, 0, 0]),
+        (&[&gb_1, &name, &gb_1v2], &[0, 0, 2]),
+    ] {
+        let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
+        assert_eq!(archive(&records).unwrap(), listed);
+    }
+    for records in [[&gb_1, &gb_3, &name], [&gb_1, &tpg_2, &name]] {
+        let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
+        let error = archive(&records).unwrap_err().to_string();
+        assert!(error.contains("gb||LOCN"), "{error}");
+    }
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, n_o0pf, n_o6pf): where a
@@ -7747,7 +7846,7 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
 // by one is refused where one of its records with hits finds another of them, or one with hits in
 // an earlier batch, weakly. A record with hits in an earlier batch is found by its own id, which
 // the scope holds, and shown as itself (review 2 B1; probes `R/ad70/s7wkrv2/work/p/` a1, a2, a3b,
-// a5, a6). The archive refuses the family whatever the batches.
+// a5, a6). The archive lists the found record whatever the batches.
 #[test]
 fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batches() {
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
@@ -7824,7 +7923,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             "blastp",
         )
     };
-    assert!(archive(vec![]).is_err());
+    assert!(archive(vec![]).is_ok());
     assert!(records_find_each_other(&records));
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }
@@ -8013,4 +8112,25 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     assert!(refuse(&p1, None, &mut none, vec![(true, vec![0, 1], vec![1])]).is_ok());
     // The archive refuses the family whatever the batches.
     assert!(refuse(&family, Some(RecordLookups::Archive), &mut none, vec![]).is_err());
+}
+
+/// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,
+/// whatever their ids: an archive's Seq-aligns of `gb|LOCUSV.2|`, `gb|LOCUSV|` (found as the
+/// Bioseq of `gb|LOCUSV.3|`), `gb|LOCUSV.3|`, `gb|LOCUSV.1|` are two hits for NCBI BLAST+ 2.17.0
+/// (blastdb-ids-20261021/R/ad70/a11/i2/probe sv.sh bf_s_v4_f0), the first three matching in turn.
+#[test]
+fn subjects_of_formatter_hits_join_by_their_hits() {
+    let (v2, v3, v1) = (
+        record_subject(">gb|LOCUSV.2| second", true),
+        record_subject(">gb|LOCUSV.3| third", true),
+        record_subject(">gb|LOCUSV.1| first", true),
+    );
+    // Their ids do not match: two -subject records of two versions are two hits.
+    assert!(!joins_in_hit(&v2, &v3));
+    assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
+    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
+    // Untagged, the ids decide.
+    let unversioned = record_subject(">gb|LOCUSV| none", true);
+    assert!(joins_in_hit(&v2, &unversioned));
+    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
 }

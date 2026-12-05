@@ -184,7 +184,7 @@ fn search_reads(
 ) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut read = Vec::new();
     settings
-        .stream(file, false)
+        .stream(file, Default::default())
         .read_batches(
             false,
             batch_size,

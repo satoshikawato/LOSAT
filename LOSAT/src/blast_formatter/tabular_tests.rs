@@ -589,3 +589,63 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
     assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Probe sv.sh of line DBID item s7wk-a11 (2026-12-05, NCBI BLAST+ 2.17.0 blast_formatter of the
+/// archives of s_v4 and n_v4, rc 0): the Seq-align of an unversioned subject record carries
+/// `gb|LOCUSV|`, which no `-subject` Bioseq holds itself; the scope takes the highest version of
+/// those it finds weakly, an equal copy of it being one Bioseq. Two trees, or two Bioseqs of one
+/// handle with other letters, stay several.
+#[test]
+fn a_subject_id_without_a_version_finds_the_highest_version() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let text_id =
+        |kind: &str, version: u32| format!("{kind} {{ accession \"LOCUSV\", version {version} }}");
+    let seqs = [
+        seq(&text_id("genbank", 1), "MKVL"),
+        seq(&text_id("genbank", 3), "MKVA"),
+        seq(&text_id("genbank", 2), "MKVC"),
+        seq(&text_id("genbank", 3), "MKVA"),
+        seq(&text_id("tpg", 4), "MKVD"),
+        seq(&text_id("embl", 2), "MKVE"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let id = |text: &str| {
+        seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    let finds = |subjects: &[Bioseq<'_>], text: &str| {
+        subject_finds(&scope_index(subjects), subjects, &id(text))
+    };
+    // v1, v3, v2 and the copy of v3: v3.
+    assert_eq!(finds(&bioseqs[..4], "gb|LOCUSV|"), Some(Finds::One(1)));
+    assert_eq!(finds(&bioseqs[..4], "gb|LOCUSV.2|"), Some(Finds::One(2)));
+    // tpg v4 is another tree: the order of the handles decides.
+    assert_eq!(finds(&bioseqs[..5], "gb|LOCUSV|"), Some(Finds::Several));
+    // GenBank v2 and EMBL v2 with other letters: neither is the better.
+    let other = [bioseqs[0], bioseqs[2], bioseqs[5]];
+    assert_eq!(finds(&other, "gb|LOCUSV|"), Some(Finds::Several));
+}

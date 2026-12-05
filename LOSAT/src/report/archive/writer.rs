@@ -76,6 +76,10 @@ pub struct RequestInputs<'a> {
     pub queries: RequestQueries<'a>,
     /// `-subject`: every subject (the request's `database` is `None` then).
     pub subjects: &'a [BioseqInput<'a>],
+    /// The subject (an index of `subjects`) whose Bioseq the archive lists in the place of each
+    /// subject, as NCBI's archive writer finds them in its scope (`db_subject::archive_listed`);
+    /// empty: each its own, as the search strategy lists them.
+    pub listed_subjects: &'a [usize],
     /// `RequiredStart` and `RequiredEnd` (0-based) of a `-query_loc` that is not the first
     /// query's whole length.
     pub required: Option<(i32, i32)>,
@@ -567,7 +571,13 @@ impl RequestSource for BatchRequest<'_> {
     }
 
     fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
-        write_bioseq(enc, &self.batch.subjects[index]);
+        let listed = self
+            .batch
+            .listed_subjects
+            .get(index)
+            .copied()
+            .unwrap_or(index);
+        write_bioseq(enc, &self.batch.subjects[listed]);
     }
 
     /// The command line's parameters with what the handle holds (`sets`), applied onto them as
@@ -779,6 +789,12 @@ pub(super) fn encode_strategy_request(
     let mut buf = Vec::new();
     let (pieces, posts, thrown) = {
         let mut out = ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut bytes);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:661-679
+        // The strategy's subjects are the subject factory's records as read: each its own.
+        let batch = &RequestInputs {
+            listed_subjects: &[],
+            ..*batch
+        };
         let source = BatchRequest {
             request,
             batch,

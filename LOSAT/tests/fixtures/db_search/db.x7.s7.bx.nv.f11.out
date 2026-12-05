@@ -1,0 +1,907 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastx",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 1019,
+          strand both,
+          id other {
+            accession "NM_000009",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "LOCN",
+              accession "AAA00001",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AAA00001.1|LOCN first, a name with an accession"
+                }
+              }
+            },
+            title "first, a name with an accession"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 450,
+            seq-data ncbieaa "MPLRVEIMMMMQSNVMQWIADFRIKTCGCNAQKEEHALWFYKAPWHWV
+SEQRHYPSYKQTWAKMSVLTDCTVRNMRILIMHCDFAHKQHGARHVKNEWAILVCKYYEWIWVTIKILQYKDNHKHYN
+ASNKIAHLCTFKSCDLIKSQPAFRQGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIKETENES
+KFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKMECKLIH
+YCWYTIEFWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHY
+RMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNIVRLFTANIFQCDYTADNAPIDDRCCEFHDTEWCNSKQMGLWH
+CCWVISDLYDWG"
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCN",
+              accession "CAA00002",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb|CAA00002.2|LOCN second, the name with a
+ higher version"
+                }
+              }
+            },
+            title "second, the name with a higher version"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 340,
+            seq-data ncbieaa "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLC
+NCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFN
+HRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWM
+YTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPA
+ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCN",
+              accession "CAA00002",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb|CAA00002.2|LOCN second, the name with a
+ higher version"
+                }
+              }
+            },
+            title "second, the name with a higher version"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 340,
+            seq-data ncbieaa "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLC
+NCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFN
+HRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWM
+YTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPA
+ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 12
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 298528
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1838
+          },
+          {
+            id str "blast_score",
+            value int 1838
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 712605052816139, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 340
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 340
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              embl {
+                name "LOCN",
+                accession "CAA00002",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 1019,
+                strand plus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 0,
+                to 339,
+                strand unknown,
+                id embl {
+                  name "LOCN",
+                  accession "CAA00002",
+                  version 2
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 40
+          },
+          {
+            id str "blast_score",
+            value int 40
+          },
+          {
+            id str "e_value",
+            value real { 257042666834514, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 200162153167381, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 9
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 18
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 107941176470588, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              embl {
+                name "LOCN",
+                accession "CAA00002",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 677,
+                to 781,
+                strand minus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 226,
+                to 260,
+                strand unknown,
+                id embl {
+                  name "LOCN",
+                  accession "CAA00002",
+                  version 2
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 558
+          },
+          {
+            id str "blast_score",
+            value int 558
+          },
+          {
+            id str "e_value",
+            value real { 116197133312765, 10, -87 }
+          },
+          {
+            id str "bit_score",
+            value real { 219549595641927, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 101
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 104
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 319705882352941, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              genbank {
+                name "LOCN"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 320,
+                strand plus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 139,
+                to 245,
+                strand unknown,
+                id genbank {
+                  name "LOCN"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 35
+          },
+          {
+            id str "blast_score",
+            value int 35
+          },
+          {
+            id str "e_value",
+            value real { 104823043064184, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 180902174371514, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 13
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 844117647058824, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              genbank {
+                name "LOCN"
+              }
+            },
+            loc {
+              int {
+                from 53,
+                to 133,
+                strand minus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 12,
+                to 38,
+                strand unknown,
+                id genbank {
+                  name "LOCN"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 560
+          },
+          {
+            id str "blast_score",
+            value int 560
+          },
+          {
+            id str "e_value",
+            value real { 368850346345566, 10, -86 }
+          },
+          {
+            id str "bit_score",
+            value real { 220319994793762, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 101
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 104
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 319705882352941, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              genbank {
+                name "LOCN",
+                accession "AAA00001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 320,
+                strand plus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 289,
+                to 395,
+                strand unknown,
+                id genbank {
+                  name "LOCN",
+                  accession "AAA00001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 35
+          },
+          {
+            id str "blast_score",
+            value int 35
+          },
+          {
+            id str "e_value",
+            value real { 115823865093858, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 180902174371514, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 12
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 844117647058824, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              genbank {
+                name "LOCN",
+                accession "AAA00001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 53,
+                to 133,
+                strand minus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 162,
+                to 188,
+                strand unknown,
+                id genbank {
+                  name "LOCN",
+                  accession "AAA00001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 28
+          },
+          {
+            id str "blast_score",
+            value int 28
+          },
+          {
+            id str "e_value",
+            value real { 730116478569481, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 153938204057299, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 8
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 461764705882353, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NM_000009",
+                version 1
+              },
+              genbank {
+                name "LOCN",
+                accession "AAA00001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 477,
+                to 518,
+                strand plus,
+                id other {
+                  accession "NM_000009",
+                  version 1
+                }
+              },
+              int {
+                from 58,
+                to 71,
+                strand unknown,
+                id genbank {
+                  name "LOCN",
+                  accession "AAA00001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 49,
+              to 124,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 175,
+              to 304,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 343,
+              to 406,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 415,
+              to 454,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 691,
+              to 754,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 814,
+              to 844,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus2
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 62,
+              to 98,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 257,
+              to 326,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 371,
+              to 404,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 416,
+              to 449,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus3
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 711,
+              to 749,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 417,
+              to 455,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 363,
+              to 392,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 276,
+              to 323,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 186,
+              to 224,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 48,
+              to 125,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            }
+          }
+        },
+        frame minus1
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 853,
+              to 933,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 763,
+              to 801,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 379,
+              to 450,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            },
+            {
+              from 220,
+              to 255,
+              id other {
+                accession "NM_000009",
+                version 1
+              }
+            }
+          }
+        },
+        frame minus3
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 298528",
+      "Effective search space used: 298528",
+      "Length adjustment: 36"
+    }
+  }
+}

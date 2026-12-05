@@ -101,6 +101,9 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
+    /// of one Bioseq: `None` elsewhere.
+    hit: Option<u32>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4680,6 +4683,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
         })
     }
 
@@ -4724,6 +4728,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
         })
     }
 
@@ -4834,6 +4839,20 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
+    /// This subject as blast_formatter shows it in its hit `hit` of a query (an index of the
+    /// query's hits): NCBI joins each Seq-align to the hit of the one before where their own
+    /// Seq-ids match, which the ids of the Bioseqs do not decide where a Bioseq is found by several
+    /// ids (such as `gb|X|` and `gb|X.3|`, the Bioseq of `gb|X.3|` after `gb|X.2|`'s: one hit).
+    /// [`joins_in_hit`] of two such subjects is whether their hits are one.
+    pub fn in_hit(&self, hit: u32) -> Self {
+        Self {
+            hit: Some(hit),
+            ..self.clone()
         }
     }
 
@@ -7107,8 +7126,12 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// records (`of_record`), or copies of one database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
-/// record (`pairwise::section_hsps`).
+/// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
+        return earlier == later;
+    }
     (earlier.record
         && later.record
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
@@ -7144,8 +7167,8 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
 /// `refuse_weak_records` refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordLookups {
-    /// The archive (outfmt 11) lists each record with the first record before it in the file that
-    /// the scope finds by one of its ids, whatever the hits.
+    /// The archive (outfmt 11) lists each record as `archive_listed` finds it, whatever the hits:
+    /// LOSAT writes that list and refuses only where `archive_listed` does.
     Archive,
     /// The reports of a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off, or whose
     /// prefetch fails, read the batch's records with hits one by one: a family of records shows
@@ -7529,16 +7552,17 @@ pub fn records_find_each_other(
 // (`seqid::relation::weak_keys`).
 /// LOSAT's refusal of the `-subject` records whose ids `-parse_deflines` read (`records`, by
 /// subject index; `None`: a record without them) that NCBI's scope takes for one where it looks
-/// them up one by one (`lookups`, `RecordLookups::of` the format): a record with an id by which
-/// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
-/// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
-/// records with hits (`with_hits`), one either way where the reports of a batch whose prefetch is
-/// off may read them in either order (`records_find_each_other`; the reports of a batch read them
-/// in their order, `refuse_batch_reads`). NCBI then shows the record found in the other's place
-/// (probes of line DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`),
-/// which LOSAT does not act on (a weak find is only refused, decision XT-X7-2a1-11). At the
-/// default prefetch the batch reads each record by its own id, and its reports show each record's
-/// letters (`blast_xml::subjects::XmlSubjects::joins`).
+/// them up one by one (`lookups`, `RecordLookups::of` the format): for the archive, those of
+/// `archive_listed`'s refusal (the archive lists the record found in the other's place, which
+/// LOSAT writes); of the records with hits (`with_hits`), a record with an id by which the scope
+/// finds another such record weakly (`seqid::relation::weak_keys` of the id among the other's
+/// `kind_keys`), either way, where the reports of a batch whose prefetch is off may read them in
+/// either order (`records_find_each_other`; the reports of a batch read them in their order,
+/// `refuse_batch_reads`). NCBI then shows the record found in the other's place (probes of line
+/// DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT's reports
+/// do not act on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the
+/// batch reads each record by its own id, and its reports show each record's letters
+/// (`blast_xml::subjects::XmlSubjects::joins`).
 /// `program` names the running application.
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
@@ -7546,17 +7570,121 @@ pub fn refuse_weak_records(
     lookups: RecordLookups,
     program: &str,
 ) -> anyhow::Result<()> {
+    let where_ = match lookups {
+        RecordLookups::Archive => return archive_listed(records, program).map(drop),
+        RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
+        RecordLookups::PrefetchOffSorted => PREFETCH_OFF_SORTED,
+    };
     let considered: Vec<usize> = (0..records.len())
-        .filter(|&index| lookups == RecordLookups::Archive || with_hits(index))
+        .filter(|&index| with_hits(index))
         .collect();
-    refuse_weak_among(records, &considered, lookups, program)
+    refuse_weak_among(records, &considered, where_, program)
 }
 
-/// `refuse_weak_records` of the records `considered` (subject indices in ascending order).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1088
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-69
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:918-938
+/// The `-subject` record whose Bioseq NCBI's archive (outfmt 11) lists in the place of each of
+/// the records `records` (as `refuse_weak_records`), by subject index. The archive's writer looks
+/// the records up in its scope one by one in file order, each by its best id
+/// (`BelievedIds::best`, the id of its whole Seq-loc): the scope first asks the records it has
+/// read (those whose own lookup gave their own Bioseq), exactly and then weakly, and only then
+/// reads the record's own Bioseq. So a record whose best id finds a read record weakly
+/// (`seqid::relation::weak_keys` among the read records' `kind_keys`, which `weak_match_holds`
+/// confirms) is listed as that record, and any other as itself, which the scope has then read
+/// (probes of line DBID item s7wk-a11, `blastdb-ids-20261021/R/ad70/a11/NOTES.md` section 1:
+/// every program, whatever the hits, the query batches and the prefetch). Where the id finds
+/// several read records, the scope takes the one of NCBI's choice among the ids found
+/// (`seqid::relation::weak_match_choice`: an accession without a version lists the read record of
+/// its highest version, in any of GenBank, EMBL and DDBJ, and so does a name without an accession
+/// among records of that name with accessions; probes of s7wk-a11 implementers 2 and 3,
+/// `R/ad70/a11/i2/probe/` s_v2 to s_v4, s_ve, and of its fix round 1, `R/ad72/a11/fix1/probe/` nd).
+/// The search strategy lists the records as read.
+/// LOSAT's refusal where that choice is not sure (it follows the order of the scope's handles,
+/// which an id's text does not settle for handles of one packed value: `gb|X.1|` and `tpg|X.2|`,
+/// two trees, probe s_vo) or where the exact rule does not confirm a found record.
+/// `program` names the running application.
+pub fn archive_listed(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    program: &str,
+) -> anyhow::Result<Vec<usize>> {
+    use crate::seqid::relation::{kind_keys, weak_keys, weak_match_choice, weak_match_holds};
+    // The kind keys of the read records, each with the read records that hold it, in read order.
+    let mut held: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let mut listed: Vec<usize> = (0..records.len()).collect();
+    let (mut weak, mut keys, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    let name = |index: usize| {
+        let mut fasta = Vec::new();
+        label::fasta(&records[index].expect("a record with ids").best, &mut fasta);
+        String::from_utf8_lossy(&fasta).into_owned()
+    };
+    for (index, ids) in records.iter().enumerate() {
+        let Some(ids) = ids else {
+            continue;
+        };
+        weak.clear();
+        weak_keys(&ids.best, &mut weak);
+        found.clear();
+        found.extend(
+            weak.iter()
+                .filter_map(|key| held.get(key))
+                .flatten()
+                .copied(),
+        );
+        found.sort_unstable();
+        found.dedup();
+        if !found.is_empty() {
+            // The ids of the found records that `best` finds (the scope's handles), each with its
+            // record; a found record with none is one that the keys alone take.
+            let mut handles = Vec::new();
+            for &read in &found {
+                let before = handles.len();
+                let read_ids = &records[read].expect("a read record has ids").ids;
+                handles.extend(
+                    read_ids
+                        .iter()
+                        .filter(|id| weak_match_holds(&ids.best, id))
+                        .map(|id| (id, read)),
+                );
+                if handles.len() == before {
+                    return Err(archive_refusal(&name(index), &name(read), program));
+                }
+            }
+            let Some(best) = weak_match_choice(&handles) else {
+                return Err(archive_refusal(&name(index), &name(found[0]), program));
+            };
+            listed[index] = best;
+            continue;
+        }
+        keys.clear();
+        for id in &ids.ids {
+            kind_keys(id, &mut keys);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        for &key in &keys {
+            held.entry(key).or_default().push(index);
+        }
+    }
+    Ok(listed)
+}
+
+/// `archive_listed`'s refusal of the record `record` (its best id in FASTA form), whose id finds
+/// the read record `found` and maybe others where the scope's choice is not sure.
+fn archive_refusal(record: &str, found: &str, program: &str) -> anyhow::Error {
+    crate::algorithm::common::database::parsed_records_refusal(format!(
+        "the subject record {record} has a Seq-id by which NCBI BLAST+ may find several subject records before it, as {found} (the archive (-outfmt 11) lists the record found in its place); this is not supported by LOSAT's {program}"
+    ))
+}
+
+/// `refuse_weak_records` of the records `considered` (subject indices in ascending order) of a
+/// batch whose prefetch is off, each found either way, refused with where NCBI shows the record
+/// found (`where_`, `weak_refusal`'s).
 fn refuse_weak_among(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     considered: &[usize],
-    lookups: RecordLookups,
+    where_: &str,
     program: &str,
 ) -> anyhow::Result<()> {
     let considered: Vec<(
@@ -7566,24 +7694,14 @@ fn refuse_weak_among(
         .iter()
         .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)))
         .collect();
-    // The records held so far (all of them where the lookups go either way).
+    // The records held: all of them, as the lookups go either way.
     let mut held = HeldKinds::default();
-    if lookups != RecordLookups::Archive {
-        for &(index, ids) in &considered {
-            held.hold(index, ids);
-        }
+    for &(index, ids) in &considered {
+        held.hold(index, ids);
     }
     for &(index, ids) in &considered {
         if let Some(found) = held.finds(None, index, ids) {
-            let where_ = match lookups {
-                RecordLookups::Archive => "the archive (-outfmt 11) lists",
-                RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
-                RecordLookups::PrefetchOffSorted => PREFETCH_OFF_SORTED,
-            };
             return Err(weak_refusal(records, index, found, where_, program));
-        }
-        if lookups == RecordLookups::Archive {
-            held.hold(index, ids);
         }
     }
     Ok(())

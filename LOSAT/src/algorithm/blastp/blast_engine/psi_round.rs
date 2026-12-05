@@ -47,7 +47,7 @@ use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::app::CompositionMode;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
 use crate::report::db_subject::ParsedSubject;
@@ -704,6 +704,7 @@ fn round_io(
         extra_result,
         later_subject: false,
         pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
+        scope_letters: None,
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
@@ -2007,6 +2008,16 @@ fn run_queries(
             let mut first_round_ancillary = None;
             let mut first_round_alignments = false;
             let mut last_candidate = None;
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
+            // A query that repeats an earlier record's ids (`RepeatQuery`; psiblast searches one
+            // read within that record's letters) makes its next PSSMs of that record's whole
+            // letters, the Bioseq that the scope finds for the id, whose columns past the query's
+            // interval its search does not read (NCBI BLAST+ 2.17.0, probe 5 of line RG-KB item
+            // 7d: `-num_iterations 2 -outfmt 5`, round 2's kappa is that of the earlier record's
+            // PSSM).
+            let scope_first = QueryScopes::repeat(batches.query_scopes.as_ref(), query)
+                .map(|repeat| &query_records[repeat.first_input]);
             while state.go() {
                 let round = state.number();
                 let outcome = match round_one.take() {
@@ -2063,6 +2074,9 @@ fn run_queries(
                             first_round_ancillary.filter(|_| round >= 2),
                             phi_handle.filter(|_| round > 1),
                         );
+                        io.scope_letters = scope_first
+                            .filter(|_| cdd_query.is_none())
+                            .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several.
                         io.follows_query = round > 1
@@ -3013,7 +3027,11 @@ fn next_pssm(
         table_gapped,
         args.inclusion_ethresh,
         PssmQueryRecord {
-            letters: io.pssm_letters.as_deref().unwrap_or(&query_letters),
+            letters: io
+                .pssm_letters
+                .as_deref()
+                .or(io.scope_letters.as_deref())
+                .unwrap_or(&query_letters),
             id: &id,
             title: record.title(),
         },

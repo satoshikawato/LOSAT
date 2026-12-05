@@ -145,12 +145,12 @@ pub struct DeltablastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query
     /// batches, each a call of its own, share the run's (`api::batches`).
@@ -226,7 +226,7 @@ impl DeltablastArgs {
             save_pssm_after_last_round: args.flag("save_pssm_after_last_round"),
             save_each_pssm: args.flag("save_each_pssm"),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
@@ -316,7 +316,7 @@ impl DeltablastArgs {
             phi_pattern: None,
             phi_pattern_bytes: None,
             first_query_ordinal: self.first_query_ordinal,
-            scope_refusal: self.scope_refusal,
+            batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
         };

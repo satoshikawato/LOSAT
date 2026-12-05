@@ -283,7 +283,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
             found: crate::report::blast_xml::FoundHits {
-                queries: database.seen,
+                query_bioseqs: database.seen,
                 protein: false,
             },
         },

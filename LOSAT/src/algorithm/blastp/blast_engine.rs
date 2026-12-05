@@ -6875,8 +6875,10 @@ fn blastp_xml_failing_query(
 ///   `held_report_maker`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
 ///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`). A reported sequence whose
 ///   Seq-align id that scope finds in a query of the batch that makes the report (with or
-///   without `-parse_deflines`: a generated id `lcl|Query_N` of that batch) or in the domain
-///   database is refused at its call's prefetch (`refuse_dropped_hits`).
+///   without `-parse_deflines`: a generated id `lcl|Query_N` of that batch), or in the domain
+///   database where the scope of the report's query found it as a query when the call loaded
+///   it, is refused at its call's prefetch (`refuse_dropped_hits`); the domain database's other
+///   sequences are the call's domain records (`ListedTitles::domain_shown`, line DBID item dlz).
 /// - With `-parse_deflines` and rounds, where that batch or the next has several queries, the
 ///   next batch's first query with the Seq-id of a query whose report may end the batch
 ///   (`refuse_rounds_join`).

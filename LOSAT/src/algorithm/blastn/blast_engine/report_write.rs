@@ -484,7 +484,7 @@ pub(super) fn write_structured_xml(
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: report.database_loads,
                 found: crate::report::blast_xml::FoundHits {
-                    queries: report.database_seen,
+                    query_bioseqs: report.database_seen,
                     protein: false,
                 },
             }

@@ -669,7 +669,7 @@ fn write_xml_of<const PHI: bool>(
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
                 found: crate::report::blast_xml::FoundHits {
-                    queries: listed_titles
+                    query_bioseqs: listed_titles
                         .as_ref()
                         .map_or_else(Default::default, database::ListedTitles::seen),
                     protein: true,

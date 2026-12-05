@@ -1353,7 +1353,7 @@
   1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
   query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
   holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-10, Owner-delegated,
+  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-11, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
   past the 1.156 of an open pull request)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -6595,8 +6595,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   searches the next query), is refused too, as NCBI shows that query for it: by the id that `-parse_deflines` reads, or
   without the option by the generated id `lcl|Query_N` in any letter case, which a record that `-query_loc` skips keeps (rows
   `db.x72c.ps.other_then_exact.f15`, `db.x72c.ps.gen_maker.f15`, `db.x72c.ps.gen_maker3.f15`,
-  `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` refuses a main-database sequence whose id
-  the domain database also holds, where NCBI shows the domain database's sequence (line DBID item dlz). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
+  `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` writes a main-database sequence whose id
+  the domain database holds as that domain database's sequence in such a report too, as NCBI shows it, through line DBID item dlz's domain
+  records (rows `db.x72c.dl.dlb_b_show.pd.f15`, `db.x72c.dl.dlb_b_show.pd.f13` and `db.x72c.dl.dlb_b_q2.pd.bs1.f15`; decision XT-X7-2c-11), and refuses it
+  where that id is also the id of a query of its batch (the one that `-parse_deflines` reads, or the generated `lcl|Query_N`), which those records give
+  the query's record for the call while NCBI shows the domain database's sequence once it has dropped the query (row `db.x72c.dl.dlb_b_show.f15`; item X7-2i). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise and query-anchored reports (outfmt 0 to 4, item X7-3), with psiblast's `-phi_pattern`, with an
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
   PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row

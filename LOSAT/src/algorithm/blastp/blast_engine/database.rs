@@ -2210,7 +2210,8 @@ impl ListedTitles<'_> {
     /// shows for each (`report(q)`, `report::query_bioseq::DroppedReport::hit`) where the report
     /// cannot show it (`DroppedHit::refuse`). The report's domain database
     /// (`DroppedReport::domain`) is asked only for the subjects that the scope of `q` found as a
-    /// query when the call loaded them: the others' Bioseqs the owner of the domain loader's
+    /// query when the call loaded them (`queries_finding`): the others' Bioseqs the owner of the
+    /// domain loader's
     /// answers (`domain_shown`, which asks the domain database before `-db` as NCBI's scope does
     /// after the drop too) has decided for every report of the call.
     pub(super) fn refuse_dropped_hits<'r>(
@@ -2221,7 +2222,6 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() {
             return Ok(());
         }
-        let seen = self.seen();
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -2236,7 +2236,7 @@ impl ListedTitles<'_> {
                 let rank = hsp_list.oid as usize;
                 if let Some(Some(subject)) = self.parsed.get(rank) {
                     let found = report.domain.is_some()
-                        && seen.hides_ordinal([query], self.listed.ordinals[rank]);
+                        && self.queries_finding(|| std::iter::once(query), rank) == Some(true);
                     let report = if found { report } else { decided };
                     report.hit(subject).refuse(
                         subject,

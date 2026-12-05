@@ -59,7 +59,7 @@ pub enum XmlSubjects<'a> {
 /// `Hit_len` are the query record's ([`SubjectNames::of_bioseq_record`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FoundHits<'a> {
-    pub queries: crate::report::query_bioseq::FoundFrom<'a>,
+    pub query_bioseqs: crate::report::query_bioseq::FoundFrom<'a>,
     pub protein: bool,
 }
 
@@ -528,10 +528,10 @@ impl XmlSubjects<'_> {
             XmlSubjects::Database {
                 ordinals, found, ..
             } => {
-                if !found.queries.any() {
+                if !found.query_bioseqs.any() {
                     return None;
                 }
-                found.queries.of(q_idx, *ordinals.get(s_idx)?)
+                found.query_bioseqs.of(q_idx, *ordinals.get(s_idx)?)
             }
         }
     }

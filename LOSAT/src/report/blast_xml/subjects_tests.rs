@@ -306,7 +306,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
         parsed_taxonomy: &[],
         loads: &loads,
         found: FoundHits {
-            queries: seen.numbered_from(0),
+            query_bioseqs: seen.numbered_from(0),
             protein: true,
         },
     };
@@ -445,7 +445,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
         parsed_taxonomy: &[],
         loads: &loads,
         found: FoundHits {
-            queries: seen.numbered_from(0),
+            query_bioseqs: seen.numbered_from(0),
             protein: true,
         },
     };

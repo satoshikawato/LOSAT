@@ -17,8 +17,10 @@
   NCBI BLAST+ can then show the database sequence in the query's place; a reported database sequence
   with the id of a query of the next batch, which NCBI BLAST+ searches just before it writes the report (`psiblast`
   writes a query's report after it searches the next query), is refused, with or without
-  `-parse_deflines`, as NCBI BLAST+ shows that query for it; `deltablast -show_domain_hits` refuses
-  a main-database sequence whose id the domain database also holds.
+  `-parse_deflines`, as NCBI BLAST+ shows that query for it; `deltablast -show_domain_hits` writes
+  a main-database sequence whose id the domain database holds as that domain sequence there too, as
+  NCBI BLAST+ does, and refuses it where that id is also the id of a query of its batch (the one
+  that `-parse_deflines` reads, or `lcl|Query_N`).
   `deltablast -show_domain_hits` with `-outfmt 13` to `16` now writes a domain database sequence
   that has the query's id (or its form without the version) in the report that ends a query batch
   (its last query's; with `-num_iterations 0` and several queries read together, the first query's

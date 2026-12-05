@@ -4069,18 +4069,16 @@ impl<'a> HeaderReader<'a> {
                             // throws (`scope_bioseq`): NCBI's prefetch stops there, and with the
                             // prefetch off its formats catch the throw with that sequence's
                             // length (`given_length`); where the line it builds the Bioseq of
-                            // holds the id, it is a holder.
-                            let read = other_bioseq(&set, other, subject);
-                            if read.is_some_and(|read| read.throws) {
-                                match self.given_length(other) {
-                                    Ok(length) => {
-                                        resolution.gives_build = GivenBuild::Throws(length);
-                                    }
+                            // holds the id, it is a holder; else the scope gets no Bioseq for
+                            // the id (`GivenBuild::Null`). Another header stays `Unread`.
+                            resolution.gives_build = match other_bioseq(&set, other, subject) {
+                                Some(read) if read.throws => match self.given_length(other) {
+                                    Ok(length) => GivenBuild::Throws(length),
                                     Err(error) => return failed(resolution, error),
-                                }
-                            } else if read.is_some_and(|read| read.bioseq) {
-                                resolution.gives_build = GivenBuild::Bioseq;
-                            }
+                                },
+                                Some(read) if read.bioseq => GivenBuild::Bioseq,
+                                Some(_) | None => GivenBuild::Null,
+                            };
                         }
                         Some(FoundInstead::Sequence(sequence))
                     }
@@ -4871,6 +4869,37 @@ pub(crate) fn refuse_display_id_of_a_query(
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The ranks among `ranks` (a query's description table) whose display ids
+/// [`refuse_display_ids_of_queries`] still asks of the scope, where the pairwise report (outfmt 0)
+/// writes a found query's record or title (line RG item X7-3, `report::pairwise::FoundRecords`):
+/// a rank without such a record (`shown`, by rank), or one that `refused` keeps refused (an
+/// anchored table, outfmt 1 to 4, also shows the line, or the subject's loads give another
+/// sequence, line DBID hr2dl D-6). Each written record is checked as a shown title
+/// ([`check_shown_parsed_subject`], `protein` for a protein query, `oid_of` a rank's OID: NCBI
+/// crashes on a title of punctuation). The one filter of BLASTP's and BLASTN's.
+pub(crate) fn pairwise_unshown_ranks<R>(
+    ranks: Vec<u32>,
+    refused: impl Fn(u32) -> bool,
+    shown: impl Fn(u32) -> Option<R>,
+    (protein, taxdb_found): (bool, bool),
+    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
+    program: &str,
+) -> Result<Vec<u32>>
+where
+    R: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
+{
+    let mut unshown = Vec::with_capacity(ranks.len());
+    for rank in ranks {
+        let Some(record) = (!refused(rank)).then(|| shown(rank)).flatten() else {
+            unshown.push(rank);
+            continue;
+        };
+        check_shown_parsed_subject(&record, protein, taxdb_found, || oid_of(rank), program)?;
+    }
+    Ok(unshown)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
 /// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
@@ -5414,8 +5443,10 @@ pub(crate) struct ParsedShown {
     pub(crate) joined: bool,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).
     pub(crate) sam: bool,
-    /// The formats that write the subjects' taxids or their names: outfmt 13 to 16 and the
-    /// tabular `staxid`, `staxids` and the names (`ParsedSubject::fetched`).
+    /// The formats that write the subjects' taxids or their names: outfmt 13 to 16, the
+    /// tabular `staxid`, `staxids` and the names, and the organism report (outfmt 18, whose
+    /// spec sets no other field: it writes no rows, `report::tabular::writes_rows`;
+    /// `ParsedSubject::fetched`).
     pub(crate) taxonomy: bool,
     /// The subject ids that the tabular formats print (`ParsedSubject::check_printed_word`).
     pub(crate) words: crate::report::tabular::PrintedIds,
@@ -5541,6 +5572,17 @@ impl ParsedShown {
         self.tabular || self.pairwise || self.structured || self.sam || self.taxonomy
     }
 
+    /// What the reports that read the subject's Bioseq write of it
+    /// (`report::db_subject::BioseqReads`): a table that reads the subject, outfmt 0, the
+    /// structured documents and SAM write a subject whose handle is empty; the organism report,
+    /// which sets `taxonomy` alone, leaves it out.
+    pub(crate) fn bioseq_reads(self) -> crate::report::db_subject::BioseqReads {
+        crate::report::db_subject::BioseqReads {
+            taxonomy: self.taxonomy,
+            empty_handle: self.tabular || self.pairwise || self.structured || self.sam,
+        }
+    }
+
     /// Whether NCBI's scope resolves the subject's Seq-align id: a report reads its Bioseq
     /// (`reads_bioseq`), or the batches' prefetch loads it (`prefetched`), whose texts (the
     /// taxonomy database's lookups, the warnings and errors of the load) are those of the record
@@ -5592,7 +5634,7 @@ pub(crate) fn check_reported_parsed(
     )?;
     if shown.reads_bioseq() {
         subject
-            .fetched_with_scope(shown.taxonomy, load, seen_by_scope)
+            .fetched_with_scope(shown.bioseq_reads(), load, seen_by_scope)
             .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))?;
     } else if shown.prefetched {
         // A holder's record is loaded (`report::shown_bioseq::Written::load`): its answers are
@@ -13770,8 +13812,10 @@ pub(crate) struct ScopeBioseq {
     /// sequence that `x_GetOid` does not keep).
     pub(crate) blob: Option<u32>,
     /// Whether the scope gets the Bioseq of `blob` (a handle): the definition line that
-    /// `GetBioseqNoData`'s filter keeps holds an id that compares equal to the Seq-align id (the
-    /// Bioseq's ids are that line's). Else a null handle.
+    /// `GetBioseqNoData`'s filter keeps holds the Seq-align id (the Bioseq's ids are that
+    /// line's): the subject's own line an id that compares equal to it
+    /// (`ParsedSubject::bioseq_holds_alignment_id`), another sequence's an id by whose handle the
+    /// scope finds it (`seqid::relation::scope_finds`, `kept_bioseq`). Else a null handle.
     pub(crate) bioseq: bool,
     /// Whether `GetBioseqNoData`'s filter keeps no definition line of `blob` (no line holds an id
     /// that `s_SeqDB_SeqIdIn` takes for the Seq-align id or its local form): it throws a
@@ -13865,20 +13909,29 @@ pub(crate) fn other_bioseq(
 
 /// [`ScopeBioseq`] of the sequence `other`, of the definition lines `set`, that `x_GetOid` keeps
 /// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
-/// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds `id`;
-/// `GetBioseqNoData` throws where no line does.
+/// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds an id
+/// by whose handle the scope finds `id` (`seqid::relation::scope_finds`); `GetBioseqNoData`
+/// throws where no line holds `id` or its local form.
 pub(crate) fn kept_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
     id: &crate::seqid::ParsedSeqId,
 ) -> ScopeBioseq {
     let kept = set.bioseq_defline(id);
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481 and 3552-3572
+    // The scope then finds the loaded Bioseq by the id's handle or a handle that matches it
+    // (`x_GetSeqMatch`), not by `CSeq_id::Compare` as `x_GetOid` does: `pdb|1ABC|` without a
+    // chain compares equal to `pdb|1ABC|AB`, but a PDB handle matches only those of its own
+    // molecule and chain, so the Bioseq of `pdb|1ABC|AB` is not found for it and NCBI writes no
+    // sequence (`Unknown`, "no longer exists in database"; line RG-KB item 12i).
     ScopeBioseq {
         blob: Some(other),
         bioseq: kept.is_some_and(|line| {
-            set.deflines[line].ids.iter().any(|held| {
-                crate::seqid::defline_set::compare(held, id) == crate::seqid::defline_set::Sic::Yes
-            })
+            set.deflines[line]
+                .ids
+                .iter()
+                .any(|held| crate::seqid::relation::scope_finds(held, id))
         }),
         throws: kept.is_none(),
     }

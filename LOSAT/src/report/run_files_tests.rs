@@ -2676,13 +2676,14 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
 }
 
 // The -logfile check's question
-// (`can_create`) has `create`'s answer and opens, makes and empties nothing. On `Disk`, on every
-// platform: a new name, a missing folder, a file as a folder, a directory, a name ending in `/`
-// (new and a file's), a name ending in `\` (Windows' separator, a plain name elsewhere), a file.
+// (`can_create`) has `create`'s answer and makes and empties nothing (an existing file is opened
+// and closed). On `Disk`, on every platform: a new name, a missing folder, a file as a folder, a
+// directory, a name ending in `/` (new and a file's), a name ending in `\` (Windows' separator, a
+// plain name elsewhere), a file.
 // For a `Receiver`: the names of `a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends`,
 // of which the receiver gets no file from the questions.
 #[test]
-fn can_create_answers_as_create_without_opening() {
+fn can_create_answers_as_create_without_making_or_emptying() {
     let dir = can_create_dir("losat-can-create");
     std::fs::create_dir_all(dir.join("d")).unwrap();
     std::fs::write(dir.join("f"), b"kept").unwrap();
@@ -2727,7 +2728,7 @@ fn can_create_answers_as_create_without_opening() {
     );
 }
 
-// As `can_create_answers_as_create_without_opening`
+// As `can_create_answers_as_create_without_making_or_emptying`
 // for the names of Unix's file modes and links: a read-only folder and file, links that point
 // nowhere (in a folder that is there and in one that is not), a loop of links, a name longer than
 // the file system's.
@@ -2833,95 +2834,68 @@ fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
 
 // `kernel_sticky_answer` from the kernel's answers given
 // (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
-// sticky folder of another, is not there in a test: `ENOTDIR` (Linux up to 6.3) and `EACCES`
-// answer without another question; after `EINVAL` (6.4 and later), where the user may read and
-// write the FIFO, the opening with access mode 3: its `EACCES` (the rule refuses) and the errors
-// that `create` gets too refuse, its `EINVAL` lets the FIFO open; a success of an opening (the
-// rule let it open) and a FIFO the user may not read and write count as opened.
+// sticky folder of another, is not there in a test: it asks one opening, with `O_DIRECTORY` (no
+// other, such as one with access mode 3, which a security module may refuse where `create`'s
+// opening is let through); its success (the rule let the FIFO open), `ENOTDIR` (the rule let it,
+// Linux up to 6.3) and `EINVAL` (no answer, Linux 6.4 and later) count as opened, every other
+// error (the rule's `EACCES`, a security module's `EPERM`, an error of the lookup) as not.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn the_kernel_s_answer_reads_its_openings() {
     use rustix::fs::OFlags;
     use rustix::io::Errno;
     let fifo = std::path::Path::new("dir/p");
-    for (directory, rights, mode3, answer, asked) in [
-        (Err(Errno::NOTDIR), None, None, Ok(()), "directory"),
-        (Err(Errno::ACCESS), None, None, Err(Unopened), "directory"),
-        (Ok(()), None, None, Ok(()), "directory"),
-        (
-            Err(Errno::INVAL),
-            Some(Err(Errno::ACCESS)),
-            None,
-            Ok(()),
-            "directory rights",
-        ),
-        (
-            Err(Errno::INVAL),
-            Some(Ok(())),
-            Some(Err(Errno::INVAL)),
-            Ok(()),
-            "directory rights mode3",
-        ),
-        (
-            Err(Errno::INVAL),
-            Some(Ok(())),
-            Some(Err(Errno::ACCESS)),
-            Err(Unopened),
-            "directory rights mode3",
-        ),
-        (
-            Err(Errno::INVAL),
-            Some(Ok(())),
-            Some(Err(Errno::PERM)),
-            Err(Unopened),
-            "directory rights mode3",
-        ),
-        (
-            Err(Errno::INVAL),
-            Some(Ok(())),
-            Some(Err(Errno::NOMEM)),
-            Err(Unopened),
-            "directory rights mode3",
-        ),
-        (
-            Err(Errno::INVAL),
-            Some(Ok(())),
-            Some(Ok(())),
-            Ok(()),
-            "directory rights mode3",
-        ),
+    for (directory, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::NOTDIR), Ok(())),
+        (Err(Errno::INVAL), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+        (Err(Errno::NOMEM), Err(Unopened)),
     ] {
-        let questions = std::cell::RefCell::new(Vec::new());
-        let got = kernel_sticky_answer_with(
-            fifo,
-            |path| {
-                assert_eq!(path, fifo);
-                questions.borrow_mut().push("rights");
-                rights.expect("rights asked")
-            },
-            |path, access| {
-                assert_eq!(path, fifo);
-                if access == OFlags::WRONLY | OFlags::DIRECTORY {
-                    questions.borrow_mut().push("directory");
-                    directory
-                } else {
-                    assert_eq!(access, OFlags::RDWR | OFlags::WRONLY);
-                    questions.borrow_mut().push("mode3");
-                    mode3.expect("access mode 3 asked")
-                }
-            },
-        );
-        let row = format!("{directory:?} {rights:?} {mode3:?}");
-        assert_eq!(got, answer, "{row}");
-        assert_eq!(questions.into_inner().join(" "), asked, "{row}");
+        let questions = std::cell::Cell::new(0);
+        let got = kernel_sticky_answer_with(fifo, |path, access| {
+            assert_eq!(path, fifo);
+            assert_eq!(access, OFlags::WRONLY | OFlags::DIRECTORY);
+            questions.set(questions.get() + 1);
+            directory
+        });
+        assert_eq!(got, answer, "{directory:?}");
+        assert_eq!(questions.get(), 1, "{directory:?}");
     }
 }
 
-// The openings of `kernel_sticky_answer` on a FIFO of the user's own
+// `system_can_create` of a file that is there and no FIFO from the answer of its opening that
+// does not block (`existing_file_answer`), as a file under another process's lease or a device
+// that another opening holds is not there in a test: its success, `EAGAIN` (a lease, which
+// `create` waits to break) and `EBUSY` (a device that `create` waits for) count as opened; every
+// error that `create` gets too (no right to write, a security module, a directory, a running
+// program, a read-only file system, a file gone since the lookup) as not.
+#[cfg(unix)]
+#[test]
+fn an_existing_file_s_answer_counts_the_waits_of_create_as_opens() {
+    use rustix::io::Errno;
+    for (opening, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::AGAIN), Ok(())),
+        (Err(Errno::BUSY), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::ISDIR), Err(Unopened)),
+        (Err(Errno::TXTBSY), Err(Unopened)),
+        (Err(Errno::ROFS), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+    ] {
+        assert_eq!(existing_file_answer(opening), answer, "{opening:?}");
+    }
+}
+
+// The opening of `kernel_sticky_answer` on a FIFO of the user's own
 // that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
-// up to Linux 6.3, `EINVAL` since 6.4), the one with access mode 3 with `EINVAL`, the answer is
-// that `create` opens the FIFO, and the one that waits still sleeps in the same `open` (as
-// /proc shows it) until an opening for writing, or for reading, lets it go.
+// up to Linux 6.3, `EINVAL` since 6.4), the answer is that `create` opens the FIFO, and the one
+// that waits still sleeps in the same `open` (as /proc shows it) until an opening for writing, or
+// for reading, lets it go.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
@@ -2966,11 +2940,6 @@ fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
                 open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
                 Err(Errno::NOTDIR | Errno::INVAL)
             ),
-            "{side}"
-        );
-        assert_eq!(
-            open_as_create(&fifo, OFlags::RDWR | OFlags::WRONLY),
-            Err(Errno::INVAL),
             "{side}"
         );
         assert_eq!(kernel_sticky_answer(&fifo), Ok(()), "{side}");

@@ -1799,7 +1799,9 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,
 // `blastdbcheck -dir` and blastdbcmd's default `-db` (`nr`) read the files of the databases they
 // find: a `-logfile` that names one is refused before the log is opened. The default `%f %p`
-// opens none: the file is then the run's log.
+// opens none: the file is then the run's log. A new `-logfile` that the walk takes as a database
+// (NCBI 2.17.0 makes the log before the walk) is refused where a letter opens it, and is not
+// made; with `%f %p` the run lists it.
 #[test]
 fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
     let dir = fresh_dir("d40-walk");
@@ -1874,6 +1876,36 @@ fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
         !stderr.contains("-logfile file"),
         "blastdbcmd -list T: {stderr}"
     );
+    let new = dir.join("T").join("new.pal");
+    let label = "blastdbcmd -list T -list_outfmt %t -logfile T/new.pal";
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-list",
+            "T",
+            "-list_outfmt",
+            "%t",
+            "-logfile",
+            "T/new.pal",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[], label);
+    assert!(!new.exists(), "{label}: T/new.pal was made");
+    let label = "blastdbcmd -list T -logfile T/new.pal";
+    let out = run_in(
+        &dir,
+        &["blastdbcmd", "-list", "T", "-logfile", "T/new.pal"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in ["T/new Protein", "T/p1 Protein"] {
+        assert!(stdout.lines().any(|got| got == line), "{label}: {stdout}");
+    }
+    assert!(new.exists(), "{label}: T/new.pal was not made");
     let _ = fs::remove_dir_all(&dir);
 }
 

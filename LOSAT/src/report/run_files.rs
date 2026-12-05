@@ -901,8 +901,9 @@ impl OpenFiles {
     // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
     // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
     // whether that opening succeeds without making it.
-    /// Whether [`OpenFiles::create`] of `name` opens a file, without opening, making or emptying
-    /// one (`ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
+    /// Whether [`OpenFiles::create`] of `name` opens a file, without making or emptying one (an
+    /// existing file is opened and closed, a FIFO is not opened;
+    /// `ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
     /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
     /// (`receiver_output_name`), without its opening in the run's table: `Err` exactly where
     /// `create` gives `Err`.
@@ -1173,11 +1174,12 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// of sticky folders `fs.protected_regular`), without blocking and
 /// without becoming the controlling terminal (`open_as_create`, which opens the file and closes
 /// it). Its errors are `create`'s, but for the two with which an opening that does not block ends
-/// where `create`'s waits, which count as opens: `EAGAIN` (`EWOULDBLOCK`) of a file on which
-/// another process holds a lease, which the opening asks it to give up (Linux's `__break_lease`,
-/// fs/locks.c), and `EBUSY` of a device that another opening holds (ALSA's PCM devices,
-/// `snd_pcm_open`, sound/core/pcm_native.c); a device whose driver ends a non-blocking opening
-/// with another error where `create`'s waits counts as one that does not open. Not a FIFO,
+/// where `create`'s waits, which count as opens (`existing_file_answer`): `EAGAIN`
+/// (`EWOULDBLOCK`) of a file on which another process holds a lease, which the opening asks it to
+/// give up (Linux's `__break_lease`, fs/locks.c), and `EBUSY` of a device that another opening
+/// holds (ALSA's PCM devices, `snd_pcm_open`, sound/core/pcm_native.c); a device whose driver ends
+/// a non-blocking opening with another error where `create`'s waits counts as one that does not
+/// open. Not a FIFO,
 /// which such an opening refuses without a reader and wakes a reader that waits, while `create`
 /// waits for one:
 /// where the user may write it and, on Linux, it is not append-only (`is_append_only`) and the
@@ -1190,7 +1192,6 @@ fn ends_in_separator(name: &OsStr) -> bool {
 #[cfg(unix)]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
     use rustix::fs::{Access, AtFlags, OFlags, CWD};
-    use rustix::io::Errno;
     use std::os::unix::fs::FileTypeExt;
     let path = std::path::Path::new(name);
     match std::fs::metadata(path) {
@@ -1206,14 +1207,26 @@ fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
             }
             Ok(())
         }
-        Ok(_) => match open_as_create(path, OFlags::WRONLY) {
-            Ok(()) | Err(Errno::AGAIN | Errno::BUSY) => Ok(()),
-            Err(_) => Err(Unopened),
-        },
+        Ok(_) => existing_file_answer(open_as_create(path, OFlags::WRONLY)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let target = last_part_target(path).map_err(|_| Unopened)?;
             missing_can_create(target.as_os_str())
         }
+        Err(_) => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (`system_can_create` of a file that is there and no FIFO).
+/// Whether `create` opens a file that is there and no FIFO, from `opening`, the answer of its
+/// opening as `create`'s that does not block (`open_as_create` for writing): its success and the
+/// two errors with which that opening ends where `create`'s waits (`EAGAIN` of a lease, `EBUSY`
+/// of a device that another opening holds; `system_can_create`) count as opens; every other
+/// error, one that `create` gets too, as one that does not.
+#[cfg(unix)]
+fn existing_file_answer(opening: rustix::io::Result<()>) -> Result<(), Unopened> {
+    use rustix::io::Errno;
+    match opening {
+        Ok(()) | Err(Errno::AGAIN | Errno::BUSY) => Ok(()),
         Err(_) => Err(Unopened),
     }
 }

@@ -762,7 +762,7 @@ pub(super) fn render(
                         q_idx,
                     )
                 },
-                batches.generated(),
+                true,
                 program,
             )?;
         }

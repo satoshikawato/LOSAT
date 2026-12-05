@@ -399,7 +399,7 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	5	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452); wip/rg-kb-x73b3-20261205 (X7-3 b-3): found_records reads FoundFrom::of and described_query for the records that the BLASTN pairwise report writes in a found subject's place, as BLASTP's (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498; showalign.cpp:2279-2331); wip/rg-kb-x73b6-20261205 (X7-3 b-6): the refusal of a display id reads the run's QueryScopes through common::database::display_id_scope_of (QueryScopesFrom::of_query), whose scope holds the records that -query_loc skips as NCBI's does, in place of the shown records' (AnchoredBatchScopes, kept only for a run without -parse_deflines), as BLASTP's refusal does
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452); wip/rg-kb-x73b3-20261205 (X7-3 b-3): found_records reads FoundFrom::of and described_query for the records that the BLASTN pairwise report writes in a found subject's place, as BLASTP's (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498; showalign.cpp:2279-2331); wip/rg-kb-x73b6-20261205 (X7-3 b-6): the refusal of a display id reads the run's QueryScopes through common::database::display_id_scope_of (QueryScopesFrom::of_query), whose scope holds the records that -query_loc skips as NCBI's does, in place of the shown records' (AnchoredBatchScopes, kept only for a run without -parse_deflines), as BLASTP's refusal does
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
@@ -429,7 +429,7 @@ scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastx/report.rs	lookup	4	4	
+scope	LOSAT/src/algorithm/blastx/report.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
@@ -442,12 +442,12 @@ scope	LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1
 scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	2	
 scope	LOSAT/src/algorithm/tblastn/database.rs	lookup	15	15	
 scope	LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	
-scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	7	
+scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	6	6	
 scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	14	14	
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	2	2	
+scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	33	28	#1851 scope step 0: pass FoundFrom to batch prefetch, reports, and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	

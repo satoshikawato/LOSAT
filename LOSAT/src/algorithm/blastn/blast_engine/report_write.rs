@@ -130,7 +130,7 @@ pub(super) fn refuse_anchored_reports(
                             q_idx,
                         )
                     },
-                    batches.generated(),
+                    true,
                     report.app.name(),
                 )?;
             }

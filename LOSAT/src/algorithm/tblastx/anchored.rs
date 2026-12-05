@@ -252,7 +252,7 @@ pub(crate) fn refuse_pairwise_reports(
                 q_idx,
             )
         },
-        scopes.generated(),
+        true,
         program,
     )
 }

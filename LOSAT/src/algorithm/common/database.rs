@@ -4865,11 +4865,17 @@ where
 
 /// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN, TBLASTN, TBLASTX
 /// and BLASTX; BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
-/// the run's reader (`scopes`, made with `-parse_deflines` only), whose queries are every record
-/// of a batch, those that a `-query_loc` range skips too (NCBI's scope holds them: a sequence
-/// whose display id is a skipped record's shows that record's title, which LOSAT does not write,
-/// so the refusal is the same as for a searched query's); the generated local ids of the shown
-/// records (`shown`) where the run reads no Seq-ids (line RG item X7-3 b-6).
+/// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
+/// `-parse_deflines` or a TBLASTN `-in_pssm` query shown with its ids, `believed_queries`), whose
+/// queries are every record of a batch, those that a `-query_loc` range skips too (NCBI's scope
+/// holds them: a sequence whose display id is a skipped record's shows that record's title, which
+/// LOSAT does not write, so the refusal is the same as for a searched query's); else the
+/// generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
+/// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
+/// `shown` never have any: the callers of the four builders (BLASTN `report_write`, BLASTX
+/// `write_pairwise`, TBLASTN `stage_e_report`, TBLASTX `anchored`) read the run's queries, and
+/// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
+/// which none of them reaches (line RG item X7-3 b-6, review B6b L1).
 pub(crate) fn display_id_scope_of<'s>(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
     shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,

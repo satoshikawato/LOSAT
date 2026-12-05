@@ -1061,14 +1061,11 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let ids: Vec<(
-            &str,
-            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        )> = queries
+        let ids: Vec<&str> = queries
             .iter()
-            .map(|query| (query.internal_id.as_str(), query.believed()))
+            .map(|query| query.internal_id.as_str())
             .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
+        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
             &ids,
             batches
                 .iter()
@@ -1088,7 +1085,7 @@ fn write_pairwise(
                     q_idx,
                 )
             },
-            scopes.generated(),
+            true,
             options.program().refusal,
         )?;
     }

@@ -581,7 +581,7 @@ fn write_documents<W: StructuredXml>(
     if xml.epilog {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
         // The epilog makes the held database report.
-        if let Some(held) = held.as_deref_mut() {
+        if let Some(held) = held {
             held.clear();
         }
         if xml.held_hits {

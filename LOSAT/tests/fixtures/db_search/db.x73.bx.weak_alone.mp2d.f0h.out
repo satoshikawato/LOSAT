@@ -1,0 +1,98 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> KCW91006.1 q weak_alone pos2
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb5 kc12c weak_alone better                                          <a href=#kcb5>425</a>     4e-156
+<a title="Show report for KCW91006.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91006.1?report=genbank&log$=prottop&blast_rank=2&RID=" >KCW91006.1 </a>q weak_alone pos2                                          <a href=#KCW91006.1>255</a>     5e-90 
+
+
+>kcb5<a name=kcb5></a> kc12c weak_alone better
+Length=200
+
+ Score = 425 bits (1093),  Expect = 4e-156, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    HDCLALKRAPKKYKESNEQVGTIIDNQLCCKENRSGQECHSLMQIVKHGDDDSRKCPNGT  180
+            HDCLALKRAPKKYKESNEQVGTIIDNQLCCKENRSGQECHSLMQIVKHGDDDSRKCPNGT
+Sbjct  1    HDCLALKRAPKKYKESNEQVGTIIDNQLCCKENRSGQECHSLMQIVKHGDDDSRKCPNGT  60
+
+Query  181  VSFTLRDHRSASLMWGSDGWPGMAPTQEQFCSSGTCYYYIVDSNYWFPNWWDKTDKGFRH  360
+            VSFTLRDHRSASLMWGSDGWPGMAPTQEQFCSSGTCYYYIVDSNYWFPNWWDKTDKGFRH
+Sbjct  61   VSFTLRDHRSASLMWGSDGWPGMAPTQEQFCSSGTCYYYIVDSNYWFPNWWDKTDKGFRH  120
+
+Query  361  HHPMNEVPTVILYCKGFFTEDCHDPAMMWWVRSMFAPCQMFGPIPISGEEMNCFCSMFID  540
+            HHPMNEVPTVILYCKGFFTEDCHDPAMMWWVRSMFAPCQMFGPIPISGEEMNCFCSMFID
+Sbjct  121  HHPMNEVPTVILYCKGFFTEDCHDPAMMWWVRSMFAPCQMFGPIPISGEEMNCFCSMFID  180
+
+Query  541  NKVAIIIHQYTARSMNSWPQ  600
+            NKVAIIIHQYTARSMNSWPQ
+Sbjct  181  NKVAIIIHQYTARSMNSWPQ  200
+
+
+><a title="Show report for KCW91006.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91006.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >KCW91006.1</a><a name=KCW91006></a> q weak_alone pos2
+Length=960
+
+ Score = 255 bits (651),  Expect = 5e-90, Method: Compositional matrix adjust.
+ Identities = 10/120 (8%), Positives = 13/120 (11%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  601  GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCF  780
+              C   T            A  G             +             C         
+Sbjct  1    CACGACTGCCTGGCTCTGAAACGTGCTCCGAAAAAATACAAAGAATCTAACGAACAGGTT  60
+
+Query  781  VWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA  960
+               A C   +T        +        G         C                     
+Sbjct  61   GGTACCATCATCGACAACCAGCTGTGCTGCAAAGAAAACCGTTCTGGTCAGGAATGCCAC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

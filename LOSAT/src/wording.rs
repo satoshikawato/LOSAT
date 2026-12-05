@@ -450,11 +450,74 @@ const XML_POSTS: &[(&str, &str)] = &[(
     "Cannot write a query to the XML report",
 )];
 
-/// The ` Frame type= eFrame<K>, ` traces of NCBI's serial exceptions.
-const OBJECT_FRAMES: &[(&str, &str)] = &[];
+/// The frames of NCBI's object stack that NCBI's serial exceptions name (` Frame type=
+/// eFrame<K>`, then `, Object type= <type>` or `, Member name= <member>`,
+/// `report::serial::object_frame::frame_info`): each frame in words, with its type or member
+/// after it (` In object Search`, ` In member query-def`); a frame without one reads ` In an
+/// object`. A frame's text that starts another one comes after it (the type's and the member's
+/// first, the longer kinds' first).
+const OBJECT_FRAMES: &[(&str, &str)] = &[
+    ("Frame type= eFrameNamed, Object type= ", "In type "),
+    ("Frame type= eFrameClassMember, Member name= ", "In member "),
+    ("Frame type= eFrameClass, Object type= ", "In object "),
+    ("Frame type= eFrameChoiceVariant, Member name= ", "In variant "),
+    ("Frame type= eFrameChoice, Object type= ", "In choice "),
+    ("Frame type= eFrameArrayElement, Object type= ", "In element "),
+    ("Frame type= eFrameArray, Object type= ", "In list "),
+    ("Frame type= eFrameClassMember", "In a member"),
+    ("Frame type= eFrameClass", "In an object"),
+    ("Frame type= eFrameChoiceVariant", "In a variant"),
+    ("Frame type= eFrameChoice", "In a choice"),
+    ("Frame type= eFrameArrayElement", "In an element"),
+    ("Frame type= eFrameArray", "In a list"),
+    ("Frame type= eFrameNamed", "In a type"),
+];
 
-/// The texts of the C++ library (`basic_ios::clear: iostream error`).
-const LIBRARY_TEXTS: &[(&str, &str)] = &[];
+/// The texts of the C++ library (`what()` of its exceptions, the runtime's text before it ends
+/// a program on an exception that nothing caught): the step in words, the library's other
+/// words (`(which is <n>)`) kept; a string's or a list's length past the library's maximum
+/// (`std::length_error`) reads `length above the maximum`.
+const LIBRARY_TEXTS: &[(&str, &str)] = &[
+    ("basic_ios::clear: iostream error", "output stream error"),
+    (
+        "terminate called after throwing an instance of 'std::__ios_failure'\n  what():  ",
+        "Stopped on an error that was not caught: ",
+    ),
+    (
+        "basic_filebuf::xsgetn error reading the file: ",
+        "error reading the file: ",
+    ),
+    ("std::bad_alloc", "Memory allocation failed"),
+    (
+        "basic_string::_M_create",
+        "String allocation: length above the maximum",
+    ),
+    (
+        "basic_string::_M_replace_aux",
+        "String replace: length above the maximum",
+    ),
+    (
+        "basic_string::append: __pos (which is ",
+        "String append: position (which is ",
+    ),
+    (
+        "basic_string::replace: __pos (which is ",
+        "String replace: position (which is ",
+    ),
+    (
+        "basic_string::substr: __pos (which is ",
+        "Substring: position (which is ",
+    ),
+    (
+        ") > this->size() (which is ",
+        ") > the string's length (which is ",
+    ),
+    ("vector::reserve", "List allocation: length above the maximum"),
+    (
+        "vector::_M_default_append",
+        "List growth: length above the maximum",
+    ),
+];
 
 /// The pairs of first bytes that start an NCBI text of [`INTERNAL_NAMES`], as bits (bit
 /// `first * 256 + second`): a text whose two bytes start none is no NCBI text of the table.

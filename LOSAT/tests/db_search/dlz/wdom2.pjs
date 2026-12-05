@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "wdom2",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "wdom2.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-04T23:38:00",
+  "number-of-volumes": 1,
+  "bytes-total": 568,
+  "bytes-to-cache": 160,
+  "files": [
+    "wdom2.phr",
+    "wdom2.pin",
+    "wdom2.pog",
+    "wdom2.psd",
+    "wdom2.psi",
+    "wdom2.psq"
+  ]
+}

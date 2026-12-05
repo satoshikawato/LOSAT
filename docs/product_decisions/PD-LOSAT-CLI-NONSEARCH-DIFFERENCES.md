@@ -917,7 +917,10 @@ BLAST+.
    `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for
    NCBI's error message) where its first row names such columns, and otherwise each field that
    holds an escaped line end (`\n`), as a stream of NCBI's messages ends. It does not read a
-   line that holds a zero byte (binary data, such as a binary archive's), the other fields of
+   line that holds a zero byte (binary data, such as a binary archive's), the lines that only
+   NCBI's programs write, where LOSAT refuses the run or reads no network (NCBI's stack trace of
+   an abort, its abort on an NCBI exception that nothing caught, its fatal post, its network
+   reader's posts), the other fields of
    those files (names, command lines, counts, definition lines), the other text of a `*.txt`
    file (inputs, reports written with `-out`), and the table's own samples
    (`LOSAT/tests/fixtures/wording/samples.tsv` and `output_samples.tsv`), which are no run of

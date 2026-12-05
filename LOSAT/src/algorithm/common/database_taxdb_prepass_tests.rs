@@ -2257,6 +2257,12 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
             assert!(subject.lookup_gives_holder(db.sequence(holder)), "{name}");
             let record = sequence_record(&db, holder, "BLASTP").unwrap();
             assert_eq!(record.alignment_fasta(), b"gnl|BL_ORD_ID|6", "{name}");
+            // The walk of a pairwise report reads the same lines for the holder that no report
+            // names (`holder_lines`): its description line writes the holder's title.
+            let lines = holder_lines(&db, db.sequence(holder)).expect(name);
+            let mut id = Vec::new();
+            crate::seqid::label::fasta(&lines.deflines[0].ids[0], &mut id);
+            assert_eq!(id, b"gnl|BL_ORD_ID|6", "{name}");
         }
     }
     // The first sequence of `nord_v5` holds `gnl|BL_ORD_ID|3`: the database has parsed Seq-ids.

@@ -2,6 +2,7 @@ use super::*;
 use crate::common::Hit;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::records::UNNAMED;
+use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::REFERENCE_GAPPED_BLAST;
 use crate::report::blast_xml2::{Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::db_subject::{HeldKey, ShownBy, ShownInstead};
@@ -205,7 +206,7 @@ fn search(joins: bool) -> HeldSearch {
         subject: None,
         ordinal: 1,
         record: HeldRecord::Own,
-        names: Box::new(own_names()),
+        names: HitNames::Names(Box::new(own_names())),
         len: 120,
         rows: Records::new().own.to_vec(),
         hsps: vec![hsp(1)],

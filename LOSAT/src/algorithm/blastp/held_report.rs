@@ -16,7 +16,7 @@ use anyhow::{bail, Result};
 use super::blast_xml::write_hsp;
 use super::hsp::BlastpHsp;
 use crate::report::blast_xml::matrix::FormattingMatrix;
-use crate::report::blast_xml::subjects::SubjectNames;
+use crate::report::blast_xml::subjects::HitNames;
 use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
@@ -158,7 +158,7 @@ pub(crate) struct HeldSearchHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
     pub record: HeldRecord,
-    pub names: Box<SubjectNames>,
+    pub names: HitNames,
     pub len: i32,
     pub rows: Vec<PairwiseHit>,
     pub hsps: Vec<BlastpHsp>,
@@ -323,7 +323,7 @@ impl HeldRecords for KeptRecords {
         hit: &'s HeldSearchHit,
         _: HeldRecord,
     ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
-        Ok((XmlHit::of(&hit.names, hit.len), &hit.rows))
+        Ok((XmlHit::of(hit.names.names()?, hit.len), &hit.rows))
     }
 
     fn hsps(&self, hit: &HeldSearchHit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {

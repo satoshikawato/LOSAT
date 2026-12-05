@@ -23,7 +23,7 @@ use super::held_report::{
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
-use crate::report::blast_xml::subjects::SubjectNames;
+use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
@@ -670,7 +670,7 @@ impl MadeRecords<'_> {
     fn names<'h>(&'h self, hit: &'h MadeHit<'_>) -> Result<&'h SubjectNames> {
         match *hit {
             MadeHit::Call { s_idx, .. } => self.names.made(s_idx)?.names(),
-            MadeHit::Kept(hit) => Ok(&hit.names),
+            MadeHit::Kept(hit) => hit.names.names(),
         }
     }
 
@@ -700,14 +700,17 @@ impl MadeRecords<'_> {
                         "LOSAT internal error: a held report of -subject records is kept for later"
                     );
                 };
-                let names = self.names(hit)?;
+                let names = self.names.made(s_idx)?;
                 let len = self.subjects.length(s_idx);
                 Ok(HeldSearchHit {
                     subject: parsed.get(s_idx).cloned().flatten(),
                     ordinal: ordinals[s_idx],
                     record: self.record(hit, None)?,
-                    text: text(names, &XmlHit::of(names, len))?,
-                    names: Box::new(names.clone()),
+                    text: match names {
+                        HitNames::Names(names) => text(names, &XmlHit::of(names, len))?,
+                        HitNames::Unread => None,
+                    },
+                    names: names.clone(),
                     len,
                     rows: rows.to_vec(),
                     hsps: lists

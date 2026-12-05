@@ -376,6 +376,7 @@ impl SubjectNames {
 /// which each document's writer writes or raises, `XmlHit::lookup_throws`); or nothing for a
 /// subject that no report loads (its names are not made, so that nothing NCBI never reads is
 /// refused). The names are boxed: a `Hit` that no report loads holds nothing.
+#[derive(Clone)]
 pub enum HitNames {
     Names(Box<SubjectNames>),
     Unread,

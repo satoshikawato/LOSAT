@@ -2922,10 +2922,12 @@ fn a_side_file_written_after_each_hit_is_the_file_of_the_report_written_at_its_e
             let (parts, handed, parts_file) = file("parts", true);
             assert!(handed > 3, "{kind:?} {case}: {handed} parts");
             assert!(whole_file.len() > 20_000, "{kind:?} {case}");
+            // 14's stream posts at a control character; its throw is not caught in the report
+            // function (blastxml2_format.cpp:768-777) and ends the run instead of a post.
             let xml = kind == Xml2Kind::Files14;
             assert_eq!(
                 !whole.posts.is_empty(),
-                xml && case != "plain",
+                xml && case == "control characters",
                 "{kind:?} {case}"
             );
             assert_eq!(

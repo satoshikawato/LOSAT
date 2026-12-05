@@ -3628,7 +3628,7 @@ impl SideFileWriter<std::fs::File> {
 }
 
 impl<W: std::io::Write> SideFileWriter<W> {
-    fn new(file: W, in_pieces: bool, program: Option<&'static str>) -> Self {
+    pub(crate) fn new(file: W, in_pieces: bool, program: Option<&'static str>) -> Self {
         Self {
             file,
             in_pieces,

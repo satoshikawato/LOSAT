@@ -2736,14 +2736,16 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
 }
 
 /// A document of `kind` put together from its parts: the bytes, the posts at offsets of the
-/// document, where NCBI's insertions end (`ostream::Cuts::ends`), and the exceptions that end the
-/// run (`DocumentPosts::ends_run`, of 14 and 13).
+/// document, where NCBI's insertions end (`ostream::Cuts::ends`), the exceptions that end the
+/// run (`DocumentPosts::ends_run`, of 14 and 13) and the failed writes of a side file that end it
+/// (`DocumentPosts::failed`: exit status and text).
 #[derive(Debug, Default, PartialEq)]
 struct PartsDocument {
     bytes: Vec<u8>,
     posts: Vec<crate::report::blast_xml::writer::DocumentPost>,
     ends: Vec<usize>,
     ends_run: Vec<String>,
+    failed: Vec<(i32, String)>,
 }
 
 impl PartsDocument {
@@ -2762,14 +2764,23 @@ impl PartsDocument {
             made.ends_run
                 .map(|exception| String::from_utf8_lossy(exception.get_msg()).into_owned()),
         );
+        self.failed.extend(made.failed.map(|error| {
+            (
+                error.exit,
+                String::from_utf8_lossy(&error.message).into_owned(),
+            )
+        }));
         self.bytes.extend_from_slice(bytes);
     }
 }
 
+/// The bit score of the HSP of each `Hit` of `hits_report`.
+const HIT_BIT_SCORE: f64 = 12.697412345;
+
 /// The document of `kind` of one query with `hits` `Hit`s titled `title(n)`, its report handed on
 /// after each `Hit` (`HitSink::drain`, `ReportParts::hand`) where `drain`, else written at its end
 /// (`ReportParts::end`); and the number of parts handed on before the report's end. The side file
-/// of 14 or 13 goes next to `out`.
+/// of 14 or 13 goes next to `out` (a library call's: `files::run_side_files`).
 fn hits_report(
     kind: Xml2Kind,
     hits: usize,
@@ -2777,9 +2788,24 @@ fn hits_report(
     drain: bool,
     out: Option<&std::path::Path>,
 ) -> (PartsDocument, usize) {
+    let files = super::files::run_side_files(kind, out, None);
+    hits_report_to(kind, hits, &|n| (title(n), HIT_BIT_SCORE), drain, files)
+}
+
+/// `hits_report` with the n-th `Hit`'s title and bit score `hit(n)`, its side files `files`.
+fn hits_report_to(
+    kind: Xml2Kind,
+    hits: usize,
+    hit: &dyn Fn(usize) -> (&'static [u8], f64),
+    drain: bool,
+    files: framing::RunSideFiles,
+) -> (PartsDocument, usize) {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(Some(&matrix), "db/sprot");
-    let mut writer = Xml2Writer::for_run(kind, params(Xml2Target::Database), out, None);
+    let params = params(Xml2Target::Database);
+    let delayed = params.holds_back();
+    let mut writer =
+        Xml2Writer::with_document(Xml2Document::with_files(kind, delayed, files), params);
     let query = XmlQuery {
         id: b"Query_1",
         title: b"q1",
@@ -2802,7 +2828,7 @@ fn hits_report(
                 sink.hit(
                     &XmlHit {
                         id: b"gnl|BL_ORD_ID|3",
-                        title: title(n),
+                        title: hit(n).0,
                         accession: b"3",
                         len: 20,
                         taxid: 0,
@@ -2815,7 +2841,7 @@ fn hits_report(
                     |hsps| {
                         hsps.hsp(&XmlHsp {
                             score: 21,
-                            bit_score: 12.697412345,
+                            bit_score: hit(n).1,
                             evalue: 1.515236,
                             query_from: 3,
                             query_to: 8,
@@ -2974,5 +3000,246 @@ fn a_side_file_written_after_each_hit_is_the_file_of_the_report_written_at_its_e
             assert_eq!(parts, whole, "{kind:?} {case}");
         }
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Side files that take each report whole (the default `SideFiles::open_parts`: a caller's
+/// receiver's, a holding blastx run's): each report's bytes and where they were.
+struct TakenWhole(std::rc::Rc<std::cell::RefCell<Vec<(usize, Vec<u8>)>>>);
+
+impl SideFiles for TakenWhole {
+    fn create(&mut self, _n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        unreachable!("a report is handed whole (`write_file`)")
+    }
+
+    fn listed(&self, _n: u32) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn write_file(&mut self, _n: u32, report: &[u8]) -> anyhow::Result<()> {
+        self.0
+            .borrow_mut()
+            .push((report.as_ptr() as usize, report.to_vec()));
+        Ok(())
+    }
+}
+
+#[test]
+fn side_files_that_take_a_report_whole_get_a_report_in_one_part_without_a_copy() {
+    // M-F3b S4 review H1: a report of 14 written in one part (a search program's, a library
+    // call's) goes to side files that take it whole as the part's own bytes, not a copy (base
+    // handed the report made whole to `write_file`); one written in parts is kept and handed
+    // whole once, at its last part.
+    use crate::report::ostream::{report_pieces, Site};
+    let mut report = Vec::new();
+    hits_document(
+        &mut XmlEncoder::xml2_report(&mut report),
+        30,
+        |_| None,
+        |_| {},
+        |_| {},
+    );
+    let pieces = report_pieces(Site::Xml2Report { json: false }, &report);
+    assert!(pieces.len() > 3, "{} pieces", pieces.len());
+    for group in [pieces.len(), 2] {
+        let taken: std::rc::Rc<std::cell::RefCell<Vec<(usize, Vec<u8>)>>> = Default::default();
+        let files = TakenWhole(std::rc::Rc::clone(&taken));
+        let mut doc = Xml2Document::with_files(Xml2Kind::Files14, false, files);
+        let mut out = Vec::new();
+        doc.start_report_in_parts(&mut out).unwrap();
+        doc.begin_report_in_parts(&out).unwrap();
+        let groups: Vec<_> = pieces.chunks(group).collect();
+        let mut from = 0;
+        for (n, part) in groups.iter().enumerate() {
+            let to = from + part.iter().map(|piece| piece.size).sum::<usize>();
+            let last = n + 1 == groups.len();
+            doc.report_part(
+                &report[from..to],
+                part.to_vec(),
+                &[],
+                Vec::new(),
+                last,
+                &mut out,
+            )
+            .unwrap();
+            from = to;
+        }
+        doc.end_report(&out, None).unwrap();
+        assert!(out.is_empty(), "{group}");
+        let taken = taken.borrow();
+        assert_eq!(taken.len(), 1, "{group}");
+        assert!(taken[0].1 == report, "{group}");
+        let as_made = taken[0].0 == report.as_ptr() as usize;
+        assert_eq!(
+            as_made,
+            groups.len() == 1,
+            "{group}: {} parts",
+            groups.len()
+        );
+    }
+}
+
+/// The side files of `FsSideFiles` written as the command line's process writes them
+/// (`ostream::SideFileWriter` with NCBI's pieces, the posts of BLASTP's stream), or each to
+/// `/dev/full` where `full`.
+struct PieceFiles {
+    files: super::files::FsSideFiles,
+    full: bool,
+}
+
+impl SideFiles for PieceFiles {
+    fn create(&mut self, n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        self.files.create(n)
+    }
+
+    fn listed(&self, n: u32) -> Vec<u8> {
+        self.files.listed(n)
+    }
+
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<framing::SideFileParts> {
+        let file = if self.full {
+            std::fs::OpenOptions::new().write(true).open("/dev/full")?
+        } else {
+            std::fs::File::create(self.files.path(n))?
+        };
+        Ok(framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::new(file, true, Some("BLASTP")),
+        ))
+    }
+}
+
+/// The `Hit`s of the side-file tests: each titled `s1 title` with `HIT_BIT_SCORE` but where a
+/// case changes it.
+const SIDE_CASES: [(&str, &dyn Fn(usize) -> (&'static [u8], f64)); 4] = [
+    ("plain", &|_| (b"s1 title", HIT_BIT_SCORE)),
+    ("control characters", &|n| {
+        let title: &'static [u8] = if n % 7 == 3 {
+            b"s1 \x02title"
+        } else {
+            b"s1 title"
+        };
+        (title, HIT_BIT_SCORE)
+    }),
+    ("throw", &|n| {
+        let title: &'static [u8] = if n == 50 {
+            b"s1 a\xc3\xa9b"
+        } else {
+            b"s1 title"
+        };
+        (title, HIT_BIT_SCORE)
+    }),
+    ("not a number", &|n| {
+        (b"s1 title", if n == 50 { f64::NAN } else { HIT_BIT_SCORE })
+    }),
+];
+
+#[test]
+fn a_side_file_written_in_ncbis_pieces_is_the_file_of_a_library_call() {
+    // M-F3b S4 review L1: the command line's side file of a report of 14 or 13 (`SideFileWriter`
+    // fed the pieces of `ReportParts`: NCBI's buffer writes to the device), written at the
+    // report's end or handed on after each `Hit`, holds the bytes of a library call's file (one
+    // write per part), with the same posts and ends: a control character's posts, 14's throw at a
+    // title US-ASCII cannot write and 13's at a bit score that is not a number (NCBI's JSON
+    // stream throws there, after the parts written before it), each ending the run.
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_pieces_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        let xml = kind == Xml2Kind::Files14;
+        for (case, hit) in SIDE_CASES {
+            let mut runs = Vec::new();
+            for (pieces, drain) in [(false, false), (false, true), (true, false), (true, true)] {
+                let at = dir.join(format!("{kind:?}_{pieces}_{drain}"));
+                std::fs::create_dir_all(&at).unwrap();
+                let out = at.join("o.out");
+                let fs = super::files::FsSideFiles::new(&out, kind);
+                let path = fs.path(1);
+                let files: framing::RunSideFiles = if pieces {
+                    Box::new(PieceFiles {
+                        files: fs,
+                        full: false,
+                    })
+                } else {
+                    Box::new(fs)
+                };
+                let (document, handed) = hits_report_to(kind, 70, hit, drain, files);
+                assert_eq!(
+                    handed > 3,
+                    drain,
+                    "{kind:?} {case} {pieces} {drain}: {handed}"
+                );
+                runs.push((document, std::fs::read(path).unwrap()));
+            }
+            let (document, file) = &runs[0];
+            assert!(file.len() > 20_000, "{kind:?} {case}: {}", file.len());
+            // 13's throw is posted (802.5) before it ends the run; 14's ends it without a post.
+            let thrown = (xml && case == "throw") || (!xml && case == "not a number");
+            assert_eq!(!document.ends_run.is_empty(), thrown, "{kind:?} {case}");
+            assert_eq!(
+                document.posts.len(),
+                match case {
+                    "control characters" if xml => 10,
+                    "not a number" if !xml => 1,
+                    _ => 0,
+                },
+                "{kind:?} {case}"
+            );
+            assert!(document.failed.is_empty(), "{kind:?} {case}");
+            for (n, run) in runs.iter().enumerate() {
+                assert_eq!(
+                    String::from_utf8_lossy(&run.1),
+                    String::from_utf8_lossy(file),
+                    "{kind:?} {case} run {n}"
+                );
+                assert_eq!(&run.0, document, "{kind:?} {case} run {n}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_failing_write() {
+    // M-F3b S4 review M1: a 14 side file on a full device fails at its first device write (NCBI's
+    // buffer's, after 8 KiB): NCBI's report ends there with the posts its object stream made
+    // before that write (a control character's), then 802.5's post and exit status 0
+    // (`DocumentPosts::failed`), whether the report was written at its end or handed on after
+    // each `Hit` (the failing write in a later part); none after it.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_full_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kind = Xml2Kind::Files14;
+    let hit = SIDE_CASES[1].1;
+    let run = |full: bool, drain: bool| {
+        let files = PieceFiles {
+            files: super::files::FsSideFiles::new(&dir.join("o.out"), kind),
+            full,
+        };
+        hits_report_to(kind, 70, hit, drain, Box::new(files))
+    };
+    let (written, _) = run(false, false);
+    let (whole, none) = run(true, false);
+    let (parts, handed) = run(true, true);
+    assert_eq!((none, handed > 3), (0, true), "{handed}");
+    assert_eq!(parts, whole);
+    assert!(written.failed.is_empty());
+    let [(exit, text)] = &whole.failed[..] else {
+        panic!("one failed write: {:?}", whole.failed);
+    };
+    assert_eq!(*exit, 0);
+    assert!(text.contains("write fault"), "{text}");
+    let kept = whole.posts.len();
+    assert!(
+        kept > 0 && kept < written.posts.len(),
+        "{kept} of {}",
+        written.posts.len()
+    );
+    assert_eq!(whole.posts[..], written.posts[..kept]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

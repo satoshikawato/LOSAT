@@ -1585,6 +1585,7 @@ fn write_query_range(
             database.map(|db| (db, subject_titles, run_parsed, subject_sources)),
             if database.is_some() { &[] } else { run_parsed },
             &record_titles,
+            crate::report::pairwise::FoundRecords::default(),
             None,
             None,
             0,

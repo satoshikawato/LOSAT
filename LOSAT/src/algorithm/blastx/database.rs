@@ -1444,7 +1444,9 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
-                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
+                // A subject that the scope finds as a query is read as the others: the reports
+                // write the found query only where that read writes no text (`SeenRun::loads_found`
+                // of `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,

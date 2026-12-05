@@ -1521,7 +1521,7 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
     /// of line RG item X7-2a-2, `db_subject::CallReads::found`), but not psiblast's and
     /// deltablast's PSSM reads after a round's report (`FoundWriters::search_reads`; X7-2d) nor
-    /// the walks of BLASTX, TBLASTN and RPSTBLASTN (X7-4). Its load's texts of the taxonomy
+    /// the walks of BLASTX, TBLASTN and RPSTBLASTN (X7-3 PR-D). Its load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     pub loads_found: bool,
     pub load_texts: bool,

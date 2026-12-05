@@ -10381,9 +10381,10 @@ pub(crate) fn prefetch_messages<'s>(
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 
-/// The `found` of [`subject_read_texts`] where no subject is found as a query (a program whose
-/// found subjects are refused: BLASTX, TBLASTN, RPSTBLASTN, `query_bioseq::check`), or the
-/// caller drops them itself ([`prefetch_messages`]' callers).
+/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text (BLASTX's
+/// and RPSTBLASTN's, whose reports write a found query only where its read writes none,
+/// `query_bioseq::check`; TBLASTN's, whose found subjects are refused), or the caller drops them
+/// itself ([`prefetch_messages`]' callers).
 pub(crate) fn nothing_found(_: u32) -> bool {
     false
 }
@@ -11396,8 +11397,9 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default, and BLASTX's and TBLASTN's, whose found subjects are refused, line RG item
-    /// X7-4).
+    /// the default; BLASTX's, whose reports note them in their own walk,
+    /// `ReportedSubjects::seen_of`, line RG item X7-3; and TBLASTN's, whose found subjects are
+    /// refused, X7-4).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,

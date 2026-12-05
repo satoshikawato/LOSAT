@@ -983,6 +983,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
             None,
             &[],
             &[],
+            crate::report::pairwise::FoundRecords::default(),
             None,
             None,
             0,

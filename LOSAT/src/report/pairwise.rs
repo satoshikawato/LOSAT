@@ -7528,6 +7528,9 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     database: Option<BlastxDatabaseSubjects<'_>>,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     record_titles: &[&[u8]],
+    // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3;
+    // the default writes the subjects' own).
+    found: FoundRecords<'_>,
     // Each query's gapped K where it is not the report's (`BatchResults::gapped_k`).
     query_gapped_k: Option<&[f64]>,
     probe: Option<&mut FormatProbe<'_>>,
@@ -7555,6 +7558,7 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
         database,
         records_parsed,
         record_titles,
+        found,
         anchored,
         row_masks: HtmlRowMasks::new(row_masks, first_hsp),
         loads,
@@ -7624,6 +7628,8 @@ struct BlastxSections<'a> {
     records_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// A `-subject` report's record titles (their headings' `GenerateDefline`), by subject index.
     record_titles: &'a [&'a [u8]],
+    /// The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3).
+    found: FoundRecords<'a>,
     /// The sequences of the query-anchored sections (outfmt 1 to 4; `None` for outfmt 0).
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
     /// The rows' masks of the HSPs under `-html` (outfmt 0).
@@ -7664,12 +7670,12 @@ impl BlastxSections<'_> {
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
+        // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
+        let found = self
+            .found
+            .parsed_at(self.database_parsed(), || group_query(group), s_idx);
         let heading_of = |s_idx: u32| {
-            let parsed = match self.database {
-                Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
-                None => parsed_subject(self.records_parsed, s_idx),
-            };
-            match (parsed, self.database) {
+            match (parsed_subject(&found, s_idx), self.database) {
                 (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
                     subject,
                     self.options.gapped,
@@ -7713,6 +7719,33 @@ impl BlastxSections<'_> {
             Some((_, _, parsed, _)) => parsed,
             None => self.records_parsed,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// The description lines of the subjects `described` in the report of the query `q_idx`
+    /// (`subject_labels`, by subject index): borrowed where the scope of that query finds none of
+    /// them, else a copy with the line of each found query's record (`FoundRecords`; the Bioseq
+    /// NCBI's scope finds is the nucleotide query, `description_line` of a nucleotide).
+    fn labels_of(&self, q_idx: usize, described: &[u32]) -> std::borrow::Cow<'_, [DescriptionLabel]> {
+        let mut labels = std::borrow::Cow::Borrowed(self.subject_labels);
+        if self.found.is_empty() {
+            return labels;
+        }
+        for &s_idx in described {
+            let Some(record) = self.found.record(q_idx, s_idx) else {
+                continue;
+            };
+            if let Some(label) = labels.to_mut().get_mut(s_idx as usize) {
+                *label = database_description_label(
+                    &[],
+                    &super::defline::UNNAMED_SOURCE,
+                    Some(record),
+                    false,
+                    self.loads.describes_thrown(s_idx as usize),
+                );
+            }
+        }
+        labels
     }
 }
 
@@ -7776,22 +7809,22 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         // query's `Length=` (`described_row_range`).
         let rows_throw =
             described_row_range(self.remaps(), descriptions, grouped).map(EmptyRowsStop::RowRange);
+        // The lines and records of the subjects as this query's report reads them, a found
+        // query's in its subject's place (line RG item X7-3, `FoundRecords`).
+        let labels = self.labels_of(q_idx, descriptions);
+        let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
         write_subject_summary_table_with_sum_n(
             writer,
             descriptions,
             order.len() <= self.options.num_descriptions,
             grouped,
-            self.subject_labels,
+            &labels,
             !self.options.gapped && self.options.sum_stats,
             self.config.sort_columns(query.query_length),
             place,
-            self.config.html_rows().map(|report| {
-                let parsed = match self.database {
-                    Some((_, _, parsed, _)) => parsed,
-                    None => self.records_parsed,
-                };
-                (report, parsed, self.loads)
-            }),
+            self.config
+                .html_rows()
+                .map(|report| (report, &parsed[..], self.loads)),
             rows_throw,
         )?;
         writeln!(writer)

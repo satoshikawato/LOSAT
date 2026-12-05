@@ -1782,7 +1782,8 @@ pub(super) fn reported_batch(
             protein: false,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),
-            // Its walk loads a found sequence (X7-4).
+            // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
+            // stays where that load writes a text (`check`, line RG item X7-3).
             loads_found: true,
             load_texts: database.loads_write_texts(),
             // A nucleotide query is never compared with the protein sequence.

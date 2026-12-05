@@ -3,8 +3,8 @@
 //! next query's first result arrives or the epilog, and loads each `Hit`'s subject there
 //! (`report::db_subject::HitLoads::made`), so the record that a `Hit` writes is the one that its
 //! load gives at that point, not at the round that found it. LOSAT keeps each round's `Search`
-//! as its results ([`HeldSearch`]: the HSPs, not their bytes) and writes the report from them
-//! with the made report's answers ([`write_held_report`]).
+//! as its results ([`HeldSearch`]: its `Hit`s' records, rows and HSPs, not the report's bytes) and
+//! writes the report from them with the made report's answers ([`write_held_report`]).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
@@ -13,6 +13,7 @@ use anyhow::{bail, Result};
 
 use super::blast_xml::write_hsp;
 use super::hsp::BlastpHsp;
+use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
@@ -20,36 +21,36 @@ use crate::report::db_subject::{HeldMade, HitLoad, ParsedSubject};
 use crate::report::pairwise::PairwiseHit;
 use crate::seqdb::DbSequence;
 
-/// One round's `Search` of a held database report, as LOSAT keeps it until NCBI makes the report:
-/// the call's query whose result it is (`query`, whose id, title and length the `Search` shows,
-/// [`HeldRecords::query`]), its statistics, message and masks, whether its batch was searched
-/// (`ResultSet::of_batch`), whether it joins the report of the round before (`joins`,
+/// One round's `Search` of a held database report, as LOSAT keeps it until NCBI makes the report,
+/// which can be in a later call whose queries are others: the id, title and length that its
+/// query shows (`id`, `title`, `len`), its statistics, message and masks, its result set
+/// (`ResultSet::of_batch`: whether its batch was searched), whether it joins the report of the round before (`joins`,
 /// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), and its `Hit`s
 /// in the order of the report.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the rounds keep it from the next step on")
-)]
 pub(crate) struct HeldSearch {
-    pub query: usize,
+    pub id: Vec<u8>,
+    pub title: Vec<u8>,
+    pub len: i32,
     pub stats: XmlStats,
     pub message: Option<Vec<u8>>,
     pub masks: Vec<QueryMask>,
-    pub searched: bool,
+    pub result: ResultSet,
     pub joins: bool,
     pub hits: Vec<HeldSearchHit>,
 }
 
 /// A `Hit` of a [`HeldSearch`]: the subject that its load asks for (`report::db_subject::HeldHit`:
-/// `None` for one without parsed Seq-ids), its ordinal id in the database, and its HSPs (the
-/// reported ones, in the order of the report), moved out of the round's hit list.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the rounds keep it from the next step on")
-)]
+/// `None` for one without parsed Seq-ids), its ordinal id in the database, and the `Hit` as the
+/// call that found it wrote it: its record (`record`, `HeldHit::written`), that record's names
+/// and length (`Hit_len`), the rows of its HSPs and its HSPs (the reported ones, in the order of
+/// the report; counted on the holder's letters for a holder's record, `HeldLetters::recounted`).
 pub(crate) struct HeldSearchHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
+    pub record: HeldRecord,
+    pub names: Box<SubjectNames>,
+    pub len: i32,
+    pub rows: Vec<PairwiseHit>,
     pub hsps: Vec<BlastpHsp>,
 }
 
@@ -86,34 +87,22 @@ impl HeldRecord {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the rounds keep it from the next step on")
-)]
 impl HeldSearch {
-    /// The `Search` that the document writes for this one, whose query shows the id, title and
-    /// length `shown` (`HeldRecords::search`).
-    pub(crate) fn xml_query<'s>(
-        &'s self,
-        (id, title, len): (&'s [u8], &'s [u8], i32),
-    ) -> XmlQuery<'s> {
+    /// The `Search` that the document writes for this one (`HeldRecords::search`).
+    pub(crate) fn xml_query(&self) -> XmlQuery<'_> {
         XmlQuery {
-            id,
-            title,
-            len,
+            id: &self.id,
+            title: &self.title,
+            len: self.len,
             stats: self.stats,
             message: self.message.as_deref(),
-            result: ResultSet::of_batch(self.searched),
+            result: self.result,
             masks: &self.masks,
             joins_held: self.joins,
         }
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the rounds keep it from the next step on")
-)]
 impl HeldSearchHit {
     /// [`HeldRecords::record`] of a `Hit` that an earlier call found: [`HeldRecord::of`] its
     /// answer, the refusal of its load as `refusal` words it; a `Hit` without an answer is
@@ -127,6 +116,50 @@ impl HeldSearchHit {
             bail!("a Hit of the held report has no answer where NCBI makes it");
         };
         HeldRecord::of(self.subject.as_deref(), answer).map_err(refusal)
+    }
+}
+
+/// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]): each `Hit` writes what the call that
+/// found it wrote, where the answer at the made point gives that record
+/// (`BlastpDatabase::check_held_in` refuses the others before the report is made).
+pub(crate) struct KeptRecords;
+
+impl HeldRecords for KeptRecords {
+    type Search = HeldSearch;
+    type Hit = HeldSearchHit;
+
+    fn search<'s>(&'s self, search: &'s HeldSearch) -> (XmlQuery<'s>, &'s [HeldSearchHit]) {
+        (search.xml_query(), &search.hits)
+    }
+
+    fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
+        let record = hit.record(answer, |reason| {
+            anyhow::anyhow!(
+                "LOSAT internal error: the held report's Hit of database sequence {} is refused \
+                 where NCBI makes the report: {reason}",
+                hit.ordinal
+            )
+        })?;
+        if record != hit.record {
+            bail!(
+                "LOSAT internal error: the held report's Hit of database sequence {} writes \
+                 another record where NCBI makes the report",
+                hit.ordinal
+            );
+        }
+        Ok(record)
+    }
+
+    fn hit<'s>(
+        &'s self,
+        hit: &'s HeldSearchHit,
+        _: HeldRecord,
+    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
+        Ok((XmlHit::of(&hit.names, hit.len), &hit.rows))
+    }
+
+    fn hsps(&self, hit: &HeldSearchHit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
+        hit.hsps.iter().try_for_each(each)
     }
 }
 
@@ -150,7 +183,11 @@ pub(crate) trait HeldRecords {
     /// The `Hit` that `hit` writes with the record `record`, and the rows of its HSPs in order:
     /// the holder's record, length and letters for a holder (`common::database::ShownHolders`,
     /// `HeldLetters`).
-    fn hit(&self, hit: &Self::Hit, record: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])>;
+    fn hit<'s>(
+        &'s self,
+        hit: &'s Self::Hit,
+        record: HeldRecord,
+    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])>;
 
     /// Hands the HSPs of `hit` to `each`, in the order of the report.
     fn hsps(&self, hit: &Self::Hit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()>;
@@ -204,4 +241,4 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
 
 #[cfg(test)]
 #[path = "held_report_tests.rs"]
-mod tests;
+pub(crate) mod tests;

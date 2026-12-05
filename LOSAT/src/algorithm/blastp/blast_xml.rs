@@ -15,9 +15,12 @@
 use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
-use super::held_report::{write_held_report, HeldRecord, HeldRecords};
+use super::held_report::{
+    write_held_report, HeldRecord, HeldRecords, HeldSearch, HeldSearchHit, KeptRecords,
+};
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
+use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
@@ -590,31 +593,117 @@ struct KeptSearch<'q> {
 }
 
 /// A kept `Search` where the report is made: the `Search` and its `Hit`s.
-struct CallSearch<'c> {
+struct MadeSearch<'c> {
     query: XmlQuery<'c>,
-    hits: Vec<CallHit<'c>>,
+    hits: Vec<MadeHit<'c>>,
 }
 
-/// A `Hit` of a kept `Search`: its subject, the HSP lists that it shows in the call's hit list
-/// (`XmlSubjects::joins`), and the rows of their HSPs.
-struct CallHit<'c> {
-    s_idx: usize,
-    lists: &'c [BlastpHspList],
-    rows: &'c [PairwiseHit],
+/// A `Hit` of a kept `Search`: one of the call's (`Call`: its subject, the HSP lists that it shows
+/// in the call's hit list, `XmlSubjects::joins`, and the rows of their HSPs), or one that a call
+/// before kept (`Kept`, as that call wrote it).
+enum MadeHit<'c> {
+    Call {
+        s_idx: usize,
+        lists: &'c [BlastpHspList],
+        rows: &'c [PairwiseHit],
+    },
+    Kept(&'c HeldSearchHit),
 }
 
-/// What the held report of a call that makes its held reports itself reads (`BlastpXml::made`):
-/// the call's subjects and the names that it made of them before the first byte.
-struct CallRecords<'c> {
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the rounds hand their Searches on from the next step on"
+    )
+)]
+impl<'c> MadeSearch<'c> {
+    /// The `Search` that a call before kept, where this call makes its report.
+    fn kept(search: &'c HeldSearch) -> Self {
+        MadeSearch {
+            query: search.xml_query(),
+            hits: search.hits.iter().map(MadeHit::Kept).collect(),
+        }
+    }
+}
+
+/// What a held report reads where a call makes it (`BlastpXml::made`): the call's subjects and
+/// the names that it made of them before the first byte for the call's `Hit`s; for those that a
+/// call before kept, what they keep (`held_report::KeptRecords`).
+struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
 }
 
-impl<'c> HeldRecords for CallRecords<'c> {
-    type Search = CallSearch<'c>;
-    type Hit = CallHit<'c>;
+impl MadeRecords<'_> {
+    /// The names that `hit` shows, whose lookups the document posts where the report is made
+    /// (`StructuredXml::hold_hits`).
+    fn names<'h>(&'h self, hit: &'h MadeHit<'_>) -> Result<&'h SubjectNames> {
+        match *hit {
+            MadeHit::Call { s_idx, .. } => self.names.made(s_idx)?.names(),
+            MadeHit::Kept(hit) => Ok(&hit.names),
+        }
+    }
 
-    fn search<'s>(&'s self, search: &'s CallSearch<'c>) -> (XmlQuery<'s>, &'s [CallHit<'c>]) {
+    /// The call's `Search` `search` as a later call makes it (`HeldSearch`): its query's id,
+    /// title and length, and each `Hit` with the record, names, length and rows that the call
+    /// writes for it and its HSPs (copied: the call's hit lists and rows end with it).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the rounds hand their Searches on from the next step on"
+        )
+    )]
+    fn keep(&self, search: &MadeSearch<'_>) -> Result<HeldSearch> {
+        let XmlSubjects::Database {
+            ordinals, parsed, ..
+        } = self.subjects
+        else {
+            bail!("LOSAT internal error: a held report of -subject records is kept for later");
+        };
+        let hits = search
+            .hits
+            .iter()
+            .map(|hit| {
+                let MadeHit::Call { s_idx, lists, rows } = *hit else {
+                    bail!("LOSAT internal error: a kept Search of the held report is kept again");
+                };
+                Ok(HeldSearchHit {
+                    subject: parsed.get(s_idx).cloned().flatten(),
+                    ordinal: ordinals[s_idx],
+                    record: self.record(hit, None)?,
+                    names: Box::new(self.names(hit)?.clone()),
+                    len: self.subjects.length(s_idx),
+                    rows: rows.to_vec(),
+                    hsps: lists
+                        .iter()
+                        .flat_map(|hsp_list| &hsp_list.hsps)
+                        .cloned()
+                        .collect(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        let query = search.query;
+        Ok(HeldSearch {
+            id: query.id.to_vec(),
+            title: query.title.to_vec(),
+            len: query.len,
+            stats: query.stats,
+            message: query.message.map(<[u8]>::to_vec),
+            masks: query.masks.to_vec(),
+            result: query.result,
+            joins: query.joins_held,
+            hits,
+        })
+    }
+}
+
+impl<'c> HeldRecords for MadeRecords<'c> {
+    type Search = MadeSearch<'c>;
+    type Hit = MadeHit<'c>;
+
+    fn search<'s>(&'s self, search: &'s MadeSearch<'c>) -> (XmlQuery<'s>, &'s [MadeHit<'c>]) {
         (search.query, &search.hits)
     }
 
@@ -622,10 +711,14 @@ impl<'c> HeldRecords for CallRecords<'c> {
     // of its held reports too (`HitLoads::made` notes each `Hit`'s answer by its key), as
     // `BlastpDatabase::check_held_in` leaves a call's own `Hit`s to them: a `Hit` writes the record
     // that the call's reports write for its subject (`HitLoads::written_holder`), which the answer
-    // where NCBI makes the report gives.
-    fn record(&self, hit: &CallHit<'c>, answer: Option<HitLoad>) -> Result<HeldRecord> {
+    // where NCBI makes the report gives. A kept `Hit`'s answer was checked by `check_held_in`.
+    fn record(&self, hit: &MadeHit<'c>, answer: Option<HitLoad>) -> Result<HeldRecord> {
+        let s_idx = match *hit {
+            MadeHit::Call { s_idx, .. } => s_idx,
+            MadeHit::Kept(hit) => return KeptRecords.record(hit, answer),
+        };
         let written = match self.subjects {
-            XmlSubjects::Database { loads, .. } => loads.written_holder(hit.s_idx),
+            XmlSubjects::Database { loads, .. } => loads.written_holder(s_idx),
             XmlSubjects::Records { .. } => None,
         };
         let record = written.map_or(HeldRecord::Own, |(holder, line)| {
@@ -633,24 +726,35 @@ impl<'c> HeldRecords for CallRecords<'c> {
         });
         if answer.is_some_and(|answer| HeldRecord::written(answer) != record) {
             bail!(
-                "LOSAT internal error: the held report's Hit of subject {} writes another record \
-                 where NCBI makes the report",
-                hit.s_idx
+                "LOSAT internal error: the held report's Hit of subject {s_idx} writes another \
+                 record where NCBI makes the report"
             );
         }
         Ok(record)
     }
 
-    fn hit(&self, hit: &CallHit<'c>, _: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])> {
-        let names = self.names.made(hit.s_idx)?.names()?;
-        Ok((XmlHit::of(names, self.subjects.length(hit.s_idx)), hit.rows))
+    fn hit<'s>(
+        &'s self,
+        hit: &'s MadeHit<'c>,
+        record: HeldRecord,
+    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
+        match *hit {
+            MadeHit::Call { s_idx, rows, .. } => {
+                let names = self.names.made(s_idx)?.names()?;
+                Ok((XmlHit::of(names, self.subjects.length(s_idx)), rows))
+            }
+            MadeHit::Kept(hit) => KeptRecords.hit(hit, record),
+        }
     }
 
-    fn hsps(&self, hit: &CallHit<'c>, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
-        hit.lists
-            .iter()
-            .flat_map(|hsp_list| &hsp_list.hsps)
-            .try_for_each(each)
+    fn hsps(&self, hit: &MadeHit<'c>, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
+        match *hit {
+            MadeHit::Call { lists, .. } => lists
+                .iter()
+                .flat_map(|hsp_list| &hsp_list.hsps)
+                .try_for_each(each),
+            MadeHit::Kept(hit) => KeptRecords.hsps(hit, each),
+        }
     }
 }
 
@@ -660,7 +764,7 @@ fn call_hits<'c>(
     subjects: &XmlSubjects<'_>,
     hit_list: Option<&'c BlastpHitList>,
     rows: &'c [PairwiseHit],
-) -> Vec<CallHit<'c>> {
+) -> Vec<MadeHit<'c>> {
     let Some(hit_list) = hit_list else {
         return Vec::new();
     };
@@ -677,7 +781,7 @@ fn call_hits<'c>(
         let count: usize = lists.iter().map(|hsp_list| hsp_list.hsps.len()).sum();
         let start = first.min(rows.len());
         first += count;
-        CallHit {
+        MadeHit::Call {
             s_idx: lists[0].hsps[0].s_idx as usize,
             lists,
             rows: &rows[start..first.min(rows.len())],
@@ -725,10 +829,10 @@ fn make_kept<W: StructuredXml>(
         Some(_) => rows.query(last.q_idx)?,
         None => &[],
     };
-    let searches: Vec<CallSearch<'_>> = kept
+    let searches: Vec<MadeSearch<'_>> = kept
         .iter()
         .zip(earlier_rows.iter().map(Vec::as_slice).chain([last_rows]))
-        .map(|(search, rows)| CallSearch {
+        .map(|(search, rows)| MadeSearch {
             query: search.query,
             hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
         })
@@ -740,7 +844,7 @@ fn make_kept<W: StructuredXml>(
         thrown: None,
     };
     let made = made.iter().find(|made| made.at == at).unwrap_or(&none);
-    let records = CallRecords {
+    let records = MadeRecords {
         subjects: &xml.subjects,
         names,
     };
@@ -755,7 +859,7 @@ fn make_kept<W: StructuredXml>(
             // A held report's reads of the definition lines post nothing: psiblast and
             // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
             if posting && written.lookup_throws.is_none() {
-                texts.push(taxdb_printer.held_hit(names.made(hit.s_idx)?.names()?)?);
+                texts.push(taxdb_printer.held_hit(records.names(hit)?)?);
             }
             Ok(())
         },

@@ -7,7 +7,7 @@ use crate::report::blast_xml2::{Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::db_subject::{HeldKey, ShownBy, ShownInstead};
 
 /// The run of a psiblast search of a database of the sequences H (0) and S (1).
-fn run(matrix: &FormattingMatrix) -> XmlRun<'_> {
+pub(crate) fn run(matrix: &FormattingMatrix) -> XmlRun<'_> {
     XmlRun {
         program: "psiblast",
         app: "psiblast",
@@ -35,7 +35,7 @@ fn writer(kind: Xml2Kind) -> Xml2Writer {
 
 /// A writer of the test's run that holds each report until the next query's arrives
 /// (`Xml2Document::holds_back`: an iterative search).
-fn held_writer(kind: Xml2Kind) -> Xml2Writer {
+pub(crate) fn held_writer(kind: Xml2Kind) -> Xml2Writer {
     writer_of(kind, Some(crate::report::record::ProgramType::PsiBlast))
 }
 
@@ -59,7 +59,7 @@ fn writer_of(
 }
 
 /// An HSP of 10 letters at the starts of the query and of subject `s_idx`.
-fn hsp(s_idx: u32) -> BlastpHsp {
+pub(crate) fn hsp(s_idx: u32) -> BlastpHsp {
     BlastpHsp {
         num: 1,
         identity: 90.0,
@@ -91,7 +91,7 @@ fn hsp(s_idx: u32) -> BlastpHsp {
 }
 
 /// The rows of `hsp` with the subject's letters `subject`.
-fn row(hsp: &BlastpHsp, subject: &str) -> PairwiseHit {
+pub(crate) fn row(hsp: &BlastpHsp, subject: &str) -> PairwiseHit {
     let mut row = PairwiseHit::from(Hit {
         identity: hsp.identity,
         length: hsp.length,
@@ -167,12 +167,7 @@ impl HeldRecords for Records {
     type Hit = HeldSearchHit;
 
     fn search<'s>(&'s self, search: &'s HeldSearch) -> (XmlQuery<'s>, &'s [HeldSearchHit]) {
-        let id: &[u8] = match search.query {
-            0 => b"Query_1",
-            1 => b"Query_2",
-            query => panic!("no query {query} in the test's run"),
-        };
-        (search.xml_query((id, b"q2 T letters", 12)), &search.hits)
+        (search.xml_query(), &search.hits)
     }
 
     fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
@@ -181,7 +176,11 @@ impl HeldRecords for Records {
         })
     }
 
-    fn hit(&self, _: &HeldSearchHit, record: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])> {
+    fn hit<'s>(
+        &'s self,
+        _: &'s HeldSearchHit,
+        record: HeldRecord,
+    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
         Ok(match record {
             HeldRecord::Own => (Self::own_hit(), &self.own[..]),
             HeldRecord::Holder(holder, 0) if holder == DbSequence::of_unrestricted(0) => {
@@ -202,23 +201,47 @@ fn search(joins: bool) -> HeldSearch {
     let hit = || HeldSearchHit {
         subject: None,
         ordinal: 1,
+        record: HeldRecord::Own,
+        names: Box::new(own_names()),
+        len: 120,
+        rows: Records::new().own.to_vec(),
         hsps: vec![hsp(1)],
     };
     HeldSearch {
-        query: 0,
+        id: b"Query_1".to_vec(),
+        title: b"q2 T letters".to_vec(),
+        len: 12,
         stats: XmlStats::NONE,
         message: None,
         masks: Vec::new(),
-        searched: true,
+        result: ResultSet::Searched,
         joins,
         hits: vec![hit(), hit()],
+    }
+}
+
+/// S's own names, as the round that found its `Hit` wrote them (`Records::own_hit`).
+fn own_names() -> SubjectNames {
+    let hit = Records::own_hit();
+    SubjectNames {
+        id: hit.id.to_vec(),
+        title: hit.title.to_vec(),
+        accession: hit.accession.to_vec(),
+        taxid: 0,
+        taxonomy: UNNAMED.clone(),
+        descriptions: Vec::new(),
+        volume_taxids: Vec::new(),
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: None,
+        given_length: None,
     }
 }
 
 /// The `Search` of query `query` without rounds (`search`).
 fn query_search(query: usize) -> HeldSearch {
     HeldSearch {
-        query,
+        id: format!("Query_{}", query + 1).into_bytes(),
         ..search(false)
     }
 }
@@ -256,6 +279,16 @@ fn round_bytes(kind: Xml2Kind, hits: [(XmlHit<'_>, &[PairwiseHit]); 2]) -> Vec<u
 
 /// The bytes of the held report `search` made with the answers `answers`.
 fn held_bytes(kind: Xml2Kind, search: &HeldSearch, answers: Vec<HitLoad>) -> Result<Vec<u8>> {
+    held_bytes_of(kind, &Records::new(), search, answers)
+}
+
+/// The bytes of the held report `search` made with the answers `answers`, as `records` reads it.
+fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
+    kind: Xml2Kind,
+    records: &R,
+    search: &HeldSearch,
+    answers: Vec<HitLoad>,
+) -> Result<Vec<u8>> {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(&matrix);
     let mut document = writer(kind);
@@ -268,7 +301,7 @@ fn held_bytes(kind: Xml2Kind, search: &HeldSearch, answers: Vec<HitLoad>) -> Res
     let mut out = Vec::new();
     write_held_report(
         (&mut document, &run),
-        (&Records::new(), std::slice::from_ref(search)),
+        (records, std::slice::from_ref(search)),
         &made,
         (None, None),
         &mut out,
@@ -443,5 +476,39 @@ fn a_held_report_written_at_the_arrival_has_the_bytes_of_the_report_held_until_i
             String::from_utf8_lossy(&out),
             String::from_utf8_lossy(&today)
         );
+    }
+}
+
+// Line PS, PS15b-7 S3b1: a kept `Search` (`KeptRecords`, the form that a call hands on to the one
+// that makes its report) writes each `Hit` as the call that found it wrote it, where the answer at
+// the made point gives that record: the bytes of the round's report; another record is LOSAT's
+// error (the call that makes the report refuses such a load before, `check_held_in`). XML2 and
+// JSON alike.
+#[test]
+fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() {
+    let records = Records::new();
+    let holder = HitLoad::Shown(ShownInstead::new(
+        Some(DbSequence::of_unrestricted(0)),
+        ShownBy::Holder,
+        0,
+    ));
+    let search = search(false);
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let own = || (Records::own_hit(), &records.own[..]);
+        assert_eq!(
+            held_bytes_of(
+                kind,
+                &KeptRecords,
+                &search,
+                vec![HitLoad::Loaded, HitLoad::Placed]
+            )
+            .unwrap(),
+            round_bytes(kind, [own(), own()])
+        );
+        let other = held_bytes_of(kind, &KeptRecords, &search, vec![HitLoad::Loaded, holder]);
+        assert!(other
+            .unwrap_err()
+            .to_string()
+            .contains("writes another record"));
     }
 }

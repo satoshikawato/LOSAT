@@ -34,3 +34,116 @@ fn a_phi_result_joins_the_held_report_of_its_query() {
     );
     assert!(shows.iter().all(|show| show.label.is_none()));
 }
+
+// Line PS, PS15b-7 S3b1: a call's `Search` of a held database report kept for a later call
+// (`MadeRecords::keep`: the record, names, length, rows and HSPs that the call writes for each
+// `Hit`) writes, where that call makes the report, the bytes of the report that the call makes
+// itself from its hit list; a kept `Search` is not kept again. XML2 and JSON alike.
+#[test]
+fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
+    use super::super::held_report::tests::{held_writer, hsp, row, run};
+    use crate::report::blast_xml::matrix::FormattingMatrix;
+    use crate::report::blast_xml::{ResultSet, XmlTitles};
+    use crate::report::blast_xml2::Xml2Kind;
+    use crate::report::db_subject::{HeldKey, HitLoads, ParsedSubject};
+    use std::sync::Arc;
+    let set = crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(b"AAA00002".to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    let loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(crate::report::db_subject::RunThrow::every_row(
+            crate::report::db_subject::AfterThrow::EndsReport,
+        )),
+        [(true, vec![Some(0)])],
+        |rank: usize| parsed[rank].as_deref(),
+        |_, _| 0,
+    );
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[7],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 120,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+    };
+    let mut names = SubjectNameCache::new(&subjects);
+    names.get(0, "BLASTP").unwrap();
+    let list = BlastpHspList {
+        oid: 7,
+        query_index: 0,
+        hsps: vec![hsp(0), hsp(0)],
+        best_evalue: 1e-5,
+    };
+    let rows = [row(&hsp(0), "MKVLSAGIVG"), row(&hsp(0), "MKVLTAGIVG")];
+    let records = MadeRecords {
+        subjects: &subjects,
+        names: &names,
+    };
+    let call = MadeSearch {
+        query: XmlQuery {
+            id: b"Query_1",
+            title: b"q",
+            len: 12,
+            stats: XmlStats::NONE,
+            message: Some(b"m"),
+            result: ResultSet::Searched,
+            masks: &[],
+            joins_held: false,
+        },
+        hits: vec![MadeHit::Call {
+            s_idx: 0,
+            lists: std::slice::from_ref(&list),
+            rows: &rows,
+        }],
+    };
+    let kept = records.keep(&call).unwrap();
+    assert_eq!((kept.hits[0].ordinal, kept.hits[0].hsps.len()), (7, 2));
+    let made = HeldMade {
+        at: 1,
+        hits: vec![HeldKey::Key(0)],
+        answers: vec![HitLoad::Loaded],
+        thrown: None,
+    };
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let bytes = |search: &MadeSearch<'_>| {
+            let mut document = held_writer(kind);
+            let mut out = Vec::new();
+            write_held_report(
+                (&mut document, &run),
+                (&records, std::slice::from_ref(search)),
+                &made,
+                (None, None),
+                &mut out,
+                |_, _| Ok(()),
+            )
+            .unwrap();
+            document.hold_hits(Vec::new());
+            document.arrive(None);
+            document.finish(&mut out).unwrap();
+            out
+        };
+        let own = bytes(&call);
+        assert!(String::from_utf8_lossy(&own).contains("MKVLTAGIVG"));
+        assert_eq!(bytes(&MadeSearch::kept(&kept)), own);
+    }
+    assert!(records.keep(&MadeSearch::kept(&kept)).is_err());
+}

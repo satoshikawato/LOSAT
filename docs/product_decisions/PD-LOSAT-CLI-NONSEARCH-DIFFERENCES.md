@@ -189,8 +189,8 @@
   TAG-D; numbered after line RG-T items W2b and W2e's 1.52 (pull request #1934) and line RG-T item W2c's
   1.53 (pull request #1931))
   1.55 2026-12-05 (exception 5: a failed write of a post to the search programs' own `-logfile`
-  (a full disk, a file at its size limit, a closed pipe such as `-logfile /dev/stdout` whose reader
-  has gone), which NCBI BLAST+ 2.17.0 ends with exit code 0 (by the signal at a closed pipe), ends
+  (a disk that fills up during the run, a file at its size limit, a closed pipe such as
+  `-logfile /dev/stdout` whose reader has gone), which NCBI BLAST+ 2.17.0 ends with exit code 0 (by the signal at a closed pipe), ends
   the run with `BLAST failed to write output`, exit code 6, unless it already ends with an error,
   in the search programs and in LOSAT Web's search runs, where `-logfile /dev/full`, `/dev/fuse`
   and `/dev/net/tun` now fail their writes as the command line's files of them do (LOSAT Web lost
@@ -355,8 +355,8 @@ BLAST+.
    switch of its own; a run that posts nothing to a failing `-logfile`, and a failing standard error
    without `-logfile`, end as above. Since version 1.55 the search programs' own `-logfile`
    (blastn, blastp, blastx, tblastn, tblastx, psiblast, deltablast, rpsblast and rpstblastn, and
-   the search runs of LOSAT Web) is so too: a failed write of a post to it (a full disk, a file at
-   its size limit, `-logfile /dev/stdout` whose reader has closed the pipe, which ends NCBI by the
+   the search runs of LOSAT Web) is so too: a failed write of a post to it (a disk that fills up
+   during the run, a file at its size limit, `-logfile /dev/stdout` whose reader has closed the pipe, which ends NCBI by the
    signal) ends a run that would end with exit code 0 with `BLAST failed to write output`, exit
    code 6; a run that ends with an error keeps that error, a run that posts nothing to a failing
    `-logfile` ends as before, and a run whose writes succeed is unchanged: the same decision

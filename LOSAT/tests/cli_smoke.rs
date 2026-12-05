@@ -1464,6 +1464,9 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
     ];
     for (inputs, warning_to_log) in searches {
         let words = format!("{inputs} -outfmt 6");
+        // Each program's control starts with an empty log (the run appends to it), so that the
+        // log holds this program's post.
+        fs::write(&*log, "").expect("empty the control's log");
         let control = run(&words, &out, true, &log.to_string_lossy(), false);
         assert_eq!(control.status.code(), Some(0), "{inputs}: {control:?}");
         assert!(control.stderr.is_empty(), "{inputs}: {control:?}");

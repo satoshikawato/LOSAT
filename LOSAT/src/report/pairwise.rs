@@ -6797,9 +6797,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of one
         // with parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
         // `FoundRecords`).
-        let parsed = self
-            .found
-            .parsed_at(&self.report.parsed_subjects, || group_query(group), s_idx);
+        let parsed =
+            self.found
+                .parsed_at(&self.report.parsed_subjects, || group_query(group), s_idx);
         let (parsed, sources) = (&parsed[..], &self.report.subject_sources[..]);
         let database = self.database.is_some();
         write_subject_part(

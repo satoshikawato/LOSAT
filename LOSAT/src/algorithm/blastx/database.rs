@@ -1838,7 +1838,8 @@ impl ReportedSubjects {
         ordinal: usize,
         rank: usize,
     ) -> Option<crate::report::query_bioseq::ShownQuery<'_>> {
-        self.found_view().shown_query(ordinal, *self.ordinals.get(rank)?)
+        self.found_view()
+            .shown_query(ordinal, *self.ordinals.get(rank)?)
     }
 
     /// Whether the scope finds or describes some reported sequence as a query

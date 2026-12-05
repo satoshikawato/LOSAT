@@ -1896,8 +1896,25 @@ test('the dot plot: the section shows its plot only as it comes near the window,
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(section.getByTestId('dotplot')).toHaveCount(0);
   }
-  // Back on Hits, the section brought into view: the plot is there, drawn.
-  await show(page, 'dotplot');
+  // Back on Hits, the window at its top: the section is far again, and the plot is not there.
+  await show(page, 'hits');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(section.getByTestId('dotplot')).toHaveCount(0);
+  // The section scrolled to: the scroll event runs in the frame that shows the scroll, before that frame's animation
+  // frames, and mounts the plot, which draws its first frame in that frame. The observer alone reports in a task
+  // after the frame, so the plot is not drawn by the next animation frame. No time is read: only the order of frames.
+  const drawn = await section.evaluate(
+    (element) =>
+      new Promise<string | null>((resolve) => {
+        window.scrollBy(0, element.getBoundingClientRect().top);
+        requestAnimationFrame(() =>
+          resolve(element.querySelector<HTMLElement>('[data-testid="dotplot-canvas"]')?.dataset['drawn'] ?? null),
+        );
+      }),
+  );
+  expect(drawn ?? 'no canvas', 'the plot is drawn in the frame of the scroll that brought the section near').toMatch(/^[1-9]/);
+  // And it stays: the section in view, the plot there, drawn.
   await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
 });
 

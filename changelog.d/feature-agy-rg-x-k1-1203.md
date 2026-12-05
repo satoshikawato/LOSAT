@@ -9,4 +9,4 @@
   time with 0.42 to 0.70 times the memory; a 400 kb genome against yeast proteins takes 0.90 times the time with
   1.08 times the memory (0.37 times NCBI's). BLASTX at `-word_size` 2 and 3 keeps its time and memory.
   `LOSAT_X_BXCLUTCAP` is removed; `LOSAT_X_BXW4CAP` now covers these tables.
-  <!-- W4 numbers: parent adds after the -word_size 4 A/B -->
+  BLASTX at `-word_size` 4 keeps its speed and memory.

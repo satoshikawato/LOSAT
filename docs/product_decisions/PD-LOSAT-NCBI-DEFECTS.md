@@ -6574,7 +6574,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   sequence, in BLASTP, BLASTN and TBLASTX alike (rows `db.pd.q1c.bp.clash.before.b1.5`,
   `db.pd.q1c.bn.clash.before.b1.5` and `db.pd.q1c.tx.clash.before.b1.5`, of which only BLASTP's query is the longer); in
   RPSBLAST it writes the profile's record (item X7-2f). psiblast's XML2 and JSON reports (13 to 16) of a FASTA query
-  against a database, and deltablast's of the last query of each query batch, which NCBI makes after it drops the query from its scope, write the database sequence that holds
+  against a database, and deltablast's of the report that ends each query batch (the batch's last query's; with `-num_iterations 0` and several queries read together, the first query's later rounds where its round 1 has alignments), which NCBI makes after it drops the query from its scope, write the database sequence that holds
   the query's Seq-id as the query: its Seq-id, generated title and letters at the query's positions, and the Hits written
   after the drop show that sequence (decisions XT-X7-2c-4 and XT-X7-2c-5, rows `db.ps15b4.r.nzp.self.15` and `.16`,
   `db.dl15b6.r.nzp.self.it1.15`, `db.dl15b6.r.nzp.last.it1.16`, `db.dl15b6.r.dom.q2nd0.15` and `db.dl15b6.r.dom.qpd.16`).

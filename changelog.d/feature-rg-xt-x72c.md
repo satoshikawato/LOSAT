@@ -20,5 +20,6 @@
   `-parse_deflines`, as NCBI BLAST+ shows that query for it; `deltablast -show_domain_hits` refuses
   a main-database sequence whose id the domain database also holds.
   `deltablast -show_domain_hits` with `-outfmt 13` to `16` now writes a domain database sequence
-  that has the query's id (or its form without the version) in the report of a batch's last query,
-  as NCBI BLAST+ does, where it was refused.
+  that has the query's id (or its form without the version) in the report that ends a query batch
+  (its last query's; with `-num_iterations 0` and several queries read together, the first query's
+  later rounds where its round 1 has alignments), as NCBI BLAST+ does, where it was refused.

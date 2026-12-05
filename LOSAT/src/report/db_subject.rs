@@ -7308,11 +7308,6 @@ impl RecordHits {
         }
     }
 
-    /// Whether the record `index` has hits so far.
-    fn holds(&self, index: usize) -> bool {
-        self.with_hits.get(index).copied().unwrap_or(false)
-    }
-
     /// The records with hits so far, with the kind keys of those of them with parsed ids in
     /// `records` (the run's records, by the same subject indices), each key with the least record
     /// that holds it.
@@ -7354,6 +7349,9 @@ impl FormatRecordHits {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (`s_PreFetchSeqs`
 // counts the Seq-aligns of one batch's results)
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:304-312 (the archive in place of
+// the prefetch and the reports; blastp_app.cpp:280-288, blastx_app.cpp:283-291,
+// tblastn_app.cpp:294-302 and tblastx_app.cpp:197-205 alike)
 /// LOSAT's refusal (`refuse_weak_records`) of the `-subject` records `records` in a run's reports
 /// whose lookups are `lookups` (`RecordLookups::of` the format): the archive's, of all the records;
 /// otherwise per query batch of `batches`, the run's batches in order (or those of a call, whose
@@ -7377,6 +7375,16 @@ impl FormatRecordHits {
 /// the records beyond its `-max_target_seqs` cut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/
 /// probe/`, pscut; line DBID item s7wk-pscut); the reads of its PSSM are `refuse_weak_reads`'s.
 /// Where no batch reads one by one (the default prefetch), nothing is refused.
+///
+/// The archive's (outfmt 11) batches load nothing that stays, unless their prefetch runs before it
+/// (`refuse_archive_reads`): `WriteArchive`'s own lookups do not, and these programs make no PSSM.
+/// `earlier`, the records with hits of the run's earlier batches, are held then only where the
+/// batches prefetch, which in an archive's run is the run's one answer for every batch
+/// (`common::database::PrefetchFormat`: never for blastn, blastp, blastx, tblastn and tblastx,
+/// whose applications write the archive in place of the prefetch and the reports). Line DBID item
+/// s7wk-a11's probe cells n2, n3 and nub (`blastdb-ids-20261021/R/ad70/a11/i1/probe/`), NCBI's
+/// bytes: blastn's later call (BATCH_SIZE=1, or the call of the epilog) had taken the earlier
+/// batches' records for loaded and refused.
 pub fn refuse_weak_batches(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
@@ -7384,6 +7392,14 @@ pub fn refuse_weak_batches(
     batches: impl IntoIterator<Item = (bool, SeqAlignReads)>,
     program: &str,
 ) -> anyhow::Result<()> {
+    let batches: Vec<(bool, SeqAlignReads)> = batches.into_iter().collect();
+    let mut none_held = RecordHits::default();
+    let earlier =
+        if lookups == RecordLookups::Archive && batches.iter().all(|(one_by_one, _)| *one_by_one) {
+            &mut none_held
+        } else {
+            earlier
+        };
     refuse_weak_reads(
         records,
         Some(lookups),
@@ -7430,17 +7446,33 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
-    if lookups == Some(RecordLookups::Archive) {
-        return refuse_archive_reads(records, earlier, &batches, program);
-    }
-    if !batches
-        .iter()
-        .any(|(one_by_one, _, pssm)| *one_by_one && (lookups.is_some() || !pssm.is_empty()))
+    // The archive's list of the records (`archive_listed`), which each batch's archive writes.
+    let mut archive = match lookups {
+        Some(RecordLookups::Archive) => Some(ArchiveCheck {
+            listed: archive_listed(records, program)?,
+            checked: None,
+        }),
+        _ => None,
+    };
+    if archive.is_none()
+        && !batches
+            .iter()
+            .any(|(one_by_one, _, pssm)| *one_by_one && (lookups.is_some() || !pssm.is_empty()))
     {
         return Ok(());
     }
     let mut held = HeldBefore::of(earlier.keyed(records));
     for (one_by_one, reads, pssm) in batches {
+        if let Some(archive) = archive.as_mut() {
+            refuse_archive_reads(
+                records,
+                archive,
+                &mut held,
+                (one_by_one, &reads, &pssm),
+                program,
+            )?;
+            continue;
+        }
         if one_by_one {
             refuse_batch_reads(records, &held, (&reads, lookups), &pssm, program)?;
         }
@@ -7449,22 +7481,36 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     Ok(())
 }
 
+/// The archive's list of a call's records (`archive_listed`) and the number of the call's held
+/// records at its last check of the loads before it (`refuse_archive_reads`; `None` before the
+/// first): a batch whose archive follows no new load gives the check's answer again.
+struct ArchiveCheck {
+    listed: Vec<usize>,
+    checked: Option<usize>,
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-311
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:715-772
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
-/// `refuse_weak_reads` of an archive (outfmt 11; `records` the call's, as `archive_listed`, the
-/// run's for psiblast, whose calls hold every `-subject` record; `earlier` the records that the
-/// run's earlier calls read). Each `WriteArchive` looks every record up in file order
-/// (`archive_listed`, which also refuses where NCBI's choice is not sure), after which NCBI's
-/// scope holds, until the archive ends, the records that it lists as themselves; LOSAT writes
-/// what it lists.
+/// `refuse_weak_reads`'s step of one query batch of an archive (outfmt 11; `records` the call's,
+/// as `archive_listed`, the run's for psiblast, whose calls hold every `-subject` record): the
+/// batch reads one by one or not, with its reads and its PSSM's (`refuse_weak_reads`'s), and
+/// `held` holds the records loaded before it (`earlier`, the run's earlier calls' loads, and the
+/// call's earlier batches'). Each batch's `WriteArchive` looks every record up in file order
+/// (`archive_listed`, of `archive`, which also refuses where NCBI's choice is not sure), after
+/// which NCBI's scope holds, until the archive ends, the records that it lists as themselves;
+/// LOSAT writes what it lists.
 /// Two reads around it are not of that model:
 /// - psiblast's prefetch, which runs before its archive only at `PRE_FETCH_SEQS_LIMIT=2147483647`
 ///   (`s_PreFetchSeqs` takes `INT_MAX` before `s_IsPrefetchFormat`, which leaves the archive out;
 ///   `common::database::PrefetchFormat`): a batch that does not read one by one loads the records
-///   with hits of its Seq-aligns at once, each as itself, before the archive looks the records
-///   up, and those of the run's earlier calls stay loaded (`earlier`), unlike the archive's own
-///   reads. A loaded record is then listed as itself, and a record that is not finds a loaded one
+///   with hits of its Seq-aligns at once, each as itself, before its archive looks the records
+///   up, and those of the run's earlier calls and of the call's earlier batches stay loaded
+///   (`held`), unlike the archive's own reads. Each batch's archive follows the loads before it,
+///   not those of the call's later batches (x.ps.i1.VU.A.pm, two queries in one call: the first
+///   query's archive follows the load of `pir||ABCD` alone and lists it for `pir|ABCD|` too,
+///   which LOSAT, checking the call's loads together, listed as itself; line DBID s7dl fix 5,
+///   D2). A loaded record is then listed as itself, and a record that is not finds a loaded one
 ///   weakly wherever it stands in the file. Refused where that can list a record otherwise than
 ///   `archive_listed`: a loaded record that it lists as another, or a record that is not loaded
 ///   whose best id finds weakly a loaded record other than one before it that it lists as itself
@@ -7474,7 +7520,8 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
 /// - a PSSM made after the archive (`-save_pssm_after_last_round`; `batches` as
 ///   `refuse_weak_reads`'s, the PSSM's reads in a batch that reads one by one), whose read of each
 ///   subject that it includes finds, for a record that the archive lists as another, that record
-///   and takes its letters: refused. deltablast writes its archive after a PSSM of subjects only
+///   and takes its letters: refused. Its reads stay loaded for the later batches' archives.
+///   deltablast writes its archive after a PSSM of subjects only
 ///   where `-num_iterations` is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s
 ///   empty reference), so its later calls' one record (`records`) never meets such a read.
 ///
@@ -7493,52 +7540,54 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
 /// itself.
 fn refuse_archive_reads(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    earlier: &RecordHits,
-    batches: &[(bool, SeqAlignReads, Vec<usize>)],
+    archive: &mut ArchiveCheck,
+    held: &mut HeldBefore<'_>,
+    (one_by_one, reads, pssm): (bool, &SeqAlignReads, &[usize]),
     program: &str,
 ) -> anyhow::Result<()> {
-    let listed = archive_listed(records, program)?;
-    // The records that a prefetch loaded before this call's archive: the run's earlier calls' and
-    // those of the call's batches that do not read one by one.
-    let mut loaded: Vec<bool> = (0..records.len())
-        .map(|index| earlier.holds(index))
-        .collect();
-    for (_, reads, _) in batches.iter().filter(|(one_by_one, _, _)| !*one_by_one) {
-        for index in reads.iter() {
-            if let Some(load) = loaded.get_mut(index) {
-                *load = true;
-            }
-        }
+    // The prefetch of a batch that does not read one by one loads its records before its archive;
+    // the archive's own lookups stay in no later batch's scope.
+    if !one_by_one {
+        held.add(records, reads.iter());
     }
-    refuse_loaded_before_archive(records, &listed, &loaded, program)?;
-    let listed_as_other = batches
+    if archive.checked != Some(held.call_held.len()) {
+        refuse_loaded_before_archive(records, &archive.listed, held, program)?;
+        archive.checked = Some(held.call_held.len());
+    }
+    let listed = &archive.listed;
+    let listed_as_other = pssm
         .iter()
-        .flat_map(|(_, _, pssm)| pssm)
         .find_map(|&index| Some((index, *listed.get(index).filter(|&&found| found != index)?)));
-    match listed_as_other {
-        Some((index, found)) => Err(weak_refusal(
+    if let Some((index, found)) = listed_as_other {
+        return Err(weak_refusal(
             records,
             index,
             found,
             PSSM_AFTER_ARCHIVE,
             program,
-        )),
-        None => Ok(()),
+        ));
     }
+    // The PSSM's reads stay loaded for the later batches' archives.
+    held.add(records, pssm.iter().copied());
+    Ok(())
 }
 
-/// `refuse_archive_reads`'s refusal of the records that a prefetch loaded before the archive
-/// (`loaded`, by subject index), where NCBI's listing may differ from `listed` (`archive_listed`
-/// of `records`): a loaded record listed as another (NCBI lists it as itself), and a record that
-/// is not loaded whose best id finds weakly (`seqid::relation::weak_keys` among the loaded
-/// records' `kind_keys`) a loaded record that `archive_listed` does not find for it, one after it
-/// or one before it that it lists as another (NCBI's scope holds every loaded record).
+/// `refuse_archive_reads`'s refusal of the records loaded before a batch's archive (those that
+/// `held` holds), where NCBI's listing may differ from `listed` (`archive_listed` of `records`): a
+/// loaded record listed as another (NCBI lists it as itself), and a record that is not loaded
+/// whose best id finds weakly (`seqid::relation::weak_keys` among the loaded records'
+/// `kind_keys`) a loaded record that `archive_listed` does not find for it, one after it or one
+/// before it that it lists as another (NCBI's scope holds every loaded record).
 fn refuse_loaded_before_archive(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     listed: &[usize],
-    loaded: &[bool],
+    held: &HeldBefore<'_>,
     program: &str,
 ) -> anyhow::Result<()> {
+    let loaded: Vec<bool> = (0..records.len()).map(|index| held.holds(index)).collect();
+    if !loaded.contains(&true) {
+        return Ok(());
+    }
     let is_loaded = |index: usize| loaded.get(index).copied().unwrap_or(false);
     if let Some(index) = (0..listed.len()).find(|&index| is_loaded(index) && listed[index] != index)
     {
@@ -7948,9 +7997,11 @@ impl<'e> HeldBefore<'e> {
         }
     }
 
-    /// Whether the record `index` is held.
+    /// Whether the record `index` is held: the one answer of the refusals' reads
+    /// (`refuse_batch_reads`) and of the archive's loads (`refuse_loaded_before_archive`).
     fn holds(&self, index: usize) -> bool {
-        self.earlier.holds(index) || self.call_held.contains(&index)
+        self.earlier.with_hits.get(index).copied().unwrap_or(false)
+            || self.call_held.contains(&index)
     }
 
     /// The least held record that holds the kind key `key`.

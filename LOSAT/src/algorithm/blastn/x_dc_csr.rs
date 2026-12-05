@@ -134,7 +134,7 @@ pub(super) fn count_qs_ahead() {
 pub fn print_summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_TIMING").is_some() && load(&BUILDS) > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] disc_lookup_csr: builds={} parallel={} words={} qs_ahead={}",
             load(&BUILDS),
             load(&BUILDS_ON_POOL),

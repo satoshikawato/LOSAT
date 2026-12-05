@@ -57,8 +57,9 @@ pub(super) enum Stop {
         after: Box<Stop>,
     },
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`):
-    /// the retrieval ends at once, exit status 0, no message. Any other failed write is
-    /// dropped by the `OutputFile` and the retrieval goes on.
+    /// the retrieval ends at once; the stop's status is 0, and the run's end makes it `BLAST failed
+    /// to write output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04). Any other
+    /// failed write is dropped by the `OutputFile` and the retrieval goes on.
     ClosedPipe,
 }
 
@@ -744,8 +745,9 @@ pub(super) fn parse_target_with(text: &[u8], flags: u32) -> Result<ParsedSeqId, 
 /// A failed write leaves NCBI's `ostream` bad and the run goes on (`OutputFile`): the later
 /// entries are still looked up and their errors posted, and the exit status is theirs (NCBI
 /// 2.17.0 with `-out /dev/full` and an id that is not found after it: `Skipped`, exit status 1;
-/// review 2 of line RG item K1, F3). A closed pipe ends the retrieval at once, with exit
-/// status 0 and no message, where SIGPIPE ends NCBI's (`Stop::ClosedPipe`): at NCBI's write
+/// review 2 of line RG item K1, F3). A closed pipe ends the retrieval at once, where
+/// SIGPIPE ends NCBI's (`Stop::ClosedPipe`; the run's end makes it `BLAST failed to write
+/// output`, exit status 6, as for the other tools): at NCBI's write
 /// that meets it, which a diagnostic makes first (`Diag`, `cerr`'s tie to `cout`), so the
 /// messages before that write are written and none after.
 pub(super) fn process(

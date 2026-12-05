@@ -4096,7 +4096,12 @@ impl TseFeatureIndex {
     /// comes before its start being empty. With the stop before the start and a Bioseq of
     /// circular topology, or none, the iterator searches the two ranges the origin splits it
     /// into (`crange_pos`): from the start to the Bioseq's end, and from 0 to the stop, the
-    /// start's first on the minus strand; with no Bioseq the second is empty (no length).
+    /// start's first on a reverse strand (minus or both-rev); with no Bioseq the second is empty
+    /// (no length). The ranges keep the location's strand also where the search ignores strands
+    /// (`IGNORE_STRAND`, the gene of an automatic title): so on minus the two ranges do not go
+    /// back, and on both-rev they do. Ignoring strands tests candidates without their strands
+    /// (`feat_ci_collects_impl`), and on a Bioseq that is not circular it swaps the ends of a
+    /// range whose stop comes before its start.
     /// Without a Bioseq the iterator searches the unresolved Seq-ids with the location's own
     /// map (`handle_range_map`). A top level that reads no range (`QueryReads::Other`, a bond)
     /// on one Seq-id searches the whole range on the location's strand; an `equiv` is refused. Gives the throw of a read (`LocThrow`); refuses an empty range
@@ -4145,13 +4150,12 @@ impl TseFeatureIndex {
                 };
                 let first = (0, crange_pos(stop.wrapping_add(1)));
                 let second = (crange_pos(start), len);
-                let eff_strand = if IGNORE_STRAND { 0 } else { strand };
                 if is_reverse_strand(strand) {
-                    hr.add(second, eff_strand, true, false);
-                    hr.add(first, eff_strand, true, false);
+                    hr.add(second, strand, true, false);
+                    hr.add(first, strand, true, false);
                 } else {
-                    hr.add(first, eff_strand, true, false);
-                    hr.add(second, eff_strand, true, false);
+                    hr.add(first, strand, true, false);
+                    hr.add(second, strand, true, false);
                 }
             }
             QueryReads::At { .. } if bio.is_none() => {
@@ -4179,16 +4183,10 @@ impl TseFeatureIndex {
                 if range.0 >= range.1 && has_ref {
                     return Err(Thrown::Unmodeled(QUERY_EMPTY_WALK));
                 }
-                let eff_strand = if IGNORE_STRAND { 0 } else { strand };
-                hr.add(range, eff_strand, true, false);
+                hr.add(range, strand, true, false);
             }
             QueryReads::Other | QueryReads::Equiv => {
-                let eff_strand = if IGNORE_STRAND {
-                    0
-                } else {
-                    self.loc_strand(loc)
-                };
-                hr.add(RANGE_WHOLE, eff_strand, true, false)
+                hr.add(RANGE_WHOLE, self.loc_strand(loc), true, false)
             }
         }
         Ok(OverlapQuery {
@@ -4199,9 +4197,9 @@ impl TseFeatureIndex {
 
     /// What LOSAT does not model of the search of the feature iterator `query` on Bioseq `bi`
     /// (`HandleRangeOn::query_odd`), from the handles of its map of ranges there: the map of
-    /// `loc`, the location searched, when it is under more than one Seq-id or on a Seq-id with
-    /// no Bioseq; else one range, or the two that a location over the origin of a circular
-    /// Bioseq splits into, which on one strand do not go back (`overlap_query`). The ranges of
+    /// `loc`, the location searched, when it is under more than one Seq-id; else one range, or
+    /// the two that a location over the origin of a circular Bioseq splits into, which go back
+    /// only on both-rev (`overlap_query`). The ranges of
     /// the candidates order them as such.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1034-1097
@@ -4228,15 +4226,10 @@ impl TseFeatureIndex {
     }
 
     /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` for the feature
-    /// iterator on `query_loc` (`AddGenesForCds`, `feat_ci_collects`). It never throws; the
-    /// `Result` stays for the callers that read it with `?`.
-    fn cfeat_tree_collects(
-        &self,
-        query_loc: &CompactLoc,
-        cand_loc: &CompactLoc,
-    ) -> Result<bool, Thrown> {
+    /// iterator on `query_loc` (`AddGenesForCds`, `feat_ci_collects`).
+    fn cfeat_tree_collects(&self, query_loc: &CompactLoc, cand_loc: &CompactLoc) -> bool {
         let query = self.handle_range_map(query_loc, false);
-        Ok(self.feat_ci_collects(&query, cand_loc, false, false))
+        self.feat_ci_collects(&query, cand_loc, false, false)
     }
 
     /// `CHandleRange::GetStrandsFlag` of all the handles of `loc`.
@@ -4376,8 +4369,8 @@ impl TseFeatureIndex {
             if own.is_some_and(|o| std::ptr::eq(o, g)) {
                 continue;
             }
-            if self.cfeat_tree_collects(&cds.loc, &g.loc)?
-                || self.cfeat_tree_collects(&m.loc, &g.loc)?
+            if self.cfeat_tree_collects(&cds.loc, &g.loc)
+                || self.cfeat_tree_collects(&m.loc, &g.loc)
             {
                 alone = false;
                 break;
@@ -4415,7 +4408,7 @@ impl TseFeatureIndex {
                 let rank = !m.segment;
                 if best.is_some_and(|b| b.0 || !rank)
                     || here.is_some_and(|h| (h.0 && !rank) || h.1 == mi)
-                    || !self.cfeat_tree_collects(&cds.loc, &m.loc)?
+                    || !self.cfeat_tree_collects(&cds.loc, &m.loc)
                 {
                     continue;
                 }
@@ -4442,9 +4435,13 @@ impl TseFeatureIndex {
     /// neither, which suppresses the gene: the CDS has no gene); else the gene of the overlap
     /// scan of the parent's own ranges (`overlap_gene`), which is none when no gene holds it.
     /// The scan of a parent with the range and trans-splicing of the CDS is the CDS's own.
-    /// LOSAT refuses a Gene-ref that names several genes of the tree, and a parent it does not
-    /// scan (its strand or place differs from the CDS's, or the CDS is not inside it), whose
-    /// gene is the CDS's own when no other gene touches them.
+    /// LOSAT refuses two parents alike under one Feat-id (`named_mrna`), a Gene-ref that names
+    /// several genes of the tree, an mRNA that names a segment of the tree, and a parent it does
+    /// not scan (its strand or place differs from the CDS's, the CDS is not inside it, LOSAT does
+    /// not read its ends, or it has cross-references with other data) where the CDS names a
+    /// gene, the CDS or the parent is trans-spliced, or another gene touches them
+    /// (`best_gene_for_cds`). Else such a parent gives the CDS its own gene where that gene holds
+    /// the parent, and no gene where it does not.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1408-1426,1493-1560
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2059,2106-2232,2737-2759
@@ -4460,7 +4457,7 @@ impl TseFeatureIndex {
             for fid in &m.feat_id_xrefs {
                 for &si in self.mrna_by_feat_id.get(fid).into_iter().flatten() {
                     let seg = &self.mrnas[si];
-                    if seg.segment && self.cfeat_tree_collects(&cds.loc, &seg.loc)? {
+                    if seg.segment && self.cfeat_tree_collects(&cds.loc, &seg.loc) {
                         return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
                     }
                 }
@@ -4469,8 +4466,8 @@ impl TseFeatureIndex {
         for fid in &m.feat_id_xrefs {
             for &gi in self.gene_by_feat_id.get(fid).into_iter().flatten() {
                 let g = &self.genes[gi];
-                if self.cfeat_tree_collects(&m.loc, &g.loc)?
-                    && self.cfeat_tree_collects(&cds.loc, &g.loc)?
+                if self.cfeat_tree_collects(&m.loc, &g.loc)
+                    && self.cfeat_tree_collects(&cds.loc, &g.loc)
                 {
                     return Ok(MrnaChain::Gene(gi));
                 }
@@ -7243,8 +7240,8 @@ impl HandleRange {
     /// range that starts before (after, on minus) the last non-empty one makes the location
     /// `circular`, whose ranges from then on go to the minus total. With `more` (a segment of
     /// the master that the location skips), the range sets `more_before` and `more_after` where
-    /// it is the first or the strands differ, and `more_after` where it goes on in one strand
-    /// without turning back.
+    /// it is the first or the handle already holds ranges on two strands, and `more_after` where
+    /// it goes on in the handle's one strand and neither it nor an earlier range turned back.
     fn add(&mut self, range: (u64, u64), strand: i32, circular_test: bool, more: bool) {
         match self.ranges.first().copied() {
             Some((_, first)) if self.single_strand => {
@@ -8839,10 +8836,12 @@ const QUERY_THROWS: &str = "starts from a location whose start, stop or strand L
      read (one with a feat part, a mix of null locations only, or packed points without points)";
 
 const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (the \
-     search by a CDS location whose ranges go back on the strand of a Seq-id: one under more than \
-     one Seq-id or on a Seq-id with no Bioseq, or one on the strand both-rev over the origin of a \
-     circular Bioseq; a location that goes back with no piece after it; or a location NCBI \
-     splits at the origin of a circular Bioseq whose inst has no length)";
+     search by a feature location, a CDS's or one whose gene an automatic title looks up, whose \
+     ranges go back on the strand of a Seq-id: one under more than one Seq-id, or one on the \
+     strand both-rev over the origin of a circular Bioseq, which the source of a CDS on the \
+     strand both is looked up again by, the reverse complement of the CDS; a location \
+     that goes back with no piece after it; or a location NCBI splits at the origin of a \
+     circular Bioseq whose inst has no length)";
 const FEAT_MAPPED: &str = "orders features that NCBI maps from the parts of a sequence map onto \
      the Bioseq, by the converted range, which LOSAT does not map";
 const FEAT_LOC_REF: &str = "orders a feature whose location has a piece that is a reference to \

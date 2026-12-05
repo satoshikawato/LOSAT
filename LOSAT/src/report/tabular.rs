@@ -1344,7 +1344,7 @@ pub fn failed_database_subject(
             } else {
                 "lookup"
             },
-            String::from_utf8_lossy(exception.get_msg())
+            crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
         (None, Some(subject)) if subject.scope_finds_none() => format!(
             "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",
@@ -3193,6 +3193,59 @@ pub fn union_length(ranges: &mut [(u64, u64)]) -> usize {
         total += end - start + 1;
     }
     total as usize
+}
+
+/// What the rows of one hit list of a query's tabular report show for `qcovs` and `qcovus`
+/// (`subject_coverage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubjectCoverage {
+    /// The coverage of the HSPs of the lists of this range, the first of which is this one.
+    Group(std::ops::Range<usize>),
+    /// The coverage of the group's first list.
+    Kept,
+    /// `N/A`.
+    Unset,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
+/// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
+/// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
+/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
+/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
+/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
+/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
+/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
+/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+pub fn subject_coverage<T>(
+    lists: &[T],
+    subject_of: impl Fn(&T) -> Option<usize>,
+    joins: impl Fn(usize, usize) -> bool,
+    copies: impl Fn(usize, usize) -> bool,
+) -> Vec<SubjectCoverage> {
+    let mut coverage = vec![SubjectCoverage::Unset; lists.len()];
+    for range in super::blast_xml::hit_ranges(lists, &subject_of, joins) {
+        let mut previous = subject_of(&lists[range.start]);
+        let mut kept = true;
+        for (index, list) in lists
+            .iter()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start + 1)
+        {
+            let Some(s_idx) = subject_of(list) else {
+                continue;
+            };
+            kept &= previous.is_some_and(|previous| previous == s_idx || copies(previous, s_idx));
+            if kept {
+                coverage[index] = SubjectCoverage::Kept;
+            }
+            previous = Some(s_idx);
+        }
+        let start = range.start;
+        coverage[start] = SubjectCoverage::Group(range);
+    }
+    coverage
 }
 
 /// The query coverage of the HSPs of one subject in percent cut to an integer (`qcovhsp`), the

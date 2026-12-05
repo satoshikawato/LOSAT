@@ -391,7 +391,11 @@ enum QueryInput {
 /// BLAST+ 2.17.0's run of the same command at `ncbi_limit` (`tests/fixtures/wait_points/<id>.{so,
 /// err}`, `ncbi` its exit status or `Err(signal)`). LOSAT runs at the limit that cuts its words of
 /// NCBI's bytes at the same place: NCBI's limit plus the bytes LOSAT's words add to NCBI's
-/// standard output. `Err` names every difference in the exit, standard output and standard error.
+/// standard output. With `write_failure`, NCBI's run ends with exit status 0 although the write of
+/// its report failed: LOSAT's ends with exit status 6 and "BLAST failed to write output" after
+/// NCBI's standard error (`cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04:
+/// a failed write never ends with exit status 0), its standard output NCBI's. `Err` names every
+/// difference in the exit, standard output and standard error.
 fn size_limit_run(
     id: &str,
     query: &[u8],
@@ -399,6 +403,7 @@ fn size_limit_run(
     outfmt: &str,
     ncbi_limit: usize,
     ncbi: Result<i32, i32>,
+    write_failure: bool,
 ) -> Result<(), String> {
     use std::os::unix::process::ExitStatusExt;
     let frozen = |name: &str| {
@@ -407,13 +412,39 @@ fn size_limit_run(
     };
     let (ncbi_so, ncbi_err) = (frozen("so"), frozen("err"));
     let expected_so = temp_support::expected_losat_bytes(ncbi_so.clone());
-    let expected_err = temp_support::expected_losat_bytes(ncbi_err.clone());
+    let mut expected_err = temp_support::expected_losat_bytes(ncbi_err.clone());
+    let expected_end = match write_failure {
+        false => ncbi,
+        true => {
+            assert_eq!(
+                ncbi,
+                Ok(0),
+                "{id}: NCBI's exit status of a write-failure row"
+            );
+            expected_err.extend_from_slice(b"BLAST failed to write output\n");
+            Ok(6)
+        }
+    };
     let limit = ncbi_limit + expected_so.len() - ncbi_so.len();
     // NCBI's standard error cut at its limit has no counterpart at a shifted limit.
     assert!(
         ncbi_err.len() < ncbi_limit || limit == ncbi_limit,
         "{id}: NCBI's standard error is cut at its limit: freeze the row at another limit"
     );
+    // NCBI's standard error cut at its limit is the start of NCBI's text for an exception that
+    // nothing catches (`report::ostream::TERMINATE_TEXT`), which LOSAT writes in its words: the
+    // words of NCBI's whole text, cut at LOSAT's limit.
+    if ncbi_err.len() == ncbi_limit {
+        const TERMINATE_TEXT: &[u8] = b"terminate called after throwing an instance of \
+'std::__ios_failure'\n  what():  basic_ios::clear: iostream error\n";
+        assert!(
+            TERMINATE_TEXT.starts_with(&ncbi_err),
+            "{id}: NCBI's standard error cut at its limit is not its text for an exception \
+             that nothing catches"
+        );
+        expected_err = temp_support::expected_losat_bytes(TERMINATE_TEXT.to_vec());
+        expected_err.truncate(limit);
+    }
     let dir = temp_support::unique_dir(id);
     let query_file = dir.path().join("query.fna");
     std::fs::write(&query_file, query).expect("query file");
@@ -457,8 +488,10 @@ fn size_limit_run(
     let status = child.wait().expect("wait for losat");
     let mut differences = Vec::new();
     let ended = status.code().ok_or_else(|| status.signal().unwrap_or(0));
-    if ended != ncbi {
-        differences.push(format!("{id}: ended {ended:?}, NCBI {ncbi:?}"));
+    if ended != expected_end {
+        differences.push(format!(
+            "{id}: ended {ended:?}, expected {expected_end:?} (NCBI {ncbi:?})"
+        ));
     }
     for (name, path, expected) in [("so", &so, &expected_so), ("err", &stderr, &expected_err)] {
         let mut actual = std::fs::read(path).expect("written");
@@ -468,7 +501,7 @@ fn size_limit_run(
         }
         if actual != *expected {
             differences.push(format!(
-                "{id}: {name}: {} B ..{:?}, NCBI {} B ..{:?}",
+                "{id}: {name}: {} B ..{:?}, expected {} B ..{:?}",
                 actual.len(),
                 String::from_utf8_lossy(&actual[actual.len().saturating_sub(80)..]),
                 expected.len(),
@@ -489,18 +522,31 @@ fn size_limit_run(
 /// the epilog, and where standard output (a file at a size limit, `SIGXFSZ` ignored;
 /// `BATCH_SIZE=1`, outfmt 0) cannot take them the epilog's write fails: `BLAST failed to write
 /// output`, exit status 6 (NCBI BLAST+ 2.17.0 at 8,150 and 8,370 B), not `std::terminate` at a
-/// tie's flush; past the epilog's write the failure is the exit's own flush, which nothing
-/// checks (exit status 0 at 8,376 B). Standard output, standard error and the exit status equal
-/// NCBI's (`tests/fixtures/wait_points/tie_end.f0.fs<NCBI's limit>.{so,err}`, `size_limit_run`).
+/// tie's flush; past the epilog's write the failure is the exit's own flush, which nothing in
+/// NCBI's run checks (exit status 0 at 8,376 B), and LOSAT's run ends there with exit status 6 and
+/// `BLAST failed to write output` after NCBI's standard error (Owner decision RGCUT-1,
+/// 2026-12-04). Standard output, standard error and the exit status are NCBI's
+/// (`tests/fixtures/wait_points/tie_end.f0.fs<NCBI's limit>.{so,err}`, `size_limit_run`), but for
+/// that row's exit status and the line it adds.
 #[test]
 fn blastx_reads_no_query_input_after_its_last_batch() {
     use QueryInput::Redirect;
     let query = std::fs::read(QUERY).expect("query");
-    // (NCBI's size limit, NCBI's exit status)
-    for (ncbi_limit, ncbi_status) in [(8150, 6), (8370, 6), (8376, 0)] {
+    // (NCBI's size limit, NCBI's exit status, LOSAT's write failure where NCBI's is exit status 0)
+    for (ncbi_limit, ncbi_status, write_failure) in
+        [(8150, 6, false), (8370, 6, false), (8376, 0, true)]
+    {
         let id = format!("tie_end.f0.fs{ncbi_limit}");
-        size_limit_run(&id, &query, Redirect, "0", ncbi_limit, Ok(ncbi_status))
-            .unwrap_or_else(|differences| panic!("{differences}"));
+        size_limit_run(
+            &id,
+            &query,
+            Redirect,
+            "0",
+            ncbi_limit,
+            Ok(ncbi_status),
+            write_failure,
+        )
+        .unwrap_or_else(|differences| panic!("{differences}"));
     }
 }
 
@@ -546,7 +592,16 @@ fn blastx_failed_cin_tie_ends_as_ncbi() {
     let differences: Vec<String> = rows
         .iter()
         .filter_map(|&(row, query, input, outfmt, limit, ncbi)| {
-            size_limit_run(&format!("tie.{row}"), query, input, outfmt, limit, ncbi).err()
+            size_limit_run(
+                &format!("tie.{row}"),
+                query,
+                input,
+                outfmt,
+                limit,
+                ncbi,
+                false,
+            )
+            .err()
         })
         .collect();
     assert!(

@@ -31,7 +31,10 @@ fn super_headers_and_volume_counts_read_as_ncbi() {
         num_seq: 6,
         num_vol: 2,
     };
-    assert!(!header.save(shd.to_str().unwrap().as_bytes()));
+    assert_eq!(
+        header.save(shd.to_str().unwrap().as_bytes()),
+        StreamEnd::Written
+    );
     assert_eq!(SuperHeader::load(&shd), Some(header));
     let mut bytes = std::fs::read(&shd).unwrap();
     bytes[4] = 2;
@@ -63,7 +66,7 @@ fn super_headers_and_volume_counts_read_as_ncbi() {
 }
 
 #[test]
-fn super_header_save_reports_closed_pipe_and_ignores_other_write_errors() {
+fn super_header_save_tells_a_closed_pipe_from_a_failed_write() {
     struct FailWriter(std::io::ErrorKind);
     impl std::io::Write for FailWriter {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
@@ -79,13 +82,20 @@ fn super_header_save_reports_closed_pipe_and_ignores_other_write_errors() {
         num_vol: 2,
     };
     let mut bytes = Vec::new();
-    assert!(!header.save_to(&mut bytes));
+    assert_eq!(header.save_to(&mut bytes), StreamEnd::Written);
     assert_eq!(bytes.len(), SUPER_HEADER_SIZE as usize);
     assert_eq!(words(&bytes), [0, 1, 6, 2]);
 
     let mut closed = FailWriter(std::io::ErrorKind::BrokenPipe);
-    assert_eq!(header.save_to(&mut closed), cfg!(not(windows)));
+    assert_eq!(
+        header.save_to(&mut closed),
+        if cfg!(windows) {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Closed
+        }
+    );
 
     let mut full = FailWriter(std::io::ErrorKind::WriteZero);
-    assert!(!header.save_to(&mut full));
+    assert_eq!(header.save_to(&mut full), StreamEnd::Failed);
 }

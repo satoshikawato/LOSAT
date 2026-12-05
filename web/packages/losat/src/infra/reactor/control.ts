@@ -10,6 +10,7 @@
 // file, so no other call of it (a scan, a check, another validation) meets the file, whose start
 // would read a file named `.ncbirc` or `<program>.ini` as the CLI reads one in its directory, and
 // the memory that the file takes goes with that instance, however large the file chosen.
+import { failureText } from '../../domain/failure.js';
 import { OUTPUT_FORMATS, type OutputFormat } from '../../domain/output-format.js';
 import type { ResolvedDefault } from '../../domain/parameters.js';
 import type { ProgramId } from '../../domain/programs.js';
@@ -138,7 +139,7 @@ export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: 
         try {
           abi = await instantiate();
         } catch (error) {
-          throw new Error(`the engine could not open an instance for the file of -conffile: ${error instanceof Error ? error.message : String(error)}`, {
+          throw new Error(`the engine could not open an instance for the file of -conffile: ${failureText(error).message}`, {
             cause: error,
           });
         }

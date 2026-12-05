@@ -22,13 +22,15 @@ name: Python wheels
 # The source distribution (job `sdist`) is what `pip install pylosat` builds where no wheel fits: the
 # job builds a wheel from it as pip does and runs the same search.
 #
-# Publishing is the maintainer's act (job `publish`, RELEASE.md): a run started by hand with `publish`
-# uploads the five wheels and the sdist of that run to PyPI, or to TestPyPI as a rehearsal. Every job
-# builds the commit the run was started on; a run that uploads to PyPI must be the source of the
-# release's tag `v<version>` (.github/scripts/release_tag_source.sh, first in job `sdist`: the tag is
-# checked, never checked out). No token is stored: PyPI trusts this workflow file in the environment
-# `pypi` (Trusted Publishing, OpenID Connect), and the environment's required reviewer approves the
-# upload. Every other run uploads nothing.
+# Publishing is the maintainer's act (job `publish`, RELEASE.md): a run started by hand with
+# `publish` uploads the five wheels and the sdist of that run to PyPI, or to TestPyPI as a rehearsal.
+# Every job builds the commit the run was started on; a run that uploads to PyPI is started on the
+# release's tag `v<version>` (or on main after a fix under `.github/` only; the environment `pypi`
+# accepts main and tags `v*`) and must be the source of that tag
+# (.github/scripts/release_tag_source.sh, first in job `sdist`: it fetches the tag and checks out
+# nothing; RELEASE.md, "Publish"). No token is stored: PyPI trusts this workflow file in the
+# environment `pypi` (Trusted Publishing, OpenID Connect), and the environment's required reviewer
+# approves the upload. Every other run uploads nothing.
 #
 # When it runs (the macOS jobs are the scarce runners: see platform-checks.yml):
 #  - workflow_dispatch and push to main when the binding, the engine or the smoke's inputs change:
@@ -61,7 +63,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Where to upload what this run builds (the maintainer's act; pypi: start the run on the release's tag or on main at it)"
+        description: "Where to upload what this run builds (the maintainer's act; pypi: start the run on the release's tag v<version>)"
         type: choice
         options: [nowhere, testpypi, pypi]
         default: nowhere

@@ -278,6 +278,19 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-valgrind"}))
         self.assertTrue(db_fixtures.ncbi_stderr({"covers": "a | expect: b | ncbi-stderr"}))
         self.assertFalse(db_fixtures.ncbi_stderr({"covers": "ncbi-stderr"}))
+        # LOSAT ends a failed write with exit status 6 where NCBI ends with 0 (RGCUT-1): a part after a ` | `.
+        self.assertTrue(db_fixtures.losat_write_failure({"covers": "T6a | device: fsize=10 | losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "a | device: out-full"}))
+        self.assertEqual(db_fixtures.device_mode({"covers": "a | device: fsize=10 | losat-write-failure"}),
+                         "fsize=10")
+        # A row without a device (the object manager's failed stream): its error archive gains an empty message.
+        archive = (b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n'
+                   + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(archive),
+                         b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n    },\n'
+                         b'    {\n      code 2,\n      message ""\n' + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(b"Query= q\n"), b"Query= q\n")
         # NCBI's stderr before its report of the exception at which it stops: a C++ exception's, or the
         # application's report of an engine exception (line RG item X7-1r), whichever comes first.
         self.assertEqual(db_fixtures.exception_report_at(b"t\nError: NCBI C++ Exception:\n"), 2)
@@ -1651,6 +1664,26 @@ class OutputFormatSelectionTests(unittest.TestCase):
             run = subprocess.run([sys.executable, *checker, "--only", "no-such-row"], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, (name, run.stderr))
             self.assertRegex(run.stdout.splitlines()[-1], r"^# (fixtures=0 differing=\[\]|rows=0 differing=0 )", name)
+
+    def test_the_wasi_section_runs_every_rpstblastn_xml_and_json_row(self):
+        import check_wasm_threading as wasm
+
+        formats = wasm.BLASTX_PRESCAN_FORMATS.split(",")
+        args = argparse.Namespace(only="", program="rpstblastn", outfmts=wasm.BLASTX_PRESCAN_FORMATS)
+        every = [row for row in db_fixtures.read_manifest()[1] if row["program"] == "rpstblastn"]
+        selected = [row for row in every if db_fixtures.selected(row, args)]
+        self.assertEqual(sorted({db_fixtures.format_number(row) for row in selected}, key=int), formats)
+        self.assertEqual(selected, [row for row in every if db_fixtures.format_number(row) in formats])
+        selected_ids = {row["row_id"] for row in selected}
+        for row_id in ("db.rpstbn.of5.stdin", "db.rpstbn.of5.stdinfile",
+                       "db.kb7e.rpstbn.empty.5", "db.kb7e.rpstbn.empty.15", "db.kb7e.rpstbn.empty.16",
+                       "db.kb7e.rpstbn.pipe.15", "db.kb7e.rpstbn.pipe.16",
+                       "db.kb7e.rpstbn.file.15", "db.kb7e.rpstbn.file.16"):
+            self.assertIn(row_id, selected_ids)
+        for name, checker, _ in wasm.rpstblastn_stdin_checkers(Path("no-such-losat")):
+            run = subprocess.run([sys.executable, *checker, "--only", "no-such-row"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, (name, run.stderr))
+            self.assertRegex(run.stdout.splitlines()[-1], r"^# rows=0 differing=0 ", name)
 
 
 class StartupTraceNoticeTests(unittest.TestCase):

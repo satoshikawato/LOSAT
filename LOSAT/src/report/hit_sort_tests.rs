@@ -22,6 +22,9 @@ fn hsp(
         query_to: query.1,
         query_sort_start: query.0.min(query.1) as i64,
         subject_from: subject,
+        unconverted: false,
+        untranslated: false,
+        unread_rows: [false; 2],
     }
 }
 
@@ -182,7 +185,8 @@ fn the_score_sort_orders_the_hsps_of_compared_hits_only() {
         order,
         SortedHits {
             hits: vec![0],
-            hsps: vec![vec![0, 1]]
+            hsps: vec![vec![0, 1]],
+            unconverted_read: None,
         }
     );
     // Two hits: the comparison sorts both hits' HSPs by score.
@@ -478,4 +482,117 @@ fn hsp_cycles_take_the_order_of_the_list_sort_s_calls() {
         sorted(by(None, Some(3)), false, &[first, second]).hsps,
         vec![vec![2, 0, 1], vec![2, 1, 0]]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// The first unconverted HSP whose alignment length a sort reads (`SortedHits::unconverted_read`),
+/// as NCBI BLAST+ 2.17.0 throws its conversion error (crafted TBLASTX archives, line RG-F3 4C12):
+/// the hit sort by percent identity first compares the second hit with the first one, sorting the
+/// second hit's HSPs first; the HSP sort by percent identity reads `info1` (the later HSP) first;
+/// the sorts by score, total score and query coverage read no length.
+#[test]
+fn sort_reads_unconverted_lengths_in_ncbis_call_order() {
+    let unconverted = |bits: f64, from: u64| HspScores {
+        unconverted: true,
+        ..hsp(bits, 1e-5, 10, 0, (from, from + 30), 0)
+    };
+    let three = vec![
+        vec![unconverted(96.8, 0)],
+        vec![unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    for hits in [Some(1), Some(2), Some(4)] {
+        assert_eq!(sorted(by(hits, None), true, &three).unconverted_read, None);
+    }
+    assert_eq!(
+        sorted(by(Some(3), None), true, &three).unconverted_read,
+        Some((1, 0, FailedRead::Length))
+    );
+    assert_eq!(
+        sorted(by(Some(3), Some(3)), true, &three).unconverted_read,
+        Some((1, 0, FailedRead::Length))
+    );
+    // One HSP per hit: the HSP sort compares nothing.
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &three).unconverted_read,
+        None
+    );
+    let two_hsps = vec![
+        vec![unconverted(96.8, 0), unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &two_hsps).unconverted_read,
+        Some((0, 1, FailedRead::Length))
+    );
+    // The hit sort by score puts the HSPs by score first; the HSP sort then reads the later one.
+    let swapped = vec![
+        vec![unconverted(93.2, 40), unconverted(96.8, 0)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(Some(1), Some(3)), true, &swapped).unconverted_read,
+        Some((0, 0, FailedRead::Length))
+    );
+    assert_eq!(
+        sorted(by(None, Some(1)), true, &swapped).unconverted_read,
+        None
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// The first row whose range a sort reads where `GetSeqRange` throws (`HspScores::unread_rows`,
+/// `SortedHits::unconverted_read`), as NCBI BLAST+ 2.17.0 throws that range's error (crafted
+/// archives, line RG-F3 4C14): the hit sort by query coverage reads the query rows of every HSP of
+/// the later hit, then of the earlier one; the HSP sort by query start reads row 0 of the later
+/// HSP, then of the earlier one, and the HSP sort by subject start row 1; the other sorts read no
+/// range.
+#[test]
+fn sort_reads_unread_ranges_in_ncbis_call_order() {
+    let fine = |from: u64| hsp(50.0, 1e-5, 10, 31, (from, from + 30), from);
+    let unread = |row: usize, from: u64| {
+        let mut scores = fine(from);
+        scores.unread_rows[row] = true;
+        scores
+    };
+    let hits = vec![
+        vec![unread(0, 0)],
+        vec![fine(40), unread(0, 60)],
+        vec![fine(80)],
+    ];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &hits).unconverted_read,
+        Some((1, 1, FailedRead::Range(0)))
+    );
+    let subject_rows = vec![vec![unread(1, 0)], vec![unread(1, 40)]];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &subject_rows).unconverted_read,
+        None
+    );
+    let query_rows = vec![vec![unread(0, 0), unread(0, 40)]];
+    assert_eq!(
+        sorted(by(None, Some(2)), false, &query_rows).unconverted_read,
+        Some((0, 1, FailedRead::Range(0)))
+    );
+    assert_eq!(
+        sorted(by(None, Some(4)), false, &query_rows).unconverted_read,
+        None
+    );
+    let subject_first = vec![vec![unread(1, 0), fine(40)]];
+    assert_eq!(
+        sorted(by(None, Some(4)), false, &subject_first).unconverted_read,
+        Some((0, 0, FailedRead::Range(1)))
+    );
+    // One HSP per hit: the HSP sorts compare nothing.
+    assert_eq!(
+        sorted(by(None, Some(2)), false, &hits[..1]).unconverted_read,
+        None
+    );
+    for (hit_sort, hsp_sort) in [(Some(1), Some(1)), (Some(2), Some(3)), (Some(3), None)] {
+        assert_eq!(
+            sorted(by(hit_sort, hsp_sort), false, &hits).unconverted_read,
+            None
+        );
+    }
 }

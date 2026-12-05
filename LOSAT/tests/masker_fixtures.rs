@@ -291,7 +291,41 @@ fn expected(program: &str, case: &Case) -> Streams {
             return (named(out), named(err), status);
         }
     }
-    expected_row(program, &case.name)
+    if program == "blast_formatter" && WRITE_FAILURE_ROWS.contains(&case.name.as_str()) {
+        let (out, mut err, status) = expected_row(program, &case.name);
+        assert_eq!(
+            status, 0,
+            "{}: NCBI's exit status of a write-failure row",
+            case.name
+        );
+        err.extend_from_slice(b"BLAST failed to write output\n");
+        return (out, err, 6);
+    }
+    failed_write_end(program, case, expected_row(program, &case.name))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// NCBI's frozen streams `ncbi` of a row of `program` that writes its output to `/dev/full`, in
+/// the end that LOSAT gives such a run: where NCBI's tool ends with exit status 0 after the failed
+/// write (its later writes dropped, or a `maskinfo_*` object's `Close` that posts its failed
+/// flush), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
+/// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.50). A row
+/// that NCBI ends otherwise is NCBI's; blast_formatter's write-failure rows are ended by the
+/// caller (`WRITE_FAILURE_ROWS`).
+fn failed_write_end(program: &str, case: &Case, ncbi: Streams) -> Streams {
+    let to_full = case
+        .words
+        .windows(2)
+        .any(|pair| pair[0] == "-out" && pair[1] == "/dev/full");
+    match ncbi {
+        (out, mut err, 0) if to_full && program != "blast_formatter" => {
+            err.extend_from_slice(b"BLAST failed to write output\n");
+            (out, err, 6)
+        }
+        ncbi => ncbi,
+    }
 }
 
 /// windowmasker's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 22: an `-ids` or
@@ -340,6 +374,24 @@ fn empty_id_row(program: &str, name: &str) -> Option<&'static EmptyIdRow> {
         .iter()
         .find(|(row, _, _)| program == "windowmasker" && *row == name)
 }
+
+/// blast_formatter's rows whose report fails to reach `-out /dev/full` where NCBI BLAST+ 2.17.0
+/// ends with exit status 0: the report stays in NCBI's buffer to the end, whose failed flush the
+/// serial stream's `Close` posts and the run goes on (`Error: (802.4)`, `-outfmt 8`, `9`, `11`
+/// and `12`), or no one reports (the organism report of `in/db.asn`, `-outfmt 18`). LOSAT's run
+/// ends with exit status 6 and "BLAST failed to write output" after NCBI's standard error
+/// (`cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04), its standard output
+/// NCBI's (`expected`).
+const WRITE_FAILURE_ROWS: [&str; 8] = [
+    "out_full_bn_8",
+    "out_full_bn_9",
+    "out_full_bn_12",
+    "out_full_rtn_9",
+    "out_full_bn_11",
+    "out_full_db_11",
+    "out_full_bin_11",
+    "out_full_db_18",
+];
 
 /// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 41: an archive whose
 /// query Bioseq-set holds more Bioseqs than top-level entries, where the masks name no more
@@ -726,7 +778,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 66] = [
+const REFUSED_ROWS: [RefusedRow; 61] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -819,16 +871,6 @@ const REFUSED_ROWS: [RefusedRow; 66] = [
         ncbi_err: "GetFrame",
         losat_err: "the query frame on the minus strand of a query location of a local id",
     },
-    // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
-    // writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_pw_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
     RefusedRow {
@@ -876,16 +918,6 @@ const REFUSED_ROWS: [RefusedRow; 66] = [
         ncbi_err: "",
         losat_err: "PRE_FETCH_SEQS_LIMIT=2147483647",
     },
-    // The query-anchored reports (outfmt 1 to 4) of a translated search's archive (PR 4c of line
-    // RG-F3): NCBI writes them.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_qa1_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 3: NCBI writes the legacy bl2seq
     // report (decision O8 of PR 4).
     RefusedRow {
@@ -895,24 +927,6 @@ const REFUSED_ROWS: [RefusedRow; 66] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "BL2SEQ_LEGACY set",
-    },
-    // The organism report (outfmt 18) of a translated search's archive (blastx, rpstblastn; PR 5c
-    // of line RG-F3): NCBI writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of18_bx",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of18_rtn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
     },
     // A hand-made Dense-seg whose segments change strands (minus/minus, then plus/plus): NCBI
     // shows each segment where it lies; LOSAT's writers draw the rows from an edit script of
@@ -1269,18 +1283,6 @@ const REFUSED_ROWS: [RefusedRow; 66] = [
         ncbi_err: "Cannot convert string 'abc'",
         losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
     },
-    // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
-    // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
-    // Seq-align whose rows translate (the translated programs' structured reports, PR 5c of line
-    // RG-F3) after the BLASTP object's report (`refused/refused_struct_mix_p_bx.out`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_struct_mix_p_bx",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated (Std-seg) Seq-align whose rows translate",
-    },
     // A database sequence whose display id names a query of the archive (line RG-KB X7-3 PR-A):
     // NCBI's description line takes the query's title `, ,`, which its definition line generator
     // reads past the end of, and crashes (SIGSEGV) in outfmt 0 to 4.
@@ -1593,6 +1595,57 @@ fn windowmasker_empty_genome_reports_code_instead_of_blank_error() {
     }
 }
 
+/// A FASTA input whose gap lines quote NCBI's class names in their modifiers (a value of
+/// `gap-type` and of `linkage-evidence`, and a modifier's name).
+pub(crate) const GAP_MODIFIER_FASTA: &str = concat!(
+    ">q\nACGTACGTACGTACGTACGTACGT\n>?5 [gap-type=CFastaReader: x]\n",
+    ">?5 [gap-type=centromere] [linkage-evidence=CObjectOStream: z] [CFastaReader: y=1]\n",
+    "ACGTACGTACGTACGTACGT\n",
+);
+
+/// NCBI BLAST+ 2.17.0's reader warnings for [`GAP_MODIFIER_FASTA`] (windowmasker and makembindex,
+/// local oracle, 2026-12-05): three quote the input's value or name; the last is the reader's own.
+pub(crate) const NCBI_GAP_MODIFIER_WARNINGS: &str = concat!(
+    "Unknown gap-type: CFastaReader: x\n",
+    "Unknown gap modifier name(s): CFastaReader: y\n",
+    "Unknown linkage-evidence: CObjectOStream: z\n",
+    "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.\n",
+);
+
+/// The gap modifier's value or name that a reader's warning quotes stays as the input has it;
+/// the reader's own text is LOSAT's (NCBI 2.17.0's `windowmasker -ustat
+/// ../winmask/counts/dm2L_u9.binary -in g.fa -outfmt fasta` on [`GAP_MODIFIER_FASTA`]).
+#[test]
+fn windowmasker_keeps_the_gap_modifier_a_warning_quotes() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("windowmasker-gap-modifiers-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
+    let counts = fixtures("windowmasker").join("../winmask/counts/dm2L_u9.binary");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .args(["windowmasker", "-ustat"])
+        .arg(&counts)
+        .args(["-in", "g.fa", "-outfmt", "fasta"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        ">q\nACGTACGTACGTACGTACGTACGTNNNNNNNNNNACGTACGTACGTACGTACGT\n"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    // NCBI's text in LOSAT's words.
+    assert_eq!(
+        stderr,
+        losat::wording::losat_text(NCBI_GAP_MODIFIER_WARNINGS)
+    );
+    let quoted = NCBI_GAP_MODIFIER_WARNINGS.split_inclusive('\n').take(3);
+    assert!(stderr.starts_with(&quoted.collect::<String>()), "{stderr}");
+}
+
 /// The rows of `EMPTY_ID_ROWS` are what the table says: each row is NCBI's crash (exit status 139,
 /// no output) after the error of its first such line, the one `bad id` error of a row of one line;
 /// and each row is its near row with only its list changed, the list of the near row with the lines
@@ -1656,8 +1709,7 @@ fn the_empty_id_rows_are_ncbis_crash_and_near_input() {
             let err = String::from_utf8(err).unwrap();
             assert_eq!(err.lines().count(), 1, "{name}");
             assert!(
-                err.starts_with("Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: ")
-                    && err.ends_with(": ignoring\n"),
+                err.starts_with("Error: Id list: bad id: ") && err.ends_with(": ignoring\n"),
                 "{name}: {err}"
             );
         }
@@ -1801,7 +1853,8 @@ fn convert2blastmask_gives_ncbis_bytes() {
 /// R2 part N, probe 4, 2026-11-29: NCBI BLAST+ 2.17.0 dustmasker 1.0.0, the official build, on ws,
 /// `WW/ww4f/logs/r2n/p4/dustmasker.ncbi-stdout.jsonl`): an object that NCBI's buffer of the
 /// standard output still holds at the serial stream's `Close` (ASN.1 binary up to 4,095 bytes,
-/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0; one byte
+/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0, where LOSAT
+/// ends with "BLAST failed to write output", exit status 6 (`failed_write_end`: RGCUT-1); one byte
 /// more fails a write before the `Close` and NCBI aborts: LOSAT's refusal. The inputs are the
 /// probe's (`in/stdout_full_*.fa`, 49 and 19 records, `-parse_seqids`).
 #[cfg(target_os = "linux")]
@@ -1861,9 +1914,10 @@ fn dustmasker_maskinfo_on_a_full_standard_output_gives_ncbis_results() {
                  (CSerialException::eIoError) byte {length}: cannot close output stream\n"
             );
             (
-                Some(0),
+                Some(6),
                 String::from_utf8(losat::wording::losat_bytes(ncbi.as_bytes()).into_owned())
-                    .unwrap(),
+                    .unwrap()
+                    + "BLAST failed to write output\n",
             )
         };
         assert_eq!(
@@ -1949,7 +2003,7 @@ fn blast_formatter_standard_output_failure_aborts() {
                 .unwrap();
             assert_eq!(
                 (output.status.signal(), output.stderr.as_slice()),
-                (Some(6), want),
+                (Some(6), losat::wording::losat_bytes(want).as_ref()),
                 "{words} on {what}: {:?}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -2019,8 +2073,10 @@ fn blast_formatter_structured_out_dev_full_matches_ncbi() {
 /// unreported: the next formatter's start finds the stream bad (an archive of three objects; on
 /// standard output its post's tie aborts). `-outfmt 12` at a value that is not a number or
 /// infinite: the throw's flush fails unseen, then the 802.5 post and, on a file, the 802.4 of the
-/// stream's `Close`; on standard output the post's flush aborts. Needs `/dev/full`, `sh` and
-/// `prlimit`.
+/// stream's `Close`; on standard output the post's flush aborts. Where NCBI's run ends with exit
+/// status 0 although a write failed (a row's `write-failure`: SAM's unreported records, the end of
+/// an archive held in NCBI's buffer), LOSAT's ends with exit status 6 (Owner decision RGCUT-1,
+/// 2026-12-04). Needs `/dev/full`, `sh` and `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -2035,10 +2091,21 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
     };
     let mut checked = 0;
     for row in table.lines().filter(|line| !line.starts_with('#')) {
-        let [name, stdout, stderr, limit, arguments] = row.split('\t').collect::<Vec<_>>()[..]
-        else {
-            panic!("row {row:?}");
-        };
+        // A 6th column `write-failure`: NCBI's run ends with exit status 0 although the write of its
+        // report failed (SAM's records, whose writer drops its write errors; the end of a report
+        // held in NCBI's buffer to the exit); LOSAT's ends with exit status 6 and "BLAST failed to
+        // write output" after NCBI's standard error (`cli::NativeError::write_failure`, Owner
+        // decision RGCUT-1, 2026-12-04), the bytes that reached the device still NCBI's.
+        let (name, stdout, stderr, limit, arguments, write_failure) =
+            match row.split('\t').collect::<Vec<_>>()[..] {
+                [name, stdout, stderr, limit, arguments] => {
+                    (name, stdout, stderr, limit, arguments, false)
+                }
+                [name, stdout, stderr, limit, arguments, "write-failure"] => {
+                    (name, stdout, stderr, limit, arguments, true)
+                }
+                _ => panic!("row {row:?}"),
+            };
         let out = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("bf-streams-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&out);
@@ -2093,11 +2160,18 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         let output = run.output().unwrap();
         let ncbi =
             |extension: &str| fs::read(dir.join("streams").join(format!("{name}.{extension}")));
-        let status: i32 = String::from_utf8(ncbi("rc").unwrap())
+        let mut status: i32 = String::from_utf8(ncbi("rc").unwrap())
             .unwrap()
             .trim()
             .parse()
             .unwrap();
+        if write_failure {
+            assert_eq!(
+                status, 0,
+                "{name}: write-failure on NCBI's exit status {status}"
+            );
+            status = 6;
+        }
         // A negative status is the signal that ended NCBI's run (SIGABRT of `std::terminate`).
         let ended = output
             .status
@@ -2109,7 +2183,10 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             assert_eq!(output.stdout, want, "{name}: standard output");
         }
         if stderr == "piped" {
-            let want = losat::wording::losat_output_bytes(&ncbi("err").unwrap()).into_owned();
+            let mut want = losat::wording::losat_output_bytes(&ncbi("err").unwrap()).into_owned();
+            if write_failure {
+                want.extend_from_slice(b"BLAST failed to write output\n");
+            }
             // An instrumented build's profile is a file too, which the row's size limit stops
             // (`llvm_profile`).
             let got = crate::llvm_profile::without_profile_errors(&output.stderr);
@@ -2406,8 +2483,12 @@ fn the_rows_that_read_a_directory_are_the_ones_ncbi_read_as_one() {
     ] {
         for case in cases(program) {
             let (out, err, _) = expected_row(program, &case.name);
-            let read_a_directory = String::from_utf8_lossy(&err)
-                .contains("basic_filebuf::xsgetn error reading the file: Is a directory");
+            let read_a_directory = String::from_utf8_lossy(&err).contains(
+                losat::wording::losat_text(
+                    "basic_filebuf::xsgetn error reading the file: Is a directory",
+                )
+                .as_ref(),
+            );
             assert_eq!(
                 input_directory(program, &case).is_some(),
                 read_a_directory,

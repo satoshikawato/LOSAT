@@ -24,6 +24,7 @@ import {
   type EngineRunRequest,
   type HspRecord,
   type ProgramDescription,
+  type RunOutputSink,
   type RuntimeInfo,
   type StartResult,
   type ToolEngine,
@@ -313,8 +314,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         let offset = 0;
         for (const text of chunks) {
           const bytes = encoder.encode(text);
+          // The chunk is the sink's own (losat/ports: ToolFileSink.write), which may move its buffer: its length is read first.
+          const length = bytes.length;
           await sink.write(bytes, offset);
-          offset += bytes.length;
+          offset += length;
         }
         await sink.close();
       } else {
@@ -443,7 +446,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     return { ok: true, dataLoaders: true, parseDeflines: false };
   }
 
-  async run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  async run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     const { runId } = request;
     let readRecords: RuntimeInfo['readRecords'];
     for (const phase of ['preparing', 'running', 'finalizing'] as const) {

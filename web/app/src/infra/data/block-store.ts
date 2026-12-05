@@ -2,6 +2,7 @@
 // only read. Two implementations pass the same contract
 // (tests/contract/block-store.contract.ts): OPFS (opfs-block-store.ts), used when the
 // browser supports it, and memory (memory-block-store.ts).
+import { failureName, isInstanceOf } from 'losat/domain';
 import { MEMORY_RESULTS_CAPACITY, type StorageBackend } from '../../ports/data';
 
 export interface BlockWriter {
@@ -79,7 +80,7 @@ export class StorageRemovedError extends Error {
 
 /** True for the browser's NotFoundError (and StorageRemovedError): a file or directory that is not there. */
 export function isStorageRemoved(error: unknown): boolean {
-  return error instanceof StorageRemovedError || errorName(error) === 'NotFoundError';
+  return isInstanceOf(error, StorageRemovedError) || failureName(error) === 'NotFoundError';
 }
 
 /**
@@ -88,12 +89,9 @@ export function isStorageRemoved(error: unknown): boolean {
  * so this only says that the directory should be looked at.
  */
 export function mayBeStorageRemoved(error: unknown): boolean {
-  return isStorageRemoved(error) || errorName(error) === 'UnknownError';
+  return isStorageRemoved(error) || failureName(error) === 'UnknownError';
 }
 
-function errorName(error: unknown): unknown {
-  return typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
-}
 
 /** When results kept in memory reach MEMORY_RESULTS_CAPACITY_BYTES (ports/data.ts, which the storage note names too). */
 export const MEMORY_FULL_MESSAGE =
@@ -102,15 +100,12 @@ export const MEMORY_FULL_MESSAGE =
 
 /** The StorageFullError of a storage-full error, keeping its message (memory or browser storage), or the browser's error as its cause. */
 export function asStorageFull(error: unknown): StorageFullError {
-  return error instanceof StorageFullError ? error : new StorageFullError(undefined, error);
+  return isInstanceOf(error, StorageFullError) ? error : new StorageFullError(undefined, error);
 }
 
 /** True for StorageFullError and for the browser's QuotaExceededError. */
 export function isStorageFull(error: unknown): boolean {
-  return (
-    error instanceof StorageFullError ||
-    (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'QuotaExceededError')
-  );
+  return isInstanceOf(error, StorageFullError) || failureName(error) === 'QuotaExceededError';
 }
 
 /** Splits a block path into its names; rejects empty and relative names. */

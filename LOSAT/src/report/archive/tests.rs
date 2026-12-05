@@ -306,6 +306,53 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+/// Line RG-F3 item TAG-D (review R-TAGD-1 H1, deltablast row `db.device.dl.apost.close2.11`): a
+/// post saved without being written again (`ArchiveHandle::post`: deltablast's 802.4 of a PSSM
+/// round whose `Close` alone failed) holds the words that standard error showed for it, NCBI's
+/// texts that name NCBI's C++ Toolkit in LOSAT's words, as `report::ostream` posts them; a post in
+/// LOSAT's words and the input's bytes that a post quotes stay as they are. A written post
+/// (`write_post`) is saved as its writer wrote it, not mapped a second time: a query's title that
+/// a warning quotes stays.
+#[test]
+fn a_saved_post_holds_the_words_that_standard_error_shows() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "deltablast",
+            service: "delta_blast",
+            algorithm: Vec::new(),
+            database: Some(b"in/db".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let ncbi = crate::report::ostream::cannot_close_post("deltablast");
+    let shown = crate::wording::internal_names_text(&ncbi).into_owned();
+    assert!(
+        shown.ends_with("Exception: output stream error\n"),
+        "{shown:?}"
+    );
+    handle.post(ERROR, ncbi.as_bytes());
+    handle.post(ERROR, shown.as_bytes());
+    let gap = b"Unknown gap-type: CFastaReader: x\n";
+    handle.post(WARNING, gap);
+    let title = b"Warning: [deltablast] Query_1 q basic_ios::clear: iostream error: a warning\n";
+    let mut seen = Vec::new();
+    handle.write_post(&mut seen, WARNING, title).unwrap();
+    assert_eq!(seen, title);
+    let close = crate::report::diag_log::sanitize(shown.as_bytes());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (ERROR, close.clone()),
+            (ERROR, close),
+            (WARNING, crate::report::diag_log::sanitize(gap)),
+            (WARNING, crate::report::diag_log::sanitize(title)),
+        ]
+    );
+}
+
 /// The writes kept by `RunDiagnostics::keeping` (psiblast's database handler, which NCBI's second
 /// `SetOptions` of a PHI-BLAST search with rounds runs again) are written again in their order,
 /// each as its kind: the post is saved again, the standard error line never (PS8b, probe
@@ -471,12 +518,41 @@ fn an_archive_of_a_dbsize_of_minus_two_to_the_63_writes_its_digits() {
     }
 }
 
+/// The write fault that NCBI posts in the frozen standard error `ncbi` (its error archive's,
+/// `CObjectOStream: error at byte <n>: stack is empty: write fault`), moved to LOSAT's by
+/// `wording::losat_output_bytes`: LOSAT's error archive holds the same messages in LOSAT's words
+/// (`output stream error` for NCBI's `basic_ios::clear: iostream error`).
+fn losat_fault(ncbi: &[u8]) -> usize {
+    let losat = crate::wording::losat_output_bytes(ncbi);
+    let text = String::from_utf8_lossy(&losat);
+    let at = text.rfind("error at byte ").expect("a write fault") + "error at byte ".len();
+    text[at..]
+        .split(':')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .expect("the fault's byte")
+}
+
+/// NCBI's frozen standard error `name` of `LOSAT/tests/fixtures/db_search`.
+fn db_search_freeze(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/db_search")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
 /// The error archive after the report stream's failure in outfmt 11 (`error_lines` of
 /// `ostream::ReportStream::finish`'s error: the 802.4 post of the archive's `Close` and
 /// "BLAST failed to write output"). NCBI 2.17.0 writes it into the failed stream and posts its
-/// write fault at byte 356 (blastn), its length (`T/t6/survey` blastn.f11.q1 full2).
+/// write fault at byte 356 (blastn), its length (`T/t6/survey` blastn.f11.q1 full2; frozen as
+/// `LOSAT/tests/fixtures/db_search/db.device.bn.half.11.err`). LOSAT's archive holds the 802.4
+/// post in LOSAT's words, 13 bytes shorter on the same lines, so its fault is at byte 343, where
+/// the mapping of NCBI's standard error moves NCBI's (`wording::losat_output_bytes`).
 #[test]
-fn the_error_archive_of_a_failed_report_has_ncbis_length() {
+fn the_error_archive_of_a_failed_report_has_ncbis_length_in_losats_words() {
+    let ncbi = &db_search_freeze("db.device.bn.half.11.err");
+    assert!(ncbi.ends_with(b"CObjectOStream: error at byte 356: stack is empty: write fault\n"));
+    assert_eq!(losat_fault(ncbi), 356 - 13);
     let handle = ArchiveHandle::new(
         ArchiveEncoding::Text,
         ArchiveRequest {
@@ -500,12 +576,12 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length() {
     // The fault is at the end of the buffer's first write: the document without the
     // separator, which is a write of its own (`WriteSeparator`).
     let (pieces, object) = writer::error_archive_pieces(ArchiveEncoding::Text, &lines);
-    assert_eq!(pieces[0].size + pieces[0].leave, 356);
+    assert_eq!(pieces[0].size + pieces[0].leave, losat_fault(ncbi));
     assert_eq!(pieces.len(), 2);
-    assert_eq!(object.len(), 357);
+    assert_eq!(object.len(), losat_fault(ncbi) + 1);
     let mut sink = Vec::new();
     write_error_archive(&handle, &lines, &mut sink).unwrap();
-    assert_eq!(sink.len(), 357);
+    assert_eq!(sink.len(), losat_fault(ncbi) + 1);
     assert!(sink.ends_with(b"}\n"));
 }
 
@@ -713,11 +789,12 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     .unwrap();
     let post2 = (ERROR, crate::report::diag_log::sanitize(&diag2));
     let post3 = (ERROR, crate::report::diag_log::sanitize(&diag3));
+    // 802.4 in the words that standard error shows for it (`ArchiveHandle::post`).
     let close_post = (
         ERROR,
-        crate::report::diag_log::sanitize(
+        crate::report::diag_log::sanitize(&crate::wording::internal_names_bytes(
             crate::report::ostream::cannot_close_post("deltablast").as_bytes(),
-        ),
+        )),
     );
     assert!(handle.has_messages());
     assert_eq!(
@@ -842,7 +919,8 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
 /// archive's replaced bytes (line RG item T8f; NCBI BLAST+ 2.17.0, frozen as
 /// `LOSAT/tests/fixtures/db_search/db.device.tbx.apost.sbad.11.err`, 563, and
 /// `db.device.bn.apost.ssqbad.11.err`, 891, the strategy's warnings first; LOSAT counted 357 and
-/// 676 without the post).
+/// 676 without the post). LOSAT's archive holds the 802.4 post in LOSAT's words: each fault is
+/// NCBI's moved by the mapping of NCBI's standard error (`losat_fault`).
 #[test]
 fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
     let failure = |program: &str| -> Vec<Message> {
@@ -868,9 +946,13 @@ fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
         b"Error: (803.7) [tblastx] Blast4-archive.request.body.queue-search.subject.sequences.E.\
           descr.E.title\nBad char [0x81] in string at line 55\nSubject_9 bad x\x81y title\n",
     )];
-    assert_eq!(fault(&failure("tblastx")), 357);
+    let half = db_search_freeze("db.device.tbx.half.11.err");
+    assert!(half.ends_with(b"error at byte 357: stack is empty: write fault\n"));
+    assert_eq!(fault(&failure("tblastx")), losat_fault(&half));
     tblastx.extend(failure("tblastx"));
-    assert_eq!(fault(&tblastx), 563);
+    let sbad = db_search_freeze("db.device.tbx.apost.sbad.11.err");
+    assert!(sbad.ends_with(b"error at byte 563: stack is empty: write fault\n"));
+    assert_eq!(fault(&tblastx), losat_fault(&sbad));
     let mut blastn: Vec<Message> = [
         "Warning: [blastn] Overriding database/subject in saved strategy",
         "Warning: [blastn] Overriding query in saved strategy",
@@ -884,7 +966,9 @@ fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
           seq-set.E.seq.descr.E.title\nBad char [0x81] in string at line 23\nq_a x\x81y 1500 of a\n",
     ));
     blastn.extend(failure("blastn"));
-    assert_eq!(fault(&blastn), 891);
+    let ssqbad = db_search_freeze("db.device.bn.apost.ssqbad.11.err");
+    assert!(ssqbad.ends_with(b"error at byte 891: stack is empty: write fault\n"));
+    assert_eq!(fault(&blastn), losat_fault(&ssqbad));
 }
 
 /// psiblast's archive of a round (`ArchiveRound`, psiblast_app.cpp:259-271): `Web_StepNumber` is
@@ -1244,4 +1328,35 @@ fn a_failed_read_of_a_delay_buffer_ends_the_pssm_file_with_ncbis_exception() {
             "{row}"
         );
     }
+}
+
+/// The rule that `LOSAT/tests/losat_wording.py` `_error_archive_fault` follows (review R-TAGD-1
+/// L1): an ASN.1 text error archive whose document (the archive without its separator) fits the
+/// buffer's first 4096 bytes faults at the document's end, its buffer's first write; a larger
+/// one's first write ends before it (`wording::error_archive_fault` takes that write; the Python
+/// module places no fault there).
+#[test]
+fn an_error_archive_that_fits_the_buffer_faults_at_its_document() {
+    let (mut fitting, mut near, mut larger) = (0, 0, 0);
+    for length in 1500..4300 {
+        // One long message (a string of 1024 bytes or more goes through the buffer's `Write`),
+        // and messages of 40 bytes (each piece a call of its own).
+        let long: Vec<Message> = vec![(ERROR, vec![b'x'; length])];
+        let short: Vec<Message> = (0..length / 40).map(|_| (ERROR, vec![b'y'; 40])).collect();
+        for messages in [long, short] {
+            let (pieces, object) = writer::error_archive_pieces(ArchiveEncoding::Text, &messages);
+            assert!(object.ends_with(b"}\n"));
+            let document = object.len() - 1;
+            let first = pieces[0].size + pieces[0].leave;
+            if document <= 4096 {
+                assert_eq!(first, document, "{length}");
+                fitting += 1;
+                near += usize::from(document > 4000);
+            } else {
+                assert!(first < document, "{length}: {first} of {document}");
+                larger += 1;
+            }
+        }
+    }
+    assert!(near > 0 && larger > 0, "{fitting} {near} {larger}");
 }

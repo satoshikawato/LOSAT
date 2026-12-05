@@ -235,11 +235,16 @@ fn a_failed_writer_of_the_caller_ends_the_run_with_the_write_failure() {
 }
 
 #[test]
-fn sam_s_records_on_a_failed_writer_of_the_caller_are_not_reported() {
+fn sam_s_records_on_a_failed_writer_of_the_caller_end_the_run_with_exit_status_6() {
     // SAM's records are written after the object's formatter ends (`Output::end_object`), where
-    // NCBI's stream throws no more: an archive of one object ends well, as NCBI's on a full
-    // `-out` (the rows `*_17_*` of tests/blast_formatter/streams.tsv).
-    assert_eq!(run_archive_full(&["-outfmt", "17"]), (0, String::new()));
+    // NCBI's stream throws no more: NCBI's run of an archive of one object ends well on a full
+    // `-out` (exit status 0, the row bn_17_out_full of tests/blast_formatter/streams.tsv); LOSAT's
+    // ends with "BLAST failed to write output", exit status 6 (`Output::end`; Owner decision
+    // RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
+    assert_eq!(
+        run_archive_full(&["-outfmt", "17"]),
+        (6, "BLAST failed to write output\n".to_string())
+    );
 }
 
 /// A file on which every write fails, as on a full device.
@@ -819,7 +824,10 @@ fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_rea
         assert!(err.contains(gi), "{name}: {err}");
         let (status, _, err) = run_on(archive.as_bytes(), &["-sorthits", "1"]);
         assert_eq!(status, 255, "{name} sorted: {err}");
-        assert!(err.contains("GetSeq_id"), "{name} sorted: {err}");
+        assert!(
+            err.contains("can not get seq-id for the row requested"),
+            "{name} sorted: {err}"
+        );
     }
     let archive = fixture_archive("disc_real_then_bad");
     let (status, _, err) = run_on(archive.as_bytes(), &[]);

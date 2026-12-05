@@ -72,6 +72,8 @@ pub(super) fn search_rounds(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let epilog = batches.stop.is_none();
+    // The end of the rounds' PSSM files (`RoundFiles::end`).
+    let mut files_end = Ok(());
     // The search strategy's requests (`-export_search_strategy`): one per query, written before
     // its first round (`run_queries`), and the one of the batch that stops the run
     // (`QueryBatches::stop_batch`). NCBI's posts of the bytes replaced in a query's request follow
@@ -171,6 +173,11 @@ pub(super) fn search_rounds(
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
         }
     } else {
+        let mut files = RoundFiles::new(
+            &plan.request,
+            args.out.as_deref().filter(|path| path.as_os_str() != "-"),
+            args.app.ncbi_name(),
+        );
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             run_queries(
                 args,
@@ -186,11 +193,13 @@ pub(super) fn search_rounds(
                 pool,
                 epilog,
                 requests.as_ref(),
+                &mut files,
             )
         })?;
         // The request of the batch that stops the run follows the queries' rounds (NCBI wrote it
         // before the search that fails).
         write_stop_request()?;
+        files_end = files.end();
     }
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (written above, after the rounds of the queries before), its error.
@@ -199,7 +208,8 @@ pub(super) fn search_rounds(
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
         return Err(error);
     }
-    Ok(())
+    // A run whose rounds and reports are written, but not every ASCII PSSM file of them.
+    files_end
 }
 
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
@@ -346,6 +356,8 @@ struct RoundsRun<'r> {
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
     xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
+    /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -475,7 +487,11 @@ fn pssm_round_args(
     // Bioseq in NCBI's scope, the record's (in upper case, as NCBI's reader keeps them), at the
     // range's coordinates (`delta_round_query_input`).
     if let (Some(_), Some(input)) = (cdd_query, ranged_record) {
-        search.bioseq_letters = Some(Arc::from(input.seq().to_ascii_uppercase()));
+        search.bioseq_letters = Some(
+            crate::algorithm::pssm_search::BioseqLetters::QueryLocRecord(Arc::from(
+                input.seq().to_ascii_uppercase(),
+            )),
+        );
     }
     // And its molecule: a query of the molecule `other` is unreadable for the
     // reports of every round (`PsiSearch::query_other_coding`).
@@ -703,7 +719,8 @@ fn round_io(
 /// records in NCBI's scope for the batch (`scope_records`), and the XML2 and JSON documents of the
 /// run's formats that every round's call continues (`xml2_carries`, `run_queries`' one per run,
 /// psiblast's and deltablast's, which starts them before its query loop, so no call writes a
-/// prolog).
+/// prolog), and the `-subject` records with hits in the run's calls before (`record_hits`, the
+/// run's one).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -714,6 +731,7 @@ fn round_reports<'r>(
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
     xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -735,6 +753,7 @@ fn round_reports<'r>(
         call_requests: None,
         x_plan_blocks: false,
         domain_results: None,
+        record_hits: Some(record_hits),
     }
 }
 
@@ -1099,10 +1118,14 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// `-db`, whose loader the scope asks after the domain database's (`DomainResults::scope_next`).
+    scope_next: Option<&'d super::database::BlastpDatabase>,
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
     xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
+    record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
@@ -1155,7 +1178,9 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                scope_next: self.scope_next,
             }),
+            record_hits: Some(self.record_hits),
         }
     }
 }
@@ -1194,6 +1219,7 @@ fn search_delta_batch(
         pool,
         modes,
         xml2_carries,
+        record_hits,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1419,6 +1445,7 @@ fn search_delta_batch(
                 searched_queries,
                 scope_records,
                 Some(xml2_carries),
+                record_hits,
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
@@ -1463,6 +1490,8 @@ fn search_delta_batch(
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
+    // `-db`, whose loader the scope asks after a domain loader of its own.
+    let scope_next = delta.scope_domain().and_then(|_| subject_source.database());
     if let Some(domain) = domain_reports.as_ref() {
         for (index, domains) in domains.iter().enumerate() {
             let query = batch_queries.start + index;
@@ -1475,7 +1504,9 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                scope_next,
                 xml2_carries,
+                record_hits,
                 followed: !one_round && !alone,
             };
             let searched = search_call(
@@ -1560,6 +1591,7 @@ fn search_delta_batch(
                     searched_queries,
                     scope_records,
                     Some(xml2_carries),
+                    record_hits,
                 ),
             );
             match done {
@@ -1688,6 +1720,7 @@ fn search_delta_batch(
                 searched_queries,
                 round_scope,
                 Some(xml2_carries),
+                record_hits,
             ),
         );
         if let Err(error) = reported {
@@ -1724,7 +1757,8 @@ fn search_delta_batch(
     })
 }
 
-/// The rounds of every searched batch's query on `pool`, then the epilog (`epilog`).
+/// The rounds of every searched batch's query on `pool`, with their PSSM files (`files`), then the
+/// epilog (`epilog`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205 (cited at
 // `in_pssm::setup_messages`: a PSSM search of mode 2 or 3 sets the options to 1, so a later
@@ -1744,12 +1778,8 @@ fn run_queries(
     pool: &crate::utils::threading::SearchPool<'_>,
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
+    files: &mut RoundFiles,
 ) -> Result<()> {
-    let mut files = RoundFiles::new(
-        &plan.request,
-        args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-        args.app.ncbi_name(),
-    );
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
     // stops the run before round 1, `phi_second_set_options`).
@@ -1792,6 +1822,8 @@ fn run_queries(
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`).
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    let record_hits = std::sync::Mutex::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -1873,6 +1905,7 @@ fn run_queries(
                     pool,
                     modes,
                     xml2_carries: &xml2_carries,
+                    record_hits: &record_hits,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -1880,7 +1913,7 @@ fn run_queries(
                     delta,
                     batch_queries.clone(),
                     scope_records,
-                    &mut files,
+                    files,
                     &mut carried_ascii,
                     &mut calls,
                     outputs,
@@ -1981,9 +2014,7 @@ fn run_queries(
                     Some(outcome) => outcome,
                     None => {
                         match (&pssm, input_files.as_mut()) {
-                            (Some(current), _) => {
-                                write_round_pssm(args, &mut files, current, outputs)?
-                            }
+                            (Some(current), _) => write_round_pssm(args, files, current, outputs)?,
                             (None, Some(input)) if round == 1 => {
                                 // NCBI's posts of the bytes replaced in the search strategy request
                                 // (written above, before round 1; the posts release it into the
@@ -2069,6 +2100,7 @@ fn run_queries(
                                 searched_queries,
                                 scope_records,
                                 Some(&xml2_carries),
+                                &record_hits,
                             ),
                             super::x_lookup_ahead::XAheadBlock::none(),
                         );
@@ -2150,19 +2182,15 @@ fn run_queries(
                     match (last_candidate, &pssm) {
                         (Some((last, warnings)), _) => {
                             outputs.diagnostics.write_all(&warnings.bytes())?;
-                            write_round_pssm(args, &mut files, &last?, outputs)?;
+                            write_round_pssm(args, files, &last?, outputs)?;
                         }
-                        (None, Some(current)) => {
-                            write_round_pssm(args, &mut files, current, outputs)?
-                        }
+                        (None, Some(current)) => write_round_pssm(args, files, current, outputs)?,
                         (None, None) => {}
                     }
                 }
             } else if plan.save_last && group_first {
                 match (&pssm, &plan.input, &input_files, searched_input) {
-                    (Some(current), _, _, _) => {
-                        write_round_pssm(args, &mut files, current, outputs)?
-                    }
+                    (Some(current), _, _, _) => write_round_pssm(args, files, current, outputs)?,
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
                         let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
@@ -2194,7 +2222,7 @@ fn run_queries(
                     &ancillary,
                 ));
             }
-            write_round_pssm(args, &mut files, &last, outputs)?;
+            write_round_pssm(args, files, &last, outputs)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297,326,536
         // Update the shared options handle carried into the next batch's search strategy request:

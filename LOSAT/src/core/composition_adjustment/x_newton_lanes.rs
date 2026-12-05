@@ -91,7 +91,7 @@ pub(crate) fn print_stats() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
         let prefetched = PREFETCHED.load(Ordering::Relaxed);
         let hits = HITS.load(Ordering::Relaxed);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] NEWTONLANES prefetched={} hits={} misses={} unused={} batches={} lane_rounds={} busy_lane_rounds={}",
             prefetched,
             hits,
@@ -102,17 +102,17 @@ pub(crate) fn print_stats() {
             BUSY_LANE_ROUNDS.load(Ordering::Relaxed),
         );
         if prefetched > 0 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONDROP dropped={}",
                 DROPPED.load(Ordering::Relaxed)
             );
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONBATCH kept={}",
                 KEPT.load(Ordering::Relaxed)
             );
         }
         if eight_lanes() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONLANES8 batches8={} rounds8={} tail_rounds={}",
                 BATCHES8.load(Ordering::Relaxed),
                 ROUNDS8.load(Ordering::Relaxed),

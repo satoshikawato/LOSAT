@@ -7,7 +7,7 @@
   goes on, as NCBI's does, so an id that is not found later is still reported (`Skipped`, exit
   status 1).
 - `losat blastdbcmd` and `losat dustmasker` stop at once when the reader of their output closes
-  the pipe (`| head`), with exit status 0 and no message, where NCBI's programs are ended by
+  the pipe (`| head`), with `BLAST failed to write output` (exit status 6), where NCBI's programs are ended by
   SIGPIPE. blastdbcmd writes its error lines after the output written before them, as NCBI does
   (with `2>&1` the order is NCBI's).
 - `losat dustmasker -infmt blastdb` reads the alias files that only a search reads differently

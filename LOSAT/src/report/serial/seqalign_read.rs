@@ -16,7 +16,7 @@
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::asn_types::M;
+use crate::report::serial::asn_types::{Value, M};
 use crate::report::serial::seqalign::{
     row_range_exception, seq_align_exception, RowRangeError, Strand,
 };
@@ -38,17 +38,105 @@ impl From<Stop> for ReadStop {
     }
 }
 
+/// The `Seq-align.segs` CHOICE variant (`table::member::seq_align::segs`), stored in one byte so
+/// `ReadAlign` stays 32 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum SegsVariant {
+    Dendiag = 0,
+    Denseg = 1,
+    Std = 2,
+    Packed = 3,
+    Disc = 4,
+    Spliced = 5,
+    Sparse = 6,
+}
+
+const _: () = {
+    use member::seq_align::{segs, SEGS};
+    assert!(segs::DENDIAG.of == SEGS.ty && segs::DENDIAG.at == SegsVariant::Dendiag as u16);
+    assert!(segs::DENSEG.of == SEGS.ty && segs::DENSEG.at == SegsVariant::Denseg as u16);
+    assert!(segs::STD.of == SEGS.ty && segs::STD.at == SegsVariant::Std as u16);
+    assert!(segs::PACKED.of == SEGS.ty && segs::PACKED.at == SegsVariant::Packed as u16);
+    assert!(segs::DISC.of == SEGS.ty && segs::DISC.at == SegsVariant::Disc as u16);
+    assert!(segs::SPLICED.of == SEGS.ty && segs::SPLICED.at == SegsVariant::Spliced as u16);
+    assert!(segs::SPARSE.of == SEGS.ty && segs::SPARSE.at == SegsVariant::Sparse as u16);
+};
+
+impl SegsVariant {
+    #[inline]
+    fn from_index(index: u16) -> Self {
+        match index {
+            0 => Self::Dendiag,
+            1 => Self::Denseg,
+            2 => Self::Std,
+            3 => Self::Packed,
+            4 => Self::Disc,
+            5 => Self::Spliced,
+            6 => Self::Sparse,
+            _ => unreachable!("Seq-align.segs CHOICE variant index: {index}"),
+        }
+    }
+
+    #[inline]
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Dendiag => "dendiag",
+            Self::Denseg => "denseg",
+            Self::Std => "std",
+            Self::Packed => "packed",
+            Self::Disc => "disc",
+            Self::Spliced => "spliced",
+            Self::Sparse => "sparse",
+        }
+    }
+}
+
 /// One Seq-align of a result set as the formatter reads it: the archive's, or one Dense-diag of
 /// an ungapped search's Seq-align that `PrepareBlastUngappedSeqalign` made a Seq-align of its own
 /// (`piece`), whose scores are the Dense-diag's (the Dense-diag's `GetScores` set as the Seq-align's scores).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadAlign<'a> {
+    align: &'a Value,
+    segs_value: &'a Value,
+    piece: Option<&'a Value>,
+    align_ty: u16,
+    segs_ty: u16,
+    piece_ty: u16,
+    segs_variant: SegsVariant,
+}
+
+const _: () = assert!(std::mem::size_of::<ReadAlign<'_>>() <= 32);
+
+impl<'a> ReadAlign<'a> {
+    #[inline]
+    fn new(align: V<'a>, piece: Option<V<'a>>, segs_variant: SegsVariant, segs: V<'a>) -> Self {
+        Self {
+            align: align.value,
+            segs_value: segs.value,
+            piece: piece.map(|v| v.value),
+            align_ty: align.ty,
+            segs_ty: segs.ty,
+            piece_ty: piece.map_or(0, |v| v.ty),
+            segs_variant,
+        }
+    }
+
     /// The archive's Seq-align (for a piece, the one it was cut from).
-    pub(crate) align: V<'a>,
-    piece: Option<V<'a>>,
-    /// The Seq-align's `segs` (the CHOICE's variant and value), read once where the set is read:
-    /// every method reads the segments through it.
-    segs: (&'static str, V<'a>),
+    #[inline]
+    pub(crate) fn align_value(&self) -> V<'a> {
+        V::new(self.align_ty, self.align)
+    }
+
+    #[inline]
+    fn piece_value(&self) -> Option<V<'a>> {
+        self.piece.map(|value| V::new(self.piece_ty, value))
+    }
+
+    #[inline]
+    fn segs_view(&self) -> V<'a> {
+        V::new(self.segs_ty, self.segs_value)
+    }
 }
 
 /// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none
@@ -106,25 +194,92 @@ pub(crate) struct PairDenseg {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+/// Lazy iterator over a result set's Seq-aligns without allocating a `Vec` or flattening nested
+/// iterators: where `ungapped` is set, a Dense-diag or Std-seg of more than one segment yields
+/// one `ReadAlign` per segment (`PrepareBlastUngappedSeqalign`); every other Seq-align yields as
+/// is.
+pub(crate) struct SetIter<'s, 'a> {
+    set: std::slice::Iter<'s, V<'a>>,
+    ungapped: bool,
+    split: Option<(V<'a>, SegsVariant, V<'a>, usize, usize)>,
+}
+
+impl<'a> Iterator for SetIter<'_, 'a> {
+    type Item = ReadAlign<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some((align, variant, segs, idx, len)) = self.split {
+            let piece = segs.item(idx);
+            if idx + 1 < len {
+                self.split = Some((align, variant, segs, idx + 1, len));
+            } else {
+                self.split = None;
+            }
+            return Some(ReadAlign::new(align, piece, variant, segs));
+        }
+        let &align = self.set.next()?;
+        let (variant_idx, segs) = align.field(member::seq_align::SEGS).choice_index();
+        let variant = SegsVariant::from_index(variant_idx);
+        if self.ungapped && matches!(variant, SegsVariant::Dendiag | SegsVariant::Std) {
+            let len = segs.len();
+            if len > 1 {
+                let piece = segs.item(0);
+                self.split = Some((align, variant, segs, 1, len));
+                return Some(ReadAlign::new(align, piece, variant, segs));
+            }
+        }
+        Some(ReadAlign::new(align, None, variant, segs))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let split_rem = self.split.map_or(0, |(_, _, _, idx, len)| len - idx);
+        let low = self.set.len() + split_rem;
+        let high = if self.ungapped { None } else { Some(low) };
+        (low, high)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+/// Iterates the Seq-aligns of a result set as the formatter reads them without allocating a
+/// `Vec`: where the search is ungapped (`ungapped`), a Seq-align of more than one Dense-diag or
+/// Std-seg yields one `ReadAlign` per segment (`PrepareBlastUngappedSeqalign`); every other one
+/// is yielded as is.
+#[inline]
+pub(crate) fn iter_set<'s, 'a>(set: &'s [V<'a>], ungapped: bool) -> SetIter<'s, 'a> {
+    SetIter {
+        set: set.iter(),
+        ungapped,
+        split: None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
 /// The Seq-aligns of a result set as the formatter reads them: where the search is ungapped
 /// (`ungapped`), a Seq-align of more than one Dense-diag or Std-seg becomes one per segment
 /// (`PrepareBlastUngappedSeqalign`); every other one is kept.
 pub(crate) fn read_set<'a>(set: &[V<'a>], ungapped: bool) -> Vec<ReadAlign<'a>> {
+    if !ungapped {
+        return set
+            .iter()
+            .map(|&align| {
+                let (variant_idx, segs) = align.field(member::seq_align::SEGS).choice_index();
+                ReadAlign::new(align, None, SegsVariant::from_index(variant_idx), segs)
+            })
+            .collect();
+    }
     let mut out = Vec::with_capacity(set.len());
     for &align in set {
-        let segs = align.field(member::seq_align::SEGS).choice();
-        if ungapped && matches!(segs.0, "dendiag" | "std") && segs.1.len() > 1 {
-            out.extend(segs.1.items().map(|piece| ReadAlign {
-                align,
-                piece: Some(piece),
-                segs,
-            }));
+        let (variant_idx, segs) = align.field(member::seq_align::SEGS).choice_index();
+        let variant = SegsVariant::from_index(variant_idx);
+        if matches!(variant, SegsVariant::Dendiag | SegsVariant::Std) && segs.len() > 1 {
+            out.extend(
+                segs.items()
+                    .map(|piece| ReadAlign::new(align, Some(piece), variant, segs)),
+            );
         } else {
-            out.push(ReadAlign {
-                align,
-                piece: None,
-                segs,
-            });
+            out.push(ReadAlign::new(align, None, variant, segs));
         }
     }
     out
@@ -142,15 +297,16 @@ fn strand(value: i64) -> Strand {
 
 impl<'a> ReadAlign<'a> {
     /// The variant of the segments (`segs.Which()`): a piece's is `dendiag` or `std`.
+    #[inline]
     pub(crate) fn variant(&self) -> &'static str {
-        self.segs.0
+        self.segs_variant.as_str()
     }
 
     /// The Dense-diags of a `dendiag` Seq-align: the piece's, else every one.
     fn diags(&self) -> Vec<V<'a>> {
-        match self.piece {
+        match self.piece_value() {
             Some(piece) => vec![piece],
-            None => self.segs.1.items().collect(),
+            None => self.segs_view().items().collect(),
         }
     }
 
@@ -159,18 +315,18 @@ impl<'a> ReadAlign<'a> {
     /// `PrepareBlastUngappedSeqalign` makes) from its ids, a Std-seg's else from its location of
     /// the row (`seq_loc_id`, as `seq_align_id` reads a Seq-align of Std-segs).
     pub(crate) fn seq_id(&self, row: usize) -> Result<&'a ParsedSeqId, Stop> {
-        let Some(piece) = self.piece else {
-            return seq_align_id(self.align, row);
+        let Some(piece) = self.piece_value() else {
+            return seq_align_id(self.align_value(), row);
         };
-        let ids = match self.variant() {
-            "dendiag" => piece.get(member::dense_diag::IDS),
-            "std" => piece.get(member::std_seg::IDS),
+        let ids = match self.segs_variant {
+            SegsVariant::Dendiag => piece.get(member::dense_diag::IDS),
+            SegsVariant::Std => piece.get(member::std_seg::IDS),
             _ => None,
         };
         if let Some(id) = ids.and_then(|ids| ids.item(row)) {
             return Ok(id.seq_id());
         }
-        if self.variant() == "std" {
+        if self.segs_variant == SegsVariant::Std {
             if let Some(id) = piece
                 .field(member::std_seg::LOC)
                 .item(row)
@@ -185,13 +341,13 @@ impl<'a> ReadAlign<'a> {
     /// The Seq-align's own score list (`GetScore()`, `None` where it has none): a piece's is its
     /// segment's.
     fn own_scores(&self) -> Option<V<'a>> {
-        match self.piece {
-            Some(piece) => match self.variant() {
-                "dendiag" => piece.get(member::dense_diag::SCORES),
-                "std" => piece.get(member::std_seg::SCORES),
+        match self.piece_value() {
+            Some(piece) => match self.segs_variant {
+                SegsVariant::Dendiag => piece.get(member::dense_diag::SCORES),
+                SegsVariant::Std => piece.get(member::std_seg::SCORES),
                 _ => None,
             },
-            None => self.align.get(member::seq_align::SCORE),
+            None => self.align_value().get(member::seq_align::SCORE),
         }
     }
 
@@ -230,18 +386,17 @@ impl<'a> ReadAlign<'a> {
     /// into the Seq-align's), else the Seq-align's own list. The second: the list in the
     /// segments then (the Dense-diag Seq-align's own list after the swap; the Dense-seg's).
     fn sam_lists(&self) -> (Vec<V<'a>>, Option<V<'a>>) {
-        match (self.piece, self.variant()) {
-            (None, "dendiag") => (
-                self.segs
-                    .1
+        match (self.piece_value(), self.segs_variant) {
+            (None, SegsVariant::Dendiag) => (
+                self.segs_view()
                     .items()
                     .filter_map(|diag| diag.get(member::dense_diag::SCORES))
                     .collect(),
-                self.align.get(member::seq_align::SCORE),
+                self.align_value().get(member::seq_align::SCORE),
             ),
-            (None, "denseg") => (
+            (None, SegsVariant::Denseg) => (
                 self.own_scores().into_iter().collect(),
-                self.segs.1.get(member::dense_seg::SCORES),
+                self.segs_view().get(member::dense_seg::SCORES),
             ),
             _ => (self.own_scores().into_iter().collect(), None),
         }
@@ -329,7 +484,7 @@ impl<'a> ReadAlign<'a> {
     /// (also of discontinuous segments, which they do not read). `front()` of an empty list of
     /// Dense-diags or Std-segs reads memory the input does not decide.
     fn segment_scores(&self) -> Result<Option<V<'a>>, ReadStop> {
-        let (variant, segs) = self.segs;
+        let segs = self.segs_view();
         let first = |segs: V<'a>| {
             segs.item(0).ok_or_else(|| {
                 ReadStop::from(Stop::Undefined(
@@ -337,12 +492,12 @@ impl<'a> ReadAlign<'a> {
                 ))
             })
         };
-        Ok(match (self.piece, variant) {
-            (Some(piece), "dendiag") => piece.get(member::dense_diag::SCORES),
-            (Some(piece), "std") => piece.get(member::std_seg::SCORES),
-            (None, "dendiag") => first(segs)?.get(member::dense_diag::SCORES),
-            (None, "std") => first(segs)?.get(member::std_seg::SCORES),
-            (None, "denseg") => segs.get(member::dense_seg::SCORES),
+        Ok(match (self.piece_value(), self.segs_variant) {
+            (Some(piece), SegsVariant::Dendiag) => piece.get(member::dense_diag::SCORES),
+            (Some(piece), SegsVariant::Std) => piece.get(member::std_seg::SCORES),
+            (None, SegsVariant::Dendiag) => first(segs)?.get(member::dense_diag::SCORES),
+            (None, SegsVariant::Std) => first(segs)?.get(member::std_seg::SCORES),
+            (None, SegsVariant::Denseg) => segs.get(member::dense_seg::SCORES),
             _ => None,
         })
     }
@@ -353,10 +508,10 @@ impl<'a> ReadAlign<'a> {
     /// `s_IsGlobalSeqAlign` reads the first of a query's Seq-aligns: a Dense-diag piece's type is
     /// its Seq-align's, a Std-seg piece has none (`PrepareBlastUngappedSeqalign`).
     pub(crate) fn is_global(&self) -> bool {
-        if self.piece.is_some() && self.variant() == "std" {
+        if self.piece.is_some() && self.segs_variant == SegsVariant::Std {
             return false;
         }
-        self.align
+        self.align_value()
             .get(member::seq_align::TYPE)
             .is_some_and(|kind| kind.int() == 1)
     }
@@ -431,10 +586,11 @@ impl<'a> ReadAlign<'a> {
     /// (`pair_dense_seg`). Of discontinuous segments, `GetDenseg()` of the segments' CHOICE
     /// throws NCBI's `CInvalidChoiceSelection` (also in `GetAlignmentLength`, which the
     /// pairwise report's description table reads).
+    #[inline]
     pub(crate) fn dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
-        match self.variant() {
-            "std" => self.std_dense_seg(both_nucleotide),
-            "disc" => Err(ReadStop::Stop(Stop::InvalidSelection {
+        match self.segs_variant {
+            SegsVariant::Std => self.std_dense_seg::<true>(both_nucleotide),
+            SegsVariant::Disc => Err(ReadStop::Stop(Stop::InvalidSelection {
                 module: "NCBI-Seqalign",
                 type_name: "Seq-align.segs",
                 required: "denseg",
@@ -442,6 +598,18 @@ impl<'a> ReadAlign<'a> {
             })),
             _ => self.pair_dense_seg(),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+    /// `GetAlignmentLength` of a Std-seg Seq-align without NCBI's `kTranslation`: the last
+    /// column plus one of the `CAlnMap` of its `CreateDensegFromStdseg` (`std_dense_seg`), the sum of
+    /// the segments' lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of
+    /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
+    /// throws only where the description table reads it).
+    pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
+        let ds = self.std_dense_seg::<false>(false)?;
+        Ok(ds.lens.iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1210
@@ -454,9 +622,9 @@ impl<'a> ReadAlign<'a> {
         let mut starts = Vec::new();
         let mut lens = Vec::new();
         let mut strands: Vec<i64> = Vec::new();
-        match self.variant() {
-            "denseg" => {
-                let ds = self.segs.1;
+        match self.segs_variant {
+            SegsVariant::Denseg => {
+                let ds = self.segs_view();
                 check_rows(ds, member::dense_seg::DIM, member::dense_seg::IDS)?;
                 let numseg = ds.field(member::dense_seg::NUMSEG).int();
                 for len in ds.field(member::dense_seg::LENS).ints() {
@@ -472,7 +640,7 @@ impl<'a> ReadAlign<'a> {
                     strands.extend(list.ints());
                 }
             }
-            "dendiag" => {
+            SegsVariant::Dendiag => {
                 for diag in self.diags() {
                     check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
                     let diag_starts: Vec<i64> =
@@ -529,9 +697,9 @@ impl<'a> ReadAlign<'a> {
 
     /// The Std-segs of a Std-seg Seq-align: the piece's, else every one.
     fn std_segs(&self) -> Vec<V<'a>> {
-        match self.piece {
+        match self.piece_value() {
             Some(piece) => vec![piece],
-            None => self.segs.1.items().collect(),
+            None => self.segs_view().items().collect(),
         }
     }
 
@@ -548,8 +716,12 @@ impl<'a> ReadAlign<'a> {
     /// segment does not decide are none where no segment decides any (the rows of equal
     /// lengths, TBLASTX's). NCBI's exceptions (`CSeqalignException::eInvalidInputAlignment`) are
     /// its own; a location of another kind, which NCBI reads through a null Seq-id, and a
-    /// Std-seg of more rows than the first, read past NCBI's vectors, are refused.
-    fn std_dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
+    /// Std-seg of more rows than the first, read past NCBI's vectors, are refused. A row may have
+    /// no letters when `CHECK_LETTERS` is false (`std_alignment_length`): `dense_seg` passes true.
+    fn std_dense_seg<const CHECK_LETTERS: bool>(
+        &self,
+        both_nucleotide: bool,
+    ) -> Result<PairDenseg, ReadStop> {
         let thrown = |line: u32, message: String| -> ReadStop {
             Stop::Exception(seq_align_exception(
                 line,
@@ -566,7 +738,7 @@ impl<'a> ReadAlign<'a> {
         };
         let segs = self.std_segs();
         let mut lens: Vec<u32> = Vec::with_capacity(segs.len());
-        let mut starts: Vec<i64> = Vec::new();
+        let mut starts: Vec<i32> = Vec::with_capacity(segs.len().saturating_mul(2));
         let mut strands: Vec<i64> = Vec::new();
         let mut widths: Vec<u32> = Vec::new();
         let mut determined: Vec<bool> = Vec::with_capacity(segs.len());
@@ -598,7 +770,7 @@ impl<'a> ReadAlign<'a> {
                                 "a Std-seg interval that starts past 2^31 - 1",
                             ));
                         }
-                        starts.push(i64::from(from));
+                        starts.push(from as i32);
                         let row_len = to.wrapping_sub(from).wrapping_add(1);
                         row_lens.push(row_len);
                         let seg_len = &mut lens[seg];
@@ -759,9 +931,9 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [widths[0], widths[1]];
         }
-        pair_of(
+        finish_pair::<CHECK_LETTERS>(
             starts,
-            lens.into_iter().map(i64::from).collect(),
+            lens,
             [strand(strands[0]), strand(strands[1])],
             pair_widths,
             true,
@@ -780,7 +952,8 @@ fn seq_pos(value: V<'_>) -> Result<u32, ReadStop> {
 /// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
 /// the rows' `widths`, whether it was `translated` and whether the tabular formats reverse it
 /// (`first_minus`): at least one segment, the starts from -1 to 2^31 - 1, the lengths to 2^31 - 2
-/// and letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled).
+/// and letters in each row (`starts_have_letters`; `CAlnMap`'s rows of gaps only throw in NCBI's
+/// report: not modelled).
 fn pair_of(
     starts: Vec<i64>,
     lens: Vec<i64>,
@@ -812,10 +985,58 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment start outside -1 to 2^31 - 1",
         ))?;
-    for row in 0..2 {
-        if !(0..numseg).any(|seg| starts[seg * 2 + row] >= 0) {
-            return Err(ReadStop::Unsupported("an alignment row without letters"));
+    starts_have_letters(&starts)?;
+    Ok(PairDenseg {
+        starts,
+        lens,
+        strands,
+        widths,
+        translated,
+        first_minus,
+    })
+}
+
+/// That each row of `starts` (two per segment) has letters in a segment (`pair_of`).
+#[inline]
+fn starts_have_letters(starts: &[i32]) -> Result<(), ReadStop> {
+    let mut has = [false, false];
+    for pair in starts.chunks_exact(2) {
+        has[0] |= pair[0] >= 0;
+        has[1] |= pair[1] >= 0;
+        if has[0] && has[1] {
+            return Ok(());
         }
+    }
+    Err(ReadStop::Unsupported("an alignment row without letters"))
+}
+
+/// Validates already-narrowed `starts` (`-1..=i32::MAX`) and `lens` from [`ReadAlign::std_dense_seg`]
+/// into a [`PairDenseg`].
+#[inline]
+fn finish_pair<const CHECK_LETTERS: bool>(
+    starts: Vec<i32>,
+    lens: Vec<u32>,
+    strands: [Strand; 2],
+    widths: [u32; 2],
+    translated: bool,
+    first_minus: bool,
+) -> Result<PairDenseg, ReadStop> {
+    let numseg = lens.len();
+    if numseg == 0 {
+        return Err(Stop::Undefined("the last segment of an alignment without one").into());
+    }
+    if starts.len() != 2 * numseg {
+        return Err(ReadStop::Unsupported(
+            "a Dense-seg whose starts or strands are not one per row and segment",
+        ));
+    }
+    if lens.iter().any(|&len| len >= i32::MAX as u32) {
+        return Err(ReadStop::Unsupported(
+            "a segment length outside 0 to 2^31 - 2",
+        ));
+    }
+    if CHECK_LETTERS {
+        starts_have_letters(&starts)?;
     }
     Ok(PairDenseg {
         starts,
@@ -1016,19 +1237,16 @@ impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
     /// segments).
     fn of(align: V<'a>) -> Self {
-        ReadAlign {
-            align,
-            piece: None,
-            segs: align.field(member::seq_align::SEGS).choice(),
-        }
+        let (variant_idx, segs) = align.field(member::seq_align::SEGS).choice_index();
+        Self::new(align, None, SegsVariant::from_index(variant_idx), segs)
     }
 
     /// `GetSeqRange` of `row` (`TSeqPos` from and to): a Std-seg Seq-align's (`std_range`), that
     /// of discontinuous segments (`disc_range`), else that of its Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u32, u32), ReadStop> {
-        match self.variant() {
-            "std" => return self.std_range(row),
-            "disc" => return self.disc_range(row),
+        match self.segs_variant {
+            SegsVariant::Std => return self.std_range(row),
+            SegsVariant::Disc => return self.disc_range(row),
             _ => {}
         }
         let ds = self.dense_seg(false)?;
@@ -1051,13 +1269,13 @@ impl<'a> ReadAlign<'a> {
             todo.extend(segs.items());
             todo[at..].reverse();
         };
-        push(&mut todo, self.segs.1);
+        push(&mut todo, self.segs_view());
         // `from` and `to_open` of the combined range, none while it is empty.
         let mut range: Option<(u32, u32)> = None;
         while let Some(sub) = todo.pop() {
             let sub = ReadAlign::of(sub);
             if sub.variant() == "disc" {
-                push(&mut todo, sub.segs.1);
+                push(&mut todo, sub.segs_view());
                 continue;
             }
             let (from, to) = sub.row_range(row)?;
@@ -1084,7 +1302,7 @@ impl<'a> ReadAlign<'a> {
     pub(crate) fn row_strand(&self, row: usize) -> Result<Strand, ReadStop> {
         let mut align = *self;
         while align.variant() == "disc" {
-            let Some(first) = align.segs.1.item(0) else {
+            let Some(first) = align.segs_view().item(0) else {
                 return Err(Stop::Undefined(
                     "front() of the empty list of a Seq-align's discontinuous segments",
                 )
@@ -1115,7 +1333,10 @@ impl ReadAlign<'_> {
         // none: showalign.cpp:3169-3178).
         let dim = match self.piece {
             Some(_) => None,
-            None => self.align.get(member::seq_align::DIM).map(|dim| dim.int()),
+            None => self
+                .align_value()
+                .get(member::seq_align::DIM)
+                .map(|dim| dim.int()),
         };
         // `from` and `to_open` (`TSeqPos`) of the combined range, none while it is empty.
         let mut range: Option<(u32, u32)> = None;
@@ -1225,7 +1446,7 @@ impl ReadAlign<'_> {
     /// Dense-diags (each from its start to its start plus its length less 1,
     /// `CRange::CombineWith`).
     pub(crate) fn seq_range(&self, ds: &PairDenseg, row: usize) -> (u32, u32) {
-        if self.variant() == "denseg" {
+        if self.segs_variant == SegsVariant::Denseg {
             return denseg_range(ds, row);
         }
         let mut range: Option<(u32, u32)> = None;

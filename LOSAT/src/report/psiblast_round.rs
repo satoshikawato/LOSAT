@@ -367,6 +367,7 @@ impl<'a> RoundSections<'a> {
             group,
             (self.parsed_subjects, Some(self.loads)),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
+            false,
         );
         crate::report::query_anchored::write_decorated_section(
             writer,
@@ -409,12 +410,11 @@ impl QuerySections for RoundSections<'_> {
 
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        self.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                self.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            self.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
@@ -527,6 +527,19 @@ impl QuerySections for RoundSections<'_> {
         super::thrown_load(self.loads, self.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    /// `BlastpSections::alignment_id_texts`.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
     /// The query-anchored section of the query's aligned subjects (`BlastpSections::alignments`);
     /// nothing for outfmt 0, whose subjects' alignments `subject` writes.
@@ -545,6 +558,7 @@ impl QuerySections for RoundSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                false,
             )
         })
     }

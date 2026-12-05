@@ -2171,7 +2171,10 @@ enum LoaderShown {
 /// batch's asks that come after it (fix round 4, review 4's S2: one batch, one round,
 /// `1b.ab.f15`: the main reports' prefetch loads `-db`'s `pdb|2xyz|B` before the domain
 /// prefetch loads the last report's domain hit `pdb|2XYZ|B`, and each shows its own sequence;
-/// `AskEntry::shows_load_of`). LOSAT refuses by name
+/// `AskEntry::shows_load_of`), but where a PSSM of the batch reads it, which reads the sequence
+/// that the batch's scope loaded first for its handle (fix round 5, review 5's S1: with rounds
+/// the next round's PSSM reads the first query's subjects of the last report from round 2 on;
+/// `LoaderAsk::pssm_read`). LOSAT refuses by name
 /// where an ask gets another sequence than an earlier
 /// one of its handle in NCBI's scope (`LoaderAnswers::joins`), and where the order of the domain
 /// Bioseq's load and the ask of one of its other ids is not known, but for two asks of one kind
@@ -2240,8 +2243,13 @@ pub(super) struct LoaderAsk {
     /// Whether a load of the batch makes the ask in the batch's scope, wherever NCBI formats the
     /// report (`LoaderAnswers::entry`): the batch's prefetch where it runs
     /// (`BatchPrefetch::prefetches`, also one that fails after some loads; of the domain sections
-    /// with one round only), or a PSSM's read.
+    /// with one round only), or a PSSM's read (`pssm_read`).
     batch_load: bool,
+    /// For a main report's ask: whether a PSSM of the batch reads its subject in the batch's scope
+    /// (`ListedTitles::pssm_reads`), the next round's of the batch's first query or the one that
+    /// `-save_pssm_after_last_round` saves after the last round, each from the first query's
+    /// alignments (`LoaderAnswers::entry`).
+    pssm_read: bool,
     /// Whether the batch's last report asks (`ScopeRecords::dropped`).
     last_report: bool,
 }
@@ -2268,10 +2276,13 @@ enum InBatch {
     /// the batch makes.
     No,
     /// Only through a load of the batch, for a report that NCBI makes in the next batch's scope:
-    /// the loaded sequence answers the batch's asks that come after the load, and no report shows
-    /// what answered the load (`AskEntry::shows_load_of`).
+    /// the loaded sequence answers the batch's asks that come after the load, and nothing of the
+    /// batch reads what answered the load, neither a report nor a PSSM
+    /// (`AskEntry::shows_load_of`).
     Loaded,
-    /// By a report that NCBI makes there (and the loads of its ids).
+    /// By a report that NCBI makes there (and the loads of its ids), or a PSSM of the batch that
+    /// reads the ask's sequence there (`LoaderAsk::pssm_read`), whose letters decide the next
+    /// round or the PSSM file.
     Shown,
 }
 
@@ -2356,16 +2367,23 @@ impl AskEntry {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
-    /// Whether a report shows, for the asked id of `self`, the sequence that NCBI's scope loaded
-    /// for `load` (an ask of one scope, or a held id, whose data source answers across resets):
-    /// where NCBI asks `self` after that load or in an order not known, and a report shows its
-    /// answer there. Not for a held id, which no report asks, nor where only a load of the batch
-    /// asks it (`InBatch::Loaded`): the report is made in the next batch's scope, and what
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-539
+    /// Whether a report or a PSSM shows, for the asked id of `self`, the sequence that NCBI's
+    /// scope loaded for `load` (an ask of one scope, or a held id, whose data source answers
+    /// across resets): where NCBI asks `self` after that load or in an order not known, and a
+    /// report shows its answer there or a PSSM reads it there (`InBatch::Shown`). Not for a held
+    /// id, which no report asks, nor where only a load of the batch asks it and nothing of the
+    /// batch reads it (`InBatch::Loaded`): the report is made in the next batch's scope, and what
     /// answered the load is not shown (review 4 of line DBID item dlzpdb, S2: in one batch of
     /// `lcl|qa` and `lcl|zzq` with one round, `1b.ab.f15`, the main reports' prefetch loads
     /// `lcl|qa`'s `-db` hit `pdb|2xyz|B` before the domain prefetch loads the domain hit
     /// `pdb|2XYZ|B` of the batch's last report, which NCBI writes in the epilog: each shows its
-    /// own sequence).
+    /// own sequence). Where rounds follow, the PSSM of the next round reads the first query's
+    /// subjects of a round in the batch's scope after that round's prefetch, also those of the
+    /// batch's last report (review 5 of line DBID item dlzpdb, S1: with `-num_iterations 0` and
+    /// several queries in one batch, a later query's domain section loads `-db`'s `pdb|2xyz|B`
+    /// before the first query's round 2 asks for its subject `pdb|2XYZ|B`, which the domain
+    /// database answers, and round 3's PSSM reads the `-db` sequence's letters).
     fn shows_load_of(self, load: AskEntry) -> bool {
         !self.held && self.in_batch == InBatch::Shown && !self.before(load)
     }
@@ -2449,18 +2467,28 @@ impl LoaderAnswers {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-539
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:569-577
     /// The batch's ask `ask` of an id (`AskEntry`), `held` for another id of the domain Bioseq
     /// that answers it. An ask of the batch's last report that NCBI makes in the next batch's
     /// scope (`deferred`, `LastReport`) is in its own batch's scope too only where a load of the
     /// batch makes it there (`LoaderAsk::batch_load`): `x_PrintXML2Report` only stores the
     /// results, the batch's prefetch loads the reports' subjects, and a domain section's only
     /// with one round (with rounds NCBI prefetches the main reports' subjects alone), or a PSSM
-    /// reads it (`InBatch::Loaded`: no report shows what answered the load); or where another
-    /// format of the call formats the report in the batch's scope (`LastReport::Both`). With
-    /// `PRE_FETCH_SEQS_LIMIT=0` or a batch over the limit, no prefetch runs.
+    /// reads it; or where another format of the call formats the report in the batch's scope
+    /// (`LastReport::Both`). With `PRE_FETCH_SEQS_LIMIT=0` or a batch over the limit, no prefetch
+    /// runs. What answered such a load is read in the batch only where a PSSM of the batch reads
+    /// it (`LoaderAsk::pssm_read`: the next round's PSSM reads the first query's subjects of the
+    /// round, which with rounds make the batch's last report from round 2 on, after the round's
+    /// prefetch, and `-save_pssm_after_last_round`'s those of the last round, or of one round's
+    /// first query, after the batch's reports), which counts as shown there (`InBatch::Shown`);
+    /// else nothing of the batch reads it (`InBatch::Loaded`: the last round's subjects without
+    /// `-save_pssm_after_last_round`, the last query's round 1 where the first has no alignments,
+    /// a load for a later query's report of one round).
     fn entry(&self, ask: LoaderAsk, held: bool) -> AskEntry {
         let deferred = ask.last_report && self.last_report != LastReport::InBatch;
-        let shown = !deferred || self.last_report == LastReport::Both;
+        let shown = !deferred || self.last_report == LastReport::Both || ask.pssm_read;
         let loaded = ask.batch_load && !(ask.section && self.sections_first);
         AskEntry {
             ask,
@@ -2773,8 +2801,9 @@ impl ListedTitles<'_> {
     /// (`joined_ask`); the batch's prefetch (`batch_prefetch`, where it runs and does not fail)
     /// asks for the subjects of the reports and the further prefetched ones before the PSSMs'
     /// reads, and where it runs, or a PSSM reads the subject, the batch's scope asks for it
-    /// whatever the formats (`LoaderAsk::batch_load`); `last_report`, whether the reports are the
-    /// batch's last (`LoaderAsk::last_report`).
+    /// whatever the formats (`LoaderAsk::batch_load`), a PSSM's read reading the answer there
+    /// (`LoaderAsk::pssm_read`); `last_report`, whether the reports are the batch's last
+    /// (`LoaderAsk::last_report`).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2889,6 +2918,7 @@ impl ListedTitles<'_> {
                 ordinal,
                 prefetched: batch_prefetches && !read_after.contains(&rank),
                 batch_load: prefetch_runs || pssm_read.contains(&rank),
+                pssm_read: pssm_read.contains(&rank),
                 last_report,
             };
             let held = match &served {
@@ -2991,6 +3021,7 @@ impl ListedTitles<'_> {
                     ordinal: served,
                     prefetched: false,
                     batch_load,
+                    pssm_read: false,
                     last_report,
                 };
                 let set;
@@ -3050,6 +3081,7 @@ impl ListedTitles<'_> {
                     ordinal: bioseq.ordinal(),
                     prefetched: false,
                     batch_load,
+                    pssm_read: false,
                     last_report,
                 };
                 self.joined_ask(&mut answers, (rank, (id, []), ask), (domain, main))?;

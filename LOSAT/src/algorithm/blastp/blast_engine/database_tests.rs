@@ -2734,9 +2734,11 @@ fn loader_answers_records_answer_as_every_batch_ask() {
                     answers.next_batch(next(2) == 0, keeps_scope, last_report);
                 }
                 let id = &ids[next(ids.len() as u64) as usize];
+                let pssm_read = next(3) == 0;
                 let ask = LoaderAsk {
                     last_report: next(2) == 0,
-                    batch_load: next(2) == 0,
+                    batch_load: pssm_read || next(2) == 0,
+                    pssm_read,
                     ..loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0)
                 };
                 let held: Vec<_> = match ask.domain && next(2) == 0 {
@@ -2932,6 +2934,7 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
         };
         let main_domain = LoaderAsk {
             batch_load: pssm_read,
+            pssm_read,
             last_report: true,
             ..loader_ask(false, true, 1, false)
         };
@@ -2995,6 +2998,54 @@ fn loader_answers_join_a_load_for_the_next_scope_only_to_later_asks_of_its_batch
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-539
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:569-577
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// Where rounds follow in a batch of several queries (`-num_iterations 0`), NCBI formats every
+/// query's domain section first, and from round 2 on the first query's rounds make the batch's
+/// last report, which outfmt 13 to 16 write in the next batch's scope; the PSSM of the next round
+/// reads each round's subjects in the batch's scope after the round's prefetch, and so does the
+/// PSSM that `-save_pssm_after_last_round` saves after the last round (`LoaderAsk::pssm_read`,
+/// `InBatch::Shown`; review 5 of line DBID item dlzpdb, S1): a later query's domain hit
+/// `pdb|2xyz|B` that `-db` answers, loaded first, and the first query's round 2 subject
+/// `pdb|2XYZ|B` that the domain database answers join where a PSSM reads that subject, not where
+/// nothing of the batch reads it (the last round without `-save_pssm_after_last_round`, fix
+/// round 4's rule), and with outfmt 6, whose scope makes every report in the batch.
+#[test]
+fn loader_answers_join_the_last_report_where_a_pssm_reads_it_in_its_batch() {
+    let section_db = loader_ask(true, false, 0, false);
+    // (a PSSM of the batch reads the round's subject, the call's formats, the two join)
+    for (pssm_read, last_report, joins) in [
+        (true, LastReport::NextBatch, true),
+        (false, LastReport::NextBatch, false),
+        (true, LastReport::InBatch, true),
+        (false, LastReport::InBatch, true),
+        (true, LastReport::Both, true),
+    ] {
+        let round_two = LoaderAsk {
+            last_report: true,
+            pssm_read,
+            ..loader_ask(false, true, 1, true)
+        };
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[section_db, round_two], [round_two, section_db]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(true, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
     crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
         .clone()
@@ -3002,7 +3053,7 @@ fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
 }
 
 /// An ask that is not the batch's last report's, whose batch's load makes it where its prefetch
-/// does (`prefetched`).
+/// does (`prefetched`), and that no PSSM reads.
 fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> LoaderAsk {
     LoaderAsk {
         section,
@@ -3010,6 +3061,7 @@ fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> Lo
         ordinal,
         prefetched,
         batch_load: prefetched,
+        pssm_read: false,
         last_report: false,
     }
 }

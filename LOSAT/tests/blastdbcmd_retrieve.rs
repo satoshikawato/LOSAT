@@ -1116,12 +1116,13 @@ fn ordinal_ids_of_a_database_in_volumes_are_database_wide() {
         let (one, stderr, code) =
             blastdbcmd(&["-db", "../seqdb/db/prot_mv", "-entry", &id], &dir.0);
         if n == 0 {
-            // NCBI reads the tag `0` as a string and throws (probe D11).
+            // NCBI reads the tag `0` as a string and throws (probe D11); its message in
+            // LOSAT's words.
             assert_eq!(code, 1, "{id}");
             assert_eq!(
                 String::from_utf8_lossy(&stderr),
-                "Error: [blastdbcmd] CObject_id::GetId(): Invalid choice selection: \
-                 NCBI-General::Object-id.str\n"
+                "Error: [blastdbcmd] Invalid choice selection: \
+                 NCBI-General::Object-id.str (expected id)\n"
             );
             continue;
         }

@@ -50,11 +50,13 @@ pub(crate) struct DeltaRun {
     /// `-show_domain_hits`: the domain database's report (`PairwiseDatabase`), which the outfmt 0
     /// prolog and epilog show before `-db`'s (`open_shown_database`).
     shown_database: Mutex<Option<Arc<PairwiseDatabase>>>,
-    /// `-show_domain_hits`: the lines of the alias files' id lists of the domain database that
-    /// deltablast opens for its scope (`open_shown_database`) where its open did not build the OID
-    /// list: written at the scope's first read of a domain section's subjects
-    /// (`DomainFormatter::scope_posts`), once.
-    shown_scope_cerr: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// `-show_domain_hits`: the lines of the domain database of deltablast's scope that its open
+    /// did not write ([`ScopeLines`]).
+    shown_scope_cerr: Arc<ScopeLines>,
+    /// `-show_domain_hits`: whether NCBI's scope has a data loader of the domain database's own
+    /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
+    /// (`DeltaRun::scope_domain`).
+    own_loader: std::sync::atomic::AtomicBool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -92,7 +94,38 @@ pub(crate) struct DomainFormatter {
     pub(crate) skip_archive: bool,
     /// The lines of the domain database of deltablast's scope not written at its open
     /// (`DeltaRun::shown_scope_cerr`).
-    scope_cerr: Arc<Mutex<Vec<Vec<u8>>>>,
+    scope_cerr: Arc<ScopeLines>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// `-show_domain_hits`: the lines of the alias files' id lists of the domain database that
+/// deltablast opens for its scope (`DeltaRun::open_shown_database`) where its open did not build
+/// the OID list (an alias with `NSEQ`). NCBI's scope asks that database's data loader for every
+/// subject whose Seq-align id it does not find as a query, of a domain section (whose subjects
+/// are that database's) and of the main report (before `-db`'s loader, `DeltaRun::scope_domain`):
+/// its first ask builds the list and posts the lines, once, at the first batch whose domain
+/// section or, where the section read nothing, whose main report or PSSM reads such a subject
+/// (`DomainFormatter::scope_posts`, `DeltaRun::scope_lines`; probes `gxn.*` and `pg2n.f6c` of
+/// review 2 of item dlz, S2).
+#[derive(Debug, Default)]
+pub(crate) struct ScopeLines(Mutex<Vec<Vec<u8>>>);
+
+impl ScopeLines {
+    /// Whether lines wait for the first ask (none took them, and the open left some).
+    pub(crate) fn pending(&self) -> bool {
+        !self.0.lock().expect("deltablast's scope lines").is_empty()
+    }
+
+    /// The posts of an ask of the domain loader by a batch (`asks`): the lines where no ask
+    /// before took them.
+    pub(crate) fn posts(&self, asks: bool) -> crate::report::diag_log::Posts {
+        if !asks {
+            return crate::report::diag_log::Posts::default();
+        }
+        crate::report::diag_log::Posts::cerr(std::mem::take(
+            &mut *self.0.lock().expect("deltablast's scope lines"),
+        ))
+    }
 }
 
 impl DomainFormatter {
@@ -107,12 +140,7 @@ impl DomainFormatter {
     /// did not: its lines once, at the first such batch (probes O4-6 and O4-8 of line RG-F3,
     /// `dlts`, `dpfs`).
     pub(crate) fn scope_posts(&self, reads: bool) -> crate::report::diag_log::Posts {
-        if !reads {
-            return crate::report::diag_log::Posts::default();
-        }
-        crate::report::diag_log::Posts::cerr(std::mem::take(
-            &mut *self.scope_cerr.lock().expect("deltablast's scope lines"),
-        ))
+        self.scope_cerr.posts(reads)
     }
 }
 
@@ -145,12 +173,19 @@ impl std::fmt::Debug for DeltaRun {
 
 /// The domain database and the RPS search's options (NCBI's factory of the RPS-BLAST options
 /// handle, with the domain inclusion threshold as its E-value and no filter).
-struct DomainSide {
+pub(super) struct DomainSide {
     args: ResolvedBlastpArgs,
     database: database::BlastpDatabase,
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
     /// domain search whether it found a domain or not.
     files: Mutex<Option<Arc<CdProfileFiles>>>,
+}
+
+impl DomainSide {
+    /// The domain database (`-rpsdb`).
+    pub(super) fn database(&self) -> &database::BlastpDatabase {
+        &self.database
+    }
 }
 
 /// One query's PSSM of conserved domains: what `CDeltaBlast::Run` makes for it before round 1.
@@ -195,12 +230,13 @@ impl CddDomains {
 }
 
 /// The PSSM of a query's conserved domains and the query of the PSSM's Bioseq, which every later
-/// round reads: the record's letters with the lower case of `-lcase_masking` as X
-/// (`CCddInputData`'s query, the domain search's query block). NCBI's later rounds start from that
+/// round reads (`bioseq_query`): the letters of the domain search's query block, the record's with
+/// each O as X and the lower case of `-lcase_masking` as X. NCBI's later rounds start from that
 /// Bioseq (deltablast_app.cpp:420-431): its later PSSMs are made of those letters
 /// (`PsiBlastComputePssmFromAlignment`), and its round queries are made of them, without a
 /// lower-case mask (`CPsiBlast` makes its query factory of the PSSM's Bioseq,
-/// psiblast_impl.cpp:59-68 and 114-119).
+/// psiblast_impl.cpp:59-68 and 114-119), so their results carry no O message
+/// (`PsiRoundIo::searched_letters`).
 pub(super) struct CddPssm {
     pub(super) pssm: QueryPssm,
     pub(super) query: FastaRecord,
@@ -236,7 +272,8 @@ impl DeltaRun {
             settings: Mutex::new(None),
             side: Mutex::new(None),
             shown_database: Mutex::new(None),
-            shown_scope_cerr: Arc::new(Mutex::new(Vec::new())),
+            shown_scope_cerr: Arc::default(),
+            own_loader: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -288,12 +325,17 @@ impl DeltaRun {
         let scope_cerr = db.take_search_cerr();
         *self
             .shown_scope_cerr
+            .0
             .lock()
             .expect("deltablast's scope lines") = if search_db == Some(name) {
             Vec::new()
         } else {
             scope_cerr
         };
+        self.own_loader.store(
+            search_db != Some(name),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         *self
             .shown_database
             .lock()
@@ -306,6 +348,32 @@ impl DeltaRun {
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
     pub(super) fn show_domain_hits(&self) -> bool {
         self.options.show_domain_hits
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    /// `-show_domain_hits`: the domain database whose BLAST database data loader NCBI's scope asks
+    /// before `-db`'s (priority 9 before 10) for the Seq-align id of a subject of the main search
+    /// (`ListedTitles::domain_shown`); `None` without the option, before the domain search opened
+    /// it, and where `-rpsdb` names `-db` (the scope then takes `-db`'s loader,
+    /// `open_shown_database`).
+    pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {
+        if !self.options.show_domain_hits
+            || !self.own_loader.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        self.side
+            .lock()
+            .expect("deltablast's domain database")
+            .clone()
+    }
+
+    /// `-show_domain_hits` with a domain loader of the scope's own (`scope_domain`): the lines that
+    /// its first ask posts ([`ScopeLines`]), for the main report's batches.
+    pub(super) fn scope_lines(&self) -> Option<&ScopeLines> {
+        (self.options.show_domain_hits
+            && self.own_loader.load(std::sync::atomic::Ordering::Relaxed))
+        .then_some(&*self.shown_scope_cerr)
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog
@@ -475,6 +543,12 @@ impl DeltaRun {
         main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Vec<CddDomains>> {
         let side = self.side(&mut *diagnostics, archive)?;
+        // NCBI's process has one taxonomy database (`static CTaxDBFileInfo`): the domain
+        // database's lookups use `-db`'s, so its texts of opening come once (review 1 of line DBID
+        // item dlz, S2).
+        if let Some(main) = main_database {
+            side.database.share_taxdb_of(main);
+        }
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
@@ -710,20 +784,28 @@ impl DeltaRun {
             &defline,
             &args.matrix_name,
         )?;
-        let mut cdd_query = query.record.clone();
-        cdd_query.warnings.clear();
-        if self.lcase_masking {
-            for letter in &mut cdd_query.sequence {
-                if letter.is_ascii_lowercase() {
-                    *letter = b'X';
-                }
-            }
-        }
         Ok(CddPssm {
             pssm,
-            query: cdd_query,
+            query: bioseq_query(query.record, letters),
         })
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:461-466
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:893-896
+/// The query of the PSSM's Bioseq (`CddPssm::query`) of query record `record`: `CCddInputData`
+/// copies the letters of the domain search's query block (`letters`, NCBIstdaa,
+/// `DeltaRun::letters`) into the Bioseq, so its letters are the record's as the set-up left them:
+/// each O an X (`GetSequenceProtein`), and with `-lcase_masking` the lower case X. The Bioseq has
+/// none of the reader's messages.
+fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
+    let mut bioseq = record.clone();
+    bioseq.warnings.clear();
+    bioseq.sequence = letters
+        .iter()
+        .map(|&letter| crate::algorithm::blastp::encoding::ncbistdaa_to_ascii(letter) as u8)
+        .collect();
+    bioseq
 }
 
 impl DomainSide {

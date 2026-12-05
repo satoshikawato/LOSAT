@@ -207,7 +207,7 @@ pub fn x_bplkpflat_print_summary() {
         let recycled = load(&X_LKPFLAT_RECYCLED);
         let recycled_hits = load(&X_LKPFLAT_RECYCLED_HITS);
         if tables != 0 || recycled != 0 || recycled_hits != 0 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] BPLKPFLAT tables={tables} recycled={recycled} recycled_hits={recycled_hits}"
             );
         }
@@ -834,7 +834,9 @@ pub fn x_clutpairs_print_summary() {
         let rows = X_PAIR_ROWS.load(Ordering::Relaxed);
         let groups = X_PAIR_GROUPS_MADE.load(Ordering::Relaxed);
         if tables != 0 || rows != 0 || groups != 0 {
-            eprintln!("[X_STATS] CLUTPAIRS tables={tables} rows={rows} groups={groups}");
+            crate::report::ostream::diag_line!(
+                "[X_STATS] CLUTPAIRS tables={tables} rows={rows} groups={groups}"
+            );
         }
     }
 }

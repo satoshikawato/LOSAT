@@ -341,6 +341,57 @@ fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     for_each_name_held_key(id, emit);
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1251-1290
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
+/// Whether NCBI's weak match surely takes the query's id `query` for the reported Seq-align id
+/// `reported` (`FindMatch` with `eAllowWeakMatch`): the exact rule of the pair, which the keys of
+/// [`weak_keys`] widen. By the accession (`x_FindMatchByAcc`, any letter case): the same
+/// accession, of any version where `reported` has none. By the name (`x_FindMatchByName`): the
+/// same name unless both have an accession, and where `reported` has a release (`sp|` and `tr|`
+/// ids), the same release on `query`'s id, or none on a `sp|` id where the release is `reviewed`
+/// or `unreviewed` (the release that the keys leave out: `sp|P0C000|NAMEA_HUMAN` does not take
+/// `gb||NAMEA_HUMAN`, review 1 of line XT item X7-2a-1, B1). For a `pir` or `prf` accession alone,
+/// an id with that name and nothing else where the accession does not pack (NCBI skips that
+/// lookup for one that packs when its tree holds an unpacked accession of the same prefix, which
+/// the queries alone do not show: not sure). A reader that writes the query that a weak find
+/// gives (`report::query_bioseq::FoundShown::note`) asks this; refusals ask the keys alone.
+pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> bool {
+    let (Some(text), Some(held)) = (reported.textseq(), query.textseq()) else {
+        return false;
+    };
+    let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| matches!((a, b), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
+    if same(&text.accession, &held.accession)
+        && text
+            .version
+            .is_none_or(|version| held.version == Some(version))
+    {
+        return true;
+    }
+    if same(&text.name, &held.name) && (text.accession.is_none() || held.accession.is_none()) {
+        let release_holds = match (&text.release, &held.release) {
+            (None, _) => true,
+            (Some(release), Some(held_release)) => release == held_release,
+            (Some(release), None) => {
+                matches!(query, ParsedSeqId::Swissprot(_))
+                    && matches!(release.as_slice(), b"reviewed" | b"unreviewed")
+            }
+        };
+        if release_holds {
+            return true;
+        }
+    }
+    matches!(reported, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
+        && text.version.is_none()
+        && text.name.is_none()
+        && text.release.is_none()
+        && held.accession.is_none()
+        && held.version.is_none()
+        && held.release.is_none()
+        && same(&text.accession, &held.name)
+        && !super::mask_handle::textseq_packs(text)
+}
+
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));

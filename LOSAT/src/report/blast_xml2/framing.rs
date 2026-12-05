@@ -124,10 +124,10 @@ pub fn side_file_open_error() -> anyhow::Error {
 
 /// A write to a side file that fails after it was opened (a full disk) where no stream of NCBI's
 /// is modelled: a caller's receiver that fails, a library call's side files and blast_formatter's
-/// (`ostream::write_side_file` ends the command line's search as NCBI does: an 802.5 post and exit
-/// status 0). The run stops with the message and the exit status of a failed write to `-out` in
-/// outfmt 0 (`BLAST failed to write output`, exit status 6; the side files written before stay,
-/// the master file stays empty).
+/// (`ostream::write_side_file` ends the command line's search with NCBI's 802.5 post, then this
+/// error's text and exit status). The run stops with the message and the exit status of a failed
+/// write to `-out` in outfmt 0 (`BLAST failed to write output`, exit status 6; the side files
+/// written before stay, the master file stays empty).
 pub fn side_file_write_error() -> anyhow::Error {
     crate::cli::NativeError::write_failure().into()
 }

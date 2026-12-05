@@ -19,7 +19,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::hsp::{blastn_hsp_count, BlastnHitList, BlastnHsp};
-use super::pairwise::xml_rows_into;
+use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -206,7 +206,29 @@ pub(crate) fn write_blastn_tabular(
                 ));
             }
         }
-        for hsp_list in &hit_list.hsplist_array {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`).
+        let lists = &hit_list.hsplist_array[..];
+        let coverage = if needs.qcovs || needs.qcovus {
+            let parsed = tab.subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_hsps: Vec<BlastnHsp> = Vec::new();
+        let (mut group_qcovs, mut group_qcovus) = (-1, -1);
+        for (list_index, hsp_list) in hit_list.hsplist_array.iter().enumerate() {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
@@ -214,12 +236,33 @@ pub(crate) fn write_blastn_tabular(
             let values = tab
                 .subjects
                 .values_for(q_idx, s_idx, spec, tab.app.name())?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once).
-            let qcovs = if needs.qcovs {
+            // The HSPs of the group that this list starts (`SubjectCoverage::Group`), else none.
+            let group: &[BlastnHsp] = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) if range.len() == 1 => {
+                    &hsp_list.hsps
+                }
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    group_hsps.clear();
+                    group_hsps.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| list.hsps.iter().cloned()),
+                    );
+                    &group_hsps
+                }
+                _ => &[],
+            };
+            let starts = matches!(
+                coverage.get(list_index),
+                Some(crate::report::tabular::SubjectCoverage::Group(_))
+            );
+            let kept = matches!(
+                coverage.get(list_index),
+                Some(crate::report::tabular::SubjectCoverage::Kept)
+            );
+            let qcovs = if needs.qcovs && starts {
                 query_ranges.clear();
-                query_ranges.extend(hsp_list.hsps.iter().filter_map(|hsp| {
+                query_ranges.extend(group.iter().filter_map(|hsp| {
                     if hsp.starts_left_of_record(q_offset, tab.ungapped) {
                         super::left_of_query::non_empty_record_query_range(
                             hsp,
@@ -232,12 +275,18 @@ pub(crate) fn write_blastn_tabular(
                         Some((from, to))
                     }
                 }));
-                coverage_percent(union_length(&mut query_ranges), query_length)
+                group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                group_qcovs
+            } else if needs.qcovs && kept {
+                group_qcovs
             } else {
                 -1
             };
-            let qcovus = if needs.qcovus {
-                uniq_subject_coverage(&hsp_list.hsps, query_length, q_offset, tab.ungapped)
+            let qcovus = if needs.qcovus && starts {
+                group_qcovus = uniq_subject_coverage(group, query_length, q_offset, tab.ungapped);
+                group_qcovus
+            } else if needs.qcovus && kept {
+                group_qcovus
             } else {
                 -1
             };
@@ -331,15 +380,26 @@ pub(crate) fn write_blastn_tabular(
                         ));
                     }
                 }
-                // A row whose subject's load throws prints none of its letters.
+                // A row whose subject's load throws prints none of its letters. The row of a
+                // sequence whose Bioseq the scope finds as a query shows that query's letters
+                // (line RG item X7-2b, `TabularSubjects::seen_at`).
                 if needs.rows && !subject.throws() {
-                    xml_rows_into(
-                        hsp,
-                        tab.query_records,
-                        tab.letters,
-                        &mut query_row,
-                        &mut subject_row,
-                    )
+                    match tab.subjects.seen_at(q_idx, s_idx) {
+                        Some(found) => found_rows_into(
+                            hsp,
+                            tab.query_records,
+                            found.letters(),
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                        None => xml_rows_into(
+                            hsp,
+                            tab.query_records,
+                            tab.letters,
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                    }
                     .context("BLASTN tabular rows of a final HSP")?;
                 }
                 let span = hsp.internal_q_end_0 - hsp.internal_q_offset_0;

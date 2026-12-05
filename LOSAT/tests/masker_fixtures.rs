@@ -301,7 +301,31 @@ fn expected(program: &str, case: &Case) -> Streams {
         err.extend_from_slice(b"BLAST failed to write output\n");
         return (out, err, 6);
     }
-    expected_row(program, &case.name)
+    failed_write_end(program, case, expected_row(program, &case.name))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// NCBI's frozen streams `ncbi` of a row of `program` that writes its output to `/dev/full`, in
+/// the end that LOSAT gives such a run: where NCBI's tool ends with exit status 0 after the failed
+/// write (its later writes dropped, or a `maskinfo_*` object's `Close` that posts its failed
+/// flush), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
+/// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.50). A row
+/// that NCBI ends otherwise is NCBI's; blast_formatter's write-failure rows are ended by the
+/// caller (`WRITE_FAILURE_ROWS`).
+fn failed_write_end(program: &str, case: &Case, ncbi: Streams) -> Streams {
+    let to_full = case
+        .words
+        .windows(2)
+        .any(|pair| pair[0] == "-out" && pair[1] == "/dev/full");
+    match ncbi {
+        (out, mut err, 0) if to_full && program != "blast_formatter" => {
+            err.extend_from_slice(b"BLAST failed to write output\n");
+            (out, err, 6)
+        }
+        ncbi => ncbi,
+    }
 }
 
 /// windowmasker's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 22: an `-ids` or
@@ -1679,7 +1703,8 @@ fn convert2blastmask_gives_ncbis_bytes() {
 /// R2 part N, probe 4, 2026-11-29: NCBI BLAST+ 2.17.0 dustmasker 1.0.0, the official build, on ws,
 /// `WW/ww4f/logs/r2n/p4/dustmasker.ncbi-stdout.jsonl`): an object that NCBI's buffer of the
 /// standard output still holds at the serial stream's `Close` (ASN.1 binary up to 4,095 bytes,
-/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0; one byte
+/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0, where LOSAT
+/// ends with "BLAST failed to write output", exit status 6 (`failed_write_end`: RGCUT-1); one byte
 /// more fails a write before the `Close` and NCBI aborts: LOSAT's refusal. The inputs are the
 /// probe's (`in/stdout_full_*.fa`, 49 and 19 records, `-parse_seqids`).
 #[cfg(target_os = "linux")]
@@ -1739,9 +1764,10 @@ fn dustmasker_maskinfo_on_a_full_standard_output_gives_ncbis_results() {
                  (CSerialException::eIoError) byte {length}: cannot close output stream\n"
             );
             (
-                Some(0),
+                Some(6),
                 String::from_utf8(losat::wording::losat_bytes(ncbi.as_bytes()).into_owned())
-                    .unwrap(),
+                    .unwrap()
+                    + "BLAST failed to write output\n",
             )
         };
         assert_eq!(

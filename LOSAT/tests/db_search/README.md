@@ -3562,6 +3562,15 @@ in batch 1 answers batch 2's ask of `pc`'s `pdb|2xyz|B` through the domain data 
 stdout cells are NCBI's first bytes of the row's own command (`ncbi-first`; for outfmt 5 the XML's head and batch 1's
 iteration).
 
+Fix round 3 of the item (2026-12-05): `-outfmt 15` (JSON2 single file) across query batches, rows `db.dlz.*.f15`. `3az4.faa`
+(`lcl|q3`, `lcl|qa`, `lcl|zzq`, `lcl|q4`) and `a3z.faa` (`lcl|qa`, `lcl|q3`, `lcl|zzq`) are queries of `pc` against `dm2`. NCBI writes
+one sequence for `pc`'s `pdb|2xyz|B` and `dm2`'s `pdb|2XYZ|B` (its scope takes them for one Seq-id), and LOSAT refuses by name with
+the stdout that it wrote before: `db.dlz.xb.ab.f15.reject` (`BATCH_SIZE=1`, `qab.faa`), `db.dlz.px.dm7.f15.reject`,
+`db.dlz.1r.3az4.f15.reject` (`BATCH_SIZE=25`, one batch of four queries) and `db.dlz.nz.3az4.f15.reject` (`-num_iterations 0`);
+the two 20-byte stdout cells are the JSON's opening, the other two the reports before the refused one (`ncbi-first`, with
+LOSAT's version statement written as NCBI's). `db.dlz.b1.a3z.f15` (`BATCH_SIZE=1`, the two ids in batches 1 and 3),
+`db.dlz.it.xb.ab.f15` (`-num_iterations 2`) and `db.dlz.xb.ab.f15.pf0` (`PRE_FETCH_SEQS_LIMIT=0`) are equal to NCBI's.
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

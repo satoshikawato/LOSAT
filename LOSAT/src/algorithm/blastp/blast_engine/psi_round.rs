@@ -1189,6 +1189,38 @@ impl DomainCall<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-241,489-512
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_iteration.cpp:58-97
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
+/// The scope of a round-1 call of the deltablast batch of the queries `batch_queries`, at its
+/// prefetch and at its report alike (`ScopeRecords::dropped`: the query of the batch's last report,
+/// which NCBI's formatter makes after the batch's reset with outfmt 13 to 16). With one round, or a
+/// batch of one query, `scope_records`'s. With rounds a batch of several queries
+/// (`-num_iterations 0`: NCBI reads one query a batch where it is over 1) formats every query's
+/// round 1, then `DoPsiBlastIterations` returns where the first query's round 1 has no alignments,
+/// so the batch's last report is its last query's round 1 (`x_PrintXML2Report` holds it until the
+/// next batch's first result or the epilog); else round 2 of the first query follows (no limit of
+/// rounds, and none converges after one), a report of the rounds that `scope_records` names, and no
+/// round 1 is the last. `first_alignments`: whether the first query's round 1 has alignments (the
+/// `RoundOutcome::has_alignments` of its first result, which that result's prefetch makes), `None`
+/// before then, for that query's own calls, which are not the batch's last report either way.
+fn round_one_scope<'a>(
+    scope_records: super::ScopeRecords<'a>,
+    batch_queries: &std::ops::Range<usize>,
+    one_round: bool,
+    first_alignments: Option<bool>,
+) -> super::ScopeRecords<'a> {
+    let dropped = match first_alignments {
+        _ if one_round || batch_queries.len() == 1 => scope_records.dropped,
+        Some(false) => Some(batch_queries.end - 1),
+        _ => None,
+    };
+    super::ScopeRecords {
+        dropped,
+        ..scope_records
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-375
 /// Round 1 of every query of a deltablast batch, the queries `batch_queries` (`CDeltaBlast::Run`,
@@ -1498,14 +1530,18 @@ fn search_delta_batch(
     let scope_side = delta.scope_domain();
     // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
     // scope after each batch but with outfmt 5, makes the batch's last report in the next batch's
-    // scope with outfmt 13 to 16, and with rounds formats the domain sections first.
+    // scope with outfmt 13 to 16 (and in the batch's own only through a load of the batch, its
+    // prefetch or a PSSM's read, `LoaderAnswers::entry`), and with rounds formats the domain
+    // sections first.
     if let Some(side) = scope_side.as_deref() {
         let keeps_scope =
             (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
-        let defers = (outputs.formats.iter())
-            .any(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
+        let last_report = super::database::LastReport::of(
+            (outputs.formats.iter())
+                .map(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)),
+        );
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
-        answers.next_batch(!one_round, keeps_scope, defers);
+        answers.next_batch(!one_round, keeps_scope, last_report);
     }
     let scope_next = scope_side
         .as_deref()
@@ -1562,7 +1598,7 @@ fn search_delta_batch(
     // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     let phases = if one_round {
         [false, true]
     } else {
@@ -1593,6 +1629,18 @@ fn search_delta_batch(
         }
         for (call, searched) in std::mem::take(&mut held) {
             let record = std::slice::from_ref(&searched_queries[call.query]);
+            // The first query's round-1 outcome, which its first result's prefetch has made
+            // (`round_outcome`), names the call's scope as at its report (`round_one_scope`).
+            let first_alignments = prefetched.first().map(|(first, _, _)| {
+                (first
+                    .io
+                    .outcome
+                    .lock()
+                    .expect("the round's outcome")
+                    .as_ref())
+                .expect("a round's prefetch reaches its outcome hook")
+                .has_alignments
+            });
             let done = prefetch_call(
                 searched,
                 record,
@@ -1608,7 +1656,7 @@ fn search_delta_batch(
                     batches,
                     call.query,
                     searched_queries,
-                    scope_records,
+                    round_one_scope(scope_records, &batch_queries, one_round, first_alignments),
                     Some(xml2_carries),
                     record_hits,
                 ),
@@ -1708,20 +1756,15 @@ fn search_delta_batch(
         let (mut call, searched, done) = rounds.next().expect("a round's call");
         call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
-        // With rounds, a batch of several queries ends with its first query's later rounds where
-        // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
-        // else with its last query's round 1. No other round 1 is the batch's last report.
-        let round_scope = super::ScopeRecords {
-            dropped: match outcomes.first() {
-                _ if one_round || alone => scope_records.dropped,
-                Some(RoundOutcome {
-                    has_alignments: false,
-                    ..
-                }) => Some(batch_queries.end - 1),
-                _ => None,
-            },
-            ..scope_records
-        };
+        // The scope of the call's report, as at its prefetch (`round_one_scope`).
+        let round_scope = round_one_scope(
+            scope_records,
+            &batch_queries,
+            one_round,
+            outcomes
+                .first()
+                .map(|outcome: &RoundOutcome| outcome.has_alignments),
+        );
         let reported = report_call(
             searched,
             done,

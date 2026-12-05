@@ -734,7 +734,7 @@ fn x_make_room(
 /// the same inputs; `batch_size` is the search's query batch size, whose batches decide the
 /// queries whose words the table holds, `CallTableWords`), its table on the spare vectors of
 /// `XAaSpares`. `None` where the build fails or makes no table on the spare's vectors, and for
-/// blastp-fast (`x_flat_build_ahead`).
+/// blastp-fast (its blocks are built in two phases, `x_run_with_two_phase_ahead`).
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -1410,29 +1410,6 @@ pub(super) fn x_build_next_compressed_block(
         state,
     )?;
     x_finish_compressed_block(prepared, args, searched_queries, pool)
-}
-
-#[cfg(all(
-    test,
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-fn x_flat_build_ahead(
-    args: &ResolvedBlastpArgs,
-    query_records: &[FastaRecord],
-    batch_size: u32,
-    pool: &SearchPool<'_>,
-) -> Option<XAheadLookup> {
-    x_build_next_compressed_block(
-        args,
-        query_records,
-        None,
-        usize::MAX,
-        batch_size,
-        pool,
-        XCompressedBlockState::default(),
-    )
-    .map(|built| built.lookup)
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the block loop's side of the switch (module header): whether it

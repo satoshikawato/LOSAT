@@ -225,19 +225,24 @@ fn one_block_of_letters_closed_on_its_words_reports_with_the_switch_are_the_repo
     assert_eq!(counts["recycled"], 1, "{what}");
     assert_hits_recycled(&counts, &what);
     // The in-build block search report must also equal the one-block (`LOSAT_X_BPQBLOCK=0`) report
-    // at both 1 and 4 threads.
+    // at both 1 and 4 threads. At 1 thread the pool prints no `[X_STATS] BPLKPFLAT` line, so the
+    // two blocks are counted as searches (`LOSAT_TIMING`): a fall-back to the search of all
+    // queries would print one.
+    let timing = ("LOSAT_TIMING", "1");
     let one_block = blastp_fast(
         &subject,
         4,
-        &[("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "0")],
+        &[("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "0"), timing],
         "0",
     );
+    assert_eq!(one_block.searches(), 1, "the search of all queries");
     for threads in [1u32, 4] {
-        let split = blastp_fast(&subject, threads, &base, "0");
+        let split = blastp_fast(&subject, threads, &with(&base, &[timing]), "0");
         assert!(
             split.stdout == one_block.stdout,
             "threads {threads}: in-build word-split report differs from one-block search"
         );
+        assert_eq!(split.searches(), 2, "threads {threads}: the two blocks' searches");
     }
 }
 

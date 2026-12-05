@@ -1003,42 +1003,42 @@ pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
             .map_err(MaskError::WindowMasker);
     }
     let mut query_masks = apply_dust_masking(args, queries, pool);
-    // EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks before the lower case and the repeat hits
-    // join them, for the BLAST archive; those that come out of the joins unchanged are dropped
-    // below (`apart_of`). No NCBI counterpart (NCBI keeps the masks on its query vector).
-    let dust = archive_dust.then(|| query_masks.clone());
+    // EXPERIMENT (LOSAT_X_ARCHDUST): with `archive_dust`, where the lower case or the repeat hits
+    // change a query's DUST masks, its DUST masks move here, for the BLAST archive; only those
+    // queries hold a list of their own. No NCBI counterpart (NCBI keeps the masks on its query
+    // vector).
+    let mut dust_apart = DustApart::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2547-2556
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-128
     if args.lcase_masking {
         let lcase_masks = collect_lowercase_masks_for_records(queries);
-        for (dust_masks, lcase) in query_masks.iter_mut().zip(lcase_masks) {
+        for (index, (dust_masks, lcase)) in query_masks.iter_mut().zip(lcase_masks).enumerate() {
             if !lcase.is_empty() {
-                dust_masks.extend(lcase);
-                let merged = merge_mask_intervals(std::mem::take(dust_masks));
-                *dust_masks = merged;
+                let merged =
+                    merge_mask_intervals(dust_masks.iter().cloned().chain(lcase).collect());
+                if archive_dust && merged != *dust_masks {
+                    dust_apart.push((index, std::mem::replace(dust_masks, merged)));
+                } else {
+                    *dust_masks = merged;
+                }
             }
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-214
     let repeat_hits = match &args.repeat_filter {
         Some(filter) => filter
-            .add_masks(&args.strand, queries, &mut query_masks, outside, pool)
+            .add_masks(
+                &args.strand,
+                queries,
+                &mut query_masks,
+                outside,
+                pool,
+                archive_dust.then_some(&mut dust_apart),
+            )
             .map_err(MaskError::Repeats)?,
         None => Vec::new(),
     };
-    let dust_apart = dust.map_or_else(Vec::new, |dust| apart_of(dust, &query_masks));
     Ok((query_masks, repeat_hits, dust_apart))
-}
-
-/// EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks `dust` of the queries whose masks `masks` are
-/// not those DUST masks, with each query's index (`DustApart`).
-fn apart_of(dust: Vec<Vec<MaskedInterval>>, masks: &[Vec<MaskedInterval>]) -> DustApart {
-    dust.into_iter()
-        .zip(masks)
-        .enumerate()
-        .filter(|(_, (dust, masks))| dust != *masks)
-        .map(|(index, (dust, _))| (index, dust))
-        .collect()
 }
 
 /// The masks of the query parts of a query chunk: the DUST masks of each part added to the
@@ -1076,7 +1076,7 @@ pub(crate) fn chunk_query_masks<R: InputRecord + Sync>(
     // The chunk's hits are its parts' own: the archive reads those of the batch (`query_masks`).
     if let Some(filter) = &args.repeat_filter {
         filter
-            .add_masks(&args.strand, parts, &mut masks, outside, pool)
+            .add_masks(&args.strand, parts, &mut masks, outside, pool, None)
             .map_err(MaskError::Repeats)?;
     }
     Ok(masks)

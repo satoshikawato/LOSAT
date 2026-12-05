@@ -3352,15 +3352,17 @@ Rebuilding less:
   that added it, 2026-12-05; `=0` runs the previous path: DUST made again for every query when the reports are
   written, WindowMasker with `-window_masker_db`, as on dev before it; always on, no rule on sizes, threads or
   options; `algorithm/blastn/coordination.rs` `query_masks` (`archive_dust`, `DustApart`),
-  `algorithm/blastn/archive.rs` `DustMasks`): each query's `LCaseMask` in the archive holds its DUST masks (with
-  `-window_masker_db` its WindowMasker masks), which `write_reports_untimed` made again for every query after the
+  `algorithm/blastn/repeat_filter.rs` `add_masks`, `algorithm/blastn/archive.rs` `DustMasks`): each query's
+  `LCaseMask` in the archive holds its DUST masks (with `-window_masker_db` its WindowMasker masks), which
+  `write_reports_untimed` made again for every query after the
   search, although the set-up of the query's batch had made them from the same letters with the same options
   before the lower case (`-lcase_masking`) and the repeat hits (`-filtering_db`) joined them. Now the archive reads
   the masks that the search made: a query's masks where nothing joined them, else its DUST masks, which the batch
   keeps apart (`DustApart`: the query's index and its DUST masks, for the queries whose masks the lower case or
   the repeat hits changed). Memory: where nothing joined the masks nothing more is kept (dev's list of 24 bytes a
   query, made when the reports are written, is gone); 32 bytes plus 16 a mask for each query whose masks changed,
-  held until its reports are written, and a copy of a batch's DUST masks while its masks are made. The same bytes
+  held until its reports are written; the batch records a query's DUST masks only where the lower case or the repeat
+  hits change them, and copies none (the old list moves there, the joined one takes its place). The same bytes
   for every input (unit test `the_kept_dust_masks_are_the_dust_masks_made_again`: random and low-complexity
   queries, lower case inside, across and outside DUST's runs, an empty query and one of one letter, with and
   without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads;

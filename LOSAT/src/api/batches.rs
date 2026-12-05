@@ -209,6 +209,10 @@ pub struct Batches<'a> {
     hsps_before: usize,
     searched_one: bool,
     finished: bool,
+    /// Whether the end of the run's posts to the file of `-logfile` is still to be read
+    /// (`RunLog::end`): once, after the last batch of a run that ended without an error, where a
+    /// failed post ends the batches with LOSAT's error of a failed write (line RG-T item W2i).
+    log_end_due: bool,
     /// The call's application start, which the batches share.
     start: CallStart,
     /// The `-logfile` target of the batches' run messages (tblastx's).
@@ -268,6 +272,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             hsps_before: 0,
             searched_one: false,
             finished: false,
+            log_end_due: true,
             start,
             log,
             start_messages,
@@ -306,6 +311,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         hsps_before: 0,
         searched_one: false,
         finished: false,
+        log_end_due: true,
         log: start.take_log(),
         start,
         start_messages,
@@ -580,6 +586,15 @@ impl Batches<'_> {
             false,
         ))
     }
+
+    /// The end of the batches of a run that ended without an error: once, LOSAT's error of a
+    /// failed post to the file of `-logfile` (`RunLog::end`), else none.
+    fn log_end(&mut self) -> Option<Result<Batch, Error>> {
+        if !std::mem::take(&mut self.log_end_due) {
+            return None;
+        }
+        self.log.end().err().map(Err)
+    }
 }
 
 impl Iterator for Batches<'_> {
@@ -589,7 +604,7 @@ impl Iterator for Batches<'_> {
         // A dry run searches nothing (`Search::dry_run`).
         if self.dry_run {
             if self.finished {
-                return None;
+                return self.log_end();
             }
             self.finished = true;
             return Some(Ok(Batch {
@@ -604,12 +619,14 @@ impl Iterator for Batches<'_> {
         // that the last batch did not meet (it reached its size) is a batch of its own.
         let done = self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending;
         if self.finished || done {
-            return None;
+            return self.log_end();
         }
         let (range, reached) = self.next_range();
         self.next_query = range.end;
         let batch = self.search_batch(range, !reached);
         self.searched_one = true;
+        // A run that ends with an error keeps it (`RunLog::end`).
+        self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
         Some(batch.map(|(batch, _)| batch))
     }

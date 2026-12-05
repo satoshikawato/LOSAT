@@ -483,11 +483,12 @@ mod helper_spawn {
             if want == 0 {
                 return;
             }
+            let mut spawned = false;
             loop {
                 let queued = board.helpers.queued.load(Ordering::SeqCst);
                 let running = board.helpers.running.load(Ordering::SeqCst);
                 if queued + running >= want || board.starting_batches.load(Ordering::SeqCst) > 0 {
-                    return;
+                    break;
                 }
                 if board
                     .helpers
@@ -501,6 +502,10 @@ mod helper_spawn {
                 rayon::spawn(move || {
                     next.run_helper();
                 });
+                spawned = true;
+            }
+            if spawned {
+                crate::utils::threading::x_flow_wake();
             }
         }
     }

@@ -2400,16 +2400,19 @@ impl ListedTitles<'_> {
     /// hit lists `hit_lists`, of the further prefetched subjects `prefetched` (psiblast's, by
     /// report) and of the PSSMs' reads `after` (by report, `ListedTitles::pssm_holds`, which read
     /// the domain sequence's letters), by rank, with the domain sequence's record (`ShownBioseq`
-    /// of the domain database's sequence, `shared::sequence_record`), and apart those without
-    /// parsed Seq-ids that the loader serves a sequence without them for (`OrdinalShown`). A
-    /// subject without parsed Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup
-    /// gives as the domain sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz), served
-    /// where that sequence has no parsed Seq-ids either (probe `nn` of item dlz fix 1: NCBI shows
-    /// the domain sequence in the subject's place). LOSAT refuses by name where
+    /// of the domain database's sequence, `shared::parsed_record` of its lines as NCBI's loader
+    /// reads them, `shared::bioseq_lines`), and apart those without parsed Seq-ids that the
+    /// loader serves a sequence without them for (`OrdinalShown`). A subject without parsed
+    /// Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup gives as the domain
+    /// sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz), served where that sequence
+    /// has no parsed Seq-ids either (probe `nn` of item dlz fix 1: NCBI shows the domain sequence
+    /// in the subject's place); so is a parsed `gnl|BL_ORD_ID|n` of a subject, served as the
+    /// domain sequence of OID `n` where that has no parsed Seq-ids (line RG-KB item 12i-b, rows
+    /// `db.dlz.pbo.*`). LOSAT refuses by name where
     /// the domain database's lookup does not answer as NCBI's (its files do not open, the lookup
     /// fails), where none of the definition lines of the sequence it serves holds the id or its
-    /// local form (`shared::kept_bioseq`: NCBI stops), where the one of the subject and that
-    /// sequence has parsed Seq-ids and the other has none (`loader_shown`), where a stored title of
+    /// local form (`shared::kept_bioseq`: NCBI stops), where the subject has no parsed Seq-ids
+    /// and that sequence has (`loader_shown`), where a stored title of
     /// the two holds a byte outside ' ' to '~' for a subject without them (`ordinal_shown`), where
     /// the header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
     /// of one (`main`'s or the domain database's `SeqDb::utf8_posted`; NCBI's read of it posts it,
@@ -2706,6 +2709,16 @@ impl ListedTitles<'_> {
         }
         let (subject, set) = match (subject, header) {
             (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) => (subject, set),
+            // A parsed `gnl|BL_ORD_ID|n` that the lookup gives as the sequence of OID `n` without
+            // parsed Seq-ids (`loader_keeps_header`: its ordinal id compares equal): the loader
+            // builds its Bioseq of that sequence's lines, which hold the id
+            // (`shared::bioseq_lines`, as for `-db`'s sequences, line RG-KB item 12i-b; rows
+            // `db.dlz.pbo.*`).
+            (Some(subject), crate::seqdb::SequenceHeader::Ordinal(_)) => {
+                let set = shared::bioseq_lines(db, ordinal)
+                    .map_err(|error| shared::database_error(error, self.program))?;
+                (subject, set)
+            }
             // Both without parsed Seq-ids (probe `nn` of item dlz): the loader serves its
             // sequence of the subject's `gnl|BL_ORD_ID|<OID>`.
             (None, crate::seqdb::SequenceHeader::Ordinal(lines)) => {
@@ -2713,16 +2726,17 @@ impl ListedTitles<'_> {
                     .ordinal_shown((loader, place), (rank, ordinal), lines, refuse, faults)
                     .map(|shown| Some(LoaderShown::Ordinal(shown)));
             }
-            // A `gnl|BL_ORD_ID|n` that the one side holds as a parsed Seq-id and the other as
-            // its ordinal id: the reports would write a sequence of the other kind in the
-            // subject's place, which LOSAT's records of either kind do not carry.
-            _ => {
+            // The `gnl|BL_ORD_ID|<OID>` of a subject without parsed Seq-ids that a sequence with
+            // them holds as a parsed Seq-id: the reports would write a sequence with parsed
+            // Seq-ids in the place of one without them, which LOSAT's record of such a subject
+            // (`OrdinalShown`) does not carry.
+            (None, crate::seqdb::SequenceHeader::Parsed(_)) => {
                 return Err(refuse(
                     rank,
                     &format!(
-                        "has a Seq-align id that a sequence of {place} holds, where the one has \
-                         parsed Seq-ids and the other has none (gnl|BL_ORD_ID|n): NCBI BLAST+ \
-                         shows that {sequence} in its place"
+                        "has no parsed Seq-ids and a Seq-align id (gnl|BL_ORD_ID|n) that a \
+                         sequence of {place} with parsed Seq-ids holds: NCBI BLAST+ shows that \
+                         {sequence} in its place"
                     ),
                 ));
             }

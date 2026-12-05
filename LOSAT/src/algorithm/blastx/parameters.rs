@@ -63,8 +63,9 @@ pub fn score_block_for(
 }
 
 /// `score_block_for`; with `on_pool` (a reader batch searched whole, which is left the threads of
-/// its places, `search::x_bx_mem::whole_batch_threads`) the contexts' blocks are computed on the
-/// pool this thread runs on. Each block reads its own context alone, and the blocks are collected
+/// its places, `search::x_bx_mem::whole_batch_threads`, or a lone unit prepared ahead on the batch
+/// flow's pool, `reader_batch::prepare_lone_unit`) the contexts' blocks are computed on the pool
+/// this thread runs on. Each block reads its own context alone, and the blocks are collected
 /// in context order, so the values and their order are those of the loop. No NCBI counterpart of
 /// its own (scheduling only): NCBI fills the contexts' blocks one after another in this loop.
 pub(crate) fn score_block_for_in(

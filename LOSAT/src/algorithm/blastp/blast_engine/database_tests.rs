@@ -2489,3 +2489,20 @@ fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
     assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
 }
+
+#[test]
+fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
+    // Line DBID item dlz fix 2 (S3, probe `nn.it2`): a read by an ordinal id
+    // (`gnl|BL_ORD_ID|n`, `unparsed`) loads only its own blob from `-db`, so the call's walk
+    // does not take it (`after_reads`); deltablast's scope offers it to the domain database's
+    // loader first (`domain_reads`), in the order of the reads, by query.
+    let mut reads = PssmReads {
+        order: vec![(0, vec![(3, 10, 12), (5, 4, 6)]), (2, vec![(5, 4, 6)])],
+        ..PssmReads::default()
+    };
+    reads.unparsed.insert(5);
+    assert_eq!(reads.after_reads(3), vec![vec![3], vec![], vec![]]);
+    assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
+    // Only the call's first `queries` queries.
+    assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
+}

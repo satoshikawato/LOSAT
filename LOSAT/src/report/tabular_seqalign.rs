@@ -48,8 +48,8 @@ pub(crate) struct RowContext<'s> {
     /// The formatter's genetic codes (`SetQueryGeneticCode`, `SetDbGeneticCode`).
     pub(crate) codes: &'s GeneticCodes,
     /// Whether NCBI's scope gives the query's Bioseq for the row's query id: not for a query
-    /// location of a local id that neither the database nor the subjects hold, whose query block
-    /// catches (`RowPlan::leaves`).
+    /// location of a local or SRA Seq-id that neither the database nor the subjects hold, whose
+    /// query block catches (`RowPlan::leaves`).
     pub(crate) query_found: bool,
 }
 
@@ -418,7 +418,7 @@ impl Sequences for LengthsOnly {
     }
 
     fn size(&self, seq: SeqKey) -> Option<u32> {
-        Some(self.sizes[usize::from(!matches!(seq, SeqKey::Query))])
+        Some(self.sizes[usize::from(matches!(seq, SeqKey::Subject(_)))])
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
@@ -742,8 +742,8 @@ pub(crate) fn subject_scores(
         .or_else(|| (!compute.iter().any(|&kind| kind) || aligns.is_empty()).then_some(0))
     else {
         return Err(ReadStop::Stop(Stop::NullPointer(
-            "qcovs and qcovus of a query location of a local id that neither the database nor \
-             the subjects hold",
+            "qcovs and qcovus of a query location of a local or SRA Seq-id that neither the \
+             database nor the subjects hold",
         )));
     };
     // `query_len`, an `int` of the Bioseq's length: the scores are computed above 0 only.
@@ -975,7 +975,7 @@ impl RowLetters<'_> {
     /// The row's sequence of `seq`.
     fn row(&self, seq: SeqKey) -> &RowSequence<'_> {
         match seq {
-            SeqKey::Query => &self.query,
+            SeqKey::Query | SeqKey::Row(_) => &self.query,
             SeqKey::Subject(_) => &self.subject,
         }
     }

@@ -65,6 +65,7 @@ impl Sequences for Probe {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(
             letters[from as usize..=to as usize]
@@ -77,6 +78,7 @@ impl Sequences for Probe {
         out.extend_from_slice(match seq {
             SeqKey::Query => self.query_label.as_bytes(),
             SeqKey::Subject(index) => self.subjects[index as usize].1.as_bytes(),
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         });
     }
 
@@ -84,6 +86,7 @@ impl Sequences for Probe {
         let masks = match seq {
             SeqKey::Query => &self.query_masks,
             SeqKey::Subject(index) => &self.subject_masks[index as usize],
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
@@ -146,7 +149,15 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
         }
         index += run as usize;
     }
-    hsps.push_dense_seg(subject, &starts, &lens, 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        SeqKey::Query,
+        subject,
+        &starts,
+        &lens,
+        0,
+        0,
+        HspStrands::default(),
+    );
 }
 
 /// The section of the HSPs `rows` (subject index, qstart, sstart, BTOP) in format `format`.

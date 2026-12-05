@@ -1615,6 +1615,52 @@ fn a_held_report_writes_the_holder_its_load_gives_where_it_is_made() {
     assert_eq!(loads.written_holder(2), None);
 }
 
+// Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
+// to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
+// them then: where neither the scope's cache nor the loader's registrant gives anything for T's
+// id, T's own lookup gives S, whose second line holds that id, and S's record is written for T, as
+// with `-num_iterations 1`, where the epilog's load makes the same report.
+#[test]
+fn a_held_report_handed_on_writes_the_holder_that_its_lookup_gives() {
+    let s = DbSequence::of_unrestricted(0);
+    let s_record = lines(vec![vec![gb("SB000001", 1)], vec![gb("TT000001", 1)]]).in_database(s);
+    let t = sequence(vec![gb("TT000001", 1)], 1);
+    let t_keys = t.shown_keys(&s_record.set, s);
+    let t = t.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(s)),
+        gives: Some(s),
+        gives_keys: Some(t_keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    let parsed = |key: usize| match key {
+        1 => Some(&t),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let later = CallReads {
+        held: true,
+        later: true,
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        [(read, vec![Some(1)])],
+        parsed,
+        |_, _| 0,
+        (&later, NO_HOLDER_LINES),
+    );
+    assert!(loads.made().is_empty());
+    assert_eq!(loads.held_out(), &[HeldKey::Key(1)]);
+    assert_eq!(loads.load(1), shown_at(0, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(1), Some((s, 1)));
+}
+
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw
 // (`FormatThrow::Refused`, `HitLoads::unordered`) makes the held report of the calls before at its
 // first report's arrival, in its scope, after its prefetch: the `Hit`s handed on hold ids for the

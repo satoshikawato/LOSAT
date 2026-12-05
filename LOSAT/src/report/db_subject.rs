@@ -3882,15 +3882,43 @@ impl ScopeWalk {
     /// lookup's own answer). For a failed prefetch ([`HitLoads::of_call`]): where a blob loaded before
     /// the failure registered the id of a subject whose lookup throws, the pass gave that blob.
     pub fn peek(&self, subject: &ParsedSubject) -> HitLoad {
-        let resolved = subject.id_handle().and_then(|handle| {
+        self.peek_with(subject, false)
+    }
+
+    /// [`ScopeWalk::peek`], with step 4 where `lookup` and steps 1 and 3 give nothing (a cache
+    /// entry of nothing gives nothing, as a load's): the place that the lookup of `subject` gives
+    /// ([`ScopeWalk::lookup_place`]), as a load there would give it, without loading anything.
+    fn peek_with(&self, subject: &ParsedSubject, lookup: bool) -> HitLoad {
+        let mut resolved = subject.id_handle().and_then(|handle| {
             self.cached(handle)
                 .or_else(|| self.registered_place(handle))
         });
+        if lookup && resolved.is_none() {
+            resolved = self.lookup_place(subject);
+        }
         let answer = Self::answer(subject, resolved);
         match &self.other {
-            Some(other) => Self::either(answer, other.peek(subject)),
+            Some(other) => Self::either(answer, other.peek_with(subject, lookup)),
             None => answer,
         }
+    }
+
+    /// Step 4 of a load of `subject` as a place, without its records ([`ScopeWalk::loader`] after
+    /// step 3): in a call after the first a holder that the calls before may have registered, a
+    /// lookup that gives the record whose Bioseq's build throws, else the blob that the lookup
+    /// gives (by its first line that holds the id), or nothing.
+    fn lookup_place(&self, subject: &ParsedSubject) -> Option<Resolved> {
+        if self.before.unrecorded {
+            if let Some(holder) = subject.resolution.unrecorded.loader.first() {
+                return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
+            }
+        }
+        if subject.load_throws_by_id() {
+            return Some(Resolved::Throws);
+        }
+        let blob = subject.loaded_blob_ref()?;
+        let (sequence, line) = (blob.sequence(), line_number(blob.line()));
+        Some(Resolved::Blob(sequence, ShownBy::Holder, line))
     }
 
     /// The blob that a load of `subject` by the loader would give without the scope's index
@@ -9618,12 +9646,12 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
     /// Hands the held report's `Hit`s `pending` on to a later call (`held_out`), which makes the
     /// report at its arrival or epilog. Until then the call makes the report's bytes as the `Hit`s'
-    /// own lookups give them now, without loading anything ([`ScopeWalk::peek`]): another
-    /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
-    /// `loaded`, as `HitLoads::make_held` notes a load's), or the exception of a lookup that
-    /// throws, after which the report's later `Hit`s load nothing; the arrival's walk refuses a
-    /// `Hit` for which it gives another sequence and fails the report at the first that throws
-    /// there.
+    /// loads would give them now, without loading anything: the scope's cache, the loader's
+    /// registrant, else the `Hit`'s own lookup ([`ScopeWalk::peek_with`]): another sequence
+    /// (`HitLoad::Shown`, refused; its holder is the written one, after the loads `loaded`, as
+    /// `HitLoads::make_held` notes a load's), or the exception of a lookup that throws, after which
+    /// the report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it
+    /// gives another sequence and fails the report at the first that throws there.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
@@ -9647,7 +9675,7 @@ impl HitLoads {
             let Some(subject) = run.and(parsed(key)) else {
                 continue;
             };
-            match walk.peek(subject) {
+            match walk.peek_with(subject, true) {
                 HitLoad::Shown(shown) => {
                     self.shown.insert(key, shown);
                     self.note_shown(key, shown, loaded);

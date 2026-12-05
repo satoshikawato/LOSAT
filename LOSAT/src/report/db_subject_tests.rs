@@ -6066,11 +6066,21 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
     assert!(null
         .fetched(false, HitLoad::Loaded)
         .unwrap_err()
-        .contains("writes Unknown for it with that sequence's ids and title and no letters"));
+        .contains("writes Unknown or the id's accession for it with fields left"));
     assert_eq!(
         null.fetched_with_scope(organism_report, HitLoad::Loaded, false),
         Ok(())
     );
+    // Where the other sequence's header holds no parsed Seq-ids (an ordinal header,
+    // `gnl|BL_ORD_ID|` of its own number: NCBI's scope gets its Bioseq and writes it, review 1
+    // F1 of item 12i), nothing is known of its build (`GivenBuild::Unread`): no empty handle, and
+    // the organism report refuses it with the lookup's refusal, as the other reports do.
+    let unread = subject(GivenBuild::Unread);
+    assert!(!unread.scope_finds_none_of_other());
+    let refused = unread
+        .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+        .unwrap_err();
+    assert!(refused.contains("writes that sequence's names and letters"), "{refused}");
     // A build that throws is no empty handle: the organism report still refuses it, with the
     // refusal of the load that throws (`bioseq_load_throws_reason`), as for any other report.
     let thrown = subject(GivenBuild::Throws(150));

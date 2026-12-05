@@ -4069,18 +4069,16 @@ impl<'a> HeaderReader<'a> {
                             // throws (`scope_bioseq`): NCBI's prefetch stops there, and with the
                             // prefetch off its formats catch the throw with that sequence's
                             // length (`given_length`); where the line it builds the Bioseq of
-                            // holds the id, it is a holder.
-                            let read = other_bioseq(&set, other, subject);
-                            if read.is_some_and(|read| read.throws) {
-                                match self.given_length(other) {
-                                    Ok(length) => {
-                                        resolution.gives_build = GivenBuild::Throws(length);
-                                    }
+                            // holds the id, it is a holder; else the scope gets no Bioseq for
+                            // the id (`GivenBuild::Null`). Another header stays `Unread`.
+                            resolution.gives_build = match other_bioseq(&set, other, subject) {
+                                Some(read) if read.throws => match self.given_length(other) {
+                                    Ok(length) => GivenBuild::Throws(length),
                                     Err(error) => return failed(resolution, error),
-                                }
-                            } else if read.is_some_and(|read| read.bioseq) {
-                                resolution.gives_build = GivenBuild::Bioseq;
-                            }
+                                },
+                                Some(read) if read.bioseq => GivenBuild::Bioseq,
+                                Some(_) | None => GivenBuild::Null,
+                            };
                         }
                         Some(FoundInstead::Sequence(sequence))
                     }

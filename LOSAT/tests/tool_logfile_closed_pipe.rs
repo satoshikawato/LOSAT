@@ -31,6 +31,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::closed_pipe::closed_pipe;
+
 mod temp_support;
 use temp_support::unique_dir;
 
@@ -774,13 +776,6 @@ fn copy_tree(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).unwrap();
         }
     }
-}
-
-/// A pipe whose reader has closed it.
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 /// The names of the files in `dir`, but `in` and `.ncbirc`.

@@ -2717,7 +2717,7 @@ fn loader_answers_records_answer_as_every_batch_ask() {
         state % n
     };
     let (mut joined, mut asked) = (0, 0);
-    for (keeps_scope, defers) in [(false, false), (true, false), (false, true)] {
+    for (keeps_scope, defers) in [(false, false), (true, false), (false, true), (true, true)] {
         // Short runs, so that the asks of a later batch also find records whose first ask does
         // not join them.
         for _ in 0..400 {
@@ -2728,7 +2728,10 @@ fn loader_answers_records_answer_as_every_batch_ask() {
                     answers.next_batch(next(2) == 0, keeps_scope, defers);
                 }
                 let id = &ids[next(ids.len() as u64) as usize];
-                let ask = loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0);
+                let ask = LoaderAsk {
+                    last_report: next(2) == 0,
+                    ..loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0)
+                };
                 let held: Vec<_> = match ask.domain && next(2) == 0 {
                     true => vec![&ids[5], &ids[next(5) as usize]],
                     false => Vec::new(),
@@ -2761,16 +2764,7 @@ impl EveryBatchAsk {
         ask: LoaderAsk,
     ) -> Option<(&'a crate::seqid::ParsedSeqId, LoaderAsk, bool)> {
         use crate::report::db_subject::handle_key;
-        let early = match ask.section {
-            true => answers.sections_first,
-            false => ask.prefetched && !answers.sections_first,
-        };
-        let entry = |held| AskEntry {
-            ask,
-            batch: answers.batch,
-            early,
-            held,
-        };
+        let entry = |held| answers.entry(ask, held);
         let asked = handle_key(id);
         let keyed: Vec<_> = (asked.map(|key| (id, key, entry(false))).into_iter())
             .chain(held.iter().filter_map(|&id| {
@@ -2794,23 +2788,33 @@ impl EveryBatchAsk {
     }
 }
 
-/// With outfmt 13 to 16 (`LoaderAnswers::defers`), NCBI formats the report of a batch's last query
-/// in the next batch's scope (`x_PrintXML2Report`; probes `xb.ab.f13` and `xh.ab.f15` of fix round
-/// 2 of line DBID item dlzpdb, `BATCH_SIZE=1`: batch 1's `-db` hit `pdb|2xyz|B` shows the domain
-/// sequence of batch 2's domain hit `pdb|2XYZ|B` or `sp|P00002.1|MAIN2|pdb|2XYZ|B`): the asks of
-/// adjacent batches join; those of batches further apart as in the other formats.
+/// With outfmt 13 to 16 (`LoaderAnswers::defers`), NCBI makes the batch's last report in the next
+/// batch's scope, after its prefetches, or in the epilog's after the last batch
+/// (`AskEntry::scopes`): batch 1's ask of `-db`'s `pdb|2xyz|B` joins batch 2's domain hit
+/// `pdb|2XYZ|B` or `sp|P00002.1|MAIN2|pdb|2XYZ|B` where it is the last report's (probes `xb.ab.f13`
+/// and `xh.ab.f15` of fix round 2 of line DBID item dlzpdb, `BATCH_SIZE=1`), not where an earlier
+/// query of the batch asks it (a 3-query batch: `b1.a3z`, `y.a3z`), nor batch 3's.
 #[test]
-fn loader_answers_join_adjacent_batches_of_deferred_reports() {
-    let (main_db, section_own) = (
-        loader_ask(false, false, 0, true),
-        loader_ask(true, true, 1, false),
-    );
+fn loader_answers_join_the_next_scope_of_the_last_report() {
+    let section_own = loader_ask(true, true, 1, false);
     let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
-    for (defers, gap) in [(false, 1), (true, 1), (true, 2)] {
-        let joins = defers && gap == 1;
+    for (defers, last_report, gap) in [
+        (false, true, 1),
+        (true, false, 1),
+        (true, true, 1),
+        (true, true, 2),
+    ] {
+        let main_db = LoaderAsk {
+            last_report,
+            ..loader_ask(false, false, 0, true)
+        };
+        let joins = defers && last_report && gap == 1;
         let batch_one = || {
             let mut answers = LoaderAnswers::default();
             answers.next_batch(false, false, defers);
+            // An earlier query of the batch.
+            let earlier = loader_ask(false, false, 2, true);
+            assert_eq!(one_ask(&mut answers, b"pdb|1abc|A", earlier), None);
             assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
             for _ in 0..gap {
                 answers.next_batch(false, false, defers);
@@ -2825,19 +2829,22 @@ fn loader_answers_join_adjacent_batches_of_deferred_reports() {
             batch_one().ask_joins(&main2, [&main2, &upper], section_own),
             joins.then_some((&upper, main_db, true))
         );
+        // The batch's earlier queries' asks: batch 2's ask of their handle does not join them.
+        assert_eq!(one_ask(&mut batch_one(), b"pdb|1ABC|A", section_own), None);
     }
-    // `-db`'s hit asked in batches 1 to 3: the other id that batch 3's domain section loads joins
-    // its ask of batch 2 (`AskRecord::previous`), not those of batch 1 (further apart) and batch 3
-    // (its prefetch comes before the domain section).
-    let mut answers = LoaderAnswers::default();
-    for _ in 0..3 {
-        answers.next_batch(false, false, true);
+    // One batch (`px.dm7.f15`): the domain section that the prefetch loads after `-db`'s
+    // `pdb|2xyz|B` holds its id where NCBI makes the report in the epilog's scope.
+    for (defers, last_report) in [(false, true), (true, false), (true, true)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, defers);
+        let ask = |ask: LoaderAsk| LoaderAsk { last_report, ..ask };
+        let main_db = ask(loader_ask(false, false, 0, true));
         assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], ask(section_own)),
+            (defers && last_report).then_some((&upper, main_db, true))
+        );
     }
-    assert_eq!(
-        answers.ask_joins(&main2, [&main2, &upper], section_own),
-        Some((&upper, main_db, true))
-    );
 }
 
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
@@ -2852,6 +2859,7 @@ fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> Lo
         domain,
         ordinal,
         prefetched,
+        last_report: false,
     }
 }
 

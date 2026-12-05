@@ -800,7 +800,7 @@ pub(super) fn prefetch_reported_subjects(
         reported_lists,
         (pssm_made, pssm_reads),
         (database, scope_next),
-        batch_prefetch,
+        (batch_prefetch, reports.last_of_batch(ranges.searched_base)),
         &mut call_reads,
     )?;
     let domain_records = domain
@@ -1585,7 +1585,8 @@ pub(super) fn prefetch_reported_subjects(
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
-/// it, and a domain section's subjects that the scope asks `-db`'s loader for.
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for; `last_report`,
+/// whether the call makes the batch's last report (`BlastpReports::last_of_batch`).
 fn call_domain_records(
     args: &ResolvedBlastpArgs,
     listed_titles: &Option<database::ListedTitles<'_>>,
@@ -1598,7 +1599,7 @@ fn call_domain_records(
             &std::sync::Mutex<database::LoaderAnswers>,
         )>,
     ),
-    batch_prefetch: &BatchPrefetch,
+    (batch_prefetch, last_report): (&BatchPrefetch, bool),
     call_reads: &mut crate::report::db_subject::CallReads,
 ) -> Result<Option<DomainRecords>> {
     Ok(
@@ -1624,6 +1625,7 @@ fn call_domain_records(
                         database.expect("listed titles are a database's"),
                     ),
                     (side.answers(), batch_prefetch),
+                    last_report,
                 )?;
                 (!shown.0.is_empty() || !shown.1.is_empty())
                     .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
@@ -1637,6 +1639,7 @@ fn call_domain_records(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
                         answers,
+                        last_report,
                     )?;
                     (!records.is_empty()).then_some(DomainRecords {
                         side: None,

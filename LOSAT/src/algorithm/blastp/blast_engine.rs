@@ -9811,6 +9811,13 @@ struct BlastpReports<'a> {
 }
 
 impl<'a> BlastpReports<'a> {
+    /// Whether the call whose first searched query is `searched_base` makes the batch's last report
+    /// (`ScopeRecords::dropped`), as every call outside psiblast's and deltablast's rounds.
+    fn last_of_batch(&self, searched_base: usize) -> bool {
+        self.scope_records
+            .is_none_or(|scope| scope.dropped == Some(searched_base))
+    }
+
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the
     /// whole query or of all queries writes them, and the archive). `x_prolog`: an error of the
     /// call's search is written after the outfmt 0 prolog (`preliminary_search_error`).

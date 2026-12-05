@@ -38,7 +38,7 @@ use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::asn_types::write::{write_value, ValueWriter};
+use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
@@ -129,16 +129,19 @@ impl RequestSource for RequestOut<'_> {
         }
     }
 
-    /// The PSSM, the Bioseqs and the Seq-locs as read; a Seq-loc `whole` of the Bioseq's first
-    /// Seq-id.
-    fn write_query<E: Encoder>(&self, enc: &mut E, _: QueryList, index: usize) {
+    /// The PSSM, the Bioseqs and the Seq-locs as read (`write_read`); a Seq-loc `whole` of the
+    /// Bioseq's first Seq-id.
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        _: QueryList,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
         match &self.queries {
-            EmitQueries::Pssm(pssm) => write_value(enc, pssm.ty, pssm.value),
+            EmitQueries::Pssm(pssm) => write_read(enc, *pssm, hand_on),
             EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
-                EmitBioseq::Read(bioseq) => {
-                    let bioseq = bioseq.value();
-                    write_value(enc, bioseq.ty, bioseq.value);
-                }
+                EmitBioseq::Read(bioseq) => write_read(enc, bioseq.value(), hand_on),
                 EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
             },
             EmitQueries::SeqLocs(ids) => {
@@ -146,7 +149,7 @@ impl RequestSource for RequestOut<'_> {
                 SeqId::Db(ids[index]).write(enc);
                 enc.end_variant();
             }
-            EmitQueries::Locations(locs) => write_value(enc, locs[index].ty, locs[index].value),
+            EmitQueries::Locations(locs) => write_read(enc, locs[index], hand_on),
         }
     }
 
@@ -164,10 +167,14 @@ impl RequestSource for RequestOut<'_> {
         }
     }
 
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
         if let EmitSubject::Sequences(bioseqs) = &self.subject {
-            let bioseq = bioseqs[index].value();
-            write_value(enc, bioseq.ty, bioseq.value);
+            write_read(enc, bioseqs[index].value(), hand_on);
         }
     }
 
@@ -190,6 +197,15 @@ impl RequestSource for RequestOut<'_> {
     fn step_number(&self) -> Option<i32> {
         self.step_number
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// A value of the archive as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
+/// one writer of the Seq-aligns too (`ResultsOut::write_alignments`), which calls `hand_on` (the
+/// request's `flush`) before a step once the encoder holds `FLUSH_BYTES`: a value nested to any
+/// depth is handed on while it is written, not held whole.
+fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
+    ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }
 
 /// The results of the emitted archive: the Seq-aligns as read, the masks of

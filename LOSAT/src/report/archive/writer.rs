@@ -261,14 +261,22 @@ pub(crate) trait RequestSource {
     fn program_and_service(&self) -> (&str, &str);
     /// The variant of its `queries` and their count.
     fn queries(&self) -> QueryList;
-    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list).
-    fn write_query<E: Encoder>(&self, enc: &mut E, queries: QueryList, index: usize);
+    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list). A value
+    /// that nests to any depth (one read from a file) is written by the writer that calls
+    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`).
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        queries: QueryList,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    );
     /// The `database` subject; `None` for the `sequences` subject.
     fn database(&self) -> Option<&[u8]>;
     /// The count of the `sequences` subject's Bioseqs.
     fn subjects(&self) -> usize;
-    /// The subject's Bioseq `index`.
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize);
+    /// The subject's Bioseq `index` (`hand_on` as for `write_query`).
+    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, hand_on: &mut dyn FnMut(&mut E));
     /// The parameters of `algorithm-options` (each `write_param`).
     fn write_algorithm_options<E: Encoder>(&self, enc: &mut E);
     /// Whether the request has `program-options`, and its parameters.
@@ -419,7 +427,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     match request.queries() {
         QueryList::Pssm => {
             enc.variant("Blast4-queries", "pssm", 0);
-            request.write_query(enc, QueryList::Pssm, 0);
+            request.write_query(enc, QueryList::Pssm, 0, flush);
             enc.end_variant();
             flush(enc);
         }
@@ -428,7 +436,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..count {
                 enc.element();
-                request.write_query(enc, list, index);
+                request.write_query(enc, list, index, flush);
                 flush(enc);
             }
             enc.end_list();
@@ -442,7 +450,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             for index in 0..count {
                 enc.element();
                 enc.variant("Seq-entry", "seq", 0);
-                request.write_query(enc, list, index);
+                request.write_query(enc, list, index, flush);
                 enc.end_variant();
                 flush(enc);
             }
@@ -465,7 +473,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..request.subjects() {
                 enc.element();
-                request.write_subject(enc, index);
+                request.write_subject(enc, index, flush);
                 flush(enc);
             }
             enc.end_list();
@@ -546,7 +554,13 @@ impl RequestSource for BatchRequest<'_> {
         }
     }
 
-    fn write_query<E: Encoder>(&self, enc: &mut E, list: QueryList, index: usize) {
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        list: QueryList,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
         match self.batch.queries {
             RequestQueries::Bioseqs(queries) => match (list, &queries[index].seq_loc) {
                 (QueryList::SeqLocs(_), Some(loc)) => write_seq_loc(enc, loc),
@@ -555,7 +569,9 @@ impl RequestSource for BatchRequest<'_> {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:555-560
             // The object that the application read (`x_Process_Pssm` takes the application's
             // `CRef`, serialized at once), written with the request's encoder.
-            RequestQueries::Pssm(pssm) => crate::report::serial::pssm::write_value(enc, pssm),
+            RequestQueries::Pssm(pssm) => {
+                crate::report::serial::pssm::write_value(enc, pssm, hand_on)
+            }
         }
     }
 
@@ -567,7 +583,8 @@ impl RequestSource for BatchRequest<'_> {
         self.batch.subjects.len()
     }
 
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
+    /// A subject of the command line (`BioseqInput`), whose parts do not nest.
+    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
         write_bioseq(enc, &self.batch.subjects[index]);
     }
 

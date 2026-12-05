@@ -4,6 +4,7 @@ use std::ffi::OsString;
 
 use super::*;
 use crate::report::archive::read::options::{BuiltOptions, EProgram, SeqRange, Setter};
+use crate::report::serial::asn_types::table::named;
 
 fn fixture_archive(name: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -242,4 +243,101 @@ fn seq_loc_query_of_a_subject_is_written_in_outfmt_11() {
     );
     assert_eq!(status, 0);
     assert!(!String::from_utf8(out).unwrap().contains("RequiredStart"));
+}
+
+/// A Bioseq whose description holds a User-object nested `depth` deep (a field whose data is a
+/// list of one field, at each level), read as ASN.1 text.
+fn deep_bioseq(depth: usize) -> Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read::read_document;
+    let mut text =
+        String::from("Bioseq ::= { id { local str \"Q\" }, descr { user { type str \"t\", data { ");
+    text.push_str(&"{ label str \"a\", data fields { ".repeat(depth));
+    text.push_str("{ label str \"a\", data int 1 }");
+    text.push_str(&" } }".repeat(depth));
+    text.push_str(" } } }, inst { repr raw, mol aa, length 1 } }");
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.expect("a Bioseq")
+}
+
+/// The most lines that one step of the writer writes here: one call of the encoder, or the start
+/// of a member or an element and what its value starts with (at most a Seq-id whole, whose XML of
+/// a `local` id has 7 lines).
+const STEP_LINES: usize = 8;
+
+/// The archive `doc` written through `enc` with a `flush` that hands the encoder's final bytes on
+/// to `out` once it holds `FLUSH_BYTES`, as `Spill` does: the most bytes that the encoder held at a
+/// `flush` and at the end.
+fn held_handing_on<E: Encoder>(mut enc: E, doc: &ArchiveDoc<'_>, out: &mut Vec<u8>) -> usize {
+    let mut most = 0;
+    {
+        let mut flush = |enc: &mut E| {
+            most = most.max(enc.buffered());
+            if enc.buffered() >= FLUSH_BYTES {
+                enc.flush_to(&mut *out, false)
+                    .expect("a Vec takes the bytes");
+            }
+        };
+        write_archive_document(&mut enc, &mut flush, &doc.request, &mut &doc.results, &[])
+            .expect("written");
+    }
+    let most = most.max(enc.buffered());
+    enc.flush_to(out, true).expect("a Vec takes the bytes");
+    most
+}
+
+/// The request's values as read (`write_read`: a query and a subject Bioseq here) are handed on
+/// while they are written: a Bioseq whose description nests 600 deep (some MB of ASN.1 text and
+/// XML, whose deepest lines have thousands of bytes of indentation) is written with the bytes of
+/// the archive written whole, the encoder holding no more than `FLUSH_BYTES` and 2 + `STEP_LINES`
+/// of its longest lines at any `flush`: O(depth), not O(depth^2). Before, each was written in one
+/// step and held whole until the `flush` after it.
+#[test]
+fn the_request_s_values_are_handed_on_while_they_are_written() {
+    let value = deep_bioseq(600);
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &value));
+    let doc = ArchiveDoc {
+        request: RequestOut {
+            program: "blastp",
+            service: "plain",
+            queries: EmitQueries::Bioseqs(vec![EmitBioseq::Read(bioseq)]),
+            subject: EmitSubject::Sequences(vec![bioseq]),
+            algorithm_options: &[],
+            program_options: Vec::new(),
+            step_number: None,
+        },
+        results: ResultsOut {
+            alignments: Vec::new(),
+            masks: Vec::new(),
+            ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+            search_space: 0,
+            length_adjustment: 0,
+        },
+    };
+    let check = |whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool| {
+        assert!(handed == whole, "{format}: the bytes handed on differ");
+        if lines {
+            let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
+            let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest.unwrap_or(0) + 1);
+            assert!(whole.len() > 20 * bound, "{format}: {} bytes", whole.len());
+            assert!(most <= bound, "{format}: held {most} > {bound}");
+        }
+    };
+    macro_rules! each_format {
+        ($($format:literal, $lines:literal => $new:expr),*) => {$({
+            let mut whole = Vec::new();
+            let mut enc = $new(&mut whole);
+            encode_archive(&mut enc, &doc, None);
+            drop(enc);
+            let (mut buf, mut handed) = (Vec::new(), Vec::new());
+            let most = held_handing_on($new(&mut buf), &doc, &mut handed);
+            check(&whole, &handed, most, $format, $lines);
+        })*};
+    }
+    each_format!(
+        "ASN.1 text", true => AsnTextEncoder::new,
+        "ASN.1 binary", false => AsnBinaryEncoder::new,
+        "XML", true => XmlEncoder::archive
+    );
 }

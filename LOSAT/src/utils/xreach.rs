@@ -144,7 +144,7 @@ pub fn write_report() {
         Ok(Some(directory)) => directory,
         Ok(None) => return,
         Err(value) => {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_REACH] ignored: LOSAT_X_REACH={} is not an absolute path",
                 value.to_string_lossy()
             );
@@ -172,7 +172,7 @@ pub fn write_report() {
     let path = directory.join(format!("reach-{pid}-{nanos}.tsv"));
     let written = std::fs::create_dir_all(directory).and_then(|()| std::fs::write(&path, text));
     if let Err(error) = written {
-        eprintln!("[X_REACH] cannot write {}: {error}", path.display());
+        crate::report::ostream::diag_line!("[X_REACH] cannot write {}: {error}", path.display());
     }
 }
 

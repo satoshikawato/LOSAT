@@ -1761,7 +1761,7 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
 }
 
 /// The command line's process writes a side file's document in NCBI's pieces
-/// (`write_side_document`) with the search's stream (`ReportStream::of_cli`) and without it
+/// (`SideFileWriter`) with the search's stream (`ReportStream::of_cli`) and without it
 /// (blast_formatter's `formatter_output`: NCBI 2.17.0 `blast_formatter -outfmt 13 -out` writes
 /// each side file in 89 writes, as the search does); a library call writes it in one write.
 #[test]
@@ -1800,10 +1800,10 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
 /// M-F3b S4: a side file written in parts (`SideFileWriter::part`: a report of outfmt 13 or 14
 /// written while it is made, in parts that end after NCBI's buffer writes) makes the device writes
 /// of the file written in one part, and a device that fails at a piece's write ends it as the one
-/// part does (that piece's 802.5 post, exit status 0, the posts made before that piece:
-/// `posted_before_failure`), whichever part the failing piece is in; where only `Close`'s write
-/// fails, `finish` returns `Close`'s chain for the report's posts before it, the same for every
-/// split.
+/// part does (that piece's 802.5 post with "BLAST failed to write output", exit status 6, the
+/// posts made before that piece: `posted_before_failure`), whichever part the failing piece is in;
+/// where only `Close`'s write fails, `finish` returns `Close`'s chain for the report's posts
+/// before it, the same for every split.
 #[test]
 fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
     let sizes = [100usize, 4_096, 4_096, 9_000, 4_096, 4_096, 4_516];
@@ -1875,7 +1875,7 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
             (native.exit, native.message.clone(), posted, took)
         };
         let whole = end(splits[0]);
-        assert_eq!((whole.0, whole.2), (0, Some(posted)), "{limit}");
+        assert_eq!((whole.0, whole.2), (6, Some(posted)), "{limit}");
         for split in splits {
             assert_eq!(end(split), whole, "{limit} {split:?}");
         }
@@ -1891,6 +1891,57 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
             "{split:?}"
         );
     }
+}
+
+/// A side file of the search whose write fails (`SideFileWriter`) ends the run with "BLAST
+/// failed to write output" once, exit status 6: the write fault's error holds NCBI's post and the
+/// text, and the run's report stream ends a run that ends with it with that error alone; a run
+/// whose error dropped it (blastx's held side files, `SideState`'s drop) and ends well or silently
+/// ends with the text (`note_side_failure`, `Core::end`); a side file written whole leaves the
+/// run's end as it was.
+#[test]
+fn a_side_files_write_fault_ends_the_run_with_one_text_where_its_error_is_dropped_too() {
+    let text = "BLAST failed to write output\n";
+    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let pieces = || -> Vec<BufferPiece> {
+        [4_096, 4_096, 4_096, 3_219]
+            .iter()
+            .map(|&n| BufferPiece::new(n, 0))
+            .collect()
+    };
+    let stream = || {
+        ReportStream::file(
+            Box::new(Writes2(Default::default())),
+            "blastn",
+            Site::Report,
+        )
+    };
+    let fails = |report: &ReportStream| {
+        let failed = SideFileWriter::new(FailAt(0), true, Some("BLASTN"))
+            .noting(report)
+            .whole(&document, pieces);
+        failed.expect_err("the side file fails")
+    };
+    let mut report = stream();
+    let fault = fails(&report);
+    let (exit, message) = native(report.end(Err(fault)));
+    assert_eq!(exit, 6);
+    assert!(message.starts_with("Error: (802.5) "), "{message}");
+    assert!(message.contains("error at byte 8192: "), "{message}");
+    assert!(message.ends_with(text), "{message}");
+    assert_eq!(message.matches(text).count(), 1, "{message}");
+    let ends: [anyhow::Result<()>; 2] = [Ok(()), Err(crate::cli::NativeError::silent_end().into())];
+    for result in ends {
+        let mut report = stream();
+        drop(fails(&report));
+        assert_eq!(native(report.end(result)), (6, text.to_string()));
+    }
+    let mut report = stream();
+    let written = SideFileWriter::new(std::io::sink(), true, Some("BLASTN"))
+        .noting(&report)
+        .whole(&document, pieces);
+    assert!(written.is_ok());
+    assert!(report.end(Ok(())).is_ok());
 }
 
 /// `Core::insert_write_ends` (direct LEB128 walk) and `Core::insert_cut_run` (with `room` skip)

@@ -16,7 +16,7 @@ fn protein_tables_follow_ncbi() {
     }
 }
 
-// The letters of residues between two sentinels (a read of `SeqDb::x_read_protein_exact`) are
+// The letters of residues between two sentinels (a read of `SeqDb::x_read_protein_head`) are
 // those of `protein_fasta_letters`, written over them in the same buffer.
 #[test]
 fn letters_between_sentinels_are_written_in_place() {

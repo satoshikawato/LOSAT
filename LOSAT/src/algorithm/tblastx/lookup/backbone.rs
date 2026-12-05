@@ -1432,7 +1432,7 @@ pub fn x_tbn_lut_print_summary() {
         .each_ref()
         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     if lean + chain > 0 {
-        eprintln!("[X_STATS] TBNLUTLEAN lean={lean} chain={chain}");
+        crate::report::ostream::diag_line!("[X_STATS] TBNLUTLEAN lean={lean} chain={chain}");
     }
 }
 
@@ -2366,18 +2366,18 @@ fn build_lookup_from_prepared(
             .map(lookup_chain_num_used)
             .max()
             .unwrap_or(0);
-        eprintln!("\n=== Phase 1a: Exact Indexing Diagnostics ===");
-        eprintln!(
+        crate::report::ostream::diag_line!("\n=== Phase 1a: Exact Indexing Diagnostics ===");
+        crate::report::ostream::diag_line!(
             "Total exact positions indexed: {}",
             build_stats.total_exact_positions
         );
-        eprintln!("Unique exact words: {}", unique_exact_words);
-        eprintln!("Max offsets per exact word: {}", max_exact_per_word);
-        eprintln!(
+        crate::report::ostream::diag_line!("Unique exact words: {}", unique_exact_words);
+        crate::report::ostream::diag_line!("Max offsets per exact word: {}", max_exact_per_word);
+        crate::report::ostream::diag_line!(
             "Skipped (invalid residue): {}",
             build_stats.skipped_invalid_residue
         );
-        eprintln!("Skipped (SEG mask): {}", build_stats.skipped_seg_mask);
+        crate::report::ostream::diag_line!("Skipped (SEG mask): {}", build_stats.skipped_seg_mask);
     }
 
     // Phase 1b: Add neighboring words (NCBI precomputed neighbors).
@@ -2428,29 +2428,29 @@ fn build_lookup_from_prepared(
 
     // Phase 1b diagnostics (guarded)
     if diag_enabled {
-        eprintln!("\n=== Phase 1b: Neighbor Generation Diagnostics ===");
-        eprintln!("Threshold: {}", threshold);
-        eprintln!(
+        crate::report::ostream::diag_line!("\n=== Phase 1b: Neighbor Generation Diagnostics ===");
+        crate::report::ostream::diag_line!("Threshold: {}", threshold);
+        crate::report::ostream::diag_line!(
             "Exact entries added (self_score < threshold): {}",
             build_stats.exact_added_count
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Neighbor entries added: {}",
             build_stats.neighbor_added_count
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Neighbor words generated (unique): {}",
             build_stats.neighbor_words_generated
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Words with exact-only additions: {}",
             build_stats.words_with_exact_only
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Words with neighbor generation: {}",
             build_stats.words_with_neighbors
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Max neighbors generated for single word: {}",
             build_stats.max_neighbors_for_single_word
         );
@@ -2458,9 +2458,12 @@ fn build_lookup_from_prepared(
             let w0 = (build_stats.max_neighbor_word_idx >> (2 * charsize)) & residue_mask;
             let w1 = (build_stats.max_neighbor_word_idx >> charsize) & residue_mask;
             let w2 = build_stats.max_neighbor_word_idx & residue_mask;
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "  Word with max neighbors: idx={} (residues {},{},{})",
-                build_stats.max_neighbor_word_idx, w0, w1, w2
+                build_stats.max_neighbor_word_idx,
+                w0,
+                w1,
+                w2
             );
         }
         let expansion_factor = if build_stats.total_exact_positions > 0 {
@@ -2469,7 +2472,7 @@ fn build_lookup_from_prepared(
         } else {
             0.0
         };
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "Expansion factor (total_entries / exact_positions): {:.2}x",
             expansion_factor
         );
@@ -2484,7 +2487,7 @@ fn build_lookup_from_prepared(
 
     // Pre-finalize diagnostics: analyze high-frequency k-mers (guarded)
     if diag_enabled {
-        eprintln!("\n=== Phase 2: High-Frequency K-mer Analysis ===");
+        crate::report::ostream::diag_line!("\n=== Phase 2: High-Frequency K-mer Analysis ===");
 
         // Collect (count, idx) pairs and sort by count descending
         let mut count_idx_pairs: Vec<(usize, usize)> = counts
@@ -2496,12 +2499,12 @@ fn build_lookup_from_prepared(
         count_idx_pairs.sort_by(|a, b| b.0.cmp(&a.0));
 
         // Show top 10 high-frequency k-mers
-        eprintln!("Top 10 high-frequency k-mers (before suppression):");
+        crate::report::ostream::diag_line!("Top 10 high-frequency k-mers (before suppression):");
         for (rank, &(count, idx)) in count_idx_pairs.iter().take(10).enumerate() {
             let w0 = (idx >> (2 * charsize)) & residue_mask;
             let w1 = (idx >> charsize) & residue_mask;
             let w2 = idx & residue_mask;
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "  #{}: count={}, idx={} (residues {},{},{})",
                 rank + 1,
                 count,
@@ -2536,7 +2539,7 @@ fn build_lookup_from_prepared(
                 }
             }
         }
-        eprintln!("Hit count distribution:");
+        crate::report::ostream::diag_line!("Hit count distribution:");
         let mut prev = 0;
         for (i, &bucket) in hist_buckets.iter().enumerate() {
             if hist[i] > 0 {
@@ -2545,9 +2548,11 @@ fn build_lookup_from_prepared(
                 } else {
                     format!("{}-{}", prev + 1, bucket)
                 };
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  {}: {} cells, {} entries",
-                    label, hist[i], hist_entries[i]
+                    label,
+                    hist[i],
+                    hist_entries[i]
                 );
             }
             prev = bucket;
@@ -2599,25 +2604,25 @@ fn build_lookup_from_prepared(
     let nonempty = backbone.iter().filter(|c| c.num_used > 0).count();
     let total: usize = backbone.iter().map(|c| c.num_used.max(0) as usize).sum();
     if diag_enabled {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "\n=== NCBI Backbone Lookup Table (BLASTAA_SIZE={}) ===",
             LOOKUP_ALPHABET_SIZE
         );
-        eprintln!("Contexts: {}", contexts.len());
-        eprintln!(
+        crate::report::ostream::diag_line!("Contexts: {}", contexts.len());
+        crate::report::ostream::diag_line!(
             "Backbone size: {} cells ({:.1} MB)",
             backbone_size,
             (backbone_size * std::mem::size_of::<BackboneCell>()) as f64 / 1e6
         );
-        eprintln!("Non-empty cells: {}", nonempty);
-        eprintln!("Total entries: {}", total);
-        eprintln!(
+        crate::report::ostream::diag_line!("Non-empty cells: {}", nonempty);
+        crate::report::ostream::diag_line!("Total entries: {}", total);
+        crate::report::ostream::diag_line!(
             "Overflow size: {} ({:.1} MB)",
             overflow_cursor,
             (overflow_cursor * 4) as f64 / 1e6
         );
-        eprintln!("Longest chain: {}", longest_chain);
-        eprintln!("==========================================\n");
+        crate::report::ostream::diag_line!("Longest chain: {}", longest_chain);
+        crate::report::ostream::diag_line!("==========================================\n");
     }
 
     (

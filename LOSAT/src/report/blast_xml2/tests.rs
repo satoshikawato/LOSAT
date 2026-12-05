@@ -3307,9 +3307,10 @@ fn a_side_file_written_in_parts_makes_the_device_writes_of_its_report_made_whole
 fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_failing_write() {
     // M-F3b S4 review M1: a 14 side file on a full device fails at its first device write (NCBI's
     // buffer's, after 8 KiB): NCBI's report ends there with the posts its object stream made
-    // before that write (a control character's), then 802.5's post and exit status 0
-    // (`DocumentPosts::failed`), whether the report was written at its end or handed on after
-    // each `Hit` (the failing write in a later part); none after it.
+    // before that write (a control character's), then 802.5's post and exit status 0; LOSAT's
+    // run ends there as a failed write, exit status 6 (Owner decision RGCUT-1, 2026-12-04,
+    // Q-RGCUT=A) (`DocumentPosts::failed`), whether the report was written at its end or handed
+    // on after each `Hit` (the failing write in a later part); none after it.
     if !std::path::Path::new("/dev/full").exists() {
         return;
     }
@@ -3337,8 +3338,9 @@ fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_fa
     let [(exit, text)] = &whole.failed[..] else {
         panic!("one failed write: {:?}", whole.failed);
     };
-    assert_eq!(*exit, 0);
+    assert_eq!(*exit, 6);
     assert!(text.contains("write fault"), "{text}");
+    assert!(text.ends_with("BLAST failed to write output\n"), "{text}");
     let kept = whole.posts.len();
     assert!(
         kept > 0 && kept < written.posts.len(),
@@ -3404,8 +3406,8 @@ fn a_held_side_file_posts_the_reports_posts_before_closes_chain_and_its_write_fa
     // device; F3/tmp/rms4b/probe/run4.sh): a held report (`-subject`) is written as one written in
     // parts. Shorter than NCBI's file buffer, it fails at `Close` alone: the report's posts
     // (803.7) come before `Close`'s chain, and the run goes on to the master file. Longer, it fails
-    // at the write of a piece (802.5, exit status 0): the posts made before that piece stay, and
-    // the master file stays empty.
+    // at the write of a piece (802.5, NCBI's exit status 0; LOSAT's 6, Q-RGCUT=A): the posts made
+    // before that piece stay, and the master file stays empty.
     if !std::path::Path::new("/dev/full").exists() {
         return;
     }
@@ -3428,10 +3430,12 @@ fn a_held_side_file_posts_the_reports_posts_before_closes_chain_and_its_write_fa
     let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
     assert_eq!(texts, [&b"post at the start\n"[..]]);
     let failed = written.failed.expect("the write fault ends the run");
-    assert_eq!(failed.exit, 0);
+    assert_eq!(failed.exit, 6);
     let message = String::from_utf8_lossy(&failed.message);
     assert!(
-        message.contains("(802.5)") && message.contains("write fault"),
+        message.contains("(802.5)")
+            && message.contains("write fault")
+            && message.ends_with("BLAST failed to write output\n"),
         "{message}"
     );
     assert!(master.is_empty(), "{master:?}");

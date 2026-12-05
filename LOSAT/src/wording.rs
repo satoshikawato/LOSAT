@@ -20,7 +20,8 @@
 //!   producer for every program.
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
-//!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`): LOSAT's words
+//!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`,
+//!   `Frame type= eFrameClass, Object type= `, `basic_ios::clear: iostream error`): LOSAT's words
 //!   for each, one table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one
 //!   rule for the getters of NCBI's serial objects (`serial_getter`). A writer of a message
 //!   whose other words are LOSAT's already (an engine's error, a post of NCBI's text after
@@ -88,8 +89,12 @@
 //! a piece that a message quotes from the input (`quoted_piece`, `quoted_modifier`): that piece
 //! runs to the end of its line, which in a collapsed message is the message's end, so the text
 //! after it there stays as it is. (Each warning that quotes a gap modifier is a message of its
-//! own, in an archive too.) LOSAT's prefixes have the length of NCBI's, so an archive's message
-//! keeps NCBI's wraps.
+//! own, in an archive too.) The one text of `INTERNAL_NAMES` that runs over two lines, the C++
+//! runtime's `terminate called after throwing an instance of 'std::__ios_failure'` with the
+//! `  what():  ` of the line after it, is a standard error's alone, never an archive's message.
+//! LOSAT's prefixes have the length of NCBI's, so an archive's message keeps NCBI's wraps; an
+//! archive's message whose text of `INTERNAL_NAMES` changes length is written again with the
+//! archive writer's wraps (`text_archive_words`).
 
 use std::borrow::Cow;
 
@@ -428,6 +433,10 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
         "Only whole or int typed seq_loc is supported for CBlastQueryVector",
         "Only whole or int typed Seq-loc is supported for a query",
     ),
+    (
+        "Self-reference in CSeqMap",
+        "Self-reference in the sequence's segments",
+    ),
     ("' to CTime", "' to a time"),
     (
         "Wrong type of request data: CBlast4_queries::e_Bioseq_set expected",
@@ -460,9 +469,15 @@ const OBJECT_FRAMES: &[(&str, &str)] = &[
     ("Frame type= eFrameNamed, Object type= ", "In type "),
     ("Frame type= eFrameClassMember, Member name= ", "In member "),
     ("Frame type= eFrameClass, Object type= ", "In object "),
-    ("Frame type= eFrameChoiceVariant, Member name= ", "In variant "),
+    (
+        "Frame type= eFrameChoiceVariant, Member name= ",
+        "In variant ",
+    ),
     ("Frame type= eFrameChoice, Object type= ", "In choice "),
-    ("Frame type= eFrameArrayElement, Object type= ", "In element "),
+    (
+        "Frame type= eFrameArrayElement, Object type= ",
+        "In element ",
+    ),
     ("Frame type= eFrameArray, Object type= ", "In list "),
     ("Frame type= eFrameClassMember", "In a member"),
     ("Frame type= eFrameClass", "In an object"),
@@ -512,7 +527,10 @@ const LIBRARY_TEXTS: &[(&str, &str)] = &[
         ") > this->size() (which is ",
         ") > the string's length (which is ",
     ),
-    ("vector::reserve", "List allocation: length above the maximum"),
+    (
+        "vector::reserve",
+        "List allocation: length above the maximum",
+    ),
     (
         "vector::_M_default_append",
         "List growth: length above the maximum",

@@ -8,12 +8,13 @@
 //! LOSAT_X_QGROUPPAR). So the property under test is that the report does not depend on it:
 //! megablast with `-word_size 11` of pieces of the Sakai genome against a database of the EDL933
 //! genome (5.5 Mbp: two chunks of the subject, `MAX_DBSEQ_LEN`, searched as a chunk batch at 4
-//! threads), gapped and `-ungapped`, and against a 1 Mbp piece of EDL933 as `-subject`, where six
-//! queries hold the hits in about equal parts (the gapped stage runs per query, LOSAT_X_QGROUPPAR),
-//! gives the same bytes with `LOSAT_X_BNSORTINPLACE=0` and by default at 1 and 4 threads, and
-//! nothing on standard error. With `LOSAT_X_STATS` the counter of the in-place sorts shows that
-//! they ran by default and not with `0`. No NCBI output is frozen for these inputs: that the bytes
-//! equal NCBI's is the business of the blastn fixtures, which run the same sort.
+//! threads), gapped and `-ungapped`, and against a 1 Mbp piece of EDL933 as `-subject`, where
+//! twelve queries hold the hits in about equal parts (the gapped stage runs per query in the second
+//! query batch, LOSAT_X_QGROUPPAR), gives the same bytes with `LOSAT_X_BNSORTINPLACE=0` and by
+//! default at 1 and 4 threads, and nothing on standard error. With `LOSAT_X_STATS` the counter of
+//! the in-place sorts shows that they ran by default and not with `0`. No NCBI output is frozen
+//! for these inputs: that the bytes equal NCBI's is the business of the blastn fixtures, which run
+//! the same sort.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
 
@@ -197,11 +198,12 @@ fn megablast_against_a_database_over_5_mbp_reports_the_same_with_the_in_place_so
     check(&queries, ("-db", &db), &["-ungapped"]);
 }
 
-// No NCBI counterpart (EXPERIMENT LOSAT_X_QGROUPPAR): six pieces of Sakai of 8 kb from its first
-// 900 kb against the first 1 Mbp of EDL933 as `-subject` at 4 threads: the queries hold about
-// equal parts of the hits, so the gapped stage runs per query on the pool, each query's hits
-// numbered before they are grouped and sorted in place by its task. The report is the stable
-// sort's.
+// No NCBI counterpart (EXPERIMENT LOSAT_X_QGROUPPAR): twelve pieces of Sakai of 8 kb from its
+// first 850 kb against the first 1 Mbp of EDL933 as `-subject` at 4 threads: the second query
+// batch's eleven queries hold about equal parts of its hits (none more than a quarter; with six
+// pieces each batch had three, so the owner loop ran), so its gapped stage runs per query on the
+// pool, each query's hits numbered before they are grouped and sorted in place by its task. The
+// report is the stable sort's.
 #[test]
 fn megablast_per_query_groups_report_the_same_with_the_in_place_sort() {
     let dir = unique_dir("blastn-sort-in-place-qgroup");
@@ -209,7 +211,7 @@ fn megablast_per_query_groups_report_the_same_with_the_in_place_sort() {
     let edl933 = genome("EDL933.fna");
     write_fasta(&subject, &[("edl933_1m".into(), &edl933[..1_000_000])]);
     let queries = dir.join("queries.fna");
-    let starts: Vec<usize> = (0..6).map(|k| 10_000 + k * 150_000).collect();
+    let starts: Vec<usize> = (0..12).map(|k| 10_000 + k * 75_000).collect();
     sakai_pieces(&queries, &starts, 8_000);
     let stats = check(&queries, ("-subject", &subject), &[]);
     let prelim = field(&stats, "[X_STATS] QGROUPPAR ", "prelim=").unwrap_or(0);

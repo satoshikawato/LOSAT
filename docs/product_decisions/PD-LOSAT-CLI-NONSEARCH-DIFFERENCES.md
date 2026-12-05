@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.52 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.54 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -158,12 +158,20 @@
   (exception 10 lists the paths not yet so; the Owner's answer of 2026-12-04 16:38 JST, verbatim
   「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24);
   numbered after line RG-T item W2d's 1.48 and line RG-F3's 1.49, pull request #1923);
-  1.52 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
+  1.51 2026-12-05 (exception 10 and the NCBI C++ Toolkit words: a program's version and help
+  texts (`-version`, the full versions, `-help`, `-help-full`, `-h`, `-xmlhelp`), the top level's
+  help and version and the names that `--install-shims` made, written to a full disk or to a pipe
+  whose reader has closed it, end with `BLAST failed to write output`, exit status 6, where they
+  ended with exit status 0; the Owner's decision RGCUT-1 of 2026-12-04 (Q-RGCUT=A) and answer
+  「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST, as in 1.50; line RG-T item W2f; numbered after line RG-T
+  item W2a's 1.50)
+  1.54 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
   eFrameClassMember, Member name= taxid` reads `In member taxid`), the texts of the C++ library
   (`basic_ios::clear: iostream error` reads `output stream error`) and `Self-reference in
   CSeqMap` read in LOSAT's words, in the same table, and the test of the table holds no list of
   texts still in NCBI's words; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
-  TAG-D; numbered after line RG-T item W2a's 1.50 and the 1.51 of its open pull request #1925)
+  TAG-D; numbered after line RG-T item W2f's 1.51 (pull request #1925) and the 1.52 and 1.53 of line RG-T's
+  open pull requests #1934 and #1931)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -460,8 +468,8 @@ BLAST+.
    exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;
    rewrite the exit-status sentence of exception 10). Not yet so: blastdbcmd's `-metadata`,
    makeblastdb's log, makembindex's `-show_filters`, `-stat` and index outputs, makeprofiledb's own
-   log and standard output, rpsbproc's report and standard error, and the version and help texts
-   still end with exit status 0 and no message, as told below (line RG-T items W2b, W2e, W2f); their
+   log and standard output, and rpsbproc's report and standard error still end with exit status 0
+   and no message, as told below (line RG-T items W2b, W2e); their
    messages to a `-logfile` or a standard error that is the closed pipe end with exit status 6
    (makembindex's and makeprofiledb's too), except makeblastdb's and rpsbproc's.
    Since version 1.36 (line RG item T8a) the output goes through NCBI's stream (its buffer, its
@@ -474,8 +482,13 @@ BLAST+.
    Since version 1.19 (line RG item E3, RG DECISIONS E3-3) the same holds for the version, help
    and argument-error texts of every other program (rpsbproc's since version 1.38): a closed pipe
    drops the text and the program ends with its exit status (0 for a version or a help), where
-   NCBI's is ended by SIGPIPE (`cli::main_entry::write_dropping_errors`); a full disk is dropped
-   as NCBI drops it.
+   NCBI's is ended by SIGPIPE; a full disk is dropped as NCBI drops it. Since version 1.51 (line
+   RG-T item W2f; RGCUT-1 and Q-RGT-PIPE=A, the Owner, 2026-12-04) a version or help text that
+   cannot be written, at a closed pipe or on a full disk, ends the program with `BLAST failed to
+   write output` on standard error and exit status 6, in every program (`cli::print`; the top
+   level's help and version and the names that `--install-shims` made too) but
+   `cleanup-blastdb-volumes.py`, which ends as NCBI's script does (exit status 120); an argument error's
+   text is still dropped, and the program ends with exit status 1.
    On Windows, where NCBI's write fails without a signal, a closed pipe is a failed write like
    a full disk. A failed write that is not a closed pipe (`-out /dev/full`) is NCBI's: where
    NCBI writes to the `ostream` itself (dustmasker's `interval`, `acclist` and `fasta`,
@@ -634,8 +647,9 @@ BLAST+.
    there with exit status 0 and no message (the post's write is NCBI's, which ignores its result
    on any other failure: a full disk runs on); the search programs' `-logfile` is unchanged
    (line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
-   `-xmlhelp` texts end with exit status 0 on a closed pipe or a full disk, an argument error
-   with exit status 1, as in the other programs.
+   `-xmlhelp` texts on a closed pipe or a full disk end with `BLAST failed to write output` and exit
+   status 6 (since version 1.51; before, with exit status 0), an argument error with exit status 1,
+   as in the other programs.
    Since version 1.41 the same holds for a post of blastdbcmd, dustmasker, segmasker,
    windowmasker, convert2blastmask, makembindex and makeprofiledb to the file of `-logfile`
    (line RG item T8d; NCBI BLAST+ 2.17.0, the local official release, 2026-11-28: the 1,236
@@ -768,7 +782,7 @@ BLAST+.
    `a_reader_gone_before_the_sequences_leaves_the_volume_empty`), `writedb/tests.rs`
    (`a_closed_pipe_ends_the_build_at_its_line`), `tests/makembindex_closed_pipe.rs`
    (`normal_index_builds_complete_with_a_closed_stdout_pipe`,
-   `show_filters_help_and_version_on_a_closed_pipe_end_silently`,
+   `show_filters_ends_silently_and_help_and_version_end_with_6_on_a_closed_pipe`,
    `stat_on_a_closed_pipe_stops_at_once`, `stat_pipe_closed_after_first_line_stops_at_once`,
    `volume_and_idmap_named_fifos_stop_at_once`,
    `volume_fifo_matches_ncbi_partial_bytes_and_stat_progress`), `makembindex/tests.rs`
@@ -881,7 +895,7 @@ BLAST+.
    `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
-   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. Since version 1.52
+   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. Since version 1.54
    the object frames of NCBI's serial errors and the texts of the C++ library read in LOSAT's
    words too: a frame says what the error was in, with the frame's type or member
    (` Frame type= eFrameClassMember, Member name= taxid` reads ` In member taxid`,
@@ -1150,13 +1164,14 @@ BLAST+.
   `Stable-Components-Version`, `Production-Version`, `Built-As`, rpsbproc's toolkit component)
   are not written; the keys NCBI writes whenever there is a package stay, empty (line RG
   DECISIONS E3-1). The library API and the Web engine refuse the versions, `-version` too, but
-  in blastdbcmd, dustmasker, segmasker, convert2blastmask and blast_formatter, whose library runs print them as
+  in blastdbcmd, dustmasker, segmasker, windowmasker, convert2blastmask, makembindex and blast_formatter, whose library runs print them as
   their `-version` (E3-2), and, since version 1.21, makeblastdb, whose library run prints them
   to its output (line RG DECISIONS E1w2-6). A failed write of a program's
   version, help or argument error (`-version > /dev/full`) is dropped, as NCBI's `cout` drops it
   (exit status 0 for a version or a help), where LOSAT's earlier write panicked (exit status
   134); a closed pipe there is exception 10 (rpsbproc's since version 1.38, which withdraws
-  exception 9; E3-3).
+  exception 9; E3-3). Since version 1.51 a failed write of a version or a help ends with `BLAST
+  failed to write output` and exit status 6, at a closed pipe too (exception 10).
 - **FASTA input that NCBI's `CFastaReader` reads differently**: the explicit rejections
   stay (TD-12) until a dedicated session before S17 ports the `CFastaReader` functions
   on the path, together with the adapter's index scan (plan §10).

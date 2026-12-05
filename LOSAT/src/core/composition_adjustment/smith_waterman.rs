@@ -43,8 +43,9 @@ pub(crate) struct SwScratch {
 /// The best cell of one tile of the recording scan (`recorded_scan`, `ScanRecord`): its score,
 /// query position and subject position, the first cell, in row order and then subject order, with
 /// the tile's largest score; score 0 (positions 0) when no cell of the tile is above 0. The
-/// positions are `i32`, as NCBI's are `Int4` (`bestQueryPos`, `bestMatchSeqPos`): 12 bytes a tile
-/// (`ScanRecord::resize_tiles` checks that the window's positions fit).
+/// positions are `i32`, as NCBI's are `Int4` (`bestQueryPos`, `bestMatchSeqPos`): three 4-byte
+/// words of the record a tile (`Triple`; `ScanRecord::resize_tiles` checks that the window's
+/// positions fit).
 ///
 /// A tile is a rectangle of the window, so its rows in order, each from the best of the rows
 /// before it in the tile (strict `>`, from 0), give the first of its cells with its largest score
@@ -71,7 +72,26 @@ impl TileBest {
                 && self.score > 0
                 && (self.query_pos, self.match_seq_pos) < (other.query_pos, other.match_seq_pos))
     }
+
+    #[inline(always)]
+    fn triple(self) -> Triple {
+        [self.score, self.query_pos, self.match_seq_pos].map(|value| value as u32)
+    }
+
+    #[inline(always)]
+    fn of_triple(triple: Triple) -> Self {
+        let [score, query_pos, match_seq_pos] = triple.map(|word| word as i32);
+        Self {
+            score,
+            query_pos,
+            match_seq_pos,
+        }
+    }
 }
+
+/// A `TileBest` or a `CutCarry` in the record's words (`ScanRecord::words`): its three `i32`, each
+/// as its 32 bits (`as u32` and back `as i32` give every value back).
+type Triple = [u32; 3];
 
 /// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds (`row_segments`).
 const CHECKPOINTS: usize = 6;
@@ -90,56 +110,62 @@ fn row_segments(columns: usize) -> usize {
     CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1))
 }
 
-/// The bytes of the record (`ScanRecord::resize_tiles`) of a window of `rows` query positions and
+/// The bytes of the record's words (`ScanRecord::words`) of a window of `rows` query positions and
 /// `columns` subject positions in tiles of `step` rows by `strip` subject positions (both at least
-/// 1): its checkpoints' coded columns, its cuts, its tile bests and the headers of its
-/// checkpoints' lists of escaped columns, in `u64` so that no product overflows a 32-bit `usize`.
+/// 1): its checkpoints' coded columns, its cuts and its tile bests, in `u64` so that no product
+/// overflows a 32-bit `usize`.
 // No NCBI counterpart: the size of the record.
 fn record_bytes(rows: usize, columns: usize, step: usize, strip: usize) -> u64 {
     let size = |bytes: usize| bytes as u64;
     let (segments, strips) = (size(rows.div_ceil(step)), size(columns.div_ceil(strip)));
-    let checkpoints = segments.saturating_sub(1);
-    checkpoints * size(columns) * size(size_of::<CodedColumn>())
+    segments.saturating_sub(1) * size(columns) * size(size_of::<CodedColumn>())
         + strips.saturating_sub(1) * size(rows) * size(size_of::<CutCarry>())
         + segments * strips * size(size_of::<TileBest>())
-        + checkpoints * strips * size(size_of::<Vec<SwGapInfo>>())
 }
 
 /// The tiles of the record (`ScanRecord`) of a window of `rows` query positions and `columns`
 /// subject positions: `(step, strip)`, the rows of a segment and the subject positions of a strip.
-/// Of the tilings that a later scan computes no slower than the record's first form (checkpoints
-/// alone, every column one strip, segments of `u = ceil(rows / row_segments(columns))` rows, at
-/// least 1), the one whose record takes the fewest bytes (`record_bytes`; the fewest strips among
-/// equals). A tiling of `k` strips of `ceil(columns / k)` positions (`k'` strips, `k' <= k`) takes
-/// segments of `min(rows, u * k')` rows, for each `k` from `ceil(columns / max(16384, 12 * rows))`
-/// to `ceil(columns / 16384)` (at least 1):
+/// Of the record's first form (checkpoints alone, every column one strip, segments of
+/// `u = ceil(rows / row_segments(columns))` rows, at least 1; `k = 1`) and the tilings of `k`
+/// strips for each `k` from `ceil(columns / max(16384, 12 * rows))` to `ceil(columns / 16384)`,
+/// the one whose words take the fewest bytes (`record_bytes`; the fewest strips among equals). A
+/// tiling of `k` strips of `ceil(columns / k)` positions (`k'` strips, `k' <= k`, the last one
+/// narrower by the rounding) takes segments of `min(rows, u * k')` rows:
 ///
 /// - its tiles are at least as many as the first form's segments, each at most `u * k'` rows by
-///   `ceil(columns / k')` positions: the cells of such a segment and fewer than `u * k'` more, so
-///   that a later scan computes whole tiles no larger than the first form's segments;
-/// - its strips are at most `max(16384, 12 * rows)` positions wide, so that the cuts (12 bytes a
-///   row) keep at most 1 byte a column and a wide window's strips are computed one by one, and at
-///   most as many as strips of 16,384 positions would make: a window of at most 16,384 columns is
-///   one strip of segments of `u` rows, the first form itself;
-/// - the first form (`k = 1`) is one of them in a window of at most `max(16384, 12 * rows)`
-///   columns, so the record is no larger than the first form's there. In a wider window of 2 rows
-///   or more, the tiling of the fewest strips (`k' >= 2`) keeps at most half the first form's
-///   checkpoints and one fewer at least (`4 * columns` bytes each) for cuts of fewer than `columns`
-///   bytes and fewer than `k'` more tile bests, so the record is smaller there too. A window of 1 row
-///   keeps no checkpoint to give up, and its strips take 24 bytes each past the first (a cut and a
-///   tile best: 1,752 bytes for 1,201,040 positions), whose scans then start at the first changed
-///   strip.
+///   `ceil(columns / k')` positions: the cells of a segment of the first form and fewer than
+///   `u * k'` more, so that a later scan computes tiles about as large as the first form's
+///   segments;
+/// - its strips are at most `max(16384, 12 * rows)` positions wide where `k >= 2`, so that the cuts
+///   (12 bytes a row) keep at most 1 byte a column and a wide window's strips are computed one by
+///   one, and at most as many as strips of 16,384 positions would make: a window of at most 16,384
+///   columns is one strip of segments of `u` rows, the first form itself;
+/// - the first form is always one of them, so the words never take more bytes than the first
+///   form's, in any window. In a window of 2 rows or more and more than `max(16384, 12 * rows)`
+///   columns, the tiling of the fewest strips (`k' >= 2`) keeps at most half the first form's
+///   checkpoints and one fewer at least (`4 * columns` bytes each) for cuts of fewer than
+///   `columns` bytes and fewer than `k'` more tile bests, so that tiling or one of fewer bytes
+///   is taken there; a window of 1 row (or none) keeps no checkpoint to give up and takes the
+///   first form.
 ///
-/// One `k` where `12 * rows <= 16384`, and `ceil(columns / 16384)` at most. Every tiling gives
-/// the values of the scan of every row (`recorded_scan`).
+/// The record's other memory that grows with the window, a list header for each strip of each
+/// checkpoint (`ScanRecord::escapes`), is at most the first form's too: `k'` strips by
+/// `ceil(ceil(rows / u) / k') - 1` checkpoints, fewer than `ceil(rows / u)` lists in all, so at
+/// most the first form's `ceil(rows / u) - 1`. As the words and the headers of every window are at
+/// most the first form's, a thread, which keeps the largest words and headers of its windows
+/// (`ScanRecord`), keeps at most what the first form's record kept for them.
+///
+/// At most two tilings where `12 * rows <= 16384` (`k = 1` and `ceil(columns / 16384)`) and at
+/// most `ceil(columns / 16384)` in any window, sized once a window (`ScanRecord::resize`). Every
+/// tiling gives the values of the scan of every row (`recorded_scan`).
 // No NCBI counterpart: the spacing of the record's checkpoints and cuts.
 fn tile_shape(rows: usize, columns: usize) -> (usize, usize) {
     let unit = rows.div_ceil(row_segments(columns)).max(1);
     let widest = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
-    let fewest = columns.div_ceil(widest).max(1);
-    let most = columns.div_ceil(CHECKPOINT_VALUES).max(1);
+    let fewest = columns.div_ceil(widest).max(2);
+    let most = columns.div_ceil(CHECKPOINT_VALUES);
     let mut best = (u64::MAX, 1, 1);
-    for k in fewest..=most {
+    for k in std::iter::once(1).chain(fewest..=most) {
         let strip = columns.div_ceil(k).max(1);
         let strips = columns.div_ceil(strip).max(1);
         let step = rows.min(unit.saturating_mul(strips)).max(1);
@@ -155,13 +181,31 @@ fn tile_shape(rows: usize, columns: usize) -> (usize, usize) {
 /// of the next (`RowCarry`: the gap along the row, the score without it, and the score of the row
 /// before at that last column), kept for every row at each boundary between strips (a cut of
 /// `ScanRecord`): with the strip's top edge (the columns that the row before its first row leaves),
-/// all that the rows of a tile read from outside it.
+/// all that the rows of a tile read from outside it. Three 4-byte words of the record a row
+/// (`Triple`).
 // No NCBI counterpart: NCBI's rows run over every column at once (smith_waterman.c:291-331).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct CutCarry {
     gap_row: i32,
     no_row_gap: i32,
     prev_no_gap: i32,
+}
+
+impl CutCarry {
+    #[inline(always)]
+    fn triple(self) -> Triple {
+        [self.gap_row, self.no_row_gap, self.prev_no_gap].map(|value| value as u32)
+    }
+
+    #[inline(always)]
+    fn of_triple(triple: Triple) -> Self {
+        let [gap_row, no_row_gap, prev_no_gap] = triple.map(|word| word as i32);
+        Self {
+            gap_row,
+            no_row_gap,
+            prev_no_gap,
+        }
+    }
 }
 
 /// Where the top edge of a strip's next tile is during a recording scan (`recorded_scan`).
@@ -258,21 +302,25 @@ impl CodedColumn {
 /// strip), and give its best cell, its bottom edge and the cut on its right.
 ///
 /// Sized at the window's first scan, on the thread's scratch, and kept for the thread's later
-/// windows (`finish`): the buffers only grow, and each keeps its own largest size, which may come
-/// from different windows. Per window, in a window of 2 rows or more, no more bytes than the
-/// record of checkpoints alone (`tile_shape`), the record's first form: checkpoints of at most
-/// `6 + ceil(16384 / C)` columns coded in 4 bytes (below `28 * C + 65,536` bytes for C columns),
-/// a tile best of 12 bytes for each of at most `7 + ceil(16384 / C)` segments (196,692 bytes for
-/// 1-column windows, under 7 KB from 30 columns) and a list header of 24 bytes for each checkpoint
-/// (at most 393,360 bytes, under 14 KB from 30 columns); in a window of 1 row, 24 bytes more a
-/// strip past the first. A query of at most 1,364 positions against a subject of more than
-/// 114,688 (at least 8 strips: one segment, no checkpoint) keeps under 1 byte a column, its cuts
-/// and tile bests; 34,350 x 34,350 (titin's length): 4 segments of 8,588
-/// rows by 2 strips, 824,640 bytes (the first form 962,064); 400 x 1,201,040: 1 segment by 74
-/// strips of 16,231 positions, 351,288 bytes (the first form 33,629,384, 28 bytes a column). Per
-/// thread besides: one byte a strip (`tops`); 8 bytes a column kept whole, whose capacity the
-/// kept-whole lists keep from earlier windows where columns did not fit (columns fit in 4 bytes
-/// unless scores and gap costs are far beyond NCBI's accepted ones).
+/// windows (`finish`): the buffers only grow. The coded columns, the cuts and the tile bests share
+/// one buffer of 4-byte words (`words`), so that the thread keeps the largest of its windows'
+/// words, not the coded columns of one window beside the cuts of another; `tile_shape` keeps the
+/// words and the list headers of every window at most those of the record's first form
+/// (checkpoints alone, every column one strip), so that the thread keeps at most what the first
+/// form kept for the same windows: checkpoints of at most `6 + ceil(16384 / C)` columns coded in 4
+/// bytes (below `28 * C + 65,536` bytes for C columns, up to 28 bytes a column), a tile best of 12
+/// bytes for each of at most `7 + ceil(16384 / C)` segments (196,692 bytes for 1-column windows,
+/// under 7 KB from 30 columns) and a list header of 24 bytes for each checkpoint (at most 393,360
+/// bytes, under 14 KB from 30 columns), each at its largest over the windows. A query of at most
+/// 1,364 positions against a subject of more than 114,688 (at least 8 strips: one segment, no
+/// checkpoint) keeps under 1 byte a column, its cuts and tile bests; 34,350 x 34,350 (titin's
+/// length): 4 segments of 8,588 rows by 2 strips, 824,640 bytes (the first form 962,064); 400 x
+/// 1,201,040: 1 segment by 74 strips of 16,231 positions (the last 16,177), 351,288 bytes (the
+/// first form 33,629,384, 28 bytes a column); one thread through 34,350 x 25,000 and 34,350 x
+/// 26,000: 724,464 bytes (the first form 728,264). Per thread besides: one byte a strip of its
+/// widest window (`tops`), which the first form did not keep; 8 bytes a column kept whole, whose
+/// capacity the kept-whole lists keep from earlier windows where columns did not fit (columns fit
+/// in 4 bytes unless scores and gap costs are far beyond NCBI's accepted ones).
 /// Besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
 // the scan compute only the tiles a new forbidden range can change, with the same values.
@@ -285,21 +333,21 @@ struct ScanRecord {
     /// `rows.div_ceil(step)` segments and `columns.div_ceil(strip)` strips.
     segments: usize,
     strips: usize,
-    /// The best cell of each tile, segment by segment and in each segment strip by strip:
-    /// `segments * strips` of them belong to the window.
-    tile_bests: Vec<TileBest>,
-    /// The checkpoints' coded columns, `columns` a checkpoint: `segments - 1` checkpoints belong
-    /// to the window.
-    checkpoints: Vec<CodedColumn>,
+    /// The window's checkpoints, cuts and tile bests, in this order: the checkpoints' coded
+    /// columns (`CodedColumn`), `columns` a checkpoint, `segments - 1` checkpoints from word 0;
+    /// the cuts, `rows` carries a cut (`CutCarry`, a `Triple` each), the cut before strip `k`
+    /// (`k >= 1`) the `(k - 1)`-th, `strips - 1` cuts from word `cuts_at`; the tile bests
+    /// (`TileBest`, a `Triple` each), segment by segment and in each segment strip by strip,
+    /// `segments * strips` of them from word `bests_at`.
+    words: Vec<u32>,
+    cuts_at: usize,
+    bests_at: usize,
     /// The columns kept whole (`ESCAPED_COLUMN`) of each strip of each checkpoint, checkpoint by
     /// checkpoint, in column order.
     escapes: Vec<Vec<SwGapInfo>>,
     /// The list that `store` fills and swaps into `escapes`, the list it replaces kept for the
     /// next `store`'s (no allocation a checkpoint).
     spare: Vec<SwGapInfo>,
-    /// The cuts, `rows` carries a cut: the cut before strip `k` (`k >= 1`) at `(k - 1) * rows`;
-    /// `strips - 1` cuts belong to the window.
-    cuts: Vec<CutCarry>,
     /// The top edge of each strip's next tile during a scan.
     tops: Vec<TopEdge>,
 }
@@ -342,9 +390,10 @@ impl ScanRecord {
         self.strip = strip;
         self.segments = segments;
         self.strips = strips;
-        grow(&mut self.tile_bests, segments * strips, TileBest::default());
         let checkpoints = segments.saturating_sub(1);
-        grow(&mut self.checkpoints, checkpoints * columns, ESCAPED_COLUMN);
+        self.cuts_at = checkpoints * columns;
+        self.bests_at = self.cuts_at + strips.saturating_sub(1) * rows * 3;
+        grow(&mut self.words, self.bests_at + segments * strips * 3, 0);
         let lists = checkpoints * strips;
         if self.escapes.len() < lists {
             self.escapes.resize_with(lists, Vec::new);
@@ -352,12 +401,52 @@ impl ScanRecord {
         for escapes in &mut self.escapes[..lists] {
             escapes.clear();
         }
-        grow(
-            &mut self.cuts,
-            strips.saturating_sub(1) * rows,
-            CutCarry::default(),
-        );
         grow(&mut self.tops, strips, TopEdge::Recorded);
+    }
+
+    /// The `Triple` at word `at`.
+    #[inline(always)]
+    fn triple(&self, at: usize) -> Triple {
+        let words = &self.words[at..at + 3];
+        [words[0], words[1], words[2]]
+    }
+
+    /// The carry of row `row` across cut `cut` (the boundary after strip `cut`).
+    #[inline(always)]
+    fn cut(&self, cut: usize, row: usize) -> CutCarry {
+        CutCarry::of_triple(self.triple(self.cuts_at + 3 * (cut * self.rows + row)))
+    }
+
+    /// Records `carried` as the carry of row `row` across cut `cut`, and whether it differs from
+    /// the carry recorded there.
+    #[inline(always)]
+    fn set_cut(&mut self, cut: usize, row: usize, carried: CutCarry) -> bool {
+        let at = self.cuts_at + 3 * (cut * self.rows + row);
+        let triple = carried.triple();
+        let changed = self.triple(at) != triple;
+        self.words[at..at + 3].copy_from_slice(&triple);
+        changed
+    }
+
+    /// Records `best` as the best cell of tile `tile` (segment by segment, strip by strip).
+    #[inline(always)]
+    fn set_tile_best(&mut self, tile: usize, best: TileBest) {
+        let at = self.bests_at + 3 * tile;
+        self.words[at..at + 3].copy_from_slice(&best.triple());
+    }
+
+    /// The cell where NCBI's scan of the window ends: of the tile bests, the one before every
+    /// other (`TileBest::before`), from score 0.
+    fn best(&self) -> TileBest {
+        let tiles = &self.words[self.bests_at..][..3 * self.segments * self.strips];
+        let mut best = TileBest::default();
+        for tile in tiles.chunks_exact(3) {
+            let tile = TileBest::of_triple([tile[0], tile[1], tile[2]]);
+            if tile.before(best) {
+                best = tile;
+            }
+        }
+        best
     }
 
     /// Records `columns` as strip `strip` of checkpoint `checkpoint`, and whether they equal the
@@ -369,15 +458,15 @@ impl ScanRecord {
     #[inline(never)]
     fn store(&mut self, checkpoint: usize, strip: usize, columns: &[SwGapInfo]) -> bool {
         let start = checkpoint * self.columns + strip * self.strip;
-        let codes = &mut self.checkpoints[start..][..columns.len()];
+        let codes = &mut self.words[start..][..columns.len()];
         let (mut same, mut escaped) = (true, false);
         let mut before = 0;
         for (code, column) in codes.iter_mut().zip(columns) {
             let new = CodedColumn::of(column, before);
             before = column.no_gap;
             escaped |= new.is_escaped();
-            same &= code.0 == new.0;
-            *code = new;
+            same &= *code == new.0;
+            *code = new.0;
         }
         self.spare.clear();
         if escaped {
@@ -385,7 +474,7 @@ impl ScanRecord {
                 columns
                     .iter()
                     .zip(codes.iter())
-                    .filter(|(_, code)| code.is_escaped())
+                    .filter(|(_, code)| CodedColumn(**code).is_escaped())
                     .map(|(&column, _)| column),
             );
         }
@@ -401,10 +490,11 @@ impl ScanRecord {
     #[inline(never)]
     fn load(&self, checkpoint: usize, strip: usize, columns: &mut [SwGapInfo]) {
         let start = checkpoint * self.columns + strip * self.strip;
-        let codes = &self.checkpoints[start..][..columns.len()];
+        let codes = &self.words[start..][..columns.len()];
         let mut escapes = self.escapes[checkpoint * self.strips + strip].iter();
         let mut before = 0;
         for (column, &code) in columns.iter_mut().zip(codes) {
+            let code = CodedColumn(code);
             *column = if code.is_escaped() {
                 *escapes.next().expect("`store` lists every escaped column")
             } else {
@@ -1320,9 +1410,9 @@ where
 ///   0 and above every cell before it (strict `>`): the cell with the largest score above 0 and,
 ///   among those, the smallest query position and then subject position, which the tile bests
 ///   give (`TileBest`).
-/// - A window of one strip (at most 16,384 columns) computes the rows from the checkpoint before
-///   the first changed row to the first checkpoint after the last one whose columns equal the
-///   recorded ones, segment by segment, as a record of checkpoints alone does.
+/// - A window of one strip (at most 16,384 columns, or 1 row) computes the rows from the
+///   checkpoint before the first changed row to the first checkpoint after the last one whose
+///   columns equal the recorded ones, segment by segment, as a record of checkpoints alone does.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:276-339
 #[inline(always)]
@@ -1402,7 +1492,7 @@ where
                 let mut carry = if strip_index == 0 {
                     RowCarry::start(costs)
                 } else {
-                    RowCarry::from_cut(record.cuts[(strip_index - 1) * query_length + query_pos])
+                    RowCarry::from_cut(record.cut(strip_index - 1, query_pos))
                 };
                 let found = score_only_cells::<V>(
                     tile_letters,
@@ -1422,14 +1512,11 @@ where
                     };
                 }
                 if strip_index + 1 < strips {
-                    let cut = &mut record.cuts[strip_index * query_length + query_pos];
-                    let carried = carry.cut();
-                    cut_changed |= *cut != carried;
-                    *cut = carried;
+                    cut_changed |= record.set_cut(strip_index, query_pos, carry.cut());
                 }
             }
             computed += (end_row - first_row) * (end_column - first_column);
-            record.tile_bests[segment * strips + strip_index] = best;
+            record.set_tile_best(segment * strips + strip_index, best);
             let same = segment + 1 == segments || record.store(segment, strip_index, tile_columns);
             record.tops[strip_index] = if same {
                 TopEdge::Same
@@ -1440,12 +1527,7 @@ where
             left_changed = cut_changed;
         }
     }
-    let mut best = TileBest::default();
-    for tile in &record.tile_bests[..segments * strips] {
-        if tile.before(best) {
-            best = *tile;
-        }
-    }
+    let best = record.best();
     let end = SwEnd {
         score: best.score,
         // Positions (at least 0).

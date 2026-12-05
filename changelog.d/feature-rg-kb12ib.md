@@ -5,5 +5,5 @@
   BLAST+ 2.17.0 does, in every format that reads its sequence (such as outfmt 0 to 7, 15 and 18),
   where they stopped with a message (exit 1). `deltablast -show_domain_hits` likewise writes the domain
   database's sequence N without parsed Seq-ids in the place of a reported sequence whose parsed Seq-id is
-  `gnl|BL_ORD_ID|N`, as NCBI does. (10 new frozen rows `db.kb12i.blastp.pordt.*` and `db.dlz.pbo.*`;
+  `gnl|BL_ORD_ID|N`, as NCBI does. (11 new frozen rows `db.kb12i.blastp.pordt.*` and `db.dlz.pbo.*`;
   2 rejection rows made frozen rows; line RG-KB, item 12i-b.)

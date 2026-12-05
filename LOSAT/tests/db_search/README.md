@@ -3540,7 +3540,7 @@ first ask): the domain section reads nothing, and the main report's first ask po
 
 Line RG-KB item 12i-b (2026-12-05, review B1). `pbo.faa` has `pz.faa`'s letters under `gnl|BL_ORD_ID|1`, `gnl|BL_ORD_ID|2` and
 `sp|P00002.1|MAIN2` (`makeblastdb -dbtype prot -parse_seqids`, version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`).
-With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`), the domain database's lookup of each parsed
+With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`, and `.it2` with `-num_iterations 2`, which warns `Failed to retrieve sequence gnl|BL_ORD_ID|1`), the domain database's lookup of each parsed
 `gnl|BL_ORD_ID|N` gives its sequence N, whose ordinal id compares equal, so NCBI's domain loader keeps it and the reports write
 it in that place (`lcl|AB000001`, 18 letters, for `gnl|BL_ORD_ID|1`; `lcl|Query_2` for `|2`), its letters ending in gaps where
 they end before the alignment's range; `MAIN2` stays `-db`'s. `gnl|BL_ORD_ID|0` is left out: makeblastdb stores the tag `0`

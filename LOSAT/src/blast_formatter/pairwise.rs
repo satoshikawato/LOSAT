@@ -26,9 +26,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
-    read_bioseq, read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
+    read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -749,7 +749,6 @@ pub(super) fn print_object(
         inputs.believe,
         inputs.database.is_some(),
         false,
-        query_sets_taxon(&request.queries),
         inputs.formats(),
     )?;
     let db = inputs.database.map(|(_, db)| db);

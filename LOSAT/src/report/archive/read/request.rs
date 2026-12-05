@@ -290,14 +290,6 @@ impl Queries {
         }
     }
 
-    /// The Bioseq-set of `bioseq-set` queries.
-    pub(crate) fn bioseq_set(&self) -> Option<V<'_>> {
-        match self {
-            Queries::BioseqSet(set) => Some(V::new(named::BIOSEQ_SET, set)),
-            _ => None,
-        }
-    }
-
     /// The PSSM of a `pssm` query.
     pub(crate) fn pssm(&self) -> Option<V<'_>> {
         match self {

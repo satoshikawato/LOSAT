@@ -36,7 +36,8 @@ fn a_warning_is_in_losats_words_and_the_id_stays_as_it_is() {
     // in LOSAT's words as the post on standard error is (`wording::internal_names_bytes`); a
     // query id that holds NCBI's text is the input's, kept.
     let warning = "CSeqVector_CI: cannot locate segment at 30".to_string();
-    let message = xml_message(b"q1 CSeqVector_CI: a", &[warning.clone()], true).unwrap();
+    let message =
+        xml_message(b"q1 CSeqVector_CI: a", std::slice::from_ref(&warning), true).unwrap();
     assert_eq!(
         String::from_utf8(message).unwrap(),
         "q1 CSeqVector_CI: a:  q1 CSeqVector_CI: a: Sequence letters: cannot locate segment at 30 "

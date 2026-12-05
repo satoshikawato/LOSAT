@@ -12235,7 +12235,13 @@ fn prefetch_call<'a>(
     // And the subjects' records whose description lines write a found query's title (line RG item
     // X7-3, `ListedTitles::described_records`).
     let finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
-    let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
+    // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
+    // both rows (`ListedTitles::found_is_own`).
+    let found_at = |query: usize, rank: usize| {
+        let titles = finding?;
+        let bioseq = titles.found_at(query, rank)?;
+        Some((bioseq, titles.found_is_own(query, rank)))
+    };
     let found = finding.map(|_| &found_at);
     let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
         titles.described_records(&hit_lists, &prefetched.shown_records)

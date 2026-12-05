@@ -2948,19 +2948,20 @@ impl ListedTitles<'_> {
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
-    /// description lines the reports show (`described(query, anchored)`: of outfmt 0 to 4, or of
-    /// outfmt 1 to 4 only), with the scope of the query whose list reaches each (`scopes`, as
+    /// description lines the reports show (`described(query)`: of outfmt 0 to 4), with the
+    /// scope of the query whose list reaches each (`scopes`, as
     /// `refuse_ids_of_queries`, which refuses their Seq-align ids in every format; review 3 of
     /// line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the display ids of the records
-    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line only the
-    /// pairwise report shows with a found query's record or title (`shown_query_record`, line RG
-    /// item X7-3).
+    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line the
+    /// pairwise report and the query-anchored formats (whose description tables are the pairwise
+    /// report's) show with a found query's record or title (`shown_query_record`, line RG item
+    /// X7-3).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         (held, taxdb_found): (&[(usize, crate::report::shown_bioseq::ShownBioseq)], bool),
-        mut described: impl FnMut(usize, bool) -> Result<Vec<u32>>,
+        mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
@@ -2968,20 +2969,16 @@ impl ListedTitles<'_> {
             |query| scopes.of_query(query),
             (false, held),
             |query| {
-                let ranks = described(query, false)?;
-                // The pairwise report writes the found query's record or title
+                let ranks = described(query)?;
+                // The description tables (outfmt 0 to 4) write the found query's record or title
                 // (`shown_query_record`), whose checks as a shown title run here
                 // (`check_shown_parsed_subject`: NCBI crashes on a title of punctuation): refused
-                // only where an anchored table (outfmt 1 to 4) also shows the line or the
-                // subject's loads give another sequence (`held`).
-                let anchored = described(query, true)?;
+                // only where the subject's loads give another sequence (`held`).
                 shared::pairwise_unshown_ranks(
                     ranks,
                     |rank| {
-                        anchored.contains(&rank)
-                            || held
-                                .iter()
-                                .any(|&(held_rank, _)| held_rank == rank as usize)
+                        held.iter()
+                            .any(|&(held_rank, _)| held_rank == rank as usize)
                     },
                     |rank| self.shown_query_record(query, rank as usize),
                     (true, taxdb_found),

@@ -1175,8 +1175,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
 // writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
-// the found query's record and letters; other programs, the query-anchored formats, the
-// structured reports, and the programs' narrower rules keep LOSAT's refusal.
+// the found query's record and letters, and so do its query-anchored formats (PR-C,
+// `a_blastp_anchored_report_writes_finds`); other programs, the structured reports, and the
+// programs' narrower rules keep LOSAT's refusal.
 #[test]
 fn the_pairwise_report_writes_blastp_finds() {
     use crate::blastinput::app::Program;
@@ -1216,16 +1217,18 @@ fn the_pairwise_report_writes_blastp_finds() {
         );
         assert!(!other.shows_shown(), "{program:?}");
     }
-    for writer in [FoundWriter::Anchored, FoundWriter::Structured] {
-        assert_eq!(blastp.finds_of(&writer), WrittenFinds::Refused);
-        let run = writers(
-            Program::Blastp,
-            vec![FoundWriter::Pairwise, writer],
-            WrittenFinds::All,
-            SearchReads::None,
-        );
-        assert!(!run.shows_shown());
-    }
+    // The structured reports keep LOSAT's refusal (X7-2c).
+    assert_eq!(
+        blastp.finds_of(&FoundWriter::Structured),
+        WrittenFinds::Refused
+    );
+    let structured = writers(
+        Program::Blastp,
+        vec![FoundWriter::Pairwise, FoundWriter::Structured],
+        WrittenFinds::All,
+        SearchReads::None,
+    );
+    assert!(!structured.shows_shown());
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
     // A round that makes a PSSM of the found letters refuses an own-id find at once.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
@@ -1236,6 +1239,62 @@ fn the_pairwise_report_writes_blastp_finds() {
             search_reads,
         );
         assert!(!rounds.shows_shown());
+    }
+}
+
+// Line RG item X7-3 PR-C: BLASTP's engine's query-anchored formats (outfmt 1 to 4: blastp,
+// psiblast, deltablast, rpsblast) write own and weak finds from the found query's Bioseq
+// (`blastp::blast_engine::anchored::AnchoredSequences`), and their description tables, which are
+// the pairwise report's, the titles that display ids name; the other programs' anchored formats,
+// PHI-BLAST's narrower rule, generated-id finds and PSSM rounds keep LOSAT's refusal.
+#[test]
+fn a_blastp_anchored_report_writes_finds() {
+    use crate::blastinput::app::Program;
+    let anchored = |program, finds, search_reads| FoundWriters {
+        program,
+        writers: vec![FoundWriter::Anchored],
+        search_reads,
+        finds,
+    };
+    let blastp = anchored(Program::Blastp, WrittenFinds::All, SearchReads::None);
+    assert_eq!(blastp.finds_of(&FoundWriter::Anchored), WrittenFinds::All);
+    assert!(blastp.shows_shown());
+    assert!(blastp.describes_found());
+    // Generated-id finds keep `QUERY_ANCHORED_EFFECT` (`writes_found`).
+    assert!(!blastp.writes_found());
+    // PHI-BLAST (`WithoutRows`) and the narrower rules keep the refusal.
+    for finds in [
+        WrittenFinds::GeneratedOnly,
+        WrittenFinds::WithoutRows,
+        WrittenFinds::Refused,
+    ] {
+        let narrower = anchored(Program::Blastp, finds, SearchReads::None);
+        assert_eq!(narrower.finds_of(&FoundWriter::Anchored), finds);
+        assert!(!narrower.shows_shown(), "{finds:?}");
+        assert!(!narrower.describes_found(), "{finds:?}");
+    }
+    // A round that makes a PSSM of the found letters refuses at once.
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
+        assert!(!rounds.shows_shown());
+        assert!(!rounds.describes_found());
+    }
+    // The other programs' anchored formats keep the refusal (BLASTN's is slice c-2, the
+    // mixed-molecule programs' PR-D).
+    for program in [
+        Program::Blastn,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        let other = anchored(program, WrittenFinds::All, SearchReads::None);
+        assert_eq!(
+            other.finds_of(&FoundWriter::Anchored),
+            WrittenFinds::Refused,
+            "{program:?}"
+        );
+        assert!(!other.shows_shown(), "{program:?}");
+        assert!(!other.describes_found(), "{program:?}");
     }
 }
 

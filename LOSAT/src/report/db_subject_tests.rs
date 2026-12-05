@@ -5492,10 +5492,7 @@ fn the_epilogs_load_of_a_subject_whose_blob_a_later_hit_loaded_is_placed() {
     let subjects = placed_subjects();
     let mut walk = placed_walk(&subjects, true);
     assert_eq!(walk.load(&subjects[1]), HitLoad::Placed);
-    assert_eq!(
-        subjects[1].fetched_with_scope(true, HitLoad::Placed, false),
-        Ok(())
-    );
+    assert_eq!(subjects[1].fetched(true, HitLoad::Placed), Ok(()));
     // The lookup's answer (`HitLoad::Loaded`) stays refused: it gives H.
     assert!(subjects[1].fetched(true, HitLoad::Loaded).is_err());
 }

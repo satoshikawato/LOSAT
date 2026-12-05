@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "bfmix_ncd",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "bfmix_ncd",
+  "number-of-letters": 1011,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T09:38:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50668,
+  "bytes-to-cache": 1135,
+  "files": [
+    "bfmix_ncd.pdb",
+    "bfmix_ncd.phr",
+    "bfmix_ncd.pin",
+    "bfmix_ncd.pog",
+    "bfmix_ncd.pos",
+    "bfmix_ncd.pot",
+    "bfmix_ncd.psq",
+    "bfmix_ncd.ptf",
+    "bfmix_ncd.pto"
+  ]
+}

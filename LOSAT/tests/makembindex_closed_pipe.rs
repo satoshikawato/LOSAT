@@ -303,8 +303,12 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
     assert!(files.iter().any(|f| f == "mvdb.01.shd"), "{files:?}");
 }
 
+// `-show_filters` on a closed pipe ends silently, as NCBI's run ends by SIGPIPE (exception 10;
+// not yet with exit status 6, line RG-T). The help and version texts end with "BLAST failed to
+// write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, line
+// RG-T item W2f).
 #[test]
-fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
+fn show_filters_ends_silently_and_help_and_version_end_with_6_on_a_closed_pipe() {
     let tmp = TempDir::new("show-help");
     write_small_fa(&tmp.0);
     let mask = losat_cmd(
@@ -344,9 +348,11 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
     .unwrap();
     assert!(built.status.success());
 
+    let out = makembindex(&tmp.0, &["-input", "mdb", "-show_filters"], closed_pipe());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
     for words in [
-        &["-input", "mdb", "-show_filters"][..],
-        &["-h"],
+        &["-h"][..],
         &["-help"],
         &["-help-full"],
         &["-xmlhelp"],
@@ -354,8 +360,12 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
         &["-version-full"],
     ] {
         let out = makembindex(&tmp.0, words, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{words:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{words:?}");
+        assert_eq!(out.status.code(), Some(6), "{words:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "BLAST failed to write output\n",
+            "{words:?}"
+        );
     }
 
     // Earlier warning reaches stderr before -show_filters writes to the closed stdout pipe.

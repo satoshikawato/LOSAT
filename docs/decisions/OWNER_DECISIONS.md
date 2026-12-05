@@ -1,5 +1,7 @@
 # Owner decisions cited by the repository
 
+New rows go into `OWNER_DECISIONS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none, and its counts cover its own rows.
+
 The repository cites the Owner's decisions in two ways: by date ("Owner, 2026-10-17", "on the
 Owner's request (2026-11-04)", "accepted by the maintainer on 2026-10-02", "保守者の指示（2026-10-04）",
 a row of the Web plan's DW log) and by an entry of a work line's decision log ("drop-in survey
@@ -19,7 +21,8 @@ As of dev 6ecdb2bf2 (2026-11-06).
 - An Owner-delegated decision is not the Owner's approval where a rule asks for one (Owner,
   2026-11-05); [`SWITCH_APPROVALS.md`](SWITCH_APPROVALS.md) applies this to the stop rule for
   conditional switches.
-- Cited in (first section): the number of citing lines found, and the first two. A line counts when
+- Cited in (first section): the number of citing lines found, and the first two (a row in a
+  fragment gives the first citing lines, with no count). A line counts when
   it names the Owner (the maintainer, 保守者) near the date, in any wording, also across a line break,
   or is a DW row of the Web plan that records the Owner's instruction or answer.
   A line that cites an Owner-delegated decision or the standing delegation does not count. Inside
@@ -27,7 +30,8 @@ As of dev 6ecdb2bf2 (2026-11-06).
   a decision whose entry is in the second section (for example line GZ entry 8, "the Owner's ask of
   2026-11-04") are counted in neither section.
 - Line and stage IDs are in [`LINE_IDS.md`](LINE_IDS.md).
-- When the repository cites a new decision, add its row here in the same pull request.
+- When the repository cites a new decision, add its row in the same pull request, in that pull
+  request's own file `OWNER_DECISIONS.d/<pull request number>.md` ([README.md](README.md)).
 
 ## Decisions cited by date
 

@@ -35,8 +35,8 @@ blastdbcmd-entry	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcmd -db n5 -entr
 blastdbcmd-taxids	0	leak:taxonomy4blast.sqlite3@D35	blastdbcmd -db n5 -taxids 9606 -outfmt %a
 blastdbcmd-info	0	-	blastdbcmd -db n5 -info
 blastdbcmd-batch4	0	-	blastdbcmd -db n4 -entry_batch nids.txt
-blastdbcmd-list	0	leak:dbs/d5.pdb@D40,leak:dbs/d5.pin@D40,leak:dbs/da.pal@D40,leak:d5.pin@D41,leak:dbs/d5.pal@D41,leak:dbs/index.alx@D41	blastdbcmd -list dbs -list_outfmt '%f %t'
-blastdbcheck-dir	0	leak:dbs/d5.pdb@D40,leak:dbs/d5.phr@D40,leak:dbs/d5.pin@D40,leak:dbs/d5.psq@D40,leak:dbs/da.pal@D40,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:d5.pin@D41,leak:dbs/d5.pal@D41,leak:dbs/index.alx@D41	blastdbcheck -dir dbs
+blastdbcmd-list	0	-	blastdbcmd -list dbs -list_outfmt '%f %t'
+blastdbcheck-dir	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcheck -dir dbs
 blastdbcheck-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcheck -db n5
 aliastool-seqidlist	0	over:n5.nos@D26,over:n5.nsq@D26	blastdb_aliastool -db n5 -seqidlist ids5.txt -dbtype nucl -out sub
 makeblastdb-fasta	0	leak:index.alx@D41,leak:mk.nal@D41	makeblastdb -in n.fa -dbtype nucl -out mk -taxid_map nmap.txt -parse_seqids

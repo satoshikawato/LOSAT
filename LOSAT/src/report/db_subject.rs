@@ -61,8 +61,11 @@ pub struct ParsedSubject {
     /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
     /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
     /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
-    /// the lines' own title (`described`).
-    described_other: Option<std::sync::Arc<(ParsedSubject, bool)>>,
+    /// the lines' own title (`described`). The record is shared with its maker (a found query's
+    /// Bioseq, `report::shown_bioseq::FoundBioseq`), not copied (line RG item X7-3 b-6b P4).
+    described_other: Option<std::sync::Arc<ParsedSubject>>,
+    /// Whether the Bioseq of `described_other` is a protein.
+    described_protein: bool,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -4666,6 +4669,7 @@ impl ParsedSubject {
             target: target as u32,
             described: target as u32,
             described_other: None,
+            described_protein: false,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -4711,6 +4715,7 @@ impl ParsedSubject {
             target: line as u32,
             described: line as u32,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4750,8 +4755,9 @@ impl ParsedSubject {
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
     /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
     /// applies to its title ([`ParsedSubject::description_protein`]).
-    pub fn set_described_as(&mut self, record: ParsedSubject, protein: bool) {
-        self.described_other = Some(std::sync::Arc::new((record, protein)));
+    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>, protein: bool) {
+        self.described_other = Some(record);
+        self.described_protein = protein;
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -4764,15 +4770,17 @@ impl ParsedSubject {
     /// Whether the Bioseq whose title the description line writes is a protein: that of
     /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
     pub fn description_protein(&self, protein: bool) -> bool {
-        self.described_other
-            .as_deref()
-            .map_or(protein, |&(_, described)| described)
+        if self.described_other.is_some() {
+            self.described_protein
+        } else {
+            protein
+        }
     }
 
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
     /// one, or its view by the described line.
     fn described_record(&self) -> std::borrow::Cow<'_, ParsedSubject> {
-        if let Some((record, _)) = self.described_other.as_deref() {
+        if let Some(record) = self.described_other.as_deref() {
             return std::borrow::Cow::Borrowed(record);
         }
         if self.described == self.target {
@@ -4820,6 +4828,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,

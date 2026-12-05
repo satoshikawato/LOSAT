@@ -5008,10 +5008,7 @@ pub(crate) fn described_record(
     protein: bool,
 ) -> crate::report::db_subject::ParsedSubject {
     let mut record = subject.clone();
-    record.set_described_as(
-        crate::report::db_subject::ParsedSubject::clone(&bioseq.record),
-        protein,
-    );
+    record.set_described_as(std::sync::Arc::clone(&bioseq.record), protein);
     record
 }
 
@@ -5031,6 +5028,11 @@ impl<'a> FoundRecords<'a> {
     pub(crate) fn new(records: &'a [FoundRecord]) -> Self {
         debug_assert!(records.windows(2).all(|pair| pair[0].0 < pair[1].0));
         Self(records)
+    }
+
+    /// Whether no reported subject is found (the reports write every subject's own record).
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_empty()
     }
 
     /// The parsed subjects `parsed` (by subject index) as the report of the call's query `q_idx`

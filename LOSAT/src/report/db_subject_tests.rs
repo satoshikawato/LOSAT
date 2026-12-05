@@ -4961,12 +4961,15 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     let same = lines(vec![vec![gb("AAA00001", 1)]]);
     assert_eq!(same.display_other_id(), None);
     assert!(same.display_keys().is_none());
-    let query = ParsedSubject::of_record(&ids, b"q disp pos1");
+    let query = std::sync::Arc::new(ParsedSubject::of_record(&ids, b"q disp pos1"));
     let (_, query_title, _) = query.description_line(true);
     let (start, title, caught) = subject.description_line(true);
     assert_eq!(title.text, b"t");
     let mut described = subject.clone();
-    described.set_described_as(query, true);
+    described.set_described_as(std::sync::Arc::clone(&query), true);
+    // The description line reads the query's record itself, not a copy (line RG item X7-3 b-6b
+    // P4: `pairwise::described_record` shares a found query's Bioseq record).
+    assert!(std::ptr::eq(&*described.described_record(), &*query));
     let (described_start, described_title, described_caught) = described.description_line(true);
     // The start is the sequence's (its display id), the title the query Bioseq's.
     assert_eq!(described_start, start);
@@ -4989,7 +4992,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
         let query = ParsedSubject::of_record(&ids, query_title);
         let mut described = subject.clone();
-        described.set_described_as(query, query_protein);
+        described.set_described_as(std::sync::Arc::new(query), query_protein);
         assert_eq!(described.description_protein(db_protein), query_protein);
         described.description_line(db_protein).1.text
     };

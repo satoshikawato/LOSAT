@@ -2847,7 +2847,7 @@ struct AloneResult {
 /// [`ScopeWalk::load`] (a report that reads one by one) or [`ScopeWalk::bulk`] (a batch's
 /// prefetch). Where LOSAT does not know whether the run keeps one scope (`None`), it walks both
 /// ways (`other`) and answers `ShownBy::Order` where they differ.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScopeWalk {
     before: LoadsBefore,
     /// The loader's `m_Ids`: the record's as it was, then the walk's own uses.
@@ -2964,13 +2964,22 @@ impl ScopeWalk {
         if self.batch != Some(batch) {
             self.batch_start = self.ids.clock;
         }
-        if self.batch.is_some_and(|current| current != batch) && !self.keeps_scope {
-            self.scope = ScopePlaces::default();
-            self.scope_handles.clear();
-            self.in_record = false;
-            self.prune_blobs(false);
+        if self.batch.is_some_and(|current| current != batch) {
+            self.empty_scope();
         }
         self.batch = Some(batch);
+    }
+
+    /// The formatter's `ResetScopeHistory` after a query batch: the scope's places are emptied,
+    /// but where the run keeps one scope; the loader's `m_Ids` stay.
+    fn empty_scope(&mut self) {
+        if self.keeps_scope {
+            return;
+        }
+        self.scope = ScopePlaces::default();
+        self.scope_handles.clear();
+        self.in_record = false;
+        self.prune_blobs(false);
     }
 
     /// Whether a load of the subject `ordinal` gave another sequence's blob that the loader loaded
@@ -3593,6 +3602,51 @@ impl ScopeWalk {
         }
     }
 
+    /// The answer of a read that takes the letters of the sequence it gives ([`ScopeWalk::read`],
+    /// psiblast's PSSM) in two runs, `one` and `other` ([`ScopeWalk::table_run`]): `one` where both
+    /// take the same letters (where neither gives another sequence, the subject's own, which its
+    /// lookup gives; else the same holder's, `ShownBy::Holder` or `ShownBy::Weak`, by whatever
+    /// line); else one LOSAT search cannot read as both (`ShownBy::Order`, [`ScopeWalk::either`]).
+    fn read_by_both(one: HitLoad, other: HitLoad) -> HitLoad {
+        let letters = |read: HitLoad| match read {
+            HitLoad::Shown(shown) => match shown.by() {
+                ShownBy::Holder | ShownBy::Weak => shown.holder().map(Some),
+                _ => None,
+            },
+            _ => Some(None),
+        };
+        match (letters(one), letters(other)) {
+            (Some(own), Some(others)) if own == others => one,
+            _ => Self::either(one, other),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
+    /// NCBI's run of the other formats of a held call (`CallReads::mixed`), as a walk of its own
+    /// made from this one at the call's start. That run holds no report: it loaded the `Hit`s that
+    /// the calls before hand on (`carried`) at their rows, in the scope of the call before, which
+    /// the formatter empties after each query (`ResetScopeHistory`; the loader's `m_Ids` keeps
+    /// them), so where this call is of another query, its scope does not hold them; it loads each
+    /// row's subject at a report that reads one by one ([`HitLoads::note_row_answer`]), and follows
+    /// this walk's scopes, prefetches and reads after the reports, not its loads of the held report
+    /// ([`HitLoads::make_held`]). LOSAT keeps the order of the call before's reads after its report
+    /// (in the record) before those rows' loads.
+    fn table_run<'p>(&self, carried: impl IntoIterator<Item = &'p ParsedSubject>) -> ScopeWalk {
+        let mut table = self.clone();
+        for subject in carried {
+            table.load(subject);
+        }
+        // The call before was of another query where the record's last scope is not this call's
+        // (`LoadsBefore::batch_scope`, psiblast's rounds before of the query).
+        if self.before.batch_scope.is_none() {
+            table.empty_scope();
+        }
+        // The run's record takes this walk's loads alone.
+        table.take_held();
+        table
+    }
+
     /// The answer of two walks that differ in whether the run keeps one scope.
     fn either(one: HitLoad, other: HitLoad) -> HitLoad {
         if one == other {
@@ -3954,16 +4008,6 @@ impl ScopeWalk {
             return None;
         }
         subject.loaded_blob_ref()
-    }
-
-    /// Whether a blob of another sequence than `sequence` whose keys the walk or its record holds
-    /// ([`ScopeWalk::blob_of`]) holds `handle`: a place that may have registered it
-    /// ([`RowBlobs::reorders`]).
-    fn holds_elsewhere(&self, handle: HandleKey, sequence: DbSequence) -> bool {
-        self.blobs
-            .iter()
-            .chain(self.before.loader_blobs.iter())
-            .any(|(&ordinal, keys)| ordinal != sequence.ordinal() && keys.line_of(handle).is_some())
     }
 
     /// The keys of the sequence `sequence` where LOSAT holds them (the walk's blobs, or the
@@ -8791,101 +8835,6 @@ impl LightReads {
     }
 }
 
-/// The blobs that rows of the other formats of a held call (`CallReads::mixed`) loaded at its
-/// reports that read one by one ([`HitLoads::note_row_answer`]), which the walk does not load
-/// there: by each handle that one holds, the handle of the Seq-align id of the row whose load gave
-/// it (`None`: rows of several ids, or of an id without a handle) and the blob's sequence; the id
-/// of the rows whose blobs' keys LOSAT does not hold (`unknown`, `None` for several: such a blob
-/// may hold any id); whether a row loaded a blob (`any`).
-#[derive(Default)]
-struct RowBlobs {
-    holds: rustc_hash::FxHashMap<HandleKey, (Option<HandleKey>, Option<DbSequence>)>,
-    unknown: Option<Option<HandleKey>>,
-    any: bool,
-}
-
-impl RowBlobs {
-    /// Where a row of another Seq-align id loaded a blob that holds the id of `subject`, which the
-    /// walk did not load there: NCBI's row of `subject` finds that blob in the scope or by the
-    /// loader's registration (the reviews' shape "V before T"), unless a place registered the id
-    /// again between, in an order that the walk does not keep. The walk's answer `answer`
-    /// ([`ScopeWalk::peek_with`]) is the row's where it gives that blob and the walk holds no other
-    /// blob with the id ([`ScopeWalk::holds_elsewhere`]); else LOSAT does not know the order:
-    /// `Some`, with that blob's sequence where it is another than `subject`'s own (`ShownBy::Order`,
-    /// refused).
-    fn reorders(
-        &self,
-        subject: &ParsedSubject,
-        answer: HitLoad,
-        walk: &ScopeWalk,
-    ) -> Option<Option<DbSequence>> {
-        let Some(handle) = subject.id_handle() else {
-            // Any blob may register an id without a handle (`ParsedSubject::registered_by`).
-            return self.any.then_some(None);
-        };
-        if self.unknown.is_some_and(|row| row != Some(handle)) {
-            return Some(None);
-        }
-        let &(row, sequence) = self.holds.get(&handle)?;
-        if row == Some(handle) {
-            return None;
-        }
-        let Some(sequence) = sequence else {
-            return Some(None);
-        };
-        let gives = match answer {
-            HitLoad::Loaded => subject.own(sequence),
-            HitLoad::Shown(shown) => {
-                shown.by() != ShownBy::Order && shown.holder() == Some(sequence)
-            }
-            _ => false,
-        };
-        if gives && !walk.holds_elsewhere(handle, sequence) {
-            return None;
-        }
-        Some((!subject.own(sequence)).then_some(sequence))
-    }
-
-    /// Notes the blob that the row of `subject` loaded, whose answer is `answer` ([`HitLoad`]:
-    /// its own record, else another sequence's blob, whose keys the walk holds where it loaded
-    /// it, [`ScopeWalk::holder_keys`]; a throw loads none).
-    fn note(&mut self, subject: &ParsedSubject, answer: HitLoad, walk: &ScopeWalk) {
-        let row = subject.id_handle();
-        let (sequence, keys) = match answer {
-            HitLoad::Loaded => (subject.sequence, None),
-            HitLoad::Shown(shown) => {
-                let holder = shown.holder();
-                let Some(keys) = holder.and_then(|holder| walk.holder_keys(subject, holder)) else {
-                    self.any = true;
-                    self.unknown = Some(match self.unknown {
-                        Some(held) if held != row => None,
-                        Some(held) => held,
-                        None => row,
-                    });
-                    return;
-                };
-                (holder, Some(keys))
-            }
-            _ => return,
-        };
-        self.any = true;
-        let add = |handle: HandleKey| {
-            self.holds
-                .entry(handle)
-                .and_modify(|held| {
-                    if held.0 != row {
-                        held.0 = None;
-                    }
-                })
-                .or_insert((row, sequence));
-        };
-        match keys {
-            Some(keys) => keys.handles.iter().copied().for_each(add),
-            None => subject.line_handles().for_each(add),
-        }
-    }
-}
-
 /// The query batch of the scope in which the epilog makes the held report (`CallReads::epilog`): no
 /// batch of the run's, whose scope the formatter emptied after the last query.
 const EPILOG_SCOPE: usize = usize::MAX;
@@ -9130,9 +9079,12 @@ impl HitLoads {
         let mut failed_prefetches: std::collections::HashMap<Option<usize>, Vec<usize>> =
             Default::default();
         let mut failed_prefetched = std::collections::HashSet::new();
-        // The blobs that the rows of the other formats of a held call loaded at reports that read
-        // one by one, which the walk does not load there (`HitLoads::note_row_answer`).
-        let mut rows = RowBlobs::default();
+        // NCBI's run of the other formats of a held call (`CallReads::mixed`), which loads each
+        // row's subject at a report that reads one by one, where the walk does not
+        // (`HitLoads::note_row_answer`), and makes no held report (`ScopeWalk::table_run`).
+        let mut table = (call.held && call.mixed).then(|| {
+            walk.table_run(call.held_in.iter().filter_map(|hit| hit.subject.as_deref()))
+        });
         // The records of the call's subjects by sequence, made at the first description of a
         // subject whose load gives another sequence (`ScopeWalk::display_held`); a holder that
         // these reports do not name (reported in a batch before, where each batch's reports
@@ -9192,12 +9144,7 @@ impl HitLoads {
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
-                loads.load_after(
-                    (before, reports[before].0.one_by_one),
-                    (call, &rows),
-                    (ended, &mut *walk),
-                    &parsed,
-                );
+                loads.load_after(before, call, (ended, &mut *walk, table.as_mut()), &parsed);
                 loads.keep_held(before, walk);
             }
             if ended.get() {
@@ -9205,13 +9152,20 @@ impl HitLoads {
             }
             given = report + 1;
             walk.enter(read.batch);
+            if let Some(table) = &mut table {
+                table.enter(read.batch);
+            }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
             if let Some(keys) = failed_prefetches
                 .remove(&read.batch)
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
-                failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));
+                let keys = loads.failed_prefetch(walk, (read.batch, keys), &parsed);
+                if let Some(table) = &mut table {
+                    table.failed_prefetch(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
+                }
+                failed_prefetched.extend(keys);
             }
             if !read.one_by_one {
                 // A batch's prefetch loads every subject of its reports before them, and the
@@ -9228,6 +9182,9 @@ impl HitLoads {
                         .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                         .collect();
                     let answers = walk.bulk(subjects.iter().copied());
+                    if let Some(table) = &mut table {
+                        table.bulk(subjects.iter().copied());
+                    }
                     for (&key, &answer) in &answers {
                         loads.note_prefetched(read.batch, key, answer);
                         // A held report reads its `Hit`s when it is made, in a later scope
@@ -9309,11 +9266,11 @@ impl HitLoads {
                     } else if !cached {
                         counted.insert(key);
                     } else {
-                        match (parsed(key), batch) {
-                            (Some(subject), _) if read.one_by_one => {
-                                loads.note_row_answer((key, subject), walk, &mut rows, &loaded);
+                        match (parsed(key), batch, table.as_mut()) {
+                            (Some(subject), _, Some(table)) if read.one_by_one => {
+                                loads.note_row_answer((key, subject), (walk, table), &loaded);
                             }
-                            (Some(_), Some(batch)) => {
+                            (Some(_), Some(batch), _) => {
                                 loads.note_batch_answer((batch, key), &loaded);
                             }
                             _ => {}
@@ -9478,12 +9435,7 @@ impl HitLoads {
             }
         }
         if let Some(last) = given.checked_sub(1) {
-            loads.load_after(
-                (last, reports[last].0.one_by_one),
-                (call, &rows),
-                (ended, &mut *walk),
-                &parsed,
-            );
+            loads.load_after(last, call, (ended, &mut *walk, table.as_mut()), &parsed);
             loads.keep_held(last, walk);
         }
         if ended.get() {
@@ -9621,20 +9573,24 @@ impl HitLoads {
     /// ([`HitLoads::note_batch_answer`]). The held report does not load there (`make_held`), so the
     /// walk's places give that answer without loading anything ([`ScopeWalk::peek_with`], the
     /// lookup included); another sequence is also the subject's load (`shown`), so that a held
-    /// report's load that gives the subject itself or throws leaves it refused. The walk lacks the
-    /// rows' loads (`rows`): where one of another Seq-align id loaded a blob that holds this id,
-    /// the places' order is one that LOSAT does not follow (`RowBlobs::reorders`): refused.
+    /// report's load that gives the subject itself or throws leaves it refused. The row loads in
+    /// NCBI's run of the other formats (`table`, [`ScopeWalk::table_run`]), whose loads before it
+    /// the walk lacks: where that run's load gives another answer, LOSAT does not write both
+    /// (`ShownBy::Order`, refused).
     fn note_row_answer(
         &mut self,
         (key, subject): (usize, &ParsedSubject),
-        walk: &ScopeWalk,
-        rows: &mut RowBlobs,
+        (walk, table): (&ScopeWalk, &mut ScopeWalk),
         loaded: &std::collections::HashSet<usize>,
     ) {
         let answer = walk.peek_with(subject, true);
-        if let Some(holder) = rows.reorders(subject, answer, walk) {
-            self.shown
-                .insert(key, ShownInstead::unlined(holder, ShownBy::Order));
+        let row = table.load(subject);
+        if answer != row {
+            let holder = match ScopeWalk::either(answer, row) {
+                HitLoad::Shown(shown) => shown,
+                _ => ShownInstead::unlined(None, ShownBy::Order),
+            };
+            self.shown.insert(key, holder);
             self.written.insert(key, None);
         } else if let HitLoad::Shown(shown) = answer {
             self.shown.insert(key, shown);
@@ -9642,7 +9598,6 @@ impl HitLoads {
         } else {
             self.note_own(key);
         }
-        rows.note(subject, answer, walk);
     }
 
     /// A load's answer `shown` for the subject `key` ([`HitLoads::written`]), after the loads
@@ -9863,38 +9818,41 @@ impl HitLoads {
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
     /// after its loads, unless the run ended (`ended`): each a load by the subject's Seq-align id
-    /// ([`ScopeWalk::load`]), where its batch's prefetch ran found in the scope's cache. Where the
-    /// report's batch reads one by one (`one_by_one`) in a held call whose other formats load the
-    /// rows' blobs at the report (`CallReads::mixed`, `rows`), which the walk does not load there,
-    /// a read whose Seq-align id such a blob holds finds that blob in their run and not in the held
-    /// report's, unless the walk's read gives it ([`RowBlobs::reorders`]): the two runs read other
-    /// letters, refused (`ShownBy::Order`, `ParsedSubject::pssm_held_reason`), also for a subject
-    /// that no row of the call shows (the PSSM reads beyond `-max_target_seqs`).
+    /// ([`ScopeWalk::read`]), where its batch's prefetch ran found in the scope's cache. In a held
+    /// call whose other formats read the subjects too (`CallReads::mixed`), each read is also
+    /// NCBI's run of those formats' (`table`, [`ScopeWalk::table_run`]: its rows' loads and not
+    /// the held report's); where the two runs read other letters, one LOSAT search cannot make
+    /// both PSSMs: refused (`ShownBy::Order`, [`ScopeWalk::read_by_both`],
+    /// `ParsedSubject::pssm_held_reason`), also for a subject that no row of the call shows (the
+    /// PSSM reads beyond `-max_target_seqs`).
     fn load_after<'p>(
         &mut self,
-        (report, one_by_one): (usize, bool),
-        (call, rows): (&CallReads, &RowBlobs),
-        (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
+        report: usize,
+        call: &CallReads,
+        (ended, walk, mut table): (&std::cell::Cell<bool>, &mut ScopeWalk, Option<&mut ScopeWalk>),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) {
         if ended.get() {
             return;
         }
-        let rows = (one_by_one && call.held && call.mixed).then_some(rows);
         for &key in call.after(report) {
             // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
             if call.domain.contains(&key) {
                 continue;
             }
             if let Some(subject) = parsed(key) {
-                let answer = walk.read(subject);
-                if let Some(holder) = rows.and_then(|rows| rows.reorders(subject, answer, walk)) {
-                    self.after_shown
-                        .insert((report, key), ShownInstead::unlined(holder, ShownBy::Order));
-                } else if let HitLoad::Shown(shown) = answer {
+                let mut answer = walk.read(subject);
+                if let Some(table) = table.as_deref_mut() {
+                    answer = ScopeWalk::read_by_both(answer, table.read(subject));
+                }
+                if let HitLoad::Shown(shown) = answer {
                     self.after_shown.insert((report, key), shown);
                 }
             }
+        }
+        if let Some(table) = table {
+            // The run's record takes the walk's loads alone (`HitLoads::keep_held`).
+            table.take_held();
         }
     }
 

@@ -1976,8 +1976,9 @@ fn validate_object_hits<'r>(
             _ => false,
         };
     // The values of the HSPs that this loop converts, which that rule's order reads under a sort
-    // (`check_query_record_rows`): the HSP's own conversion is made once. Kept for the queries
-    // with such a subject only; `None` for an HSP that this loop does not convert.
+    // (`check_query_record_rows`): that rule converts them again only under BLASTX's own-record
+    // section model (`own_record`). Kept for the queries with such a subject only; `None` for an
+    // HSP that this loop does not convert.
     let keep_scores = query_record_rows && view.reading(report_sort, shown_counts).sort.sorts();
     let mut handed: Vec<Vec<Option<crate::report::hit_sort::HspScores>>> = if keep_scores {
         planned
@@ -1999,6 +2000,8 @@ fn validate_object_hits<'r>(
     };
 
     for (q, pq) in planned.iter().enumerate() {
+        // The query's slots of `handed`, none for a query that keeps no values.
+        let mut kept = handed.get_mut(q).filter(|slots| !slots.is_empty());
         for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
             // The Seq-aligns from the first that does not convert are never converted (under a
             // sort, those of `sorted_placeholders`).
@@ -2079,7 +2082,7 @@ fn validate_object_hits<'r>(
             ];
             let core = hsp_core(align, &ds, rows_nucleotide, translated, lengths, scratch)
                 .map_err(read_stop)?;
-            if let Some(slot) = handed.get_mut(q).and_then(|row| row.get_mut(i)) {
+            if let Some(slot) = kept.as_mut().and_then(|slots| slots.get_mut(i)) {
                 *slot = Some(core.sort_scores());
             }
             // A row that the display cannot translate is not read (`untranslatable`).
@@ -2201,8 +2204,9 @@ fn validate_object_hits<'r>(
 /// `pq.runs`) that it shows, those with a description line and the number with an alignment,
 /// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
 /// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's). `scores` gives the
-/// values of the HSP `i` (`HspScores::of` its row), which the order reads only where the sort sorts
-/// (`reading.sort.sorts()`), so that a caller without one builds no row for it.
+/// values of the HSP `i` (`HspScores::of` its row, or its `HspCore::sort_scores`), which the order
+/// reads only where the sort sorts (`reading.sort.sorts()`), so that a caller without one builds no
+/// row for it.
 fn pairwise_reads(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
@@ -2290,32 +2294,38 @@ fn check_query_record_rows<'r>(
         let sorts = reading.sort.sorts();
         let handed_q = handed.get(q).map_or(&[][..], Vec::as_slice);
         let handed_at = |i: usize| handed_q.get(i).copied().flatten();
-        build_query_hits(
-            q,
-            pq,
-            queries,
-            sources,
-            shown,
-            scope,
-            inputs,
-            codes,
-            letters,
-            scratch,
-            (nucleotide, rows_nucleotide),
-            translated,
-            matrix,
-            (usize::MAX, 0),
-            |i, at| {
-                own_record
-                    || if sorts {
-                        handed_at(i).is_none()
-                    } else {
-                        tblastn && matches!(sources[at], SubjectSource::Query(_))
-                    }
-            },
-            &mut hits,
-        )
-        .map_err(|_| refusal())?;
+        // Nothing to build where the sort's values are all handed over (and no section model
+        // reads rows): the rows of the other HSPs only are built.
+        if !own_record && sorts && (0..pq.aligns.len()).all(|i| handed_at(i).is_some()) {
+            hits.clear();
+        } else {
+            build_query_hits(
+                q,
+                pq,
+                queries,
+                sources,
+                shown,
+                scope,
+                inputs,
+                codes,
+                letters,
+                scratch,
+                (nucleotide, rows_nucleotide),
+                translated,
+                matrix,
+                (usize::MAX, 0),
+                |i, at| {
+                    own_record
+                        || if sorts {
+                            handed_at(i).is_none()
+                        } else {
+                            tblastn && matches!(sources[at], SubjectSource::Query(_))
+                        }
+                },
+                &mut hits,
+            )
+            .map_err(|_| refusal())?;
+        }
         if own_record {
             let titles: Vec<Arc<[u8]>> = pq
                 .runs

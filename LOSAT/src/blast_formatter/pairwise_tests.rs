@@ -462,7 +462,7 @@ fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     assert!(!mismatch(&v1, &[(&bare, &v1)]));
 }
 
-/// A protein Seq-align (a gap of the query's row and one of the subject's) with the bit score `bits`.
+/// A protein Seq-align (one gap, in the subject's row) with the bit score `bits`.
 fn protein_align(bits: u32) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
@@ -479,41 +479,81 @@ fn protein_align(bits: u32) -> crate::report::serial::asn_types::Value {
     value.unwrap()
 }
 
+/// A BLASTX Seq-align (`segs std`) of one segment with the bit score `bits`: the query's nucleotides
+/// 0..=11 on the minus strand against the protein's 2..=5.
+fn blastx_minus_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 3 }} }}, segs std {{ {{ dim 2, loc {{ \
+         int {{ from 0, to 11, strand minus, id local str \"q1\" }}, \
+         int {{ from 2, to 5, id local str \"s1\" }} }} }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
 // The values that `validate_object_hits` hands to `check_query_record_rows` (`HspCore::sort_scores`)
-// are those of the row that `build_query_hits` makes of the same HSP (`HspScores::of`).
+// are those of the row that `build_query_hits` makes of the same HSP (`HspScores::of`): of a
+// protein HSP, and of a BLASTX one on the query's minus strand (the translated coordinates), also
+// where the row is not translated (`PairwiseEdge::NullbSkipTranslate`).
 #[test]
 fn the_values_of_a_converted_hsp_are_its_rows() {
     use crate::report::serial::asn_types::{table::named, view::V};
-    let (query_length, subject_length) = (10, 40);
-    for bits in [100, 250] {
-        let value = protein_align(bits);
-        let set = [V::new(named::SEQ_ALIGN, &value)];
-        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
-        let ds = aligns[0].dense_seg(false).unwrap();
-        let mut scratch = HspScratch::new();
-        let core = hsp_core(
-            &aligns[0],
-            &ds,
-            false,
-            None,
-            [query_length, subject_length],
-            &mut scratch,
-        )
-        .unwrap();
-        let handed = core.sort_scores();
-        let context = HitContext {
-            nucleotide: false,
-            rows_nucleotide: false,
-            matrix: ScoringMatrix::Blosum62,
-            query_length,
-            subject_length,
-            title: b"s1",
-            translated: None,
-        };
-        let row = pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
-        assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
-        assert_eq!(handed.bits, f64::from(bits));
-        assert_eq!((handed.length, handed.num_ident), (10, 30));
+    let translated = Some(Translated::Blastx);
+    let cases: [(
+        fn(u32) -> crate::report::serial::asn_types::Value,
+        Option<Translated>,
+        bool,
+        usize,
+        usize,
+    ); 2] = [
+        (protein_align, None, false, 10, 40),
+        (blastx_minus_align, translated, true, 12, 20),
+    ];
+    for (make, translated, nucleotide, query_length, subject_length) in cases {
+        for bits in [100, 250] {
+            let value = make(bits);
+            let set = [V::new(named::SEQ_ALIGN, &value)];
+            let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+            let ds = aligns[0].dense_seg(false).unwrap();
+            let mut scratch = HspScratch::new();
+            let core = hsp_core(
+                &aligns[0],
+                &ds,
+                nucleotide,
+                translated,
+                [query_length, subject_length],
+                &mut scratch,
+            )
+            .unwrap();
+            let handed = core.sort_scores();
+            let context = HitContext {
+                nucleotide,
+                rows_nucleotide: nucleotide,
+                matrix: ScoringMatrix::Blosum62,
+                query_length,
+                subject_length,
+                title: b"s1",
+                translated,
+            };
+            let mut row =
+                pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            assert_eq!(handed.bits, f64::from(bits));
+            row.edge = PairwiseEdge::NullbSkipTranslate;
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            if translated.is_none() {
+                assert_eq!((handed.length, handed.num_ident), (10, 30));
+            } else {
+                // The minus strand's query row, nucleotides 12 down to 1 (0-based 0..=11).
+                assert_eq!((handed.query_from, handed.query_to), (0, 11));
+            }
+        }
     }
 }
 

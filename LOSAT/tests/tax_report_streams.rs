@@ -448,6 +448,8 @@ fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
     let expected = String::from_utf8(ncbi_fixture("blastx_hold_error.txt"))
         .unwrap()
         .replace("{DB}", db.to_str().unwrap());
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let expected = losat::wording::losat_text(&expected).into_owned();
     for replaced in [true, false] {
         for threads in ["1", "4"] {
             let dir = scratch(&format!("blastx-hold-error-{replaced}-{threads}"));
@@ -493,7 +495,12 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
                 std::os::unix::process::ExitStatusExt::signal(&output.status),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(6), format!("{WARNING}{FAILURE}").into()),
+            (
+                Some(6),
+                losat::wording::losat_text(&format!("{WARNING}{FAILURE}"))
+                    .into_owned()
+                    .into()
+            ),
             "replaced {replaced}"
         );
     }

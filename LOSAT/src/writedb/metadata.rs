@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::build_db::VOLUME_EXTENSIONS;
 use super::ofstream::{BasicStream, IoState, OfStream, StreamBuf};
+use crate::report::ostream::StreamEnd;
 
 /// `CBlast_db_metadata` (`c++/src/objects/blastdb/blastdb.asn:79-97`) as makeblastdb fills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -661,10 +662,11 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
     }
 
     /// Writes the diagnostic line of `header` and `message` (the header alone after the main
-    /// thread's diagnostic stream failed, `ncbi_exception::post_text`), in LOSAT's words when
-    /// `words` (`crate::wording::losat_text`: without the exception's class and code,
-    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12). Nothing after a write found a closed
-    /// pipe: SIGPIPE has ended NCBI's process there (`StreamBuf::closed_pipe`).
+    /// thread's diagnostic stream failed, `ncbi_exception::post_text`) in LOSAT's words
+    /// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12): NCBI's texts that name NCBI's C++
+    /// Toolkit (`crate::wording::internal_names_text`), and with `words` also without the
+    /// exception's class and code (`crate::wording::losat_text`). Nothing after a write found a
+    /// closed pipe: SIGPIPE has ended NCBI's process there (`StreamBuf::closed_pipe`).
     fn post(&mut self, err: &mut dyn Write, header: &str, message: &str, words: bool) {
         if self.output.output().rdbuf().closed_pipe() {
             return;
@@ -674,7 +676,7 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
         let line = if words {
             crate::wording::losat_text(&line).into_owned()
         } else {
-            line
+            crate::wording::internal_names_text(&line).into_owned()
         };
         let _ = err.write_all(format!("{line}\n").as_bytes());
     }
@@ -695,20 +697,31 @@ const SERIAL_IO_ERROR: &str = "CSerialException::eIoError";
 // `CATCH_ALL` takes the exception: `eFlush` (the stream's `flush()` failed, as on a full
 // device) ends makeblastdb with exit status 6, `eWrite` (a write of the buffer failed: a file
 // that cannot be opened, or a full device past the stream's buffer) without a message, exit
-// status 0.
+// status 0, which LOSAT ends as a failed write (`write_metadata`).
 /// Writes the metadata file `<db>.pjs` / `<db>.njs`, with the serializer's diagnostics to
-/// `err`; `Some(message)` for the `eFlush` exception that ends makeblastdb ("BLAST failed to
-/// write output: message").
+/// `err`; `Err(message)` for the `eFlush` exception that ends makeblastdb ("BLAST failed to
+/// write output: message"), otherwise how the file's writes ended (`write_metadata`), its close
+/// included (`OfStream::end_failed`).
 pub(crate) fn write_metadata_file(
     new_db: &[u8],
     is_protein: bool,
     metadata: &DbMetadata,
     err: &mut dyn Write,
-) -> Option<&'static str> {
+) -> Result<StreamEnd, &'static str> {
     let extension: &[u8] = if is_protein { b".pjs" } else { b".njs" };
     let name = [new_db, extension].concat();
     let mut out = OfStream::create(&crate::utils::os_bytes::path_of_bytes(&name));
-    write_metadata(&mut out, metadata, "makeblastdb", err)
+    let end = write_metadata(&mut out, metadata, "makeblastdb", err)?;
+    Ok(ended_file(end, out))
+}
+
+/// `end` of the writes of the file stream `out`, then its close (`OfStream::end_failed`): `Failed`
+/// where the close failed.
+pub(crate) fn ended_file(end: StreamEnd, out: OfStream) -> StreamEnd {
+    match out.end_failed() {
+        true => end.and(StreamEnd::Failed),
+        false => end,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1213-1220
@@ -716,16 +729,20 @@ pub(crate) fn write_metadata_file(
 // same serializer, `json_out->Flush()`, `out.flush()` and `NcbiEndl`, then the serializer's
 // destructor; its `CATCH_ALL` is the same macro.
 /// `metadata` serialized to `out` as `CObjectOStreamJson` writes it, then the line feed of
-/// `NcbiEndl`, with the serializer's diagnostics (naming `program`) to `err`; `Some(message)` for
+/// `NcbiEndl`, with the serializer's diagnostics (naming `program`) to `err`; `Err(message)` for
 /// the `eFlush` exception that ends the program ("BLAST failed to write output: message", exit
-/// status 6). After a write found a closed pipe (`StreamBuf::closed_pipe`, where SIGPIPE ends
-/// NCBI's process) nothing is posted and `None` is returned.
+/// status 6). Otherwise how the writes ended: `Closed` after a write found a closed pipe
+/// (`StreamBuf::closed_pipe`, where SIGPIPE ends NCBI's process), `Failed` where another
+/// exception of the serializer (`eWrite`) or a bad stream after it (the line feed of `NcbiEndl`)
+/// ends NCBI's program with exit status 0 and no text of its own; the program ends both with
+/// LOSAT's text of a failed write and exit status 6 (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; a closed pipe, Owner 2026-12-04 Q-RGT-PIPE=A).
 pub(crate) fn write_metadata<B: StreamBuf>(
     out: &mut BasicStream<B>,
     metadata: &DbMetadata,
     program: &'static str,
     err: &mut dyn Write,
-) -> Option<&'static str> {
+) -> Result<StreamEnd, &'static str> {
     let mut json_out = ObjectOStream::new(OStreamBuffer::new(out), Some(program));
     let result = metadata
         .write_json(&mut json_out.output)
@@ -736,13 +753,16 @@ pub(crate) fn write_metadata<B: StreamBuf>(
             out.endl();
         });
     json_out.destroy(err);
-    if json_out.output.output().rdbuf().closed_pipe() {
-        return None;
+    let out = json_out.output.output();
+    if out.rdbuf().closed_pipe() {
+        return Ok(StreamEnd::Closed);
     }
-    result
-        .err()
-        .filter(|exception| exception.code == IoErrCode::Flush)
-        .map(|exception| exception.msg)
+    match result {
+        Err(exception) if exception.code == IoErrCode::Flush => Err(exception.msg),
+        Err(_) => Ok(StreamEnd::Failed),
+        Ok(()) if out.bad() => Ok(StreamEnd::Failed),
+        Ok(()) => Ok(StreamEnd::Written),
+    }
 }
 
 #[cfg(test)]

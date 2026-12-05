@@ -814,6 +814,8 @@ impl SideState {
 impl Drop for SideState {
     fn drop(&mut self) {
         if !self.discarded {
+            // The run's error is decided: a file that fails here ends the run through its report
+            // stream (`report::ostream::write_side_file`, `Core::end`), not through this error.
             let _ = self.write_held();
         }
     }
@@ -1745,7 +1747,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 message: text.message.as_deref(),
                 // Read by XML2 and JSON alone: a query without NCBI's alignment set
                 // (`BatchResults::has_alignment_set`).
-                searched: batch.has_alignment_set(options),
+                result: crate::report::blast_xml::ResultSet::of_batch(
+                    batch.has_alignment_set(options),
+                ),
                 masks: &masks,
                 joins_held: show.joins_held,
             };

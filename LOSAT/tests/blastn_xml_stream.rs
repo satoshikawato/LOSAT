@@ -600,8 +600,10 @@ fn a_held_report_that_an_error_stops_first_is_dropped_with_its_refusal() {
         let (off, (batches, reason)) = same_two(&what, &args, threads, "400", None);
         let stderr = String::from_utf8_lossy(&off.stderr);
         assert_eq!(off.status, Some(1), "{what}: {stderr}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert!(
-            stderr.contains("CFastaReader") && !stderr.contains(REFUSAL),
+            stderr.contains(&*losat::wording::losat_text("CFastaReader: "))
+                && !stderr.contains(REFUSAL),
             "{what}: {stderr}"
         );
         assert_eq!(reports_in(outfmt, &off.report), 5, "{what}");

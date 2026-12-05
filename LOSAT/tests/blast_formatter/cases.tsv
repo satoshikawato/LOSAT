@@ -2673,3 +2673,29 @@ s7own_2	-archive in/s7own.asn -outfmt 2
 s7own_5	-archive in/s7own.asn -outfmt 5
 s7own_6	-archive in/s7own.asn -outfmt "6 std sseq nident positive"
 s7own_15	-archive in/s7own.asn -outfmt 15
+# Rows from nh_g4n_15 on (line RG item F3 5NH, agent 5NH-1 of ad-RG-F3-38, 2026-12-04): blast_formatter at a hitlist size of 0 (-num_alignments 0 at a format above 4, where -num_descriptions is ignored): NCBI trims each result to that size before the XML2 report, which resets the alignment set of a result with alignments; its Search then has no hits member and "No hits found \nNo hits found" as its message, and lists its masks (nh_mask_p_16, nh_mask_n_15); a result without alignments keeps its empty set (nh_g4nohit_16, the no-hit queries of nh_g4n_15); outfmt 5 (nh_g4n_5), a size of 1 (nh_db_15_na1) and an error object (nh_err_16) are as before. NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (md5 64db907ecd46a0b7e2743d4682e84c27), every NCBI run under unshare -rn with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5nh/scripts/probe.py).
+nh_g4n_15	-archive in/aff_g4n.asn -outfmt 15 -num_alignments 0
+nh_g4n_16_nd0	-archive in/aff_g4n.asn -outfmt 16 -num_descriptions 0 -num_alignments 0
+nh_g4n_5	-archive in/aff_g4n.asn -outfmt 5 -num_alignments 0
+nh_n4_15	-archive in/aff_n4.asn -outfmt 15 -num_alignments 0
+nh_g4nohit_16	-archive in/aff_g4nohit.asn -outfmt 16 -num_alignments 0
+nh_db_13	-archive in/db.asn -outfmt 13 -out @OUT@/o.json -num_alignments 0
+nh_db_14	-archive in/db.asn -outfmt 14 -out @OUT@/o.xml -num_alignments 0
+nh_db_15_na1	-archive in/db.asn -outfmt 15 -num_alignments 1
+nh_batch_15	-archive in/batch.asn -outfmt 15 -num_alignments 0
+nh_err_16	-archive in/err.asn -outfmt 16 -num_alignments 0
+nh_bn_15	-archive in/bn.asn -outfmt 15 -num_alignments 0
+nh_bp_subject_16	-archive in/bp_subject.asn -outfmt 16 -num_alignments 0
+nh_mask_p_16	-archive in/mask_p.asn -outfmt 16 -num_alignments 0
+nh_mask_n_15	-archive in/mask_n.asn -outfmt 15 -num_alignments 0
+nh_ps_15	-archive in/ps.asn -outfmt 15 -num_alignments 0
+nh_ps_14	-archive in/ps.asn -outfmt 14 -out @OUT@/o.xml -num_alignments 0
+nh_rps_16	-archive in/rps.asn -outfmt 16 -num_alignments 0
+nh_tn_16	-archive in/tn.asn -outfmt 16 -num_alignments 0
+nh_tx_subj_15	-archive in/tx_subj.asn -outfmt 15 -num_alignments 0
+nh_bx_subj_13	-archive in/bx_subj.asn -outfmt 13 -out @OUT@/o.json -num_alignments 0
+nh_delta_16	-archive in/delta.asn -outfmt 16 -num_alignments 0
+nh_hl0_15	-archive in/opt_hitlist0.asn -outfmt 15
+nh_hl0_16	-archive in/opt_hitlist0.asn -outfmt 16
+nh_bxe_15na0	-archive in/bx_empty.asn -outfmt 15 -num_alignments 0
+nh_bxe_5na0	-archive in/bx_empty.asn -outfmt 5 -num_alignments 0

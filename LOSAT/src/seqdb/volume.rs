@@ -604,6 +604,31 @@ impl Volume {
         file.read_range(start + offset, start + slice_end)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `oid` (volume-relative; all of them where it has fewer) between two `sentinel` bytes, in a
+    /// new buffer of exactly those bytes, or of `least` residues and the two bytes where that is
+    /// more, with the protein's number of residues. The checks of `protein_length`, then those of
+    /// the whole protein's range in `.psq` (`read_protein_slice`'s, as `x_GetSequence` makes
+    /// them), before the buffer is allocated; then the read of those residues alone.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        oid: u32,
+        end: usize,
+        (sentinel, least): (u8, usize),
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let residues = self.protein_length(oid)? as usize;
+        let (file, start, _) = self.checked_protein_range(oid)?;
+        let read = residues.min(end);
+        let mut bytes = Vec::new();
+        bytes.reserve_exact(read.max(least) + 2);
+        bytes.push(sentinel);
+        bytes.resize(read + 1, 0);
+        file.read_exact_at(&mut bytes[1..], start)?;
+        bytes.push(sentinel);
+        Ok((bytes, residues))
+    }
+
     /// Bytes of the sequence file that a block of the sequences `first..end`
     /// occupies (protein: with the sentinel bytes around them; nucleotide:
     /// with their ambiguity data).
@@ -820,7 +845,7 @@ impl Volume {
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_block` with the bytes in the
     /// worker's buffer `kept` (`File::x_read_range_into`; `SequenceBlock::x_into_kept` gives the
-    /// buffer back).
+    /// buffer back). Also `SeqDb::x_read_sequence_into`'s read.
     pub fn x_read_block_into(
         &self,
         first: u32,
@@ -3352,6 +3377,31 @@ impl SequenceBlock {
     /// the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
         crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one
+    /// protein between two `sentinel` bytes, in the block's own buffer, without a copy: the byte
+    /// before the residues and the one after them (the file's sentinels, NUL in a well-formed
+    /// volume) are set to `sentinel`. Where the residues start the sequence file (no byte before
+    /// them, `Volume::block_start`; a search refuses such a protein) the buffer moves them one
+    /// byte up, in place when its capacity holds one byte more (a buffer of
+    /// `SeqDb::x_read_sequence_into` with room for the residues and two bytes), else growing as
+    /// `x_reserve_mapped` grows a buffer.
+    pub(crate) fn x_into_protein_between(mut self, sentinel: u8) -> Vec<u8> {
+        self.expect(SeqType::Protein);
+        assert_eq!(self.len(), 1, "the residues of a block of one protein");
+        let start = u64::from(self.seq_offsets[0]);
+        let residues = (u64::from(self.seq_offsets[1]) - 1 - start) as usize;
+        // `[lead][residues][sentinel]`: the block reads its last protein's sentinel byte.
+        let mut bytes = std::mem::take(&mut self.data);
+        if self.data_start == start {
+            crate::utils::x_mapped::x_reserve_mapped(&mut bytes, 1);
+            bytes.insert(0, sentinel);
+        }
+        debug_assert_eq!(bytes.len(), residues + 2);
+        bytes[0] = sentinel;
+        bytes[residues + 1] = sentinel;
+        bytes
     }
 
     /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to

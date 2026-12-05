@@ -1836,8 +1836,14 @@ fn header_reads_fail_as_ncbis_object_stream_fails() {
         // NCBI's report, and LOSAT's: NCBI's in LOSAT's words (`crate::wording::losat_bytes`).
         let losat = crate::wording::losat_bytes(report.as_bytes()).into_owned();
         match program {
+            // NCBI's report, whose message with a position is in LOSAT's words there
+            // (`NcbiException::text`): compared in LOSAT's words.
             "what" => {
-                assert_eq!(exception.ncbi_what(), report.as_bytes(), "{case}");
+                assert_eq!(
+                    crate::wording::losat_bytes(&exception.ncbi_what()).into_owned(),
+                    losat,
+                    "{case}"
+                );
                 assert_eq!(exception.what(), losat, "{case}");
             }
             _ => assert_eq!(
@@ -1924,7 +1930,10 @@ fn utf8_strings_read_with_the_member_of_ncbis_warning() {
     );
     assert_eq!(
         super::ber::utf8_string_warning(Some("blastdbcmd"), "Blast-def-line-set.E.title"),
-        b"Warning: (803.10) [blastdbcmd] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
+        &*crate::wording::losat_bytes(
+            b"Warning: (803.10) [blastdbcmd] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+        )
     );
     // u04: a Textseq-id's accession of a database with parsed Seq-ids.
     let accession = record_of("30803080a0801a0b70726f7465696e206f6e650000a1803080a9803080a1800c094e505f3030303030310000a38002010100000000000000000000a28002022586000000000000");

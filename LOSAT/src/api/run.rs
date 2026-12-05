@@ -718,9 +718,8 @@ pub(super) fn run_local(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     // `CATCH_ALL`'s silent end (`cli::NativeError::silent_end`: a `CEofException` of the `-in_pssm`
     // reader's, `pssm_search::in_pssm`, or of a header record's,
-    // `common::database::database_error_of`; the object manager's failed write after its
-    // diagnostic stream failed): NCBI's run returns 0 without a word, so the call succeeds with
-    // what it wrote (tblastn's error archive of the saved messages,
+    // `common::database::database_error_of`): NCBI's run returns 0 without a word, so the call
+    // succeeds with what it wrote (tblastn's error archive of the saved messages,
     // `report::archive::silent_end_lines`, or nothing).
     if crate::cli::is_silent_end(&error) {
         return Ok(RunEnd::WithoutPost);

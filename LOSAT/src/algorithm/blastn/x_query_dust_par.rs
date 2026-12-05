@@ -205,10 +205,10 @@ pub fn print_summary() {
     if timing_on() && DUST_CALLS.load(Ordering::Relaxed) > 0 {
         let seconds = DUST_NANOS.load(Ordering::Relaxed) as f64 / 1e9;
         if std::env::var_os("LOSAT_TIMING").is_some() {
-            eprintln!("[TIMING] query_dust: {seconds:.3}s");
+            crate::report::ostream::diag_line!("[TIMING] query_dust: {seconds:.3}s");
         }
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] QDUSTPAR dust_s={seconds:.3} pool={}",
                 DUST_POOL_CALLS.load(Ordering::Relaxed)
             );

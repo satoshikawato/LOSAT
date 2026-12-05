@@ -72,6 +72,58 @@ fn xml2_block_plan_admits_outfmt_13_to_16() {
     }
 }
 
+// A table of a field list that shows no alignment letters reads a database's subjects as the
+// default fields do (only for the recount of the HSPs with an O or a gap character,
+// `XShownResidues::WithO`); a field of the rows, rpsblast's identities and the reports that render
+// the alignments read every final subject's letters.
+#[test]
+fn tables_without_rows_read_letters_only_to_recount() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    use crate::report::pairwise::PairwiseView;
+    use report_prep::recounts_letters_only;
+    let custom = |outfmt: &str, app| {
+        BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
+    };
+    for app in [
+        BlastpApp::Blastp,
+        BlastpApp::Psiblast,
+        BlastpApp::Deltablast,
+    ] {
+        for report in [
+            BlastpReport::Text(OutputFormat::Tabular),
+            BlastpReport::Text(OutputFormat::TabularWithComments),
+            BlastpReport::Archive,
+            custom("6 score", app),
+            custom(
+                "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore score",
+                app,
+            ),
+            custom("7 nident mismatch gaps", app),
+            custom("10 qseqid sseqid", app),
+        ] {
+            assert!(recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+        for report in [
+            custom("6 qseq", app),
+            custom("6 sseq", app),
+            custom("7 pident btop", app),
+            custom("10 positive", app),
+            custom("6 score ppos", app),
+            BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Xml,
+        ] {
+            assert!(!recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+    }
+    // A delimiter alone makes a spec of blastp's only (psiblast's and deltablast's formatters
+    // keep the tab: their `6 delim=@` is the default outfmt 6, `TabularSpec::of_app`).
+    let blastp = BlastpApp::Blastp;
+    assert!(recounts_letters_only(custom("6 delim=@", blastp), blastp));
+    let rps = BlastpApp::Rpsblast;
+    assert!(recounts_letters_only(custom("6 score", rps), rps));
+    assert!(!recounts_letters_only(custom("6 pident", rps), rps));
+}
+
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): a stored residue reads as the letter that
 // `ListedSubjects::read_titles` writes into its record (`ncbistdaa_to_ascii`), for every code
 // and for a code past the table; the O test and the O of a rendered row agree.
@@ -694,7 +746,7 @@ fn written_finds_follow_each_programs_rule() {
             BlastpApp::Rpsblast,
             None,
             false,
-            WrittenFinds::GeneratedOnly,
+            WrittenFinds::All,
         ),
     ] {
         assert_eq!(case(app, psi, phi), expected, "{name}");
@@ -3755,4 +3807,26 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+}
+
+// The holders' letters reach as far as every reader of an HSP reads them
+// (`report_prep::subject_read_end`, which `HeldLetters::holders` reads them up to): its own end,
+// or that of its edit script where that reaches further (a PHI-BLAST HSP whose Seq-align ends past
+// its own end, `BlastpHsp::seqalign_ends`), where a read up to its own end would show gap
+// residues for the holder's letters.
+#[test]
+fn the_holders_letters_reach_the_end_of_every_position_read() {
+    use GapEditOp::{Del, Ins, Sub};
+    let end =
+        |s, ops| report_prep::subject_read_end(&BlastpHsp::from_hit(row_hit((1, 10), s, ops)));
+    // Positions 11-20 (1-based), ungapped or gapped: their end.
+    assert_eq!(end((11, 20), None), 20);
+    assert_eq!(
+        end((11, 20), Some(vec![Sub(5), Del(2), Sub(3), Ins(2)])),
+        20
+    );
+    // An edit script that reads 4 positions past the HSP's own end: the script's end.
+    assert_eq!(end((11, 20), Some(vec![Sub(10), Del(4)])), 24);
+    // An HSP of length 0 (no column): its start.
+    assert_eq!(end((11, 10), Some(Vec::new())), 11);
 }

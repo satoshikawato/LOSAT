@@ -808,6 +808,12 @@ impl<F: SideFiles> Xml2Document<F> {
         self.write(&pending, made, out)
     }
 
+    /// The held database report that its writer made where NCBI makes it (`StructuredXml::write_made`),
+    /// written now as `report` writes the report held before an arriving one (`write_held`).
+    pub fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        self.write_held(out)
+    }
+
     /// The `Search`es of the report that the next report call holds (`HeldSearches`), which its
     /// writer sets for the report it makes.
     pub(super) fn held_searches_mut(&mut self) -> &mut HeldSearches {

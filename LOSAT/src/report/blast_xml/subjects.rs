@@ -618,6 +618,15 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         }
         Ok(self.names[s_idx].as_ref().expect("made above"))
     }
+
+    /// The names of subject `s_idx` that `get` made (a report held until a later point reads the
+    /// names that its call made before the first byte).
+    pub fn made(&self, s_idx: usize) -> Result<&HitNames> {
+        self.names
+            .get(s_idx)
+            .and_then(Option::as_ref)
+            .context("LOSAT: the names of a held report's subject were not made")
+    }
 }
 
 #[cfg(test)]

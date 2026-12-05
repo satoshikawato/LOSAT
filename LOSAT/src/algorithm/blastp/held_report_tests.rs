@@ -150,9 +150,21 @@ impl Records {
 }
 
 impl HeldRecords for Records {
-    fn query(&self, query: usize) -> (&[u8], &[u8], i32) {
-        assert_eq!(query, 0);
-        (b"Query_1", b"q2 T letters", 12)
+    type Search = HeldSearch;
+    type Hit = HeldSearchHit;
+
+    fn search<'s>(&'s self, search: &'s HeldSearch) -> (XmlQuery<'s>, &'s [HeldSearchHit]) {
+        assert_eq!(search.query, 0);
+        (
+            search.xml_query((b"Query_1", b"q2 T letters", 12)),
+            &search.hits,
+        )
+    }
+
+    fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
+        hit.record(answer, |reason| {
+            anyhow::anyhow!("database sequence {} {reason}", hit.ordinal)
+        })
     }
 
     fn hit(&self, _: &HeldSearchHit, record: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])> {
@@ -165,8 +177,12 @@ impl HeldRecords for Records {
         })
     }
 
-    fn refusal(&self, hit: &HeldSearchHit, reason: String) -> anyhow::Error {
-        anyhow::anyhow!("database sequence {} {reason}", hit.ordinal)
+    fn hsps(
+        &self,
+        hit: &HeldSearchHit,
+        each: impl FnMut(&BlastpHsp) -> Result<()>,
+    ) -> Result<()> {
+        hit.hsps.iter().try_for_each(each)
     }
 }
 
@@ -234,10 +250,11 @@ fn held_bytes(kind: Xml2Kind, search: &HeldSearch, answers: Vec<HitLoad>) -> Res
     let mut out = Vec::new();
     write_held_report(
         (&mut document, &run),
-        std::slice::from_ref(search),
+        (&Records::new(), std::slice::from_ref(search)),
         &made,
-        (&Records::new(), (None, None)),
+        (None, None),
         &mut out,
+        |_, _| Ok(()),
     )?;
     document.finish(&mut out)?;
     Ok(out)
@@ -323,10 +340,11 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
     };
     let kept_fewer = write_held_report(
         (&mut writer(Xml2Kind::Single16), &run(&matrix)),
-        &[search],
+        (&Records::new(), &[search]),
         &made,
-        (&Records::new(), (None, None)),
+        (None, None),
         &mut Vec::new(),
+        |_, _| Ok(()),
     );
     assert!(kept_fewer.is_err());
 }

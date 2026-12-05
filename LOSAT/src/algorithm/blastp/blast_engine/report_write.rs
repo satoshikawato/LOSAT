@@ -774,6 +774,8 @@ fn write_xml_of<const PHI: bool>(
                 args.xml2_program_type()
                     .is_some_and(crate::report::record::ProgramType::is_iterative),
             ),
+        // One call without psiblast's rounds makes its held reports itself.
+        made: reports.psi_round.is_none().then(|| hit_loads.made()),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,

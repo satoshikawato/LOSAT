@@ -15,12 +15,14 @@
 use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
-use super::hsp::BlastpHitList;
+use super::held_report::{write_held_report, HeldRecord, HeldRecords};
+use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
 };
+use crate::report::db_subject::{HeldMade, HitLoad};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::QueryNames;
@@ -61,6 +63,12 @@ pub(crate) struct BlastpXml<'a> {
     /// and are posted at that arrival (`StructuredXml::arrive`), after the model's texts of the
     /// loads (`QueryWarnings::held_arrival`).
     pub held_hits: bool,
+    /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
+    /// what each `Hit`'s load gave there, where the call makes them all (a search without
+    /// psiblast's rounds, one call): the document keeps the results of a held report and writes it
+    /// where NCBI makes it (`make_kept`). `None`: each round's call writes its results into the
+    /// document's held report (`StructuredXml::hold_hits`).
+    pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -309,6 +317,9 @@ fn write_documents<W: StructuredXml>(
     buf.clear();
     // The queries whose warnings are written.
     let mut warned = 0usize;
+    // The `Search`es of the held database report that the call makes itself (`BlastpXml::made`),
+    // kept until NCBI makes the report (`make_kept`).
+    let mut kept: Vec<KeptSearch<'_>> = Vec::new();
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its document (`QueryWarnings`); those of the queries of
         // a PHI-BLAST result's batch before the batch's first result (`XmlResult::warned`).
@@ -347,15 +358,31 @@ fn write_documents<W: StructuredXml>(
         } else {
             show.joins_held || xml.follows_query
         };
+        let start = buf.len();
+        // The held report made at this arrival, written as the arriving report's document writes
+        // the report held before it (`StructuredXml::write_made`).
+        let mut made_written = Ok(());
         if xml.held_hits && !joins {
+            make_kept(
+                xml,
+                (&mut *document, &mut buf),
+                (&mut kept, q_idx),
+                (hit_lists, &mut *rows),
+                (&subjects, &mut taxdb_printer, warnings.is_some()),
+            )?;
             document.arrive(
                 warnings
                     .as_deref()
                     .and_then(|warnings| warnings.held_arrival(q_idx)),
             );
+            if q_idx < reports && xml.made.is_some() {
+                made_written = document.write_made(&mut buf);
+            }
         }
         if q_idx == reports {
-            // The held report that is never written (`written_queries`).
+            // The held report that is never written (`written_queries`), and the results that
+            // join it, which NCBI never makes.
+            kept.clear();
             document.unwritten(&mut buf, show.joins_held)?;
             crate::report::query_warnings::write_document_posts(
                 &buf,
@@ -406,12 +433,6 @@ fn write_documents<W: StructuredXml>(
             masks: &xml.masks[q_idx],
             joins_held: show.joins_held || xml.follows_query,
         };
-        let hit_rows: &[PairwiseHit] = match hit_list {
-            Some(_) => rows.query(q_idx)?,
-            None => &[],
-        };
-        let mut next_row = 0usize;
-        let start = buf.len();
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and
         // the taxonomy database's messages.
@@ -420,63 +441,75 @@ fn write_documents<W: StructuredXml>(
                 .as_deref()
                 .is_some_and(|warnings| warnings.reads_with_texts(query_of(q_idx))),
         );
-        let posting = warnings.is_some();
-        // A held database report's `Hit`s post where NCBI makes the report (`held_hits`).
-        let mut held_texts = Vec::new();
-        // NCBI's posts of the formatter's read of each `Hit`'s definition line.
-        let titles = warnings
-            .as_deref()
-            .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
-        let written = document.query(&xml.run, &query, &mut buf, |sink| {
-            let Some(hit_list) = hit_list else {
-                return Ok(());
+        let written = if xml.held_hits && xml.made.is_some() {
+            // NCBI makes the held report later (`make_kept`); what this arrival made was written.
+            kept.push(KeptSearch { q_idx, query });
+            made_written
+        } else {
+            let hit_rows: &[PairwiseHit] = match hit_list {
+                Some(_) => rows.query(q_idx)?,
+                None => &[],
             };
-            let lists =
-                &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
-            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
-            let ranges = hit_ranges(
-                lists,
-                |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| xml.subjects.joins(previous, s_idx),
-            );
-            for range in ranges {
-                let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let subject = subjects.get(s_idx, program)?.names()?;
-                let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
-                // NCBI's messages about the taxonomy database: opening and the volume's lookup
-                // at the first `Hit` that needs them, the lookup of the `Hit` every time.
-                if !xml.held_hits {
-                    posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
-                        if posting {
-                            taxdb_printer.at_names(subject, texts)
-                        } else {
-                            Ok(())
-                        }
-                    })?;
-                } else if posting && hit.lookup_throws.is_none() {
-                    // A held report's reads of the definition lines post nothing: psiblast and
-                    // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
-                    held_texts.push(taxdb_printer.held_hit(subject)?);
-                }
-                sink.hit(&hit, |hsps| {
-                    for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
-                        let row = hit_rows.get(next_row);
-                        next_row += 1;
-                        write_hsp(hsps, hsp, row, (xml.query_other_coding, xml.program_type))?;
+            let mut next_row = 0usize;
+            let posting = warnings.is_some();
+            // A held database report's `Hit`s post where NCBI makes the report (`held_hits`).
+            let mut held_texts = Vec::new();
+            // NCBI's posts of the formatter's read of each `Hit`'s definition line.
+            let titles = warnings
+                .as_deref()
+                .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
+            let written = document.query(&xml.run, &query, &mut buf, |sink| {
+                let Some(hit_list) = hit_list else {
+                    return Ok(());
+                };
+                let lists =
+                    &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+                // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
+                let ranges = hit_ranges(
+                    lists,
+                    |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                    |previous, s_idx| xml.subjects.joins(previous, s_idx),
+                );
+                for range in ranges {
+                    let s_idx = lists[range.start].hsps[0].s_idx as usize;
+                    let subject = subjects.get(s_idx, program)?.names()?;
+                    let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
+                    // NCBI's messages about the taxonomy database: opening and the volume's lookup
+                    // at the first `Hit` that needs them, the lookup of the `Hit` every time.
+                    if !xml.held_hits {
+                        posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
+                            if posting {
+                                taxdb_printer.at_names(subject, texts)
+                            } else {
+                                Ok(())
+                            }
+                        })?;
+                    } else if posting && hit.lookup_throws.is_none() {
+                        // A held report's reads of the definition lines post nothing: psiblast and
+                        // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
+                        held_texts.push(taxdb_printer.held_hit(subject)?);
                     }
-                    Ok(())
-                })?;
-            }
-            Ok(())
-        });
+                    sink.hit(&hit, |hsps| {
+                        for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
+                            let row = hit_rows.get(next_row);
+                            next_row += 1;
+                            write_hsp(hsps, hsp, row, (xml.query_other_coding, xml.program_type))?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            });
+            // The report just made is held with them (an error that the report function does
+            // not catch fails the call).
+            document.hold_hits(held_texts);
+            written
+        };
         // A query whose report raised an exception that NCBI's report function catches
         // (`CaughtException`: the `Hit` of a subject whose lookup throws, `HitNames`): the XML2 and
         // JSON documents leave its report out (`Xml2Document::report`), and the post of the
         // exception follows the texts of the loads before it (`HitPosts::caught`). Another failed
         // query leaves its partial bytes in `buf`, which the error return drops.
-        // The report just made is held with them (an error that the report function does not
-        // catch fails the call).
-        document.hold_hits(held_texts);
         match crate::report::blast_xml::writer::caught_post(written, &*document, xml.run.app) {
             Ok(Some(post)) => posts.caught(post),
             Ok(None) => {}
@@ -505,10 +538,22 @@ fn write_documents<W: StructuredXml>(
     if let Some(warnings) = warnings.as_deref_mut() {
         warnings.after_last_query(queries, &mut *writer)?;
     }
+    // A held report that the call keeps is made at a later arrival, the stop or the epilog; one
+    // that a run which stops after the call holds is never made (`written_queries`).
+    if !(xml.epilog || xml.stops || kept.is_empty()) {
+        bail!("LOSAT: the held report of a call without psiblast's rounds is never made");
+    }
     if xml.epilog {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
         // The epilog makes the held database report.
         if xml.held_hits {
+            make_kept(
+                xml,
+                (&mut *document, &mut buf),
+                (&mut kept, hit_lists.len()),
+                (hit_lists, &mut *rows),
+                (&subjects, &mut taxdb_printer, warnings.is_some()),
+            )?;
             document.arrive(
                 warnings
                     .as_deref()
@@ -527,6 +572,188 @@ fn write_documents<W: StructuredXml>(
             warnings,
         )?;
     }
+    Ok(())
+}
+
+/// A result of the call's held database report, kept until NCBI makes the report (`make_kept`):
+/// its index among the results, and the `Search` that the document writes for it.
+struct KeptSearch<'q> {
+    q_idx: usize,
+    query: XmlQuery<'q>,
+}
+
+/// A kept `Search` where the report is made: the `Search` and its `Hit`s.
+struct CallSearch<'c> {
+    query: XmlQuery<'c>,
+    hits: Vec<CallHit<'c>>,
+}
+
+/// A `Hit` of a kept `Search`: its subject, the HSP lists that it shows in the call's hit list
+/// (`XmlSubjects::joins`), and the rows of their HSPs.
+struct CallHit<'c> {
+    s_idx: usize,
+    lists: &'c [BlastpHspList],
+    rows: &'c [PairwiseHit],
+}
+
+/// What the held report of a call that makes its held reports itself reads (`BlastpXml::made`):
+/// the call's subjects and the names that it made of them before the first byte.
+struct CallRecords<'c> {
+    subjects: &'c XmlSubjects<'c>,
+    names: &'c SubjectNameCache<'c, 'c>,
+}
+
+impl<'c> HeldRecords for CallRecords<'c> {
+    type Search = CallSearch<'c>;
+    type Hit = CallHit<'c>;
+
+    fn search<'s>(&'s self, search: &'s CallSearch<'c>) -> (XmlQuery<'s>, &'s [CallHit<'c>]) {
+        (search.query, &search.hits)
+    }
+
+    // The call's checks of its loads (`ListedTitles::check_parsed_reports`, by key) take the loads
+    // of its held reports too (`HitLoads::made` notes each `Hit`'s answer by its key), as
+    // `BlastpDatabase::check_held_in` leaves a call's own `Hit`s to them: a `Hit` writes the record
+    // that the call's reports write for its subject (`HitLoads::written_holder`), which the answer
+    // where NCBI makes the report gives.
+    fn record(&self, hit: &CallHit<'c>, answer: Option<HitLoad>) -> Result<HeldRecord> {
+        let written = match self.subjects {
+            XmlSubjects::Database { loads, .. } => loads.written_holder(hit.s_idx),
+            XmlSubjects::Records { .. } => None,
+        };
+        let record = written.map_or(HeldRecord::Own, |(holder, line)| {
+            HeldRecord::Holder(holder, line)
+        });
+        if answer.is_some_and(|answer| HeldRecord::written(answer) != record) {
+            bail!(
+                "LOSAT: the held report's Hit of subject {} writes another record where NCBI \
+                 makes the report",
+                hit.s_idx
+            );
+        }
+        Ok(record)
+    }
+
+    fn hit(&self, hit: &CallHit<'c>, _: HeldRecord) -> Result<(XmlHit<'_>, &[PairwiseHit])> {
+        let names = self.names.made(hit.s_idx)?.names()?;
+        Ok((XmlHit::of(names, self.subjects.length(hit.s_idx)), hit.rows))
+    }
+
+    fn hsps(&self, hit: &CallHit<'c>, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
+        hit.lists
+            .iter()
+            .flat_map(|hsp_list| &hsp_list.hsps)
+            .try_for_each(each)
+    }
+}
+
+/// The `Hit`s of the hit list `hit_list` as the document shows them (`hit_ranges`), each with
+/// the rows of its HSPs among `rows` (the rows of the list's HSPs in order).
+fn call_hits<'c>(
+    subjects: &XmlSubjects<'_>,
+    hit_list: Option<&'c BlastpHitList>,
+    rows: &'c [PairwiseHit],
+) -> Vec<CallHit<'c>> {
+    let Some(hit_list) = hit_list else {
+        return Vec::new();
+    };
+    let lists = &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+    let mut first = 0usize;
+    hit_ranges(
+        lists,
+        |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
+        |previous, s_idx| subjects.joins(previous, s_idx),
+    )
+    .into_iter()
+    .map(|range| {
+        let lists = &lists[range];
+        let count: usize = lists.iter().map(|hsp_list| hsp_list.hsps.len()).sum();
+        let start = first.min(rows.len());
+        first += count;
+        CallHit {
+            s_idx: lists[0].hsps[0].s_idx as usize,
+            lists,
+            rows: &rows[start..first.min(rows.len())],
+        }
+    })
+    .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+/// Makes the held database report of the results `kept` (in order; emptied) into `document`
+/// where NCBI makes it, at the arrival of result `at` that does not join it (the number of the
+/// results: the epilog), by that point's answers (`BlastpXml::made`,
+/// `held_report::write_held_report`) and the rows of the results' HSPs (asked of `rows` now, in
+/// order; those of a result that a later one joins are copied before the later one's are made),
+/// and hands the document the texts of its `Hit`s' lookups (`StructuredXml::hold_hits`, by
+/// `taxdb_printer` where the call posts). Nothing where the call does not make its held reports
+/// itself or keeps nothing.
+fn make_kept<W: StructuredXml>(
+    xml: &BlastpXml<'_>,
+    (document, buf): (&mut W, &mut Vec<u8>),
+    (kept, at): (&mut Vec<KeptSearch<'_>>, usize),
+    (hit_lists, rows): (&[Option<BlastpHitList>], &mut QueryRows<'_>),
+    (names, taxdb_printer, posting): (
+        &SubjectNameCache<'_, '_>,
+        &mut crate::algorithm::common::database::TaxdbPrinter<'_>,
+        bool,
+    ),
+) -> Result<()> {
+    let Some(made) = xml.made else {
+        return Ok(());
+    };
+    let kept = std::mem::take(kept);
+    let Some((last, earlier)) = kept.split_last() else {
+        return Ok(());
+    };
+    let mut earlier_rows: Vec<Vec<PairwiseHit>> = Vec::with_capacity(earlier.len());
+    for search in earlier {
+        earlier_rows.push(match hit_lists[search.q_idx] {
+            Some(_) => rows.query(search.q_idx)?.to_vec(),
+            None => Vec::new(),
+        });
+    }
+    let last_rows: &[PairwiseHit] = match hit_lists[last.q_idx] {
+        Some(_) => rows.query(last.q_idx)?,
+        None => &[],
+    };
+    let searches: Vec<CallSearch<'_>> = kept
+        .iter()
+        .zip(earlier_rows.iter().map(Vec::as_slice).chain([last_rows]))
+        .map(|(search, rows)| CallSearch {
+            query: search.query,
+            hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
+        })
+        .collect();
+    let none = HeldMade {
+        at,
+        hits: Vec::new(),
+        answers: Vec::new(),
+        thrown: None,
+    };
+    let made = made.iter().find(|made| made.at == at).unwrap_or(&none);
+    let records = CallRecords {
+        subjects: &xml.subjects,
+        names,
+    };
+    let mut texts = Vec::new();
+    write_held_report(
+        (document, &xml.run),
+        (&records, &searches),
+        made,
+        (xml.query_other_coding, xml.program_type),
+        buf,
+        |hit, written| {
+            // A held report's reads of the definition lines post nothing: psiblast and
+            // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
+            if posting && written.lookup_throws.is_none() {
+                texts.push(taxdb_printer.held_hit(names.made(hit.s_idx)?.names()?)?);
+            }
+            Ok(())
+        },
+    )?;
+    document.hold_hits(texts);
     Ok(())
 }
 

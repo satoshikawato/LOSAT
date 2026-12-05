@@ -1066,6 +1066,10 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         self.document.arrive(arrival);
     }
 
+    fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        self.document.write_made(out)
+    }
+
     fn hold_refused(
         &mut self,
         out: &mut Vec<u8>,

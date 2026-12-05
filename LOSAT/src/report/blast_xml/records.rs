@@ -179,6 +179,7 @@ impl ResultSet {
 }
 
 /// A query of the search (an `Iteration`).
+#[derive(Clone, Copy)]
 pub struct XmlQuery<'a> {
     /// `Iteration_query-ID`: `Query_N` (`CBlastFormatUtil::GetSeqIdString`).
     pub id: &'a [u8],

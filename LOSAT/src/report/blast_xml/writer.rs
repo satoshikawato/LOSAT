@@ -478,6 +478,14 @@ pub trait StructuredXml {
         let _ = arrival;
     }
 
+    /// Writes to `out` the held database report that the writer made where NCBI makes it (the
+    /// arrival of a result that does not join it, after `arrive`), as the arriving result's report
+    /// would write it (`blast_xml2::Xml2Document::write_held`). BLAST XML holds no report.
+    fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        let _ = out;
+        Ok(())
+    }
+
     /// An empty buffer for a call's output (the `out` of the other methods): the one that
     /// `allocate` made, or that the call before kept (`keep_out`).
     fn take_out(&mut self) -> Vec<u8>;

@@ -631,13 +631,8 @@ fn run_inner(
     // `-query -`: `cin`, which is tied to `cout` (`ostream::before_read`).
     let from_cin = query_file.is_standard_input();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
-    let mut query_stream = query_settings.stream(
-        query_file,
-        crate::api::input::RecordFiles {
-            archive: archive.is_some(),
-            strategy: strategy.is_some(),
-        },
-    );
+    let files = crate::api::input::RecordFiles::new(archive.is_some(), strategy.is_some());
+    let mut query_stream = query_settings.stream(query_file, files);
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
     // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
     // the reader added it to its scope)

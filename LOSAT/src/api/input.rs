@@ -87,6 +87,11 @@ pub struct RecordFiles {
 }
 
 impl RecordFiles {
+    /// The files of a search that writes the archive (`archive`) and the strategy (`strategy`).
+    pub fn new(archive: bool, strategy: bool) -> Self {
+        Self { archive, strategy }
+    }
+
     /// Whether the reader keeps the deflines: the search writes the archive or the strategy.
     pub fn keeps_deflines(self) -> bool {
         self.archive || self.strategy

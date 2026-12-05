@@ -1534,6 +1534,7 @@ fn write_query_range(
             &queries[..end],
             range,
             subject_titles,
+            crate::report::pairwise::FoundRecords::default(),
             report,
             database,
             None,

@@ -1223,20 +1223,20 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
     }
-    // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1); the other
-    // mixed-molecule programs' keeps the refusal until their slices.
-    let blastx = pairwise(Program::Blastx, WrittenFinds::All);
-    assert_eq!(blastx.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
-    assert!(blastx.shows_shown());
-    assert!(blastx.describes_found());
-    for program in [Program::Tblastn, Program::Tblastx] {
-        let other = pairwise(program, WrittenFinds::All);
-        assert_eq!(
-            other.finds_of(&FoundWriter::Pairwise),
-            WrittenFinds::Refused
-        );
-        assert!(!other.shows_shown(), "{program:?}");
+    // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1), TBLASTX's too
+    // (d-2); TBLASTN's keeps the refusal until its slice.
+    for program in [Program::Blastx, Program::Tblastx] {
+        let lifted = pairwise(program, WrittenFinds::All);
+        assert_eq!(lifted.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
+        assert!(lifted.shows_shown(), "{program:?}");
+        assert!(lifted.describes_found(), "{program:?}");
     }
+    let tblastn = pairwise(Program::Tblastn, WrittenFinds::All);
+    assert_eq!(
+        tblastn.finds_of(&FoundWriter::Pairwise),
+        WrittenFinds::Refused
+    );
+    assert!(!tblastn.shows_shown());
     // The structured reports keep LOSAT's refusal (X7-2c).
     assert_eq!(
         blastp.finds_of(&FoundWriter::Structured),

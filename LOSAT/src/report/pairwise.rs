@@ -6626,6 +6626,9 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     queries: &[TblastxPairwiseQuery],
     query_range: std::ops::Range<usize>,
     subject_titles: &[Arc<[u8]>],
+    // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3;
+    // the default writes the subjects' own).
+    found: FoundRecords<'_>,
     report: &TblastxPairwiseReport,
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
@@ -6660,6 +6663,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
             queries,
             report,
             database,
+            found,
             anchored,
             row_masks: HtmlRowMasks::new(row_masks, 0),
             loads,
@@ -6687,6 +6691,8 @@ struct TblastxSections<'a> {
     queries: &'a [TblastxPairwiseQuery],
     report: &'a TblastxPairwiseReport,
     database: Option<&'a PairwiseDatabase>,
+    /// The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3).
+    found: FoundRecords<'a>,
     /// The sequences of the query-anchored sections (outfmt 1 to 4; `None` for outfmt 0).
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
     /// The rows' masks of the HSPs under `-html` (outfmt 0).
@@ -6745,14 +6751,16 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:157 (the formatter's
         // `use_sum_statistics`) and c++/src/algo/blast/format/blast_format.cpp:503-504
         // The `N` column follows `-sum_stats` (`report.sum_stats`).
-        // The titles of the subjects of the records read (by subject index), as BLASTN's.
+        // The titles of the subjects of the records read (by subject index), as BLASTN's, a
+        // found query's in its subject's place (line RG item X7-3, `FoundRecords`).
+        let parsed = self.found.parsed_of(&report.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
             group.described(report.num_descriptions),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             &group.subject_titles,
-            &report.parsed_subjects,
+            &parsed,
             &report.subject_sources,
             report.sum_stats,
             false,
@@ -6787,11 +6795,12 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's,
         // BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of one
-        // with parsed Seq-ids.
-        let (parsed, sources) = (
-            &self.report.parsed_subjects[..],
-            &self.report.subject_sources[..],
-        );
+        // with parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
+        // `FoundRecords`).
+        let parsed = self
+            .found
+            .parsed_at(&self.report.parsed_subjects, || group_query(group), s_idx);
+        let (parsed, sources) = (&parsed[..], &self.report.subject_sources[..]);
         let database = self.database.is_some();
         write_subject_part(
             writer,

@@ -971,6 +971,8 @@ pub(crate) fn query_row_masks(
 /// `subject_letters`. `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of
 /// `hits` when the report reads them (`seqalign_identities`). Under `-html` (`html_masks`) each
 /// row's masks are added to `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
+/// The rows of a pair whose Bioseq the scope finds as a query read that query's letters
+/// (`found`, `PairwiseRows::hit`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
@@ -978,6 +980,7 @@ pub(crate) fn pairwise_hits(
     queries: &[FastaRecord],
     subjects: &[FastaRecord],
     subject_letters: SubjectLetters<'_>,
+    found: FoundIds<'_>,
     query_stats: &[TblastxQueryStats],
     query_code: &GeneticCode,
     db_code: &GeneticCode,
@@ -990,6 +993,7 @@ pub(crate) fn pairwise_hits(
         queries,
         subjects,
         subject_letters,
+        found,
         query_stats,
         query_code,
         db_code,
@@ -1176,6 +1180,9 @@ pub(crate) struct PairwiseRows<'a> {
     queries: &'a [FastaRecord],
     subjects: &'a [FastaRecord],
     subject_letters: SubjectLetters<'a>,
+    /// The query Bioseqs that NCBI's scope finds for the reported sequences (line RG item X7-3,
+    /// `hit`; none for a run without, which asks one test per HSP).
+    found: FoundIds<'a>,
     query_masks: Vec<Vec<FrameMasks>>,
     query_code: &'a GeneticCode,
     db_code: &'a GeneticCode,
@@ -1192,6 +1199,7 @@ impl<'a> PairwiseRows<'a> {
         queries: &'a [FastaRecord],
         subjects: &'a [FastaRecord],
         subject_letters: SubjectLetters<'a>,
+        found: FoundIds<'a>,
         query_stats: &[TblastxQueryStats],
         query_code: &'a GeneticCode,
         db_code: &'a GeneticCode,
@@ -1223,6 +1231,7 @@ impl<'a> PairwiseRows<'a> {
             queries,
             subjects,
             subject_letters,
+            found,
             query_masks,
             query_code,
             db_code,
@@ -1259,20 +1268,66 @@ impl<'a> PairwiseRows<'a> {
             (self.query_placements, self.subject_placements);
         let query = &queries[hsp.hit.q_idx as usize];
         let subject = &subjects[hsp.hit.s_idx as usize];
-        let (mut query_row, subject_row) =
-            subject_letters.rows(hsp, query.seq(), query_code, db_code, window);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+        // A pair whose Bioseq NCBI's scope finds as a query (line RG item X7-3) shows that
+        // query's Bioseq: the rows translate its letters (`found_rows_into`, as its tables'),
+        // `Length=` and the frame read its length.
+        let found = self.found.of_hsp(hsp);
+        let (mut query_row, subject_row) = match found {
+            Some(found) => {
+                let mut rows = (Vec::new(), Vec::new());
+                found_rows_into(
+                    hsp,
+                    query.seq(),
+                    found.letters(),
+                    query_code,
+                    db_code,
+                    &mut rows.0,
+                    &mut rows.1,
+                );
+                rows
+            }
+            None => subject_letters.rows(hsp, query.seq(), query_code, db_code, window),
+        };
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
         shift_hit(&mut hit, query_placements, subject_placements);
         let query_length = query_placements.length(q_idx, query.seq().len());
-        let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
+        let subject_length = found.map_or_else(
+            || subject_placements.length(s_idx, subject_letters.length(s_idx)),
+            FoundBioseq::length,
+        );
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:430-440
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423
         // The frames that the report prints come from the records' coordinates and
-        // lengths (`seq_range::record_frame`); without ranges they are the search's.
+        // lengths (`seq_range::record_frame`); without ranges they are the search's. A found
+        // query's row past that query's end keeps its strand's frame in a record that holds
+        // it, which the shown frame replaces (`PairwiseHit::shown_subject_frame`).
+        let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
         let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
-        let subject_frame =
-            record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
+        let subject_frame = record_frame(
+            hsp.subject_frame > 0,
+            hit.s_start - 1,
+            subject_length.max(s_high),
+        ) as i8;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3981
+        // NCBI's per-HSP `try` skips an HSP whose translation of the found query's slice throws
+        // (`report::query_bioseq::tblastx_rows_throw`, the predicate its tables stop at).
+        let edge = match found {
+            Some(found)
+                if crate::report::query_bioseq::tblastx_rows_throw(
+                    hsp.subject_frame > 0,
+                    s_low.saturating_sub(1),
+                    s_high,
+                    found.length(),
+                ) =>
+            {
+                crate::report::pairwise::PairwiseEdge::NullbSkipTranslate
+            }
+            _ => crate::report::pairwise::PairwiseEdge::Normal,
+        };
         let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {
             SubjectRow::new(
                 &subject_row,
@@ -1306,7 +1361,7 @@ impl<'a> PairwiseRows<'a> {
             query_stored_gaps: Vec::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident.map_or(hsp.hit.num_ident as i64, i64::from),
-            edge: crate::report::pairwise::PairwiseEdge::Normal,
+            edge,
         }
     }
 }

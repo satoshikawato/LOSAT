@@ -352,6 +352,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     &queries,
                     range,
                     &titles,
+                    FoundRecords::default(),
                     &report,
                     None,
                     None,

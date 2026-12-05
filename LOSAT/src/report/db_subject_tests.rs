@@ -8253,13 +8253,54 @@ fn the_archive_refuses_the_reads_around_it() {
             && error.contains("pir||ABCD"),
         "{error}"
     );
-    // A PSSM's reads stay loaded for the later batches' archives.
+    // A PSSM's reads, made after the run's first archive, which fixed each record's listing,
+    // change no later batch's archive (line DBID s7dl review 3, B1: z.ps.sp.VU.A.p0, p1 and pd,
+    // `pir||ABCD`'s PSSM read before the second query's archive, NCBI's bytes).
     assert!(refuse(&a_shape, vec![(true, vec![], vec![1])]).is_ok());
     assert!(refuse(
         &a_shape,
         vec![(true, vec![], vec![1]), (true, vec![], vec![])]
     )
+    .is_ok());
+    assert!(refuse(
+        &a_shape,
+        vec![(true, vec![], vec![1]), (true, vec![], vec![0])]
+    )
+    .is_ok());
+    // A later batch's prefetch is checked for the loads since the last check, the earlier loads'
+    // answer kept: a load listed as another after earlier loads that were not refused
+    // (x.ps.i1.VU.B.pm as three batches), and a record not loaded that finds a later load weakly.
+    let error = refuse(
+        &b_shape,
+        vec![
+            (false, vec![0], vec![]),
+            (true, vec![], vec![]),
+            (false, vec![1], vec![]),
+        ],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains(PREFETCH_BEFORE_ARCHIVE), "{error}");
+    assert!(refuse(
+        &family,
+        vec![(false, vec![1], vec![]), (false, vec![0], vec![])]
+    )
+    .is_ok());
+    assert!(refuse(
+        &a_shape,
+        vec![(false, vec![], vec![]), (false, vec![1], vec![])]
+    )
     .is_err());
+    // A record that an earlier call loaded names that call's reads, not the prefetch.
+    let mut earlier_gb = RecordHits::default();
+    earlier_gb.add([2]);
+    let error = refuse_after(&family, &mut earlier_gb, vec![(true, vec![], vec![])])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(EARLIER_BEFORE_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
+        "{error}"
+    );
     // Versions (probe vmpspf, `R/ad77/s7dl/p2/`: `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
     // all with hits): the archive lists the record without a version as `gb|LOCUSV.2|` at the
     // default prefetch, as itself after psiblast's prefetch.

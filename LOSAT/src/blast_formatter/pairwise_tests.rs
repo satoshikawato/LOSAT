@@ -461,3 +461,85 @@ fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     assert!(mismatch(&v2, &[(&bare, &v1)]));
     assert!(!mismatch(&v1, &[(&bare, &v1)]));
 }
+
+/// A protein Seq-align (a gap of the query's row and one of the subject's) with the bit score `bits`.
+fn protein_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 30 }} }}, segs denseg {{ dim 2, numseg 3, \
+         ids {{ local str \"q1\", local str \"s1\" }}, starts {{ 0, 15, 5, -1, 7, 20 }}, \
+         lens {{ 5, 2, 3 }}, strands {{ plus, plus, plus, plus, plus, plus }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+// The values that `validate_object_hits` hands to `check_query_record_rows` (`HspCore::sort_scores`)
+// are those of the row that `build_query_hits` makes of the same HSP (`HspScores::of`).
+#[test]
+fn the_values_of_a_converted_hsp_are_its_rows() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let (query_length, subject_length) = (10, 40);
+    for bits in [100, 250] {
+        let value = protein_align(bits);
+        let set = [V::new(named::SEQ_ALIGN, &value)];
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let ds = aligns[0].dense_seg(false).unwrap();
+        let mut scratch = HspScratch::new();
+        let core = hsp_core(
+            &aligns[0],
+            &ds,
+            false,
+            None,
+            [query_length, subject_length],
+            &mut scratch,
+        )
+        .unwrap();
+        let handed = core.sort_scores();
+        let context = HitContext {
+            nucleotide: false,
+            rows_nucleotide: false,
+            matrix: ScoringMatrix::Blosum62,
+            query_length,
+            subject_length,
+            title: b"s1",
+            translated: None,
+        };
+        let row = pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
+        assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+        assert_eq!(handed.bits, f64::from(bits));
+        assert_eq!((handed.length, handed.num_ident), (10, 30));
+    }
+}
+
+// An HSP that `handed` has no values of takes the next row of `rows`, in order, and one with
+// values never reads a row; with `all_rows` every HSP reads its own row.
+#[test]
+fn sort_values_take_the_handed_values_and_the_rows_of_the_others_in_order() {
+    let row = |bits: f64| {
+        let mut row = translated_query_hit("ACDE", (1, 12), 1);
+        row.hit.bit_score = bits;
+        row
+    };
+    let handed = |bits: f64| Some(crate::report::hit_sort::HspScores::of(&row(bits)));
+    let bits = |values: Vec<crate::report::hit_sort::HspScores>| {
+        values.iter().map(|v| v.bits).collect::<Vec<_>>()
+    };
+    let rows = [row(2.0), row(4.0)];
+    let partial = [handed(1.0), None, handed(3.0), None];
+    assert_eq!(
+        bits(sort_values(&partial, &rows, false, 4)),
+        vec![1.0, 2.0, 3.0, 4.0]
+    );
+    let all = [row(1.0), row(2.0), row(3.0)];
+    assert_eq!(
+        bits(sort_values(&[handed(9.0), None, None], &all, true, 3)),
+        vec![1.0, 2.0, 3.0]
+    );
+    assert_eq!(bits(sort_values(&[], &all, false, 3)), vec![1.0, 2.0, 3.0]);
+}

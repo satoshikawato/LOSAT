@@ -7872,10 +7872,38 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
     );
     // Their ids do not match: two -subject records of two versions are two hits.
     assert!(!joins_in_hit(&v2, &v3));
-    assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
-    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
+    assert!(joins_in_hit(&v2.in_hit(0, None), &v3.in_hit(0, None)));
+    assert!(!joins_in_hit(&v3.in_hit(0, None), &v1.in_hit(1, None)));
     // Untagged, the ids decide.
     let unversioned = record_subject(">gb|LOCUSV| none", true);
     assert!(joins_in_hit(&v2, &unversioned));
-    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
+    assert!(!joins_in_hit(
+        &v2.in_hit(0, None),
+        &unversioned.in_hit(1, None)
+    )); // Two hits that a sort put next to each other join where the ids of their Seq-aligns match
+        // (NCBI's regroup after `-sorthits 4`, review 4 B1 of line DBID s7wk-a11: `gb||LOCN` and
+        // `gb|AB000001.1|LOCN` of two Bioseqs, one `LOCN` hit).
+    let gb = |accession: Option<&[u8]>, version: Option<i32>, name: Option<&[u8]>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: name.map(<[u8]>::to_vec),
+            accession: accession.map(<[u8]>::to_vec),
+            release: None,
+            version,
+        })
+    };
+    let name = gb(None, None, Some(b"LOCN"));
+    let versioned = gb(Some(b"AB000001"), Some(1), Some(b"LOCN"));
+    let other = gb(Some(b"AB000002"), Some(1), None);
+    assert!(joins_in_hit(
+        &v2.in_hit(0, Some(&name)),
+        &v1.in_hit(2, Some(&versioned))
+    ));
+    assert!(!joins_in_hit(
+        &v2.in_hit(0, Some(&name)),
+        &v1.in_hit(2, Some(&other))
+    ));
+    assert!(!joins_in_hit(
+        &v2.in_hit(0, None),
+        &v1.in_hit(2, Some(&versioned))
+    ));
 }

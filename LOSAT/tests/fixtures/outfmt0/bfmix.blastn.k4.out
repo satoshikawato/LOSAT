@@ -1,0 +1,146 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/bfmix_j.fna).
+           2 sequences; 1,860 total letters
+
+
+
+Query= nql local query
+
+Length=1020
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NLOCUS4 first                                                         1753    0.0  
+
+
+>NLOCUS4 first
+Length=420
+
+ Score = 446 bits (241),  Expect = 9e-129
+ Identities = 241/241 (100%), Gaps = 0/241 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTTTGGTGTATGAACCTGGATGGTCTGGCTCATGAAATTATGCCGAAAGATTGGACCTGG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTTGGTGTATGAACCTGGATGGTCTGGCTCATGAAATTATGCCGAAAGATTGGACCTGG  60
+
+Query  61   TATGCTGATCATCCGATGCATGGTGATCATCATAACGATAAATGGCTGAAATGGTTTGAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TATGCTGATCATCCGATGCATGGTGATCATCATAACGATAAATGGCTGAAATGGTTTGAT  120
+
+Query  121  TATAAACGTGTGATGTTTCTGTGTAACTGTGTGCGTGTGCATCAGGGTACCTTTGAACAG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TATAAACGTGTGATGTTTCTGTGTAACTGTGTGCGTGTGCATCAGGGTACCTTTGAACAG  180
+
+Query  181  ATTGATGCTGATCCGAGCTATTTTAAACATTATCGTATGCATGATACCCTGCATGGTTGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ATTGATGCTGATCCGAGCTATTTTAAACATTATCGTATGCATGATACCCTGCATGGTTGT  240
+
+Query  241  A  241
+            |
+Sbjct  241  A  241
+
+
+ Score = 1753 bits (949),  Expect = 0.0
+ Identities = 977/991 (99%), Gaps = 0/991 (0%)
+ Strand=Plus/Plus
+
+Query  30    TCATGAAATTATGCCGAAAGATTGGACCTGGTATGCTGATCATCCGATGCATGGTGATCA  89
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  450   TCATGAAATTATGCCGAAAGATTGGACCTGGTATGCTGATCATCCGATGCATGGTGATCA  509
+
+Query  90    TCATAACGATAAATGGCTGAAATGGTTTGATTATAAACGTGTGATGTTTCTGTGTAACTG  149
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  510   TCATAACGATAAATGGCTGAAATGGTTTGATTATAAACGTGTGATGTTTCTGTGTAACTG  569
+
+Query  150   TGTGCGTGTGCATCAGGGTACCTTTGAACAGATTGATGCTGATCCGAGCTATTTTAAACA  209
+             |  |||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  570   TTGGCGTGTGCATCAGGGTACCTTTGAACAGATTGATGCTGATCCGAGCTATTTTAAACA  629
+
+Query  210   TTATCGTATGCATGATACCCTGCATGGTTGTATTTTTAACATTAACGCTCAGAAAGCTAA  269
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  630   TTATCGTATGCATGATACCCTGCATGGTTGTATTTTTAACATTAACGCTCAGAAAGCTAA  689
+
+Query  270   AATTAGCCAGCGTCAGCGTAGCAACAGCCCGGATAGCGTGCTGCAGCAGGTGCCGATGCA  329
+             |||||||||||||||||||||||||||||||   ||||||||||||||||||||||||||
+Sbjct  690   AATTAGCCAGCGTCAGCGTAGCAACAGCCCGTGGAGCGTGCTGCAGCAGGTGCCGATGCA  749
+
+Query  330   GTGGGCTCGTTGGATGCTGAGCGTGACCATGGATAGCAACACCTTTAACCATCGTTATAA  389
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  750   GTGGGCTCGTTGGATGCTGAGCGTGACCATGGATAGCAACACCTTTAACCATCGTTATAA  809
+
+Query  390   CCATTGTCTGATGACCCTGTTTAAATATTGGGATCATCATCATAGCTGTCATATGGATAC  449
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  810   CCATTGTCTGATGACCCTGTTTAAATATTGGGATCATCATCATAGCTGTCATATGGATAC  869
+
+Query  450   CCGTCATGCTGGTATTTGTTGGAGCCATCAGAGCTGGCAGAAAAGCCAGATTGTGCCGTA  509
+             | | ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  870   CTGGCATGCTGGTATTTGTTGGAGCCATCAGAGCTGGCAGAAAAGCCAGATTGTGCCGTA  929
+
+Query  510   TTGTATTGTGCCGATGGTGCTGGTGAGCGCTCAGGGTTGGATGCCGAACGAACTGGGTGG  569
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  930   TTGTATTGTGCCGATGGTGCTGGTGAGCGCTCAGGGTTGGATGCCGAACGAACTGGGTGG  989
+
+Query  570   TCATACCTGTCATCTGGCTAACCAGGAATGTAGCCCGTGGATGTATACCATGAAATGGGC  629
+             ||||||||||||||||||||||||||||||| | ||||||||||||||||||||||||||
+Sbjct  990   TCATACCTGTCATCTGGCTAACCAGGAATGTTGGCCGTGGATGTATACCATGAAATGGGC  1049
+
+Query  630   TCTGACCCCGAGCGATATTTTTAACGCTCCGAAAAGCACCGGTCATCTGGGTAAAGATCT  689
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1050  TCTGACCCCGAGCGATATTTTTAACGCTCCGAAAAGCACCGGTCATCTGGGTAAAGATCT  1109
+
+Query  690   GCATATTAAACATATTAGCTGTGGttttttttGTTGTCGTCGTCGTGGTGTGGATCGTTT  749
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1110  GCATATTAAACATATTAGCTGTGGTTTTTTTTGTTGTCGTCGTCGTGGTGTGGATCGTTT  1169
+
+Query  750   TATGGCTAAATGTCTGCTGTTTATTGATCTGCCGCCGACCTGGAGCATGTATGCTTGGGA  809
+             |  |||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1170  TTGGGCTAAATGTCTGCTGTTTATTGATCTGCCGCCGACCTGGAGCATGTATGCTTGGGA  1229
+
+Query  810   ATGTATTATTGCTCAGGGTGCTCTGATTGCTCCGGCTGAAACCTTTCTGGCTAACGTGAT  869
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1230  ATGTATTATTGCTCAGGGTGCTCTGATTGCTCCGGCTGAAACCTTTCTGGCTAACGTGAT  1289
+
+Query  870   GGAATGGGATTTTTGGACCTATCTGGCTACCGATTGTCCGATGCCGCATCCGTGGTGGCT  929
+             |||||||||||||||||||||||||||||||   ||||||||||||||||||||||||||
+Sbjct  1290  GGAATGGGATTTTTGGACCTATCTGGCTACCTGGTGTCCGATGCCGCATCCGTGGTGGCT  1349
+
+Query  930   GCTGGAAGCTGATATTTGGCTGCGTCTGTTTCTGTGGAGCAGCCCGGGTAACGTGCGTGA  989
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1350  GCTGGAAGCTGATATTTGGCTGCGTCTGTTTCTGTGGAGCAGCCCGGGTAACGTGCGTGA  1409
+
+Query  990   AATGGATACCAAAGATTGGATTTATCCGTGT  1020
+             |||||||||||||||||||||||||||||||
+Sbjct  1410  AATGGATACCAAAGATTGGATTTATCCGTGT  1440
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1846838
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/bfmix_j.fna).
+    Posted date:  Unknown
+  Number of letters in database: 1,860
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

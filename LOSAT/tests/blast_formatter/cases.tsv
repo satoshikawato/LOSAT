@@ -2310,7 +2310,7 @@ a11v_n_v4_5	-archive in/a11v_n_v4.asn -outfmt 5
 a11v_n_v4_15	-archive in/a11v_n_v4.asn -outfmt 15
 a11v_n_v4_6	-archive in/a11v_n_v4.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
 a11v_n_v4_17	-archive in/a11v_n_v4.asn -outfmt 17
-# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_1 and a11_x9_0s4 are refused by name (REFUSED_ROWS in masker_fixtures.rs).
+# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_0s4 is refused by name (REFUSED_ROWS in masker_fixtures.rs: under a sort, a hit whose Seq-aligns name its Bioseq by several ids that match, line DBID item bfmix); a11_x9_1 (refused by name before item bfmix) has the query-anchored rows of that one Bioseq together, as NCBI's.
 a11_x9_0	-archive in/a11_x9.asn
 a11_x9_0h	-archive in/a11_x9.asn -html
 a11_x9_0d1	-archive in/a11_x9.asn -num_descriptions 1
@@ -2318,3 +2318,22 @@ a11_x9_0a1	-archive in/a11_x9.asn -num_alignments 1
 a11_x9_0m1	-archive in/a11_x9.asn -max_target_seqs 1
 a11_x9_1	-archive in/a11_x9.asn -outfmt 1
 a11_x9_0s4	-archive in/a11_x9.asn -sorthits 4
+# Rows from bfmix_nc_1 on (line DBID item bfmix, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archives: in/bfmix_nc.asn (= blastdb-ids-20261021/R/ad73/a11/fix3/p/o/nc.n.asn, blastp -subject of records whose Seq-aligns of one Bioseq are not adjacent under ids that do not match: NCBI's query-anchored rows of that Bioseq are one, and -sorthits 4 joins the hits it puts next to each other), in/bfmix_ncd.asn and in/bfmix_ncfb.asn (blastp -query ql -db in/db/bfmix_ncd or in/db/bfmix_ncfb -outfmt 11, run in this directory; makeblastdb -parse_seqids of gb||LOCN, sp|P99999.1|OTHER and gb|AB000001.1|LOCN, whose letters differ: NCBI shows the Seq-aligns of gb||LOCN in the hit of gb|AB000001.1|LOCN, each with its own record's letters and query-anchored rows, and the hit named after gb||LOCN where -sorthsps 4 puts its Seq-align first (bfmix_ncd, a11 review 4 S1); bfmix_ncfb joins the two hits that -sorthits 4 puts next to each other (a11 review 4 B1)). Each row failed on the code of item s7wk-a11 (refused by name, or other letters, rows or names).
+bfmix_nc_1	-archive in/bfmix_nc.asn -outfmt 1
+bfmix_nc_2	-archive in/bfmix_nc.asn -outfmt 2
+bfmix_nc_3	-archive in/bfmix_nc.asn -outfmt 3
+bfmix_nc_4	-archive in/bfmix_nc.asn -outfmt 4
+bfmix_nc_0s4	-archive in/bfmix_nc.asn -sorthits 4
+bfmix_nc_1s4	-archive in/bfmix_nc.asn -outfmt 1 -sorthits 4
+bfmix_ncfb_0s4	-archive in/bfmix_ncfb.asn -sorthits 4
+bfmix_ncd_0	-archive in/bfmix_ncd.asn
+bfmix_ncd_0h	-archive in/bfmix_ncd.asn -html
+bfmix_ncd_1	-archive in/bfmix_ncd.asn -outfmt 1
+bfmix_ncd_3	-archive in/bfmix_ncd.asn -outfmt 3
+bfmix_ncd_5	-archive in/bfmix_ncd.asn -outfmt 5
+bfmix_ncd_0p2	-archive in/bfmix_ncd.asn -sorthsps 2
+bfmix_ncfb_1s4	-archive in/bfmix_ncfb.asn -outfmt 1 -sorthits 4
+bfmix_ncd_0p4	-archive in/bfmix_ncd.asn -sorthsps 4
+bfmix_ncd_1p4	-archive in/bfmix_ncd.asn -outfmt 1 -sorthsps 4
+bfmix_ncd_15	-archive in/bfmix_ncd.asn -outfmt 15
+bfmix_ncd_16	-archive in/bfmix_ncd.asn -outfmt 16

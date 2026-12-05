@@ -1272,3 +1272,83 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
     masks.set_row_met(0, 1, query, Some(subject));
     assert_eq!(masks.row(0), None);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
+// The HSPs of two subjects of one Bioseq (blast_formatter's hits of one Bioseq under ids that do
+// not match, line DBID item bfmix): the merge keys them by that Bioseq (`Hsps::key_by_bioseq`),
+// so they take the rows, the order and the name (the first-added subject's) of one subject's.
+#[test]
+fn subjects_of_one_bioseq_share_its_rows() {
+    let probe = probe("qa", 1, &["s_twice", "s_c", "s_twice"]);
+    let first = (3, 73, "VL1SNTSFLSMADRA2FG3VG3IQ14NY9NQ7FE1KA6SE7");
+    let second = (11, 1, "15WN15DG8RH7GA2QDSDTD2PS3YINK1ND1HVSYSFFYMT1ETT-R-I-R-T-N-K-H-Y-W-S-R-Y-H-A-P-MLHWQNQSFLTMKDVANINQ2EQPY1RPQPEKEQ4");
+    let write = |second_subject: u32, keyed: bool, format: u8| {
+        let mut hsps = Hsps::default();
+        push_btop(&mut hsps, 0, first.0, first.1, first.2);
+        push_btop(&mut hsps, second_subject, second.0, second.1, second.2);
+        if keyed {
+            hsps.key_by_bioseq(|subject| Some(if subject == 2 { 0 } else { subject }));
+        }
+        let view = View {
+            identity: matches!(format, 1 | 3),
+            anchored: matches!(format, 1 | 2),
+            html: false,
+        };
+        let mut out = Vec::new();
+        write_section(&mut out, view, 60, &hsps, &probe).expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    for format in 1..=4 {
+        let keyed = write(2, true, format);
+        assert_eq!(keyed, write(0, false, format), "format {format}");
+        assert!(!keyed.contains("Subject_3"), "format {format}");
+        assert!(
+            write(2, false, format).contains("Subject_3"),
+            "format {format}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
+// An HSP of a database record that NCBI joins into another record's hit (blast_formatter, line
+// DBID item bfmix): `section_hsps` puts it in the hit's row and marks its own subject
+// (`Hsps::set_last_owner`); where the report's sequences give each subject its Bioseq, the merge
+// gives it its own subject's row (its name and letters), and where they give none (the search
+// programs), it stays in the hit's row.
+#[test]
+fn a_joined_record_takes_its_own_row_where_subjects_have_bioseqs() {
+    let probe = probe("qa", 1, &["s_twice", "s_c", "s_twice"]);
+    let first = (3, 73, "VL1SNTSFLSMADRA2FG3VG3IQ14NY9NQ7FE1KA6SE7");
+    let second = (11, 1, "15WN15DG8RH7GA2QDSDTD2PS3YINK1ND1HVSYSFFYMT1ETT-R-I-R-T-N-K-H-Y-W-S-R-Y-H-A-P-MLHWQNQSFLTMKDVANINQ2EQPY1RPQPEKEQ4");
+    let write = |hsps: &Hsps, format: u8| {
+        let view = View {
+            identity: matches!(format, 1 | 3),
+            anchored: matches!(format, 1 | 2),
+            html: false,
+        };
+        let mut out = Vec::new();
+        write_section(&mut out, view, 60, hsps, &probe).expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    let joined = |bioseq: fn(u32) -> Option<u32>| {
+        let mut hsps = Hsps::default();
+        push_btop(&mut hsps, 2, first.0, first.1, first.2);
+        push_btop(&mut hsps, 2, second.0, second.1, second.2);
+        hsps.set_last_owner(0);
+        hsps.key_by_bioseq(bioseq);
+        hsps
+    };
+    let rows = |subjects: [u32; 2]| {
+        let mut hsps = Hsps::default();
+        push_btop(&mut hsps, subjects[0], first.0, first.1, first.2);
+        push_btop(&mut hsps, subjects[1], second.0, second.1, second.2);
+        hsps
+    };
+    for format in 1..=4 {
+        let own = write(&joined(Some), format);
+        assert_eq!(own, write(&rows([2, 0]), format), "format {format}");
+        let hit = write(&joined(|_| None), format);
+        assert_eq!(hit, write(&rows([2, 2]), format), "format {format}");
+        assert_ne!(own, hit, "format {format}");
+    }
+}

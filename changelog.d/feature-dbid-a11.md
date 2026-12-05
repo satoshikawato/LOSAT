@@ -17,6 +17,5 @@
   record NCBI's scope chooses. LOSAT refused these archives (exit status 1). Where one record is then the subject
   of two hits of a query (ids of it that do not match), the pairwise report (`-outfmt 0`, also with `-html`)
   shows the two hits as NCBI does, also where they follow each other (LOSAT refused that). The query-anchored
-  formats (`1` to `4`) and the sorts of `-sorthits` and `-sorthsps` (`1` to `4`) of such an archive are refused by
-  name: LOSAT wrote the second hit's rows after the hits between them, where NCBI BLAST+ writes the rows of one
-  sequence together, and kept the hits apart where a sort puts them next to each other and NCBI BLAST+ joins them.
+  formats (`1` to `4`) and the sorts of `-sorthits` and `-sorthsps` (`1` to `4`) of such an archive give NCBI's
+  output too (see the entry of the query-anchored rows per sequence).

@@ -1519,11 +1519,14 @@ pub(super) fn refuse_unreportable(
                 &rows,
                 subject_titles,
                 parsed,
-                |s_idx| {
-                    subject_records.get(s_idx as usize).is_some_and(|subject| {
-                        crate::report::query_anchored::subject_is_query_record(record, subject)
-                    })
-                },
+                (
+                    |s_idx| {
+                        subject_records.get(s_idx as usize).is_some_and(|subject| {
+                            crate::report::query_anchored::subject_is_query_record(record, subject)
+                        })
+                    },
+                    |_| None,
+                ),
             )?;
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(
@@ -2192,9 +2195,7 @@ pub(super) fn described_subjects(
         args.num_descriptions,
         q_idx,
         rows,
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-        },
+        crate::report::pairwise::section_joins(parsed),
     )
 }
 

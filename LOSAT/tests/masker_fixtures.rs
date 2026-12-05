@@ -754,7 +754,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 44] = [
+const REFUSED_ROWS: [RefusedRow; 43] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -847,25 +847,18 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         ncbi_err: "GetFrame",
         losat_err: "the query frame on the minus strand of a query location of a local id",
     },
-    // One Bioseq the subject of two hits of a query (ids of it that do not match, NCBI's archive of
-    // a search of subject records it takes for one sequence): NCBI's query-anchored rows are per
-    // Bioseq (`CAlnMix`), and after a sort it joins hits whose ids match where they follow each
-    // other; LOSAT's hits stay the runs of the Seq-aligns (line DBID s7wk-a11 fix 3).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "a11_x9_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "two hits of one subject Bioseq",
-    },
+    // A hit whose Seq-aligns name its Bioseq by ids that do not all match the next hit's (NCBI's
+    // archive of a search of subject records it takes for one sequence, `gb||LOCN` and
+    // `emb|XY000002.2|LOCN`), under a sort: NCBI joins two hits that the sort puts next to each
+    // other by the ids of the Seq-aligns at their ends, which LOSAT's writer does not model
+    // (`refuse_mixed_ids_under_sort`, line DBID item bfmix).
     RefusedRow {
         program: "blast_formatter",
         name: "a11_x9_0s4",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of one subject Bioseq",
+        losat_err: "a hit whose Seq-aligns name its subject by several ids that match",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).

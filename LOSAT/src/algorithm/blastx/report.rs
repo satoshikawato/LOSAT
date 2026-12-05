@@ -994,13 +994,7 @@ fn write_pairwise(
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            records_parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
+                    crate::report::pairwise::section_joins(records_parsed),
                 ))
             },
             records_parsed,

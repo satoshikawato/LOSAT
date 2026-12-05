@@ -283,8 +283,10 @@ struct Mix {
     seqs: Vec<MixSeq>,
     /// `CAlnMixSequences::m_Seqs`, in order.
     order: Vec<SeqIx>,
-    /// `m_BioseqHandles`.
+    /// `m_BioseqHandles`, by the Bioseq of each key (`bioseqs`).
     by_key: BTreeMap<SeqKey, SeqIx>,
+    /// Each subject's Bioseq (`super::Hsps::key_by_bioseq`; empty: each subject its own).
+    bioseqs: std::collections::HashMap<u32, u32>,
     matches: Vec<MixMatch>,
     segs: Vec<MixSegment>,
     /// `m_DsCnt`.
@@ -396,16 +398,26 @@ impl Mix {
         self.segs[seg].start_its.insert(key, (seq, at));
     }
 
-    /// `x_IdentifyAlnMixSeq`: the sequence of `key`, added to `m_Seqs` when new.
+    /// The Bioseq of subject `subject` (`bioseqs`).
+    fn bioseq(&self, subject: u32) -> u32 {
+        self.bioseqs.get(&subject).copied().unwrap_or(subject)
+    }
+
+    /// `x_IdentifyAlnMixSeq`: the sequence of `key`'s Bioseq, added to `m_Seqs` when new; a new
+    /// one keeps `key` (the first handle of the Bioseq, `m_SeqId`: its letters, label and Seq-id).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
     fn identify(&mut self, key: SeqKey) -> SeqIx {
-        if let Some(&seq) = self.by_key.get(&key) {
+        let bioseq = match key {
+            SeqKey::Subject(subject) => SeqKey::Subject(self.bioseq(subject)),
+            SeqKey::Query => SeqKey::Query,
+        };
+        if let Some(&seq) = self.by_key.get(&bioseq) {
             return seq;
         }
         self.seqs.push(MixSeq::new(key));
         let seq = self.seqs.len() - 1;
-        self.by_key.insert(key, seq);
+        self.by_key.insert(bioseq, seq);
         self.order.push(seq);
         seq
     }
@@ -457,7 +469,8 @@ impl Mix {
         let (subject, segments) = (hsp.subject, hsp.segments);
         let preserve_rows = flags == AddFlags::PreserveRows;
         let query_bioseq = self.query_bioseq;
-        let subject_key = if !preserve_rows && query_bioseq == Some(subject) {
+        let of_query = query_bioseq.is_some_and(|query| self.bioseq(query) == self.bioseq(subject));
+        let subject_key = if !preserve_rows && of_query {
             SeqKey::Query
         } else {
             SeqKey::Subject(subject)
@@ -482,7 +495,7 @@ impl Mix {
             };
             if preserve_rows && self.seqs[seq].row_idx == -1 {
                 self.seqs[seq].row_idx = row as i32;
-                if row == 1 && query_bioseq == Some(subject) {
+                if row == 1 && of_query {
                     // The query's `m_AnotherRow`.
                     self.seqs[seq].child_idx = 1;
                     self.seqs[seq].ds_idx = self.ds_cnt;
@@ -1409,6 +1422,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         seqs: Vec::new(),
         order: Vec::new(),
         by_key: BTreeMap::new(),
+        bioseqs: hsps.bioseqs.clone(),
         matches: Vec::new(),
         segs: Vec::new(),
         ds_cnt: 0,

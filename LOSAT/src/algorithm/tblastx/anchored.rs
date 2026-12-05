@@ -199,13 +199,7 @@ pub(crate) fn refuse_pairwise_reports(
         Ok(crate::report::x_pairwise_par::QueryGroup::sorted(
             &indexed,
             &[],
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    joined,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            crate::report::pairwise::section_joins(joined),
             sort,
             true,
         )

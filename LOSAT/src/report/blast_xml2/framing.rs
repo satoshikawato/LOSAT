@@ -207,6 +207,15 @@ impl SideFileParts {
         }
     }
 
+    /// Whether the parts' `pieces` are written (`ostream::SideFileWriter::takes_pieces`): a
+    /// report made whole builds them only for such a file (`Xml2Document::write`).
+    fn takes_pieces(&self) -> bool {
+        match self {
+            SideFileParts::Whole(_) => false,
+            SideFileParts::File(writer) => writer.takes_pieces(),
+        }
+    }
+
     /// After a failed `part`: the bytes of the part NCBI's object stream had written before the
     /// failing write (`ostream::SideFileWriter::posted_before_failure`); `None` where no write of
     /// NCBI's is modelled (side files that are no files of their own, a library call's).
@@ -814,41 +823,41 @@ impl<F: SideFiles> Xml2Document<F> {
         }
     }
 
-    /// `x_WriteXML2`: one report into the stream (after its separator, `separator`) or its own
-    /// file, its posts after the bytes of the output before them (a side file's after the output
-    /// so far). A side file whose report threw is written up to the failing byte, and the
-    /// exception ends the run after the report's posts (`DocumentPosts::ends_run`, handed back by
-    /// the writer of the posts; the master file stays empty: `epilog` writes no end).
+    /// `x_WriteXML2`: one report made whole (a held one) into the stream (after its separator,
+    /// `separator`) or its own file, as a report written in parts is written: its one part, the
+    /// last (`report_part`), and its end (`end_report`). A side file's posts keep their order at
+    /// the output's place before them, then `Close`'s chain; a side file whose report threw is
+    /// written up to the failing byte, and the exception ends the run after the report's posts
+    /// (`DocumentPosts::ends_run`, handed back by the writer of the posts; the master file stays
+    /// empty: `epilog` writes no end).
     fn write(&mut self, report: &[u8], made: MadeReport, out: &mut Vec<u8>) -> Result<()> {
+        use crate::report::ostream::{report_pieces, Site};
         let MadeReport { posts, ends_run } = made;
         if !self.kind.is_files() {
             debug_assert!(ends_run.is_none(), "16 and 15 catch their exceptions");
-            // The report written whole: its one part, the last.
             let site = self.begin_report(out);
-            let pieces = crate::report::ostream::report_pieces(site, report);
+            let pieces = report_pieces(site, report);
             self.report_part(report, pieces, &[], posts, true, out)?;
             return self.end_report(out, None);
         }
-        self.written += 1;
-        // A side file's posts only keep their order: at the output's place before them.
-        let base = out.len();
-        self.posts.posts.extend(
-            posts
-                .into_iter()
-                .map(|post| DocumentPost { at: base, ..post }),
-        );
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
-        // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:770-774
-        // A side file's write that fails is a `CArgException`, caught by the application
-        // (blast_app_util.hpp:177-180): "Command line argument error: " and the message, exit
-        // status 1. The side files written before stay, and the master file stays empty (no
-        // epilog).
-        self.files.write_file(self.written, report)?;
-        if let Some(exception) = ends_run {
-            self.posts.ends_run = Some(exception);
-        }
-        Ok(())
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-777
+        // The side file is opened (a failure is a `CArgException`, caught by the application,
+        // blast_app_util.hpp:177-180: "Command line argument error: " and the message, exit
+        // status 1; the side files written before stay, the master file stays empty), then the
+        // report is filled (its posts) and serialized to it.
+        self.begin_report_in_parts(out)?;
+        // NCBI's writes of the report's object stream, where the side file writes them.
+        let pieces = match &self.side {
+            Some(side) if side.takes_pieces() => report_pieces(
+                Site::Xml2Report {
+                    json: !self.kind.is_xml(),
+                },
+                report,
+            ),
+            _ => Vec::new(),
+        };
+        self.report_part(report, pieces, &[], posts, true, out)?;
+        self.end_report(out, ends_run)
     }
 
     /// The start of a report of outfmt 16 or 15 on the output stream (`write`, or a report
@@ -975,7 +984,19 @@ impl<F: SideFiles> Xml2Document<F> {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:728-742
             // The object stream's `Close` (its `unique_ptr`'s end) comes after the report's
             // serialization and its posts.
-            if let Some(text) = side.finish()? {
+            let in_pieces = side.takes_pieces();
+            let chain = match side.finish() {
+                Ok(chain) => chain,
+                // A `Close` that failed where no chain of NCBI's is posted (blast_formatter's
+                // side file) ends the run after the report's posts, as a failed part does
+                // (`report_part`); a library call's ends it at once, as its failed part does.
+                Err(error) if in_pieces => {
+                    self.posts.failed = Some(error.downcast::<crate::cli::NativeError>()?);
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(text) = chain {
                 self.posts.posts.push(DocumentPost {
                     at: out.len(),
                     text,
@@ -1019,9 +1040,9 @@ impl<F: SideFiles> Xml2Document<F> {
                 None => self.write(&pending, made, out)?,
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
-            // No `catch`: the held report's exception leaves `PrintEpilog` before the document's
-            // end (the master file stays empty).
-            if self.posts.ends_run.is_some() {
+            // No `catch`: the held report's exception, or its side file's failed write, leaves
+            // `PrintEpilog` before the document's end (the master file stays empty).
+            if self.posts.ends_run.is_some() || self.posts.failed.is_some() {
                 return Ok(());
             }
         }

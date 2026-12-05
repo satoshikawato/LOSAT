@@ -3650,7 +3650,9 @@ impl<W: std::io::Write> SideFileWriter<W> {
     ) -> anyhow::Result<()> {
         let pieces = if self.in_pieces { pieces() } else { Vec::new() };
         self.part(document, &pieces)?;
-        // A report written whole after its posts (a held one): `Close`'s chain now.
+        // A report written whole, after the posts of its making (blastx's held side files at
+        // their release; a report of the framing goes through `part` and `finish`, which hand
+        // the chain to the report's posts): `Close`'s chain now.
         match self.finish()? {
             Some(chain) => post_close_chain(&chain),
             None => Ok(()),
@@ -3696,6 +3698,12 @@ impl<W: std::io::Write> SideFileWriter<W> {
                 Ok(())
             }
         }
+    }
+
+    /// Whether the parts' pieces are written (the command line's process): without them each
+    /// part is one write and the pieces need not be made.
+    pub(crate) fn takes_pieces(&self) -> bool {
+        self.in_pieces
     }
 
     /// After `part` failed: the bytes of the part that NCBI's object stream had written before

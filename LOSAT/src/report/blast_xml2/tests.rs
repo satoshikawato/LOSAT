@@ -2652,10 +2652,10 @@ fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
 
 #[test]
 fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_whole() {
-    // A report of 16 and one of 15 handed whole (`Xml2Document::report`) and handed in parts of
-    // three of its buffer's writes each (`begin_report`, `report_part`, `end_report`): the same
-    // output, the same insertions, region and flush, the same posts (one at the report's start,
-    // two in a part, one at its end).
+    // A report of 16 and one of 15 made whole (`report_with`: its one part, the last) and
+    // handed in parts of three of its buffer's writes each (`begin_report`, `report_part`,
+    // `end_report`): the same output, the same insertions, region and flush, the same posts (one
+    // at the report's start, two in a part, one at its end).
     use crate::report::blast_xml::writer::DocumentPost;
     use crate::report::ostream::{report_pieces, Site};
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
@@ -3080,11 +3080,13 @@ fn side_files_that_take_a_report_whole_get_a_report_in_one_part_without_a_copy()
 }
 
 /// The side files of `FsSideFiles` written as the command line's process writes them
-/// (`ostream::SideFileWriter` with NCBI's pieces, the posts of BLASTP's stream), or each to
+/// (`ostream::SideFileWriter` with NCBI's pieces, the posts of `program`'s stream), or each to
 /// `/dev/full` where `full`.
 struct PieceFiles {
     files: super::files::FsSideFiles,
     full: bool,
+    /// The run's search program (`ostream::RUN_PROGRAM`); `None` is blast_formatter's.
+    program: Option<&'static str>,
 }
 
 impl SideFiles for PieceFiles {
@@ -3103,7 +3105,7 @@ impl SideFiles for PieceFiles {
             std::fs::File::create(self.files.path(n))?
         };
         Ok(framing::SideFileParts::File(
-            crate::report::ostream::SideFileWriter::new(file, true, Some("BLASTP")),
+            crate::report::ostream::SideFileWriter::new(file, true, self.program),
         ))
     }
 }
@@ -3159,6 +3161,7 @@ fn a_side_file_written_in_ncbis_pieces_is_the_file_of_a_library_call() {
                     Box::new(PieceFiles {
                         files: fs,
                         full: false,
+                        program: Some("BLASTP"),
                     })
                 } else {
                     Box::new(fs)
@@ -3199,6 +3202,101 @@ fn a_side_file_written_in_ncbis_pieces_is_the_file_of_a_library_call() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The side files of `FsSideFiles` written as the command line's process writes them, each to a
+/// datagram socket whose other end (`received`) keeps every write to the device as one datagram.
+struct RecordedFiles {
+    files: super::files::FsSideFiles,
+    received: std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixDatagram>>>,
+}
+
+impl SideFiles for RecordedFiles {
+    fn create(&mut self, n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        self.files.create(n)
+    }
+
+    fn listed(&self, n: u32) -> Vec<u8> {
+        self.files.listed(n)
+    }
+
+    fn open_parts(&mut self, _n: u32) -> anyhow::Result<framing::SideFileParts> {
+        let (device, received) = std::os::unix::net::UnixDatagram::pair()?;
+        self.received.lock().unwrap().push(received);
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(device));
+        Ok(framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::new(file, true, Some("BLASTP")),
+        ))
+    }
+}
+
+/// A device that keeps the size of each write (a gathered one as one).
+#[derive(Clone, Default)]
+struct WriteSizes(std::rc::Rc<std::cell::RefCell<Vec<usize>>>);
+
+impl std::io::Write for WriteSizes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let n = bufs.iter().map(|buf| buf.len()).sum();
+        self.0.borrow_mut().push(n);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_side_file_written_in_parts_makes_the_device_writes_of_its_report_made_whole() {
+    // M-F3b S4b review L3: the device writes of a report of 14 or 13 that the command line writes
+    // in parts (`SideFileWriter` fed the pieces of `ReportParts`, at the report's end or after
+    // each `Hit`) are those of the same report made whole (`FsSideFiles::write_file`'s pieces:
+    // `xml_pieces`, `json_pieces`): the same sizes, in order.
+    use crate::report::serial::out_buffer::{json_pieces, xml_pieces};
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        for (case, hit) in &SIDE_CASES[..2] {
+            for drain in [false, true] {
+                let received = std::sync::Arc::default();
+                let files = RecordedFiles {
+                    files: super::files::FsSideFiles::new(std::path::Path::new("o.out"), kind),
+                    received: std::sync::Arc::clone(&received),
+                };
+                let (document, _) = hits_report_to(kind, 70, *hit, drain, Box::new(files));
+                assert!(document.failed.is_empty() && document.ends_run.is_empty());
+                let received = std::mem::take(&mut *received.lock().unwrap());
+                let [socket] = &received[..] else {
+                    panic!("{kind:?} {case}: {} files", received.len());
+                };
+                socket.set_nonblocking(true).unwrap();
+                let (mut report, mut sizes) = (Vec::new(), Vec::new());
+                let mut buffer = vec![0; 1 << 20];
+                while let Ok(n) = socket.recv(&mut buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    report.extend_from_slice(&buffer[..n]);
+                    sizes.push(n);
+                }
+                assert!(sizes.len() > 2, "{kind:?} {case} {drain}: {sizes:?}");
+                let pieces = if kind == Xml2Kind::Files14 {
+                    xml_pieces(&report, super::writer::is_string_element)
+                } else {
+                    json_pieces(&report)
+                };
+                let device = WriteSizes::default();
+                let mut writer =
+                    crate::report::ostream::SideFileWriter::new(device.clone(), true, None);
+                writer.part(&report, &pieces).unwrap();
+                assert!(writer.finish().unwrap().is_none());
+                assert_eq!(sizes, *device.0.borrow(), "{kind:?} {case} {drain}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_failing_write() {
     // M-F3b S4 review M1: a 14 side file on a full device fails at its first device write (NCBI's
@@ -3220,6 +3318,7 @@ fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_fa
         let files = PieceFiles {
             files: super::files::FsSideFiles::new(&dir.join("o.out"), kind),
             full,
+            program: Some("BLASTP"),
         };
         hits_report_to(kind, 70, hit, drain, Box::new(files))
     };
@@ -3244,6 +3343,119 @@ fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_fa
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A report of 14 with `hits` `Hit`s on `/dev/full` (`PieceFiles` of `program`), held (`-subject`)
+/// or not, with a post at its start and one at its end: the document's posts and the master's
+/// bytes the run's end added after the report.
+fn report_on_a_full_device(
+    delayed: bool,
+    program: Option<&'static str>,
+    hits: usize,
+) -> (Vec<u8>, crate::report::blast_xml::DocumentPosts, Vec<u8>) {
+    use crate::report::blast_xml::writer::DocumentPost;
+    let mut report = Vec::new();
+    let mut enc = XmlEncoder::xml2_report(&mut report);
+    hits_document(&mut enc, hits, |_| None, |_| {}, |_| {});
+    let posts: Vec<DocumentPost> = [(0, "start"), (report.len(), "end")]
+        .into_iter()
+        .map(|(at, text)| DocumentPost {
+            at,
+            text: format!("post at the {text}\n").into_bytes(),
+            cerr: false,
+        })
+        .collect();
+    let kind = Xml2Kind::Files14;
+    let files = PieceFiles {
+        files: super::files::FsSideFiles::new(std::path::Path::new("/dev/null/o.out"), kind),
+        full: true,
+        program,
+    };
+    let mut doc = Xml2Document::with_files(kind, delayed, files);
+    let mut master = Vec::new();
+    doc.start(&mut master);
+    report_with(&mut doc, &mut master, |_, made| {
+        made.extend_from_slice(&report);
+        Ok(framing::MadeReport {
+            posts,
+            ends_run: None,
+        })
+    })
+    .unwrap();
+    let mut written = doc.take_posts();
+    let before = master.len();
+    if delayed {
+        // The held report is written at the run's end.
+        assert!(written.posts.is_empty() && written.failed.is_none());
+        doc.epilog(&mut master).unwrap();
+        written = doc.take_posts();
+    }
+    (report, written, master.split_off(before))
+}
+
+#[test]
+fn a_held_side_file_posts_the_reports_posts_before_closes_chain_and_its_write_fault() {
+    // M-F3b S4b review M1 (NCBI BLAST+ 2.17.0: `blastn -query xb_qn_c01first.fna -subject
+    // xb_sn_clean.fna -outfmt 14`, the query title's control character, the side file on a full
+    // device; F3/tmp/rms4b/probe/run4.sh): a held report (`-subject`) is written as one written in
+    // parts. Shorter than NCBI's file buffer, it fails at `Close` alone: the report's posts
+    // (803.7) come before `Close`'s chain, and the run goes on to the master file. Longer, it fails
+    // at the write of a piece (802.5, exit status 0): the posts made before that piece stay, and
+    // the master file stays empty.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let (report, written, master) = report_on_a_full_device(true, Some("BLASTP"), 2);
+    assert!(report.len() < 8_190, "{}", report.len());
+    let chain = crate::report::ostream::close_failure_posts("BLASTP", report.len()).concat();
+    let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(
+        texts,
+        [
+            &b"post at the start\n"[..],
+            b"post at the end\n",
+            &chain[..]
+        ]
+    );
+    assert!(written.failed.is_none() && written.ends_run.is_none());
+    assert!(master.ends_with(b"</BlastXML2>\n"), "{master:?}");
+    let (report, written, master) = report_on_a_full_device(true, Some("BLASTP"), 300);
+    assert!(report.len() > 3 * 8_192, "{}", report.len());
+    let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(texts, [&b"post at the start\n"[..]]);
+    let failed = written.failed.expect("the write fault ends the run");
+    assert_eq!(failed.exit, 0);
+    let message = String::from_utf8_lossy(&failed.message);
+    assert!(
+        message.contains("(802.5)") && message.contains("write fault"),
+        "{message}"
+    );
+    assert!(master.is_empty(), "{master:?}");
+}
+
+#[test]
+fn blast_formatters_failed_side_file_ends_the_run_after_the_posts_made_before_it() {
+    // M-F3b S4b review L2: blast_formatter's side file (no stream of NCBI's posts its failure,
+    // `side_file_write_error`) keeps the report's posts made before its failed write, whether a
+    // piece's write fails (a long report) or `Close` alone does (a short one), held or not.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let error = crate::cli::NativeError::write_failure();
+    for delayed in [false, true] {
+        for (hits, kept) in [(2, 2), (300, 1)] {
+            let (_, written, master) = report_on_a_full_device(delayed, None, hits);
+            let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+            let posts: [&[u8]; 2] = [b"post at the start\n", b"post at the end\n"];
+            assert_eq!(texts, posts[..kept], "delayed {delayed}, {hits} hits");
+            let failed = written.failed.expect("the failed write ends the run");
+            assert_eq!(
+                (failed.exit, failed.message),
+                (error.exit, error.message.clone())
+            );
+            assert!(written.ends_run.is_none() && master.is_empty());
+        }
+    }
+}
+
 #[test]
 fn a_side_file_whose_close_alone_fails_posts_closes_chain_after_the_reports_posts() {
     // M-F3b S4 review M2: a 14 report shorter than NCBI's file buffer on a full device fails only
@@ -3261,7 +3473,11 @@ fn a_side_file_whose_close_alone_fails_posts_closes_chain_after_the_reports_post
     let kind = Xml2Kind::Files14;
     let fs = || super::files::FsSideFiles::new(&dir.join("o.out"), kind);
     let run = |full: bool, drain: bool| {
-        let files = PieceFiles { files: fs(), full };
+        let files = PieceFiles {
+            files: fs(),
+            full,
+            program: Some("BLASTP"),
+        };
         hits_report_to(kind, 5, SIDE_CASES[1].1, drain, Box::new(files))
     };
     let (written, _) = run(false, false);

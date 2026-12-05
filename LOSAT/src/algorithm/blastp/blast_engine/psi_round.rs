@@ -364,14 +364,15 @@ struct RoundsRun<'r> {
 }
 
 /// What the search of round `round` of a query has of the run's PSSM table vectors (`spare`): its
-/// table is built on them, and given back after its preliminary stage where the plan lets a later
-/// round run (`IterationState::has_more_iterations` after this round); the table of a query's last
-/// possible round is freed there. No NCBI counterpart (NCBI builds and frees a table per round):
-/// memory only; the tables are the same.
-fn round_tables(spare: &Arc<PssmTableSpare>, plan: &PsiRoundPlan, round: u32) -> RoundTables {
+/// table is built on them, and given back after its preliminary stage where the run's
+/// `-num_iterations` (`num_iterations`, 0 until convergence) lets a later round run
+/// (`IterationState::has_more_iterations` after this round); the table of a query's last possible
+/// round is freed there. No NCBI counterpart (NCBI builds and frees a table per round): memory
+/// only; the tables are the same.
+fn round_tables(spare: &Arc<PssmTableSpare>, num_iterations: u32, round: u32) -> RoundTables {
     RoundTables {
         spare: Arc::clone(spare),
-        keep: plan.num_iterations == 0 || round < plan.num_iterations,
+        keep: num_iterations == 0 || round < num_iterations,
     }
 }
 
@@ -1384,7 +1385,7 @@ fn search_delta_batch(
                 .get(query)
                 .map(|_| &query_records[ordinal]),
         )?;
-        round_args.round_tables = Some(round_tables(pssm_tables, plan, 1));
+        round_args.round_tables = Some(round_tables(pssm_tables, plan.num_iterations, 1));
         // The run's first round-1 search starts here (`refuse_at_round_one`).
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args)?;
@@ -2068,7 +2069,8 @@ fn run_queries(
                             cdd_query.as_ref(),
                             delta.and(placement).map(|_| record),
                         )?;
-                        round_args.round_tables = Some(round_tables(&pssm_tables, plan, round));
+                        round_args.round_tables =
+                            Some(round_tables(&pssm_tables, plan.num_iterations, round));
                         // deltablast writes its one batch strategy request before round 1 and
                         // notes the batch's searched space once after its rounds (`run_queries`).
                         if delta.is_some() {

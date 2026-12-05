@@ -47,3 +47,23 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
     assert!(included(-3.5, 0.002));
     assert!(!included(f64::NAN, 0.002));
 }
+
+// A round gives its table's vectors back to the run's (one set for all rounds) only where a later
+// round of its query may run: not the last round of `-num_iterations`, every round with 0 (until
+// convergence), no round of a one-round run.
+#[test]
+fn a_round_keeps_its_table_vectors_only_where_a_later_round_may_run() {
+    let spare = Arc::new(PssmTableSpare::default());
+    let keeps = |num_iterations: u32| -> Vec<bool> {
+        (1..=4)
+            .map(|round| {
+                let tables = round_tables(&spare, num_iterations, round);
+                assert!(Arc::ptr_eq(&tables.spare, &spare));
+                tables.keep
+            })
+            .collect()
+    };
+    assert_eq!(keeps(1), [false, false, false, false]);
+    assert_eq!(keeps(3), [true, true, false, false]);
+    assert_eq!(keeps(0), [true, true, true, true]);
+}

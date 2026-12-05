@@ -5,7 +5,7 @@
 //! against CDD v3.22, the data files are CDD v3.22 cut to the rows the archives reach). A `compare` case gives NCBI's standard output, standard
 //! error and exit status (and the `-o` file `out.txt` and the `-logfile` file `log.txt`), a `linux`
 //! case so on Linux, a `device` case so on Linux with a stream on a device that fails (a closed
-//! pipe ends LOSAT with exit status 0 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
+//! pipe ends LOSAT with `BLAST failed to write output` and exit status 6 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
 //! (exit 1, the
 //! last line of standard error `Error: ... is not supported by LOSAT's rpsbproc...`, standard
 //! output cut at a line end) with the bytes of `refused/` (LOSAT's own; README.md); a `widened`

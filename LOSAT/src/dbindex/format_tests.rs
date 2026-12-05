@@ -66,7 +66,7 @@ fn super_headers_and_volume_counts_read_as_ncbi() {
 }
 
 #[test]
-fn super_header_save_reports_closed_pipe_and_ignores_other_write_errors() {
+fn super_header_save_tells_a_closed_pipe_from_a_failed_write() {
     struct FailWriter(std::io::ErrorKind);
     impl std::io::Write for FailWriter {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {

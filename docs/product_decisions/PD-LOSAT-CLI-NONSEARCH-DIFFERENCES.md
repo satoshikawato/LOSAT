@@ -795,7 +795,7 @@ BLAST+.
    `volume_and_idmap_named_fifos_stop_at_once`,
    `volume_fifo_matches_ncbi_partial_bytes_and_stat_progress`), `makembindex/tests.rs`
    (`show_filters_on_a_closed_pipe_ends_silently`), `dbindex/format_tests.rs`
-   (`super_header_save_reports_closed_pipe_and_ignores_other_write_errors`),
+   (`super_header_save_tells_a_closed_pipe_from_a_failed_write`),
    `tests/makeprofiledb_closed_pipe.rs` (`fresh_build_completes_with_a_closed_stdout_pipe`,
    `overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db`,
    `overwrite_with_regular_logfile_or_dev_full_completes`,

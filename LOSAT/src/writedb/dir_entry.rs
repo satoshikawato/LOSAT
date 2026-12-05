@@ -122,12 +122,12 @@ pub(crate) fn rename_overwrite(src: &Path, dst: &Path) -> Rename {
     if crate::report::run_files::check_disk_path(src).is_err() {
         return Rename::NoSource;
     }
-    if crate::report::run_files::check_disk_path(dst).is_err() {
-        return Rename::Failed;
-    }
     let Some(src_type) = entry_type(src) else {
         return Rename::NoSource;
     };
+    if crate::report::run_files::check_disk_path(dst).is_err() {
+        return Rename::Failed;
+    }
     #[cfg(unix)]
     if src_type.is_file() && std::fs::hard_link(src, dst).is_ok() && remove_entry(src) {
         return Rename::Done;

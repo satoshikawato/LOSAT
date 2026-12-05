@@ -2139,6 +2139,101 @@ enum LoaderShown {
     Ordinal(OrdinalShown),
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-66
+/// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`): the
+/// sequences that LOSAT shows for the Seq-align ids that NCBI's scope asks its two BLAST database
+/// data loaders for through the run (the main reports' subjects, `ListedTitles::domain_shown`;
+/// the domain sections' hits, `ListedTitles::section_shown`), by NCBI's Seq-id handle
+/// (`db_subject::handle_key`). The scope takes two ids of one handle for one Seq-id and serves for
+/// both the Bioseq that it loaded first, while a loader's test of an id compares it as it is: a
+/// PDB molecule name's case counts there (`CPDB_seq_id::Match`), not in the handle
+/// (`CSeq_id_PDB_Info::Normalize`). So `pdb|2xyz|B` of `-db`, which the domain database's
+/// `pdb|2XYZ|B` does not answer, and that domain hit show one sequence in NCBI's reports: `-db`'s
+/// where the main report's prefetch loads it first, the domain sequence where the domain section
+/// is formatted first (probes `pr.dm2.*`, `pp.dm3.*`, `pq.dmb1.*` of review 3b of line DBID item
+/// dlz). The domain loader's data source, which the scope asks first (priority 9), also answers
+/// each later ask by the ids of a Bioseq that it has loaded, which are those of the definition line
+/// that it builds the Bioseq from, not the Seq-align id alone: a domain hit
+/// `sp|P00002.1|MAIN2|pdb|2XYZ|B` answers `-db`'s `pdb|2xyz|B` where the domain section is
+/// formatted first, and the PSSM of `-num_iterations 2` reads it after the main report's prefetch
+/// (where NCBI's `GetBioseq` throws; probes `px.dm7.*` of line DBID item dlzpdb); `-db`'s loader is
+/// asked only where the domain's declines (`py.dm2.*`: EQUAL). LOSAT refuses by name where two asks
+/// of one handle are answered by different sequences, whichever the scope loads first (`ask_joins`;
+/// NCBI's data sources keep their Bioseqs through the run), but for two asks of one kind of call
+/// that its own database answers, whose walk owns them (`report::db_subject::ScopeWalk`).
+#[derive(Debug, Default)]
+pub(super) struct LoaderAnswers {
+    by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<LoaderAsk>>,
+}
+
+/// One ask of `LoaderAnswers`: the kind of call that asked and the sequence that answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LoaderAsk {
+    /// Whether a domain section asked (`section_shown`), else a main report (`domain_shown`).
+    section: bool,
+    /// Whether the domain database's sequence answered, else `-db`'s.
+    domain: bool,
+    /// The answering sequence's ordinal id in its database.
+    ordinal: u32,
+}
+
+impl LoaderAsk {
+    /// Whether the asking call's own database answered (a main report's subject by `-db`, a
+    /// domain hit by the domain database).
+    fn own(self) -> bool {
+        self.section == self.domain
+    }
+
+    /// The answering sequence, in the words of LOSAT's refusals: `domain` is the domain
+    /// database, `main` `-db`.
+    fn sequence(self, (domain, main): (&BlastpDatabase, &BlastpDatabase)) -> String {
+        match self.domain {
+            true => format!(
+                "the domain database's sequence {}",
+                domain.seqdb().oid(self.ordinal)
+            ),
+            false => format!("-db's sequence {}", main.seqdb().oid(self.ordinal)),
+        }
+    }
+}
+
+impl LoaderAnswers {
+    /// Records that `ask` answered the ids `ids` (the Seq-align id, and where the domain database
+    /// answers, the ids of the Bioseq that its loader builds), and returns the first of them with
+    /// an earlier ask of its handle that another sequence answered, where the two are not both of
+    /// one kind of call answered by its own database. An id without a handle of its own (a `giim`
+    /// id, a Textseq-id with neither accession nor name) joins no other.
+    fn ask_joins<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
+        ask: LoaderAsk,
+    ) -> Option<(&'a crate::seqid::ParsedSeqId, LoaderAsk)> {
+        let keyed: Vec<_> = ids
+            .into_iter()
+            .filter_map(|id| Some((id, crate::report::db_subject::handle_key(id)?)))
+            .collect();
+        for &(id, key) in &keyed {
+            let earlier = self.by_handle.get(&key).and_then(|asks| {
+                asks.iter().copied().find(|&earlier| {
+                    (earlier.domain, earlier.ordinal) != (ask.domain, ask.ordinal)
+                        && !(earlier.section == ask.section && earlier.own() && ask.own())
+                })
+            });
+            if let Some(earlier) = earlier {
+                return Some((id, earlier));
+            }
+        }
+        for (_, key) in keyed {
+            let asks = self.by_handle.entry(key).or_default();
+            if !asks.contains(&ask) {
+                asks.push(ask);
+            }
+        }
+        None
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
 /// deltablast's `-show_domain_hits`: the domain sequence without parsed Seq-ids that NCBI's scope
 /// gives for the `gnl|BL_ORD_ID|<OID>` of a reported `-db` subject without them (probe `nn` of
@@ -2346,13 +2441,17 @@ impl ListedTitles<'_> {
     /// probe `u8b`), and where the scope of one query that reports or reads the subject finds a
     /// query for the id and that of another does not (`queries_finding`). A subject that the
     /// scope of every query reporting or reading it finds as a query is the query's
-    /// (`found_keys`).
+    /// (`found_keys`). Each subject that a loader answers is an ask of the run's `answers`
+    /// (`LoaderAnswers`), refused where one of its handle shows another sequence
+    /// (`joined_ask`).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         (prefetched, after): (&[Vec<usize>], &[Vec<usize>]),
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
+        answers: &std::sync::Mutex<LoaderAnswers>,
     ) -> Result<DomainShown> {
+        let mut answers = answers.lock().expect("deltablast's loader answers");
         let mut shown = Vec::new();
         let mut ordinals = Vec::new();
         let mut ranks = Self::reported(hit_lists);
@@ -2436,7 +2535,27 @@ impl ListedTitles<'_> {
                 utf8_posted,
                 ("the domain database", "domain sequence"),
             );
-            match self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)? {
+            let served = self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)?;
+            let ordinal = match &served {
+                Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
+                Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
+                None => self.listed.ordinals[rank],
+            };
+            let ask = LoaderAsk {
+                section: false,
+                domain: served.is_some(),
+                ordinal,
+            };
+            let held = match &served {
+                Some(LoaderShown::Bioseq(bioseq)) => bioseq.record.bioseq_defline().ids.as_slice(),
+                _ => &[],
+            };
+            self.joined_ask(
+                &mut answers,
+                (rank, std::iter::once(id).chain(held), ask),
+                (domain, main),
+            )?;
+            match served {
                 Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
                 Some(LoaderShown::Ordinal(sequence)) => ordinals.push((rank, sequence)),
                 None => {}
@@ -2473,12 +2592,16 @@ impl ListedTitles<'_> {
     /// subjects of the section's hit lists `hit_lists`, by rank, with `-db`'s sequence's record
     /// (`domain`, the domain database; `main`, `-db`). A subject that the scope of every query
     /// reporting it finds as a query is the query's; LOSAT refuses by name where only some do,
-    /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`).
+    /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`). Each hit that a loader
+    /// answers is an ask of the run's `answers` (`LoaderAnswers`), refused where one of its handle
+    /// shows another sequence (`joined_ask`).
     pub(super) fn section_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
+        answers: &std::sync::Mutex<LoaderAnswers>,
     ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
+        let mut answers = answers.lock().expect("deltablast's loader answers");
         let mut shown = Vec::new();
         let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
@@ -2512,6 +2635,23 @@ impl ListedTitles<'_> {
             }
             let ordinal = self.listed.ordinals[rank];
             let read = shared::scope_bioseq(domain.seqdb(), ordinal, subject, self.program)?;
+            if read.bioseq {
+                let ask = LoaderAsk {
+                    section: true,
+                    domain: true,
+                    ordinal,
+                };
+                let held = &subject.bioseq_defline().ids;
+                self.joined_ask(
+                    &mut answers,
+                    (
+                        rank,
+                        std::iter::once(subject.alignment_id()).chain(held),
+                        ask,
+                    ),
+                    (domain, main),
+                )?;
+            }
             if read.bioseq || read.throws {
                 continue;
             }
@@ -2549,6 +2689,12 @@ impl ListedTitles<'_> {
             if let Some(LoaderShown::Bioseq(bioseq)) =
                 self.loader_shown(loader, (rank, Some(subject), id), &refuse, &mut faults)?
             {
+                let ask = LoaderAsk {
+                    section: true,
+                    domain: false,
+                    ordinal: bioseq.ordinal(),
+                };
+                self.joined_ask(&mut answers, (rank, [id], ask), (domain, main))?;
                 shown.push((rank, bioseq));
             }
         }
@@ -2563,6 +2709,45 @@ impl ListedTitles<'_> {
             return Err(shared::batch_loads_error(query, error));
         }
         Ok(shown)
+    }
+
+    /// `LoaderAnswers::ask_joins` of the ask `ask` for the ids `ids` of the subject of rank `rank`
+    /// (its Seq-align id, then those of the domain Bioseq that answers it; `domain_shown`,
+    /// `section_shown`; `databases`, the domain database and `-db`): LOSAT's refusal where an
+    /// earlier ask of one of their handles shows another sequence, whichever of the two NCBI's
+    /// scope loads first.
+    fn joined_ask<'a>(
+        &self,
+        answers: &mut LoaderAnswers,
+        (rank, ids, ask): (
+            usize,
+            impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
+            LoaderAsk,
+        ),
+        databases: (&BlastpDatabase, &BlastpDatabase),
+    ) -> Result<()> {
+        let Some((id, earlier)) = answers.ask_joins(ids, ask) else {
+            return Ok(());
+        };
+        let mut text = Vec::new();
+        crate::seqid::label::fasta(id, &mut text);
+        Err(shared::parsed_refusal(
+            self.oid(rank),
+            &format!(
+                "in {} is shown as {}, whose id {} NCBI BLAST+'s scope takes for one Seq-id with \
+                 an id for which LOSAT shows {} (deltablast -show_domain_hits: NCBI BLAST+ shows \
+                 for both the sequence that its scope loads first)",
+                if ask.section {
+                    "the domain database"
+                } else {
+                    "-db"
+                },
+                ask.sequence(databases),
+                String::from_utf8_lossy(&text),
+                earlier.sequence(databases),
+            ),
+            self.program,
+        ))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424

@@ -1,8 +1,14 @@
-- `deltablast -show_domain_hits` with a `-rpsdb` that is not `-db`: where two ids that NCBI BLAST+'s scope takes for
-  one Seq-id are shown in one run as different sequences, such as a domain section's hit `pdb|2XYZ|B` (or a domain
-  sequence `sp|P00002.1|MAIN2|pdb|2XYZ|B` that a hit loads) and a reported `-db` sequence `pdb|2xyz|B` (a PDB molecule
-  name whose case alone differs), NCBI BLAST+ 2.17.0 shows for both the sequence that its scope loads first (the `-db`
-  sequence where the main report prefetches its subjects, the domain sequence with `PRE_FETCH_SEQS_LIMIT=0`, and with
-  `-num_iterations 2` its PSSM's read may fail); LOSAT now refuses that run by name, where it wrote each id's own
-  sequence. Ids whose chain, accession or local id differ in case alone stay as they were (NCBI's scope keeps them
-  apart, or both sides answer them alike).
+- `deltablast -show_domain_hits` with a `-rpsdb` that is not `-db`: two ids that NCBI BLAST+'s scope takes for one
+  Seq-id, such as a domain section's hit `pdb|2XYZ|B` (or a domain sequence `sp|P00002.1|MAIN2|pdb|2XYZ|B` that a hit
+  loads) and a reported `-db` sequence `pdb|2xyz|B` (a PDB molecule name whose case alone differs, and other ids that
+  only one database's lookup finds, such as a `gnl|` id whose database and tag differ in case alone with a version 5
+  domain database), are one sequence in NCBI BLAST+ 2.17.0's reports where one query batch asks for both (with
+  `-outfmt 5`, the whole run): the one that its scope loads first (the `-db` sequence where the main report prefetches
+  its subjects, the domain sequence with `PRE_FETCH_SEQS_LIMIT=0`; with `-num_iterations 2` its PSSM's read may fail).
+  Across query batches, a domain sequence that an earlier batch showed answers a later batch's ask too, a `-db`
+  sequence only where the domain database does not answer the later ask, and a domain sequence's other id only asks
+  made after its load (or NCBI BLAST+ stops there). LOSAT now refuses by name a run where NCBI BLAST+ shows one
+  sequence for two such ids that LOSAT would show as different sequences, and one where the order of a domain
+  sequence's load and the ask of its other id is not known, where it wrote each id's own sequence; runs where NCBI
+  BLAST+ shows each id its own sequence are written as before. Ids whose chain, accession or local id differ in case
+  alone stay as they were (NCBI's scope keeps them apart, or both sides answer them alike).

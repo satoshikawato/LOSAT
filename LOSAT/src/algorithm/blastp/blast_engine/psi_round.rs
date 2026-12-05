@@ -1499,7 +1499,8 @@ fn search_delta_batch(
     // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
     // scope after each batch but with outfmt 5, and with rounds formats the domain sections first.
     if let Some(side) = scope_side.as_deref() {
-        let keeps_scope = (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
+        let keeps_scope =
+            (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
         answers.next_batch(!one_round, keeps_scope);
     }

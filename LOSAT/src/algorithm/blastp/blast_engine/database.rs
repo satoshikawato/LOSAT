@@ -2164,9 +2164,10 @@ enum LoaderShown {
 /// loaded, those of the definition line that it builds the Bioseq from: a domain hit
 /// `sp|P00002.1|MAIN2|pdb|2XYZ|B` answers `-db`'s `pdb|2xyz|B` where the domain section is
 /// formatted first, and the PSSM of `-num_iterations 2` reads it after the main report's prefetch
-/// (where NCBI's `GetBioseq` throws; probes `px.dm7.*` of line DBID item dlzpdb), but not an ask
-/// made before that load (`px.dm7.f6c`: the prefetch of one round loads the main report's subjects
-/// before the domain sections). `-db`'s loader is asked only where the domain's declines
+/// (where NCBI's `GetBioseq` throws; probes `px.dm7.*` of line DBID item dlzpdb; so does a later
+/// batch's ask, fix round 1's `xh.ba.*`), but not an ask made before that load (`px.dm7.f6c`: the
+/// prefetch of one round loads the main report's subjects before the domain sections; `xh.ab.*`,
+/// an earlier batch). `-db`'s loader is asked only where the domain's declines
 /// (`py.dm2.*`: EQUAL). LOSAT refuses by name where an ask gets another sequence than an earlier
 /// one of its handle in NCBI's scope (`LoaderAnswers::joins`), and where the order of the domain
 /// Bioseq's load and the ask of one of its other ids is not known, but for two asks of one kind
@@ -2753,7 +2754,7 @@ impl ListedTitles<'_> {
             // that the lookup gives first and the loader keeps (`FoundInstead::Sequence`), with
             // that sequence's ids, as `domain_shown` records the sequence that it serves (review
             // 1 of line DBID item dlzpdb, S2).
-            if let Some(served) = read.blob.filter(|_| read.bioseq) {
+            if let Some(served) = read.letters() {
                 let ask = LoaderAsk {
                     section: true,
                     domain: true,
@@ -2867,8 +2868,8 @@ impl ListedTitles<'_> {
             }
             true => {
                 "the domain sequence that holds the id besides its Seq-align id where the id is \
-                 asked for after that sequence's load; LOSAT refuses also where that order is \
-                 not known"
+                 asked for after that sequence's load, or it stops there (oid headers do not \
+                 contain target gi/seq_id); LOSAT refuses also where that order is not known"
             }
         };
         Err(shared::parsed_refusal(

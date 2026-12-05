@@ -164,13 +164,90 @@ fn widths_of_a_protein_query_row_in_a_blastn_section() {
     let protein_row = SeqKey::Row(1);
     let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), protein_row);
     assert_eq!(widths_of(&hsps, protein_row), (1, 1, false));
-    hsps.set_protein_query_row(protein_row);
+    hsps.set_other_query_row(protein_row, true);
     assert_eq!(widths_of(&hsps, protein_row), (1, 3, true));
     assert_eq!(widths_of(&hsps, SeqKey::Query), (3, 3, true));
     assert_eq!(hsps.query_rows(), vec![SeqKey::Query, protein_row]);
     // A group without the protein row holds nucleotides only: the widths stay.
     let widths = hsps.mix_widths(&[0]);
     assert_eq!((widths.of(0, SeqKey::Query), widths.set), (1, false));
+}
+
+/// The other direction (item L2Q, agent L2Q-5): a BLASTP archive's Seq-align whose query id finds
+/// a nucleotide query Bioseq (`F3/tmp/l2q/stage/blast_formatter/in/l2q_bpn.asn`, `l2q_bpn1.asn`,
+/// tests/blast_formatter rows `l2q_bpn*`) puts a nucleotide row into the mix of protein subjects:
+/// its rows take the width 3 (NCBI translates them with the query's genetic code and shows
+/// nucleotide positions) and the subjects' and the protein query rows' the width 1.
+#[test]
+fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
+    let nucleotide_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), nucleotide_row);
+    hsps.set_other_query_row(nucleotide_row, false);
+    assert_eq!(widths_of(&hsps, nucleotide_row), (3, 1, true));
+    assert_eq!(widths_of(&hsps, SeqKey::Query), (1, 1, true));
+    // A group without the nucleotide row holds proteins only: the widths stay.
+    let widths = hsps.mix_widths(&[0]);
+    assert_eq!((widths.of(0, SeqKey::Query), widths.set), (1, false));
+    // The result's own query when its Bioseq is the nucleotide one (`l2q_bpn1`).
+    let mut own = with_hsp(Hsps::default(), SeqKey::Query);
+    own.set_other_query_row(SeqKey::Query, false);
+    assert_eq!(widths_of(&own, SeqKey::Query), (3, 1, true));
+}
+
+/// The sequences of a section whose merge fails before any row is read.
+struct Unread;
+
+impl Sequences for Unread {
+    fn letters(&self, _seq: SeqKey, _from: u32, _to: u32, _out: &mut Vec<u8>) {
+        unreachable!("a section whose merge fails reads no letters")
+    }
+
+    fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {
+        unreachable!("a section whose merge fails reads no label")
+    }
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
+}
+
+/// A merge of a nucleotide query row of a BLASTP section that NCBI cannot finish (the layout of
+/// `a_query_letter_against_a_gap_on_a_row_of_its_own_is_ncbis_crash`, whose widths are the same)
+/// is refused by name, after nothing of the section; a protein row of a BLASTN section has its
+/// own words.
+#[test]
+fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
+    let mut hsps = Hsps::default();
+    push_btop(&mut hsps, 0, 1, 1, "10A-10");
+    hsps.set_other_query_row(SeqKey::Query, false);
+    let mut out = Vec::new();
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let error = write_section(&mut out, view, 60, &hsps, &Unread).unwrap_err();
+    assert!(out.is_empty());
+    let refusal = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{error}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    assert_eq!(
+        error.to_string(),
+        "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
+         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
+         alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
+    );
+    let protein = UnreadableMergeRefusal {
+        of: MergeOf::QueryRow { protein: true },
+        failure: MergeFailure::Wraps,
+    };
+    assert!(protein.to_string().contains(
+        "with a blastn alignment whose query id names a protein query sequence is not supported"
+    ));
 }
 
 #[test]

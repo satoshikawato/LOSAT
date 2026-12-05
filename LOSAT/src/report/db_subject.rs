@@ -7425,13 +7425,13 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     batches: impl IntoIterator<Item = (bool, SeqAlignReads, P)>,
     program: &str,
 ) -> anyhow::Result<()> {
-    if lookups == Some(RecordLookups::Archive) {
-        return refuse_weak_records(records, |_| true, RecordLookups::Archive, program);
-    }
     let batches: Vec<(bool, SeqAlignReads, Vec<usize>)> = batches
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
+    if lookups == Some(RecordLookups::Archive) {
+        return refuse_archive_reads(records, &batches, program);
+    }
     if !batches
         .iter()
         .any(|(one_by_one, _, pssm)| *one_by_one && (lookups.is_some() || !pssm.is_empty()))
@@ -7444,6 +7444,47 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
             refuse_batch_reads(records, &held, (&reads, lookups), &pssm, program)?;
         }
         held.add(records, reads.iter().chain(pssm.iter().copied()));
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-310
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:735-781
+/// `refuse_weak_reads` of an archive (outfmt 11; `records` the call's, as `archive_listed`),
+/// whose writer looks every record up in file order (`archive_listed`, which refuses where NCBI's
+/// choice is not sure): after it NCBI's scope holds the records that the archive lists as
+/// themselves. A PSSM that a batch reading one by one makes after its archive (psiblast's
+/// `-save_pssm_after_last_round`; `batches` as `refuse_weak_reads`'s) reads each subject that it
+/// includes by its Seq-align id, which for a record listed as another finds a held record weakly
+/// and takes its letters: refused. psiblast's prefetch, which runs before its archive at
+/// `PRE_FETCH_SEQS_LIMIT=2147483647` (`common::database::PrefetchFormat`, a batch that does not
+/// read one by one), reads the batch's records with hits before the archive looks the records up,
+/// which `archive_listed` does not model: refused where two records find each other weakly.
+/// Probes of the merge of line DBID items s7wk-dl and s7wk-a11
+/// (`blastdb-ids-20261021/R/ad76/s7dl/merge/p/`, `run_x.sh` x.ps.i1.*.pm.f11 and `run_y.sh`
+/// y.ps.sp.*): NCBI BLAST+ 2.17.0 lists `pir||ABCD` and `pir|ABCD|` each as itself after the
+/// prefetch, and its PSSM after the archive takes the found record's letters.
+fn refuse_archive_reads(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    batches: &[(bool, SeqAlignReads, Vec<usize>)],
+    program: &str,
+) -> anyhow::Result<()> {
+    let listed = archive_listed(records, program)?;
+    for (one_by_one, reads, pssm) in batches {
+        if !*one_by_one && reads.iter().next().is_some() {
+            let all: Vec<usize> = (0..records.len()).collect();
+            refuse_weak_among(records, &all, PREFETCH_BEFORE_ARCHIVE, program)?;
+        }
+        let found = |&index: &usize| listed.get(index).filter(|&&found| found != index);
+        if let Some((index, &found)) = pssm.iter().find_map(|index| Some((*index, found(index)?))) {
+            return Err(weak_refusal(
+                records,
+                index,
+                found,
+                PSSM_AFTER_ARCHIVE,
+                program,
+            ));
+        }
     }
     Ok(())
 }
@@ -7534,6 +7575,13 @@ fn refuse_batch_reads(
 /// Where NCBI shows a record found weakly in the reports of a query batch that reads its records
 /// one by one (`weak_refusal`'s `where_`).
 const PREFETCH_OFF_SHOWN: &str = "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show";
+
+/// Where NCBI's archive may show a record found weakly after psiblast's prefetch
+/// (`refuse_archive_reads`).
+const PREFETCH_BEFORE_ARCHIVE: &str = "where the prefetch of a query batch (PRE_FETCH_SEQS_LIMIT=2147483647) reads the records with hits before the archive (-outfmt 11) looks them up, the archive may list";
+
+/// Where NCBI's PSSM made after the archive takes a record found weakly (`refuse_archive_reads`).
+const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as the other and a PSSM made after it (-save_pssm_after_last_round) reads that one, the PSSM takes the letters of";
 
 /// `PREFETCH_OFF_SHOWN` of a pairwise report that sorts its hits
 /// (`RecordLookups::PrefetchOffSorted`).

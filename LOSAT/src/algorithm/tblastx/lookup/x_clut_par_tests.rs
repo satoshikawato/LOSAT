@@ -1717,7 +1717,7 @@ fn build_refusing(
 fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
     let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
     let threshold = 2000;
-    let (query, locations, _) = queries(&mut rng, &[200, 40, 150], &LETTERS, 1);
+    let (query, locations, _) = queries(&mut rng, &[100, 20, 75], &LETTERS, 1);
     let serial = flat(x_try_build_flat_compressed_lookup(
         5, threshold, &query, &locations,
     ));

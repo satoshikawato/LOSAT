@@ -86,7 +86,7 @@ pub(super) fn pssm_lookup(
     let vectors = args
         .round_tables
         .as_ref()
-        .map(|tables| tables.spare.take())
+        .and_then(|tables| tables.spare.take())
         .unwrap_or_default();
     let table = build_pssm_lookup_on(
         vectors,
@@ -98,11 +98,11 @@ pub(super) fn pssm_lookup(
     (BlastpRuntimeLookup::Aa(table), contexts)
 }
 
-/// The lookup table of a call after its preliminary stage, where nothing of the call reads it any
-/// more: `None` when it is the table of a PSSM round ([`pssm_lookup`]) that a later round of its
-/// query may build on (`RoundTables::keep`), whose vectors go back to the round driver
-/// (`RoundTables::spare`); the table otherwise.
-pub(super) fn round_table_kept(
+/// Gives the lookup table of a call, after its preliminary stage (where nothing of the call reads
+/// it any more), back to its round driver when it is the table of a PSSM round ([`pssm_lookup`])
+/// that a later round of its query may build on (`RoundTables::keep`): its vectors go to
+/// `RoundTables::spare`, and `None` is left. Any other table is returned.
+pub(super) fn give_round_table(
     args: &ResolvedBlastpArgs,
     lookup: BlastpRuntimeLookup,
 ) -> Option<BlastpRuntimeLookup> {

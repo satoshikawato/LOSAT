@@ -205,30 +205,22 @@ impl WordHits for ThinBackbone {
     }
 }
 
-/// The vectors of a search's PSSM table (its cells, presence bits and overflow array), which a
-/// later build refills ([`build_pssm_lookup_on`]). The default holds none: the build then makes
-/// them.
+/// The vectors of a search's PSSM table that a later build refills ([`build_pssm_lookup_on`]):
+/// its cells and presence bits, whose size depends on the word length only. The overflow array,
+/// whose size each table's hits decide, is made for each table with the size it needs. The default
+/// holds none: the build then makes them.
 #[derive(Default)]
 pub(crate) struct PssmTableVectors {
     backbone: Vec<BackboneCell>,
     pv: Vec<u32>,
-    overflow: Vec<i32>,
 }
 
 impl PssmTableVectors {
-    /// The vectors of `table`, a table of [`build_pssm_lookup_on`], for the next build.
+    /// The cells and presence bits of `table`, a table of [`build_pssm_lookup_on`], for the next
+    /// build; the rest of the table is freed.
     pub(crate) fn of_table(table: BlastAaLookupTable<BackboneCell>) -> Self {
-        let BlastAaLookupTable {
-            backbone,
-            pv,
-            overflow,
-            ..
-        } = table;
-        PssmTableVectors {
-            backbone,
-            pv,
-            overflow,
-        }
+        let BlastAaLookupTable { backbone, pv, .. } = table;
+        PssmTableVectors { backbone, pv }
     }
 
     /// Ready for a table of `backbone_size` cells: every cell empty and every presence bit clear.
@@ -236,7 +228,6 @@ impl PssmTableVectors {
     /// by one (the other cells were never written, so the build touches no page that the last
     /// table did not); vectors of another size (none yet) are replaced by new ones.
     fn reset(&mut self, backbone_size: usize) {
-        self.overflow.clear();
         if self.backbone.len() != backbone_size {
             // The old vectors go before the new ones are made.
             self.backbone = Vec::new();
@@ -257,25 +248,27 @@ impl PssmTableVectors {
 }
 
 /// The vectors of a query's PSSM tables that its round driver keeps from one round's search to
-/// the next (`blastp::blast_engine::psi_round`, [`RoundTables`]): a round's table is built on the
-/// vectors of the round before ([`build_pssm_lookup_on`]), so the rounds after the first make no
-/// table of their own, and where a round's table lies in memory does not depend on what the
-/// searches before it left there. No NCBI counterpart (NCBI builds and frees a table per round):
-/// memory only; the tables are the same.
+/// the next (`blastp::blast_engine::psi_round`, [`RoundTables`]): a PSSM round's table is built on
+/// the vectors of the PSSM round before ([`build_pssm_lookup_on`]), so every PSSM round of a query
+/// after its first makes no cells or presence bits of its own, and where they lie in memory does
+/// not depend on what the searches before it left there. (A FASTA query's round 1 searches without
+/// a PSSM: its rounds from the third on build on vectors kept; an `-in_pssm` query's and
+/// deltablast's from the second on.) No NCBI counterpart (NCBI builds and frees a table per
+/// round): memory only; the tables are the same.
 #[derive(Default)]
 pub(crate) struct PssmTableSpare(std::sync::Mutex<Option<PssmTableVectors>>);
 
 impl PssmTableSpare {
-    /// The vectors kept, or none (the build then makes them).
-    pub(crate) fn take(&self) -> PssmTableVectors {
+    /// The vectors kept, if any (a build without them makes its own).
+    pub(crate) fn take(&self) -> Option<PssmTableVectors> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
-            .unwrap_or_default()
     }
 
-    /// The vectors of `table` (a table of [`build_pssm_lookup_on`]), kept for the next round's.
+    /// The cells and presence bits of `table` (a table of [`build_pssm_lookup_on`]), kept for the
+    /// next round's ([`PssmTableVectors::of_table`]: the rest of the table is freed).
     pub(crate) fn give(&self, table: BlastAaLookupTable<BackboneCell>) {
         *self
             .0
@@ -344,21 +337,10 @@ impl InPlaceTable {
         threshold: i32,
     ) -> BlastAaLookupTable<BackboneCell> {
         let InPlaceTable {
-            vectors:
-                PssmTableVectors {
-                    mut backbone,
-                    pv,
-                    mut overflow,
-                },
+            vectors: PssmTableVectors { mut backbone, pv },
             spills,
         } = self;
-        let overflow_cells_needed: usize = spills.iter().map(Vec::len).sum();
-        if overflow.capacity() < overflow_cells_needed {
-            // A new array rather than a grown one (nothing of the old one is copied), made after
-            // the old one (empty since `PssmTableVectors::reset`) is freed.
-            overflow.shrink_to_fit();
-            overflow.reserve_exact(overflow_cells_needed);
-        }
+        let mut overflow = Vec::with_capacity(spills.iter().map(Vec::len).sum());
         let mut longest_chain = 0usize;
         for (word, &bits) in pv.iter().enumerate() {
             let mut bits = bits;

@@ -168,9 +168,10 @@ fn the_table_built_in_place_is_the_thin_backbones() {
 }
 
 // A table built on an earlier table's vectors (a later round's, `build_pssm_lookup_on`) keeps
-// them: the same cells, presence bits and overflow array (no new allocation while the overflow
-// fits), and holds exactly what a table built on new vectors holds: the cells and presence bits
-// of the earlier table are cleared.
+// them: the same cells and presence bits, and holds exactly what a table built on new vectors
+// holds: the cells and presence bits of the earlier table are cleared. Its overflow array is its
+// own, of the size its hits need (review 1 of the PSSM round tables, S3: none larger kept from an
+// earlier round).
 #[test]
 fn a_table_built_on_earlier_vectors_reuses_them_and_is_the_new_table() {
     let first = build_pssm_lookup(&blosum_pssm(400, 11), 3, 11);
@@ -178,14 +179,10 @@ fn a_table_built_on_earlier_vectors_reuses_them_and_is_the_new_table() {
     let mut vectors = PssmTableVectors::of_table(first);
     for (len, seed, threshold) in [(380, 12, 11), (120, 13, 12), (400, 11, 11)] {
         let rows = blosum_pssm(len, seed);
-        let (overflow, overflow_capacity) =
-            (vectors.overflow.as_ptr(), vectors.overflow.capacity());
         let reused = build_pssm_lookup_on(vectors, &rows, 3, threshold, &[(0, len as i64 - 1)]);
         assert_eq!(reused.backbone.as_ptr(), backbone);
         assert_eq!(reused.pv.as_ptr(), pv);
-        if reused.overflow.len() <= overflow_capacity {
-            assert_eq!(reused.overflow.as_ptr(), overflow);
-        }
+        assert_eq!(reused.overflow.capacity(), reused.overflow.len());
         assert!(table_bytes(&reused) == table_bytes(&thin_table(&rows, 3, threshold)));
         vectors = PssmTableVectors::of_table(reused);
     }

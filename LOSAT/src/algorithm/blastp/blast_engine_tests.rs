@@ -753,6 +753,47 @@ fn written_finds_follow_each_programs_rule() {
     }
 }
 
+// Review 1 of the PSSM round tables (B1, N1): after its preliminary stage, a call's table goes back
+// to its round driver only where it is a PSSM round's (a PSSM, no rpsblast search) that a later
+// round may build on and no searched batch of the call is split: a split call frees its table
+// first, as every split call does (its chunks build their own tables; a PSSM round's then holds no
+// word). Every other table stays with the call (`x_lookup_after_prelim` frees it).
+#[test]
+fn only_an_unsplit_pssm_round_with_a_later_round_gives_its_table_back() {
+    use crate::algorithm::pssm_search::lookup::{
+        build_pssm_lookup_in, PssmTableSpare, RoundTables,
+    };
+    use crate::algorithm::rps_search::engine::RpsSearch;
+    let base = make_blastp_args().resolve().expect("resolved blastp args");
+    let psi = psi_search_with(None);
+    let spare = std::sync::Arc::new(PssmTableSpare::default());
+    // (whether the call keeps its table, whether the round driver got its vectors)
+    let case = |pssm: bool, rps: bool, keep: Option<bool>, splits: bool| -> (bool, bool) {
+        let mut args = base.clone();
+        args.psi_search = pssm.then(|| psi.clone());
+        args.rps_search = rps.then(|| std::sync::Arc::new(RpsSearch::default()));
+        args.round_tables = keep.map(|keep| RoundTables {
+            spare: spare.clone(),
+            keep,
+        });
+        let table = build_pssm_lookup_in(&psi.pssm, 3, 11, &[(0, 2)]);
+        let kept = table_after_prelim(&args, BlastpRuntimeLookup::Aa(table), splits).is_some();
+        (kept, spare.take().is_some())
+    };
+    // A PSSM round with a later round: given back; split, freed (the old order gave it back).
+    assert_eq!(case(true, false, Some(true), false), (false, true));
+    assert_eq!(case(true, false, Some(true), true), (false, false));
+    // The last possible round of a query, an rpsblast search, a round without a PSSM (psiblast's
+    // round 1 of a FASTA query) and a search outside the rounds keep their table.
+    assert_eq!(case(true, false, Some(false), false), (true, false));
+    assert_eq!(case(true, true, Some(true), false), (true, false));
+    assert_eq!(case(false, false, Some(true), false), (true, false));
+    assert_eq!(case(true, false, None, false), (true, false));
+    // Any split call frees its table first.
+    assert_eq!(case(false, false, None, true), (false, false));
+    assert_eq!(case(true, false, Some(false), true), (false, false));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129
 fn make_poly_a_query_frame() -> QueryFrame {
     QueryFrame {

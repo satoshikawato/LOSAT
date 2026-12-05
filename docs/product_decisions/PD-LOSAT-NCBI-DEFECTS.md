@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.157
+- Version: 1.158
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1356,20 +1356,20 @@
   as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
   TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
-  1.157 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
+  1.158 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a
   subject row that starts inside `Int4` and ends at 2^31 or past is written with its true end,
   where NCBI reads the archive and writes a negative end (the pairwise (`-outfmt` 0 to 4), XML and
-  JSON (5, 13 to 16) formats change with version 1.157; the tabular formats (6, 7, 10) already
-  wrote the true end, a difference that no exception recorded before 1.157); a query row that ends
+  JSON (5, 13 to 16) formats change with version 1.158; the tabular formats (6, 7, 10) already
+  wrote the true end, a difference that no exception recorded before 1.158); a query row that ends
   at 2^31 or past now ends at NCBI's negative int in `-outfmt` 6, 7 and 10, as in the other
   formats; every other position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
   2^31 bases or more stays, also in `blast_formatter` where it reads them from the database; line RG-D2 item ls, its first step: the Owner's answers of 2026-11-30 20:55 JST
-  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered 1.157 on 2026-12-05 after dev's 1.156 (line RG item X7-3 PR-B)
-  at the merge of dev a36922eba1; 1.156 after dev's 1.155 (item DL-SW of line PS-SW, PR #1881)
+  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered 1.158 on 2026-12-05 after dev's 1.156 (line RG item X7-3 PR-B)
+  and line WQA-AR item D42's 1.157 at the merge of dev a36922eba1; 1.156 after dev's 1.155 (item DL-SW of line PS-SW, PR #1881)
   at the merge of dev 84c1cb7515; first 1.143, then 1.144,
-  1.145, 1.146, 1.147, 1.150, 1.153, 1.155 and 1.156)
+  1.145, 1.146, 1.147, 1.150, 1.153, 1.155, 1.156 and 1.157)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6289,7 +6289,7 @@ every output format).
     `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
     (`LOSAT/src/report/tax_report_tests.rs`).
 
-## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.157)
+## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.158)
 
 Version 1.139, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
 (`qbatch-20261128/ANSWERS.md`, `remaining-gaps-20261112/D/d2/Q-D2T-APPROX.md`;
@@ -6299,7 +6299,7 @@ length in 64 bits; a new approved exception of PD-LOSAT-NCBI-DEFECTS"), for the 
 exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). Not taken: option A
 (writing NCBI's wrapped values, byte-identical to NCBI).
 
-Version 1.157, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
+Version 1.158, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
 LOSAT search a sequence of 2^31 bases or more (`qbatch-20261130/ANSWERS.md`,
 `remaining-gaps-20261112/D/d2/Q-D2T-LONGSEQ.md`), with the words 「Q-D2T-LONGSEQ=A」, whose option
 text began 「その配列も検索する（B の文どおり）。subject の位置を 64 bit にします。」 ("search such a sequence too, as the text
@@ -6346,10 +6346,10 @@ position wrapped to a negative number or cut at 2^32).
       (`the sequence is longer than a signed 32-bit length`, as before this exception): LOSAT's
       readers of the letters and its search engines hold a subject position in 32 bits, as NCBI's
       do (`docs/manual/src/refusals.md`).
-      Version 1.157 keeps this refusal: the search of such a sequence that the Owner chose
+      Version 1.158 keeps this refusal: the search of such a sequence that the Owner chose
       (Q-D2T-LONGSEQ=A, above) is not yet in LOSAT, so no archive that LOSAT's or NCBI's search
       programs write holds the positions of the next item.
-    - Version 1.157: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
+    - Version 1.158: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
       past NCBI's 32-bit types and prints them at their true values. In a Seq-align of the archive's
       results (`Blast4-archive.results.alignments`), the subject row's Dense-seg starts, which NCBI
       reads as `TSignedSeqPos` (`Int4`), and its Dense-diag starts and Std-seg Seq-interval `from`
@@ -6371,7 +6371,7 @@ position wrapped to a negative number or cut at 2^32).
       reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:516-526); a Dense-diag start from
       2^31 to 2^32 - 1, which its reader takes, ends in its alignment manager's `Invalid Dense-seg`
       (exit status 255, in `-outfmt 6`).
-    - Version 1.157: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
+    - Version 1.158: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
       past is an archive NCBI reads. NCBI BLAST+ 2.17.0 exits with status 0 and writes the end of
       the row as a negative number: the end is an unsigned position (`TSeqPos`) that its writer
       stores in an `int` (NCBI reference (598d8ae6):
@@ -6386,11 +6386,11 @@ position wrapped to a negative number or cut at 2^32).
       code; the probed LOSAT binary has no `-outfmt 5`). A start of 2147483048, whose row ends at
       2^31, gives the end -2147483648 in NCBI and 2147483648 in LOSAT in `-outfmt` 0, 1, 3 and 6.
       The pairwise (`-outfmt` 0 to 4), XML and JSON (5, 13 to 16) formats change with version
-      1.157: before it LOSAT wrote NCBI's negative end there, as in the probe. The tabular formats
-      (6, 7, 10) already wrote the true end before version 1.157 (a difference that no exception
-      recorded before 1.157). A query row that ends at 2^31 or past now ends at NCBI's negative
+      1.158: before it LOSAT wrote NCBI's negative end there, as in the probe. The tabular formats
+      (6, 7, 10) already wrote the true end before version 1.158 (a difference that no exception
+      recorded before 1.158). A query row that ends at 2^31 or past now ends at NCBI's negative
       int in `-outfmt` 6, 7 and 10, as in the other formats.
-    - Version 1.157: the frame of a translated subject row on the minus strand (TBLASTN and
+    - Version 1.158: the frame of a translated subject row on the minus strand (TBLASTN and
       TBLASTX archives: `sframe` in `-outfmt` 6, 7 and 10, the `Frame` line in `-outfmt` 0, the
       hit's frame in `-outfmt` 5 and 13 to 16) is counted from the subject's true length, as
       LOSAT's searches count it; the query's frame keeps NCBI's `int` length. NCBI's formatter

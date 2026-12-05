@@ -53,7 +53,7 @@ pub(crate) fn x_fit_redone_hsps<T>(hsps: &mut Vec<T>) {
 // No NCBI counterpart: a LOSAT timing line.
 /// The timing line of the lists kept since the last one.
 pub(crate) fn x_bp_redo_fit_print_timing() {
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] x_bpredofit: lists={} hsps={}",
         FITTED_LISTS.swap(0, Ordering::Relaxed),
         FITTED_HSPS.swap(0, Ordering::Relaxed)

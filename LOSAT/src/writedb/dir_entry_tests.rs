@@ -1,4 +1,4 @@
-use super::{remove, rename_overwrite};
+use super::{remove, rename_overwrite, Rename};
 use std::path::{Path, PathBuf};
 
 /// A directory of its own under the system's temporary directory.
@@ -122,18 +122,18 @@ fn a_file_gets_its_new_name_and_replaces_what_is_there() {
     let dir = TempDir::new("rename");
     let (src, dst) = (dir.0.join("db.00.pin"), dir.0.join("db.pin"));
     std::fs::write(&src, b"new").unwrap();
-    assert!(rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Done);
     assert!(!src.exists());
     assert_eq!(std::fs::read(&dst).unwrap(), b"new");
     // A file at the new name goes first.
     std::fs::write(&src, b"newer").unwrap();
-    assert!(rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Done);
     assert_eq!(std::fs::read(&dst).unwrap(), b"newer");
     // So does a directory, with its contents.
     std::fs::write(&src, b"newest").unwrap();
     std::fs::remove_file(&dst).unwrap();
     full_dir(&dst);
-    assert!(rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Done);
     assert_eq!(std::fs::read(&dst).unwrap(), b"newest");
 }
 
@@ -142,7 +142,7 @@ fn a_source_that_is_not_there_renames_nothing() {
     let dir = TempDir::new("rename-missing");
     let (src, dst) = (dir.0.join("db.00.pog"), dir.0.join("db.pog"));
     std::fs::write(&dst, b"old").unwrap();
-    assert!(!rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::NoSource);
     // The destination is not touched when the source is missing.
     assert_eq!(std::fs::read(&dst).unwrap(), b"old");
 }
@@ -162,7 +162,7 @@ fn a_destination_that_cannot_be_removed_stays_and_the_source_keeps_its_name() {
         eprintln!("skipped (running as root)");
         return;
     }
-    assert!(!rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Failed);
     assert_eq!(std::fs::read(&src).unwrap(), b"new");
     assert!(dst.is_dir());
 }
@@ -175,7 +175,7 @@ fn links_are_entries_of_their_own() {
     // `db.00.pni -> /nonexistent/x` to `db.pni`).
     let (src, dst) = (dir.0.join("db.00.pog"), dir.0.join("db.pog"));
     std::os::unix::fs::symlink("/nonexistent/target", &src).unwrap();
-    assert!(rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Done);
     assert!(std::fs::symlink_metadata(&src).is_err());
     assert_eq!(
         std::fs::read_link(&dst).unwrap(),
@@ -183,17 +183,17 @@ fn links_are_entries_of_their_own() {
     );
     // A destination that is a link to nothing exists: it is removed, then the rename goes on.
     std::fs::write(&src, b"s").unwrap();
-    assert!(rename_overwrite(&src, &dst));
+    assert_eq!(rename_overwrite(&src, &dst), Rename::Done);
     assert_eq!(std::fs::read(&dst).unwrap(), b"s");
     // A source that is a link to a device moves as the link.
     let (full, to) = (dir.0.join("db.00.pin"), dir.0.join("db.pin"));
     std::os::unix::fs::symlink("/dev/null", &full).unwrap();
-    assert!(rename_overwrite(&full, &to));
+    assert_eq!(rename_overwrite(&full, &to), Rename::Done);
     assert_eq!(std::fs::read_link(&to).unwrap(), Path::new("/dev/null"));
     // A source that is a link to a file moves as the link.
     let (link, new) = (dir.0.join("db.00.nog"), dir.0.join("db.nog"));
     std::os::unix::fs::symlink("db.pog", &link).unwrap();
-    assert!(rename_overwrite(&link, &new));
+    assert_eq!(rename_overwrite(&link, &new), Rename::Done);
     assert!(std::fs::symlink_metadata(&link).is_err());
     assert_eq!(std::fs::read_link(&new).unwrap(), Path::new("db.pog"));
 }

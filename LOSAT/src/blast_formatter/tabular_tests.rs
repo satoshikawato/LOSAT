@@ -593,3 +593,59 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
     assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
 }
+
+// Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b M-2, M-3; NCBI BLAST+ 2.17.0
+// blast_formatter, probes `p1`, `p5` and `p6`, two runs equal): the query that the XML, XML2 and
+// JSON reports show for a result is the first of the WHOLE query vector whose first id matches the
+// result's best id (blast_format.cpp:710-719): an earlier query, the query itself, or a later one;
+// none where no query's first id matches (`p6`: NCBI exits 139 at -outfmt 5, 15 and 16).
+#[test]
+fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let shown = |pairs: &[(&str, &str)]| {
+        let ids: Vec<(ParsedSeqId, ParsedSeqId)> = pairs
+            .iter()
+            .map(|&(first, best)| (id(first), id(best)))
+            .collect();
+        shown_of(ids.iter().map(|(first, best)| (Some(first), Some(best))))
+    };
+    // An earlier query whose first id matches (gb `AB000011` matches `AB000011.1`).
+    assert_eq!(
+        shown(&[
+            ("gb|AB000011|", "gb|AB000011|"),
+            ("gb|AB000011.1|", "gb|AB000011.1|")
+        ]),
+        [Some(0), Some(0)]
+    );
+    // A best id that is not the first id: the later query whose first id it is (`p5`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "dbj|AB000033.1|"),
+            ("dbj|AB000033.1|", "dbj|AB000033.1|")
+        ]),
+        [Some(1), Some(1)]
+    );
+    // No query's first id matches the first query's best id (`p6`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "gb|AB000011.1|"),
+            ("gb|AB000022.1|", "gb|AB000022.1|")
+        ]),
+        [None, Some(1)]
+    );
+    // A query without a result id (an earlier object's location resolved it) shows its own, and
+    // the others do not take it.
+    let local = id("lcl|q");
+    assert_eq!(
+        shown_of([(None, None), (Some(&local), Some(&local))]),
+        [Some(0), Some(1)]
+    );
+    // Many distinct ids: each its own (the index, not a scan per result).
+    let many: Vec<ParsedSeqId> = (0..2000).map(|n| id(&format!("lcl|q{n}"))).collect();
+    let all = shown_of(many.iter().map(|each| (Some(each), Some(each))));
+    assert!(all.iter().enumerate().all(|(q, &s)| s == Some(q)));
+}

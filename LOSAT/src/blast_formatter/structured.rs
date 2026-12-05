@@ -26,9 +26,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, set_titles, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, set_titles, shown_of, BioseqKey,
+    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs,
+    ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -87,6 +87,23 @@ pub(super) fn is_structured(outfmt: i32) -> bool {
 /// Refusal helper for forms not yet covered by structured formats.
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
+/// The query that the report shows for each result (`tabular::shown_of`), refused where no
+/// query's Seq-id matches a result's (a query Bioseq whose best id is not its first id and is no
+/// query's first id, as ids `lcl|x` and `gb|AB000011.1|`): NCBI's report takes no query there and
+/// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), so the report has no result to copy
+/// (PD-LOSAT-NCBI-DEFECTS 1.156, rule 3). Asked for object 1 before the prolog
+/// (`Document::open`) and for each object before its first byte (`Document::object`).
+fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
+    shown
+        .into_iter()
+        .map(|s| {
+            s.ok_or_else(|| refused("a query Bioseq whose best Seq-id is no query's first Seq-id"))
+        })
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
@@ -560,6 +577,16 @@ impl Document {
         // refused) and a title on the queries' Bioseq-set (refused).
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
         check_object_queries(args.queries)?;
+        // A result of object 1 that shows no query (`shown_or_refused`), before the prolog: its
+        // queries are the request's Bioseqs (no earlier object's scope resolves them).
+        if !matches!(args.queries, Queries::SeqLocList(_)) {
+            shown_or_refused(shown_of(
+                args.queries
+                    .bioseqs()
+                    .into_iter()
+                    .map(|bioseq| (bioseq.ids().next(), bioseq.best_id())),
+            ))?;
+        }
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
         // are checked after `PrintProlog` (D14).
         if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
@@ -831,6 +858,9 @@ impl Document {
             return Err(refused("a result set without its query Bioseq"));
         }
         let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+        // The query that the report shows for each result, refused before the object's first
+        // byte where none (`shown_or_refused`).
+        let shown_by_result = shown_or_refused(QueryEntry::shown_queries(scope.queries))?;
 
         let mut subjects = Subjects::default();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
@@ -857,7 +887,7 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
         // (`QueryLookups::block_query`, after the loads before it), for the location of the query
-        // that the report shows for it (`QueryEntry::first_matching`): the result set's own
+        // that the report shows for it (`QueryEntry::shown_queries`): the result set's own
         // Seq-id is not looked up where another query is shown. Each Seq-align's query is the
         // one it gives for the Seq-align's query id (`ScopeBioseqs::row_query`), as in the
         // pairwise and tabular formats, for a query Bioseq's result too: a Seq-align id that an
@@ -875,7 +905,7 @@ impl Document {
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
         for (q, set) in sets.iter().enumerate() {
             if located {
-                let shown = QueryEntry::first_matching(scope.queries, q);
+                let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
@@ -1016,16 +1046,19 @@ impl Document {
         let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
             // The report shows the first query whose Seq-id matches the result's
-            // (`QueryEntry::first_matching`; a query Bioseq's first id matches a later one's best
-            // id, as gb `AB000011` and `AB000011.1`): its identity, length and masks, of the
+            // (`QueryEntry::shown_queries`; a query Bioseq's first id matches a later one's best
+            // id, as gb `AB000011` and `AB000011.1`): its identity and length, of the
             // sequence of the block of `q` (the shown query's location looked up at `q`'s turn,
             // `block_query`; a query without a result set the block of its shown query, else its
-            // own; a query Bioseq the shown one).
-            let shown = QueryEntry::first_matching(&queries, q);
+            // own; a query Bioseq the one that the scope finds for the shown one's first id,
+            // `ScopeBioseqs::shown_bioseq`: an earlier query Bioseq that holds it too).
+            let shown = shown_by_result[q];
             let block = blocks
                 .get(q)
                 .or_else(|| blocks.get(shown))
-                .map_or(&queries[shown], |&at| lookups.entry(&queries, at));
+                .map_or(&queries[scope.shown_bioseq(shown)], |&at| {
+                    lookups.entry(&queries, at)
+                });
             let (id, title, fasta_id, seq_id) = located_identity(block, query_protein)?;
             let len = match locs.get(shown) {
                 Some(&loc) => location_length(loc, block),
@@ -1077,9 +1110,12 @@ impl Document {
             |src_idx: usize| src_idx < subjects.sources.len() && subjects.nucleotide(src_idx);
 
         for (q_idx, groups) in query_groups.iter().enumerate() {
-            // The masks of the query that the report shows (`QueryEntry::first_matching`).
-            let shown = QueryEntry::first_matching(scope.queries, q_idx);
-            let q_masks = convert_masks(masks.get(shown).map(Vec::as_slice).unwrap_or(&[]));
+            // The masks of the result's own query (the result's masked regions), not those of
+            // the query that the report shows for it (`QueryEntry::shown_queries`): a query
+            // Bioseq whose best id is a later query's first id shows that later query and its
+            // own masks (probe `p5` of line RG-F3 item L2Q, fix round 1: NCBI BLAST+ 2.17.0's
+            // XML2 and JSON give result 1 the masks of query 1, whose shown query is query 2).
+            let q_masks = convert_masks(masks.get(q_idx).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
             // The result after the trim to the hitlist size that precedes the XML2 report.
             let result = ResultSet::trimmed_to(self.head.hitlist, !sets[q_idx].is_empty());

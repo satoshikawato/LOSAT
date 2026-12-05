@@ -23,7 +23,7 @@ use crate::algorithm::common::database::{
     check_reported_title, prefetch_warning_of, subject_taxonomy, tabular_names, ReportedHeader,
     RowLookups, TaxdbRun, TaxdbSetting, TitleReads,
 };
-use crate::report::archive::read::request::{Queries, Request};
+use crate::report::archive::read::request::Request;
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{joined_in_reports, ParsedSubject};
 use crate::report::defline::SourceTaxname;
@@ -182,7 +182,6 @@ pub(super) fn print_object(
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
     let queries = object_queries(inputs, &request.queries, &subject_bioseqs, ORGANISM_FORMAT)?;
-    let located = matches!(request.queries, Queries::SeqLocList(_));
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
@@ -230,7 +229,7 @@ pub(super) fn print_object(
     let mut lookups = QueryLookups::new();
     let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
     'queries: for (q, set) in sets.iter().enumerate() {
-        let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
+        let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
         // A location of a local or SRA Seq-id that no place holds: NCBI's report reads the
@@ -242,10 +241,10 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
         // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope (the
-        // block's: the first query Bioseq that holds it, `block_query`); a location's is its own
-        // Seq-id, whose sequence is the block's.
-        let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
-        if !located && best.and_then(|id| scope.query_bioseq_of(id)).is_none() {
+        // block's: the first query Bioseq that holds it, `block_query_found`, whose one lookup
+        // tells whether the scope found it); a location's is its own Seq-id, whose sequence is
+        // the block's.
+        if !found {
             return Err(refused(
                 "a query Bioseq whose best id names several query Bioseqs of the request, or \
                  that has none",

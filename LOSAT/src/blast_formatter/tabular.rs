@@ -64,7 +64,7 @@ use crate::report::tabular_seqalign::{
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
-use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, Sic, TabularId};
+use crate::seqid::defline_set::{compare, compare_ordered, match_keys, tabular_id, Sic, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
@@ -425,6 +425,66 @@ fn refused(what: &str) -> anyhow::Error {
     refused_in(super::refusals::TABULAR_FORMATS, what)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
+/// For each query of `ids` (its Seq-id in NCBI's query vector, `GetQueryId`: a location's own, a
+/// query Bioseq's first id; and its result's, `CSearchResults::GetSeqId`: a location's Seq-id, a
+/// query Bioseq's best id; `None` for a query that an earlier object's location resolved), the
+/// query that NCBI's XML, XML2 and JSON reports show for its result: the first of the whole
+/// vector whose Seq-id matches the result's (`CSeq_id::Match`), whose identity and length the
+/// report reads (the masks are the result's own) (two locations of one sequence show the first's; a query Bioseq whose id an
+/// earlier one's matches, as gb `AB000011` and `AB000011.1`, shows the earlier; one whose first id
+/// is not its best id, the later query whose first id is); a query without a result id its own.
+/// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and
+/// NCBI BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the
+/// queries' match keys (`defline_set::match_keys`, which every pair that matches shares), sorted,
+/// so that each result compares the queries of its keys alone, the least first.
+pub(super) fn shown_of<'i>(
+    ids: impl IntoIterator<Item = (Option<&'i ParsedSeqId>, Option<&'i ParsedSeqId>)>,
+) -> Vec<Option<usize>> {
+    let (query_ids, result_ids): (Vec<_>, Vec<_>) = ids.into_iter().unzip();
+    let mut keys = Vec::new();
+    let mut index: Vec<(u64, usize)> = Vec::new();
+    for (s, id) in query_ids.iter().enumerate() {
+        if let Some(id) = id {
+            keys.clear();
+            match_keys(id, &mut keys);
+            index.extend(keys.iter().map(|&key| (key, s)));
+        }
+    }
+    index.sort_unstable();
+    index.dedup();
+    let matches = |s: usize, id: &ParsedSeqId| {
+        query_ids[s].is_some_and(|other| compare(other, id) == Sic::Yes)
+    };
+    result_ids
+        .iter()
+        .enumerate()
+        .map(|(q, id)| {
+            let Some(id) = id else {
+                return Some(q);
+            };
+            keys.clear();
+            match_keys(id, &mut keys);
+            if keys.is_empty() {
+                return (0..query_ids.len()).find(|&s| matches(s, id));
+            }
+            keys.iter()
+                .filter_map(|&key| {
+                    let from = index.partition_point(|&(each, _)| each < key);
+                    index[from..]
+                        .iter()
+                        .take_while(|&&(each, _)| each == key)
+                        .map(|&(_, s)| s)
+                        .find(|&s| matches(s, id))
+                })
+                .min()
+        })
+        .collect()
+}
+
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,
 /// `refusals::PAIRWISE_FORMATS`) do not write yet.
 pub(super) fn refused_in(format: FormatsName, what: &str) -> anyhow::Error {
@@ -760,24 +820,15 @@ impl<'r> QueryEntry<'r> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
-    /// The query that NCBI's XML, XML2 and JSON reports show for the result of the query `q` of
-    /// `queries`: the first query whose Seq-id (`GetQueryId`: a location's own, a query Bioseq's
-    /// first id) matches the result's (`CSeq_id::Match`: a location's Seq-id, a query Bioseq's
-    /// best id), whose identity, length and masks the report reads (two locations of one
-    /// sequence show the first's; a query Bioseq whose id an earlier one's matches, as gb
-    /// `AB000011` and `AB000011.1`, shows the earlier). A query of a later XML2/JSON object that
-    /// an earlier object's location resolved (`kept`) shows its own.
-    pub(super) fn first_matching(queries: &[QueryEntry<'_>], q: usize) -> usize {
-        let Some(id) = queries[q].result_id() else {
-            return q;
-        };
-        queries[..q]
-            .iter()
-            .position(|each| {
-                each.query_id()
-                    .is_some_and(|other| compare(other, id) == Sic::Yes)
-            })
-            .unwrap_or(q)
+    /// For each query of `queries`, the query that NCBI's XML, XML2 and JSON reports show for its
+    /// result ([`shown_of`] of each query's `query_id` and `result_id`). A query of a later
+    /// XML2/JSON object that an earlier object's location resolved (`kept`) shows its own.
+    pub(super) fn shown_queries(queries: &[QueryEntry<'_>]) -> Vec<Option<usize>> {
+        shown_of(
+            queries
+                .iter()
+                .map(|query| (query.query_id(), query.result_id())),
+        )
     }
 
     /// The Seq-id of the query's result (`CSearchResults::GetSeqId`): a location's Seq-id, a
@@ -1035,6 +1086,23 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Finds::One(at) => Some(at),
             Finds::Several => None,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+    /// The query whose identity, title and length NCBI's XML, XML2 and JSON reports show for the
+    /// shown query `s` (`QueryEntry::shown_queries`): a query Bioseq's query is the whole sequence
+    /// of its first id (`SetWhole`), which the report reads in the scope, so the Bioseq that the
+    /// scope finds for that id (`query_bioseq_of`, an earlier query Bioseq that holds it as
+    /// another of its ids); else `s` (a location, which the object's lookups give).
+    pub(super) fn shown_bioseq(&self, s: usize) -> usize {
+        let query = &self.queries[s];
+        if query.location.is_some() {
+            return s;
+        }
+        query
+            .query_id()
+            .and_then(|id| self.query_bioseq_of(id))
+            .unwrap_or(s)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
@@ -1701,14 +1769,32 @@ impl<'r> QueryLookups<'r> {
         inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
-        let at = match &scope.queries[q].location {
+        self.block_query_found(scope, q, inputs, subjects)
+            .map(|(at, _)| at)
+    }
+
+    /// [`Self::block_query`], and whether the scope found the query Bioseq of a query Bioseq's
+    /// result id (`ScopeBioseqs::query_bioseq_of`; where it finds none or several the block is
+    /// the query's own), `true` for a location: the one lookup of the block that the organism
+    /// report's refusal reads too.
+    pub(super) fn block_query_found<'db>(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        q: usize,
+        inputs: &ScopeInputs<'db>,
+        subjects: &mut Subjects<'db>,
+    ) -> Result<(usize, bool)> {
+        let (at, found) = match &scope.queries[q].location {
             // A query Bioseq's result id (its best id) finds the first query Bioseq that holds
             // it (`ScopeBioseqs::queries_holding`): an earlier one of the same id, as NCBI's
             // pairwise report's block shows it (edge archive `l2q_sev` of line RG-F3 item L2Q).
-            None => scope.queries[q]
+            None => match scope.queries[q]
                 .result_id()
                 .and_then(|id| scope.query_bioseq_of(id))
-                .unwrap_or(q),
+            {
+                Some(at) => (at, true),
+                None => (q, false),
+            },
             Some(id) => {
                 let before = self.loaded.len();
                 let at = scope.row_query(id, self, inputs, subjects)?;
@@ -1718,11 +1804,11 @@ impl<'r> QueryLookups<'r> {
                 {
                     subjects.load_query(inputs, self.entry(scope.queries, at))?;
                 }
-                at
+                (at, true)
             }
         };
         self.blocks.push(at);
-        Ok(at)
+        Ok((at, found))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768

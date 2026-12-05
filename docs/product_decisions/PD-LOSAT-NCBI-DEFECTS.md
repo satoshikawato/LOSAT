@@ -1351,9 +1351,10 @@
   Seq-align's query id names a query sequence of the other molecule than its subjects, line RG-F3
   item L2Q: the explicit rejection of a section whose merge NCBI cannot finish there (it writes
   through a null row and crashes), rule 3 as 1.23, before the object's first byte; the sections of
-  such rows whose merge NCBI finishes reproduced, rule 2; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of
-  the line's record and its coordinator's D48-1; Owner-delegated, standing instruction 2026-09-29,
-  restated 2026-10-07)
+  such rows whose merge NCBI finishes reproduced, rule 2; and `-outfmt 5`, `13` to `16` of a
+  query sequence whose best Seq-id matches no query's first Seq-id, where NCBI crashes, rejected
+  the same way; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's
+  D48-1 and D49-1; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3874,6 +3875,16 @@ file would differ, and NCBI's programs still could not open the database).
   its stream had flushed, which depends on its buffer, so no prefix of it is NCBI's (as 1.23). The
   sections of such rows whose merge NCBI finishes are NCBI's (fixture rows `l2q_bpn_*`,
   `l2q_bpn1_*`, `l2q_bpng2_*`, `l2q_bpng3_*`, `l5_l2_aa_*`, `l2q_bnpg1_*`, `l2q_bnpg3_*`).
+  In the same version, blast_formatter `-outfmt 5` and `13` to `16` of a hand-made archive with a
+  query sequence whose best Seq-id is not its first and is no query's first Seq-id (ids `lcl|x`
+  and `gb|AB000011.1|`, with no query whose first id is `gb|AB000011.1|`): the report shows for
+  each result the first query whose first id matches the result's best id
+  (`blast_format.cpp:710-719, 2394-2413`), finds none and adds no query for that result:
+  official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both runs at `-outfmt` 5, 13, 14, 15 and 16
+  with no byte on stdout and an empty `-out` file (`-outfmt 0` and `6`, which do not ask it, exit
+  0). LOSAT refuses (exit 1, "... a query Bioseq whose best Seq-id is no query's first Seq-id
+  ...") before the prolog of object 1 and before the first byte of a later object (`blast_formatter::structured::shown_or_refused`; decision D49-1 of the
+  line's coordinator, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more

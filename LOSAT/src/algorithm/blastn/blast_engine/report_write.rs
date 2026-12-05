@@ -123,7 +123,15 @@ pub(super) fn refuse_anchored_reports(
                     },
                     (report.database_parsed, &[]),
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
+                    // The scope of the run's reader, whose queries are every record of a batch,
+                    // those a `-query_loc` range skips too (NCBI's scope holds them: a sequence
+                    // whose display id is a skipped record's shows that record's title, which
+                    // LOSAT does not write, so the refusal is BLASTP's); the shown records'
+                    // scope only where the run reads no Seq-ids (line RG item X7-3 b-6).
+                    |q_idx| match report.query_scopes {
+                        Some(scopes) => scopes.of_query(q_idx),
+                        None => crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
+                    },
                     batches.generated(),
                     report.app.name(),
                 )?;

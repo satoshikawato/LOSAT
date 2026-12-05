@@ -2092,6 +2092,63 @@ fn found_ids<'a>(run: &TblastxReportRun<'a>) -> report::FoundIds<'a> {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The records that the pairwise report (outfmt 0) writes in the places of the reported database
+/// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3, as BLASTX's and
+/// BLASTN's), by (the call's query, rank), ascending: the record of the query Bioseq that NCBI's
+/// scope finds by a sequence's Seq-align id (`pairwise::found_record`; its rows and `Length=` read
+/// that query, `report::PairwiseRows::hit`), or the sequence's own with the title of the query
+/// that its display id names (`pairwise::described_record`; not where the record written is a
+/// holder's, `ReportedSubjects::holds_other`). Empty for a subject set and where the scope finds
+/// and describes none, which costs one test.
+fn found_records(
+    run: &TblastxReportRun<'_>,
+    hits: &[TblastxHsp],
+    show_gis: bool,
+) -> Vec<crate::report::pairwise::FoundRecord> {
+    use crate::report::query_bioseq::ShownQuery;
+    let Some(database) = run.database.filter(|database| database.seen.shows_any()) else {
+        return Vec::new();
+    };
+    let reported = database.reported;
+    let mut records = Vec::new();
+    let mut previous = None;
+    for hsp in hits {
+        let pair = (hsp.hit.q_idx, hsp.hit.s_idx);
+        if previous.replace(pair) == Some(pair) {
+            continue;
+        }
+        let (q_idx, rank) = (pair.0 as usize, pair.1 as usize);
+        let Some(&ordinal) = reported.ordinals.get(rank) else {
+            continue;
+        };
+        let record = match database.seen.shown_query(q_idx, ordinal) {
+            None => continue,
+            Some(ShownQuery::Found(bioseq)) => {
+                crate::report::pairwise::found_record(bioseq, show_gis)
+            }
+            Some(ShownQuery::Described(bioseq)) => {
+                let Some(subject) = reported
+                    .parsed
+                    .get(rank)
+                    .and_then(Option::as_deref)
+                    .filter(|_| !reported.holds_other(rank))
+                else {
+                    continue;
+                };
+                Arc::new(crate::report::pairwise::described_record(
+                    subject, bioseq, false,
+                ))
+            }
+        };
+        records.push((pair, record));
+    }
+    records.sort_unstable_by_key(|&(pair, _)| pair);
+    records.dedup_by_key(|&mut (pair, _)| pair);
+    records
+}
+
 /// The `# Database:` text of the tabular reports of a local `-subject` search: `(Input: )` stays
 /// for the subjects of an imported strategy, which name no input (an empty label).
 ///
@@ -2511,6 +2568,26 @@ fn write_tblastx_outputs(
         }
         _ => None,
     };
+    // The records that outfmt 0 writes in the places of the reported sequences that NCBI's scope
+    // finds as queries (`found_records`), made once where outfmt 0 is written; the
+    // query-anchored formats refuse those sequences (`anchored::refuse_pairwise_reports`).
+    let found_list = if output_formats.iter().any(|format| {
+        matches!(
+            format,
+            report::TblastxOutputFormat::Pairwise(crate::report::pairwise::PairwiseView::Pairwise)
+        )
+    }) {
+        found_records(run, &hits, args.show_gis)
+    } else {
+        Vec::new()
+    };
+    let found_of = |view: crate::report::pairwise::PairwiseView| {
+        if view == crate::report::pairwise::PairwiseView::Pairwise {
+            crate::report::pairwise::FoundRecords::new(&found_list)
+        } else {
+            crate::report::pairwise::FoundRecords::default()
+        }
+    };
     for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
         if let report::TblastxOutputFormat::Pairwise(view) = output_format {
             format
@@ -2522,6 +2599,7 @@ fn write_tblastx_outputs(
                     view.report_sort(args.formatting.report_sort()),
                     args.report_counts.num_descriptions,
                     &records_parsed,
+                    found_of(*view),
                 ))?;
         }
     }
@@ -2756,6 +2834,7 @@ fn write_tblastx_outputs(
                             &queries,
                             range,
                             &subject_titles,
+                            found_of(view),
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),
                             probe.as_mut(),

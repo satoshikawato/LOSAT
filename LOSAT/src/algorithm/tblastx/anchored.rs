@@ -137,7 +137,12 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
 /// (`common::database::refuse_display_ids_of_queries`, as BLASTN's, TBLASTN's and BLASTX's;
 /// line RG item X7-1; the Seq-align ids are checked per batch, `report::query_bioseq::check`):
-/// NCBI shows the query's title in its description line. With the stream of `report_stream` a call is
+/// NCBI shows the query's title in its description line; outfmt 0 writes the record of the query
+/// that the scope finds or describes in that sequence's place (`found`, line RG item X7-3,
+/// `report::pairwise::FoundRecords`; the default for the query-anchored formats, which stay
+/// refused), so only its other sequences are asked (`common::database::pairwise_unshown_ranks`;
+/// one whose record is a holder's, `ReportedSubjects::holds_other`, stays refused, line DBID hr2dl
+/// D-6). With the stream of `report_stream` a call is
 /// one query batch (NCBI's scope is the batch's), so the refusal of a generated id comes after the
 /// reports of the batches before, and so does that of a description line that LOSAT refuses and,
 /// under `-parse_deflines`, of a database sequence with the id of a query of the run
@@ -155,6 +160,7 @@ pub(crate) fn refuse_pairwise_reports(
     sort: crate::report::hit_sort::ReportSort,
     num_descriptions: usize,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    found: crate::report::pairwise::FoundRecords<'_>,
 ) -> anyhow::Result<()> {
     if run.database.is_none() && records.is_empty() {
         return Ok(());
@@ -242,7 +248,20 @@ pub(crate) fn refuse_pairwise_reports(
     crate::algorithm::common::database::refuse_display_ids_of_queries(
         0..run.queries.len(),
         reported_ranks,
-        described,
+        |q_idx| {
+            // Outfmt 0 writes the found query's record or title in the sequence's place
+            // (`found`), checked here as a shown title (`check_shown_parsed_subject`, as BLASTX's):
+            // no taxid of its own is fetched (a query's record, or the sequence's, whose heading
+            // `check_pairwise_parsed` checked with the database's taxonomy).
+            crate::algorithm::common::database::pairwise_unshown_ranks(
+                described(q_idx)?,
+                |rank| reported.holds_other(rank as usize),
+                |rank| found.record(q_idx, rank).map(|record| &**record),
+                (false, false),
+                oid_of,
+                program,
+            )
+        },
         (&reported.parsed, &[]),
         oid_of,
         |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),

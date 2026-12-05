@@ -140,7 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_mapped::{x_pool_idle_bytes, x_reserve_mapped, XPool, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -2453,7 +2453,7 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // allocators return large blocks on their own, and a wasm memory would keep the capacity (there the
 // record starts at the caller's count). BLASTX's `u16` fill keeps no record; the chunks of its
 // appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
-// capacity for the same reason.
+// capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
 /// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
 /// not, and of BLASTX's arena of the chunks of its appends.
 const fn x_mapped_record_entries() -> usize {
@@ -3827,8 +3827,23 @@ struct XBucketChunks {
     total: usize,
 }
 
+// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
+/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
+/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
+/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
+/// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
+/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
+/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
+/// faults and stops them (sys 2.73 s against 1.89).
+static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
+
 impl XBucketChunks {
-    fn new(buckets: usize, arena: Vec<u32>) -> Self {
+    /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
+    /// whichever thread fills it (`x_mapped_record_entries`).
+    fn new(buckets: usize) -> Self {
+        let arena = X_BX_ARENAS
+            .take(x_mapped_record_entries())
+            .unwrap_or_else(|| Vec::with_capacity(x_mapped_record_entries()));
         Self {
             arena,
             next_entry: vec![0; buckets],
@@ -3846,7 +3861,18 @@ impl XBucketChunks {
     #[inline(never)]
     fn open(&mut self, b: usize) -> u32 {
         let chunk = self.link.len() as u32;
-        self.arena.resize(self.arena.len() + X_BX_CHUNK as usize, 0);
+        let entries = self.arena.len() + X_BX_CHUNK as usize;
+        if entries > self.arena.capacity() {
+            // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
+            // a buffer at that address later does not inherit its touched bytes.
+            X_BX_ARENAS.x_disown(&self.arena);
+        }
+        self.arena.resize(entries, 0);
+        // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
+        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units.
+        if self.link.len() == self.link.capacity() {
+            x_reserve_mapped(&mut self.link, 4);
+        }
         self.link.push(u32::MAX);
         match self.last[b] {
             u32::MAX => self.first[b] = chunk,
@@ -3879,6 +3905,45 @@ impl XBucketChunks {
             left -= n;
             chunk = self.link[chunk as usize];
         }
+    }
+
+    /// The entries of each bucket so far (`counts[b]`, in place).
+    fn counts_into(&self, counts: &mut Vec<u32>) {
+        counts.clear();
+        counts.extend((0..self.first.len()).map(|b| self.count(b)));
+    }
+
+    /// `visit(entry)` for the next `n` entries of bucket `b` from `cursor` (its chunk and the index
+    /// in that chunk of its next entry: `(first chunk, 0)` before the bucket's first), in order; the
+    /// cursor moves past them. The bucket holds at least `n` entries from the cursor on.
+    #[inline(always)]
+    fn take(&self, b: usize, cursor: &mut (u32, u32), mut n: u32, mut visit: impl FnMut(u32)) {
+        let (mut chunk, mut at) = *cursor;
+        if chunk == u32::MAX {
+            chunk = self.first[b];
+        }
+        while n != 0 {
+            if at == X_BX_CHUNK {
+                chunk = self.link[chunk as usize];
+                at = 0;
+            }
+            let m = n.min(X_BX_CHUNK - at);
+            let from = (chunk * X_BX_CHUNK + at) as usize;
+            for &entry in &self.arena[from..from + m as usize] {
+                visit(entry);
+            }
+            at += m;
+            n -= m;
+        }
+        *cursor = (chunk, at);
+    }
+}
+
+// No NCBI counterpart: the arena goes back to its pool.
+impl Drop for XBucketChunks {
+    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
+    fn drop(&mut self) {
+        X_BX_ARENAS.give(&mut self.arena);
     }
 }
 
@@ -3977,12 +4042,42 @@ fn x_offset_parts(
     runs
 }
 
-// No NCBI counterpart: one run's appends (`x_bx_buckets_with`).
-struct XBucketRun {
-    appends: XBucketChunks,
-    /// Whether the run stopped: its appends, or the runs' together, passed the table's most
-    /// (`x_max_bx_bucket_appends`), or another run stopped.
+// No NCBI counterpart: one piece of the query offsets of a bucket fill in parts (`x_bx_buckets_with`).
+struct XBucketPiece {
+    /// The worker whose chunks hold the piece's appends (after those of its pieces before).
+    task: usize,
+    /// Start index in `XBxWorker::piece_counts` of this piece's per-bucket counts (empty when
+    /// there is only one piece).
+    offset: usize,
+    /// Whether the piece stopped: its worker's appends, or the workers' together, passed the
+    /// table's most (`x_max_bx_bucket_appends`), or another piece stopped.
     stop: bool,
+}
+
+// No NCBI counterpart: one Pass-1 worker's chunks and flat piece-count buffer (`x_bx_buckets_with`).
+struct XBxWorker {
+    task: usize,
+    appends: XBucketChunks,
+    piece_counts: Vec<u32>,
+}
+
+// No NCBI counterpart: collects each Pass-1 worker's `XBxWorker` once when its pass task ends,
+// avoiding a mutex lock per piece (`x_bx_buckets_with`).
+struct XBxChainCollector<'a> {
+    worker: Option<XBxWorker>,
+    before: Vec<u32>,
+    out: &'a Mutex<Vec<XBxWorker>>,
+}
+
+impl Drop for XBxChainCollector<'_> {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            self.out
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(worker);
+        }
+    }
 }
 
 // No NCBI counterpart: runs `items` on this thread (`parts` 1, or a build without threads), or on
@@ -4095,8 +4190,8 @@ fn x_bucket_pieces(parts: usize) -> usize {
 // NCBI builds a query chunk's table on one thread before the search threads start
 // (c++/src/algo/blast/api/prelim_stage.cpp:145-188 starts them for the search).
 /// BLASTX's bucket fill: `x_buckets_with`'s table with offsets of type `H`, the words of `scores`,
-/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from a mapped
-/// arena (`x_mapped_record_entries`). An offset above a cell's
+/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from mapped
+/// arenas kept between builds (`X_BX_ARENAS`). An offset above a cell's
 /// index in its bucket no longer fits 32 bits of a `u16` table's hits, so there is no packed copy of
 /// the appends in `hits`: each append goes as it is made to its bucket's chunks (`XBucketChunks`),
 /// in place of the record of the appends and its partition, and each bucket's cells are filled from
@@ -4150,37 +4245,59 @@ where
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
 
     // Appends, over the segments in order, in the count-and-fill builder's order, into their
-    // buckets' chunks; not counted. A run stops where the serial fill would: its appends past
-    // `max_appends` (the runs' together, `appended`, at more than one). The runs, or `None` where
-    // the build's appends pass `max_appends`.
-    let runs = |parts: usize| -> Option<Vec<XBucketRun>> {
-        let cuts = x_offset_parts(word_size, locations, parts);
-        let parts = cuts.len();
+    // buckets' chunks; not counted. The query offsets in order are cut into `x_bucket_pieces`
+    // pieces, taken by the parts in turn (a part that is slower, or whose pieces have more appends,
+    // takes fewer): each part appends its pieces to chunks of its own, so that a bucket's chunks
+    // of a part hold its pieces' appends in piece order, and each piece keeps its number of appends
+    // per bucket. A piece stops where the serial fill would: its part's appends past
+    // `max_appends` (the parts' together, `appended`, at more than one). The parts' chunks and the
+    // pieces in order, or `None` where the build's appends pass `max_appends`.
+    let fill = |parts: usize| -> Option<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>)> {
+        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts));
+        let parts = parts.min(cuts.len());
+        let multi_piece = cuts.len() > 1;
         let appended = std::sync::atomic::AtomicUsize::new(0);
         let stopped = std::sync::atomic::AtomicBool::new(false);
-        let runs = x_bucket_items(
+        let tasks = std::sync::atomic::AtomicUsize::new(0);
+        let workers_out: Mutex<Vec<XBxWorker>> = Mutex::new(Vec::with_capacity(parts));
+        let pieces = x_bucket_items(
             parts,
-            parts,
+            cuts.len(),
             None,
-            || (),
-            |(), part| {
-                // The arena mapped whichever thread fills it (`x_mapped_record_entries`).
-                let mut appends =
-                    XBucketChunks::new(buckets, Vec::with_capacity(x_mapped_record_entries()));
+            || XBxChainCollector {
+                worker: Some(XBxWorker {
+                    task: tasks.fetch_add(1, Ordering::Relaxed),
+                    appends: XBucketChunks::new(buckets),
+                    piece_counts: Vec::new(),
+                }),
+                before: Vec::new(),
+                out: &workers_out,
+            },
+            |collector, piece| {
+                let worker = collector.worker.as_mut().expect("active worker");
+                let appends = &mut worker.appends;
+                if multi_piece {
+                    appends.counts_into(&mut collector.before);
+                }
                 let mut stop = false;
-                // The appends not yet added to `appended`.
+                // This piece's appends and the part not yet added to `appended`.
+                let start_total = appends.total;
                 let mut reported = 0usize;
-                for &segment in &cuts[part] {
+                for &segment in &cuts[piece] {
+                    if stop {
+                        break;
+                    }
                     let complete =
                         x_for_each_offset(word_size, query, &[segment], |offset, word| {
                             appends.high = (offset as u32) << 16;
-                            words.for_each_word(word_of(word), &mut appends);
-                            if appends.total > max_appends {
+                            words.for_each_word(word_of(word), appends);
+                            let run_appends = appends.total - start_total;
+                            if run_appends > max_appends {
                                 return false;
                             }
-                            if parts > 1 && appends.total - reported >= CHUNK {
+                            if parts > 1 && run_appends - reported >= CHUNK {
                                 let more =
-                                    appends.total - std::mem::replace(&mut reported, appends.total);
+                                    run_appends - std::mem::replace(&mut reported, run_appends);
                                 if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
                                     || stopped.load(Ordering::Relaxed)
                                 {
@@ -4192,30 +4309,55 @@ where
                     if !complete {
                         stopped.store(true, Ordering::Relaxed);
                         stop = true;
-                        break;
                     }
                 }
-                XBucketRun { appends, stop }
+                let offset = if multi_piece {
+                    let offset = worker.piece_counts.len();
+                    worker.piece_counts.extend(
+                        collector
+                            .before
+                            .iter()
+                            .enumerate()
+                            .map(|(b, &n)| appends.count(b) - n),
+                    );
+                    offset
+                } else {
+                    0
+                };
+                XBucketPiece {
+                    task: worker.task,
+                    offset,
+                    stop,
+                }
             },
         );
-        // A stop shows that the build's appends pass `max_appends`; else the runs' appends together
-        // are the serial fill's at its end.
-        let total: usize = runs.iter().map(|run| run.appends.total).sum();
-        if runs.iter().any(|run| run.stop) || total > max_appends {
+        // A worker that took no piece has no chunks.
+        let mut workers: Vec<Option<XBxWorker>> = (0..parts).map(|_| None).collect();
+        for worker in workers_out
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            let task = worker.task;
+            workers[task] = Some(worker);
+        }
+        // A stop shows that the build's appends pass `max_appends`; else the workers' appends
+        // together are the serial fill's at its end.
+        let total: usize = workers.iter().flatten().map(|w| w.appends.total).sum();
+        if pieces.iter().any(|piece| piece.stop) || total > max_appends {
             #[cfg(test)]
             X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
             return None;
         }
-        Some(runs)
+        Some((workers, pieces))
     };
-    let Some(runs) = runs(parts) else {
+    let Some((workers, pieces)) = fill(parts) else {
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
     };
 
     // Per bucket: its first slot of `hits`, after those of the buckets before.
     let mut bucket_starts = vec![0u32; buckets + 1];
     for b in 0..buckets {
-        let appends: u32 = runs.iter().map(|run| run.appends.count(b)).sum();
+        let appends: u32 = workers.iter().flatten().map(|w| w.appends.count(b)).sum();
         bucket_starts[b + 1] = bucket_starts[b] + appends;
     }
     let total = bucket_starts[buckets] as usize;
@@ -4239,22 +4381,50 @@ where
         &mut pv[..],
     );
 
-    // Per bucket, as `x_buckets_on`: the counts of its cells (its runs' chunks in order), their
-    // starts, the PV bits and `finalize`'s statistics, the fill from the chunks, then the scan order
-    // of the cells of more than 5 offsets.
+    // Per bucket, as `x_buckets_on`: the counts of its cells (its parts' chunks), their starts,
+    // the PV bits and `finalize`'s statistics, the fill from the chunks (the pieces in order), then
+    // the scan order of the cells of more than 5 offsets.
+    let multi_piece = pieces.len() > 1;
     let statistics = x_bucket_items(
         parts,
         slices.len(),
         None,
-        || (Box::new([0u32; X_BUCKET_CELLS]), Vec::<u32>::new()),
-        |(cell_slots, overflowed), piece| {
-            let (piece_buckets, starts, hits, pv) = slices[piece]
+        || {
+            (
+                Box::new([0u32; X_BUCKET_CELLS]),
+                Vec::<u32>::new(),
+                Vec::<(u32, u32)>::new(),
+                Vec::<Vec<(usize, u32)>>::new(),
+            )
+        },
+        |(cell_slots, overflowed, cursors, by_bucket), range| {
+            let (piece_buckets, starts, hits, pv) = slices[range]
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
                 .expect("each bucket range taken once");
             let first_cell = piece_buckets.start << X_BUCKET_SHIFT;
             let first_slot = bucket_starts[piece_buckets.start];
+            let range_start = piece_buckets.start;
+            let range_len = piece_buckets.end - range_start;
+            if multi_piece && range_len > 0 {
+                if by_bucket.len() < range_len {
+                    by_bucket.resize_with(range_len, Vec::new);
+                }
+                for runs in &mut by_bucket[..range_len] {
+                    runs.clear();
+                }
+                for piece in &pieces {
+                    let worker = workers[piece.task].as_ref().expect("a piece's worker");
+                    let counts = &worker.piece_counts
+                        [piece.offset + range_start..piece.offset + piece_buckets.end];
+                    for (idx, &n) in counts.iter().enumerate() {
+                        if n != 0 {
+                            by_bucket[idx].push((piece.task, n));
+                        }
+                    }
+                }
+            }
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
             for b in piece_buckets {
@@ -4264,8 +4434,9 @@ where
                 // cells, the slots past them, of the last bucket, are never indexed).
                 let slots: &mut XCellSlots = cell_slots;
                 slots.fill(0);
-                for run in &runs {
-                    run.appends
+                for worker in workers.iter().flatten() {
+                    worker
+                        .appends
                         .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
                 }
                 overflowed.clear();
@@ -4288,12 +4459,24 @@ where
                     *count = slot - first_slot;
                     slot += n;
                 }
-                for run in &runs {
-                    run.appends.for_each(b, |entry| {
-                        let at = &mut slots[(entry & mask) as usize];
-                        hits[*at as usize] = H::from_offset(entry >> 16);
-                        *at += 1;
-                    });
+                let mut place = |entry: u32| {
+                    let at = &mut slots[(entry & mask) as usize];
+                    hits[*at as usize] = H::from_offset(entry >> 16);
+                    *at += 1;
+                };
+                if multi_piece {
+                    // The pieces' appends in piece order: each from its worker's chunks, after
+                    // those of the worker's pieces before.
+                    cursors.clear();
+                    cursors.resize(workers.len(), (u32::MAX, 0));
+                    for &(task, n) in &by_bucket[b - range_start] {
+                        let chain = &workers[task].as_ref().expect("a piece's worker").appends;
+                        chain.take(b, &mut cursors[task], n, &mut place);
+                    }
+                } else {
+                    for worker in workers.iter().flatten() {
+                        worker.appends.for_each(b, &mut place);
+                    }
                 }
                 // A cursor ends at the cell's end.
                 for &cell in overflowed.iter() {
@@ -4308,7 +4491,9 @@ where
     );
     drop(slices);
     starts[backbone_size] = total as u32;
-    drop(runs);
+    // The workers' arenas go back to `X_BX_ARENAS`.
+    drop(workers);
+    drop(pieces);
     let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();
     let longest_chain = statistics
         .iter()

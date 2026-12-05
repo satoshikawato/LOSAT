@@ -2188,7 +2188,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
         }
         let mut stopped_seen = 0;
         for parts in [1, 2, 3, 64] {
-            let runs = x_run_offsets(5, segments, parts);
+            let runs = x_run_offsets(5, segments, x_bucket_pieces(parts));
             let most = runs
                 .iter()
                 .map(|run| run.iter().map(|&offset| at[offset]).sum::<usize>())

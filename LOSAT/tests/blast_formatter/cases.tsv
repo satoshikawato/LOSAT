@@ -2306,3 +2306,30 @@ nh_hl0_15	-archive in/opt_hitlist0.asn -outfmt 15
 nh_hl0_16	-archive in/opt_hitlist0.asn -outfmt 16
 nh_bxe_15na0	-archive in/bx_empty.asn -outfmt 15 -num_alignments 0
 nh_bxe_5na0	-archive in/bx_empty.asn -outfmt 5 -num_alignments 0
+# Rows from tset_0 on (2026-12-05): archives whose query Bioseq-set, or a set nested in it, carries a title. NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, the two queries of in/db.asn in NCBI's ASN.1 text writer indentation and hex-wrapping layout: in/title_sets.asn (the query Bioseq-set titled "query sets", each query in a set of its own titled "set 1" and "set 2"), in/title_sets_nt.asn (the same without the queries' own titles) and in/nest_title_db.asn (both queries in one set titled "query pair"). NCBI's blast_formatter adds each query Bioseq to its scope alone, so a query's title is its own and a set's title is never read: the rows tset_* and tsetnt_* are the reports of the archives without the set titles (exit status 0), where LOSAT refused the archive. The rows nest_title_*: the shape of PD-LOSAT-NCBI-DEFECTS approved exception 41 (more query Bioseqs than top-level entries), where NCBI crashes (SIGSEGV, exit status 139) and LOSAT writes the flat archive's bytes (tests/masker_fixtures.rs NESTED_QUERY_ROWS).
+tset_0	-archive in/title_sets.asn -outfmt 0
+tset_1	-archive in/title_sets.asn -outfmt 1
+tset_5	-archive in/title_sets.asn -outfmt 5
+tset_6	-archive in/title_sets.asn -outfmt 6
+tset_7	-archive in/title_sets.asn -outfmt 7
+tset_10	-archive in/title_sets.asn -outfmt 10
+tset_11	-archive in/title_sets.asn -outfmt 11
+tset_13	-archive in/title_sets.asn -outfmt 13 -out @OUT@/o.json
+tset_15	-archive in/title_sets.asn -outfmt 15
+tset_16	-archive in/title_sets.asn -outfmt 16
+tset_17	-archive in/title_sets.asn -outfmt 17
+tset_18	-archive in/title_sets.asn -outfmt 18
+tset_20	-archive in/title_sets.asn -outfmt 20
+tset_0_pd	-archive in/title_sets.asn -outfmt 0 -parse_deflines
+tset_6_pd	-archive in/title_sets.asn -outfmt 6 -parse_deflines
+tsetnt_0	-archive in/title_sets_nt.asn -outfmt 0
+tsetnt_5	-archive in/title_sets_nt.asn -outfmt 5
+tsetnt_6	-archive in/title_sets_nt.asn -outfmt 6
+tsetnt_7	-archive in/title_sets_nt.asn -outfmt 7
+tsetnt_11	-archive in/title_sets_nt.asn -outfmt 11
+tsetnt_15	-archive in/title_sets_nt.asn -outfmt 15
+tsetnt_18	-archive in/title_sets_nt.asn -outfmt 18
+tsetnt_0_pd	-archive in/title_sets_nt.asn -outfmt 0 -parse_deflines
+tsetnt_6_pd	-archive in/title_sets_nt.asn -outfmt 6 -parse_deflines
+nest_title_pw_db	-archive in/nest_title_db.asn
+nest_title_of6_db	-archive in/nest_title_db.asn -outfmt 6

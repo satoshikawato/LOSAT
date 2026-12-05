@@ -233,9 +233,9 @@ pub(super) fn print_object(
         let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
-        // A location of a local id that no place holds: NCBI's report reads the null Bioseq
-        // handle that its scope gives (`CCoreException::eNullPtr`, a trace of the run's
-        // addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
+        // A location of a local or SRA Seq-id that no place holds: NCBI's report reads the
+        // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
+        // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
         if !lookups.entry(&queries, block).found() {
             return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
         }

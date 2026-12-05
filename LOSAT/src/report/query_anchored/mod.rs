@@ -1242,7 +1242,12 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
         match aln_mix::merge(hsps, indices) {
             Ok(_) => {}
-            Err(aln_mix::MixError::NcbiAborts) => return Ok(Some(MergeStop::Aborts)),
+            // A match of the query's own Bioseq's row alone that comes to a row the merge left
+            // without a start has NCBI write through a null row (SIGSEGV; blast_formatter row
+            // kb12h_tn_a700_db_1): as the abort, NCBI does not survive the section.
+            Err(aln_mix::MixError::NcbiAborts | aln_mix::MixError::NcbiNullSecondRow) => {
+                return Ok(Some(MergeStop::Aborts))
+            }
             Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(Some(MergeStop::Throws)),
             Err(aln_mix::MixError::NcbiFreesSegment) => {
                 return Err(internal(
@@ -1252,9 +1257,7 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // Only a query read at the width 3 whose letters are a protein's gets there, and such
             // a query is never one of the subjects' Bioseqs (`write_unreadable_section`).
             Err(
-                error @ (aln_mix::MixError::NcbiNullSecondRow
-                | aln_mix::MixError::NcbiReadsPastEnd
-                | aln_mix::MixError::NcbiWrapsLength),
+                error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }

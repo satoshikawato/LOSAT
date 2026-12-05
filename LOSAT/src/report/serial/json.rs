@@ -89,8 +89,7 @@ impl JsonThrow {
             },
             format!("line {}: {}", self.line, self.error.message()),
         );
-        let names: Vec<&str> = self.frames.iter().rev().map(String::as_str).collect();
-        exception.add_frame_infos(&names);
+        exception.add_frame_infos(self.frames.iter().rev().cloned());
         exception
     }
 }

@@ -266,8 +266,7 @@ impl NullElement {
             self.site(),
             format!("{}: {}", self.position, Self::MESSAGE),
         );
-        let names: Vec<&str> = self.frames.iter().rev().map(String::as_str).collect();
-        exception.add_frame_infos(&names);
+        exception.add_frame_infos(self.frames.iter().rev().cloned());
         exception
     }
 }
@@ -1484,9 +1483,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         let exception = match (stream, error) {
             (Some(_), DelayedReadError::Serial(exception)) => {
                 let mut exception = exception.clone();
-                let names = self.frame_names();
-                let names: Vec<&str> = names.iter().rev().map(String::as_str).collect();
-                exception.add_frame_infos(&names);
+                exception.add_frame_infos(self.frame_names().into_iter().rev());
                 Some(exception)
             }
             (Some(stream), DelayedReadError::Other(exception)) => {

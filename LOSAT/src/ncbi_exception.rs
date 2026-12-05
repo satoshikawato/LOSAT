@@ -299,11 +299,18 @@ impl NcbiException {
     /// in its predecessor, as `AddBacklog` clones it. Each name is one link put in front of the
     /// stack ([`Extra`]), in time independent of the length of the stack: adding it in front of the
     /// text, as NCBI does, copies the stack once for each frame, quadratic in the depth of a nest.
-    pub(crate) fn add_frame_infos(&mut self, frame_infos: &[&'static str]) {
-        for &name in frame_infos.iter().filter(|name| !name.is_empty()) {
+    pub(crate) fn add_frame_infos<S: Into<Cow<'static, str>>>(
+        &mut self,
+        frame_infos: impl IntoIterator<Item = S>,
+    ) {
+        for name in frame_infos {
+            let text = name.into();
+            if text.is_empty() {
+                continue;
+            }
             let rest = self.extra.take().map(|extra| extra.0);
             self.extra = Some(Extra(Arc::new(ExtraLink {
-                text: Cow::Borrowed(name),
+                text,
                 stack: true,
                 rest,
             })));

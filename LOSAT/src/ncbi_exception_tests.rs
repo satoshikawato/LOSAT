@@ -321,11 +321,11 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
             let mut e = NcbiException::new(site, "m");
             let mut stack = String::new();
             if let Some(kept) = kept {
-                e.add_frame_infos(&[kept]);
+                e.add_frame_infos([kept]);
                 one_by_one(&mut stack, kept);
             }
-            e.add_frame_infos(&names[..split]);
-            e.add_frame_infos(&names[split..]);
+            e.add_frame_infos(names[..split].iter().copied());
+            e.add_frame_infos(names[split..].iter().copied());
             for name in names {
                 one_by_one(&mut stack, name);
             }
@@ -338,7 +338,7 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
         }
     }
     let mut e = NcbiException::new(site, "m");
-    e.add_frame_infos(&["", ""]);
+    e.add_frame_infos(["", ""]);
     assert_eq!(e.extra, None);
 }
 
@@ -352,9 +352,9 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
 fn a_chain_s_frame_stacks_share_their_links() {
     let site = ThrowSite::generated("CSerialException");
     let mut e = NcbiException::new(site, "m");
-    e.add_frame_infos(&["E", "seq-set"]);
+    e.add_frame_infos(["E", "seq-set"]);
     let mut e = e.rethrow_same("f", 1, "f", "error while reading seq-set");
-    e.add_frame_infos(&["set", "E"]);
+    e.add_frame_infos(["set", "E"]);
     let new = e.extra.as_ref().expect("a stack");
     let old = e.predecessor.as_ref().and_then(|p| p.extra.as_ref());
     let old = old.expect("the predecessor's stack");
@@ -364,7 +364,7 @@ fn a_chain_s_frame_stacks_share_their_links() {
     assert!(rest.is_some_and(|rest| Arc::ptr_eq(rest, &old.0)));
     let mut deep = NcbiException::new(site, "m");
     for _ in 0..1_000_000 {
-        deep.add_frame_infos(&["E"]);
+        deep.add_frame_infos(["E"]);
     }
     drop(deep);
 }

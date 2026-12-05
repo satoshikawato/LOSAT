@@ -1306,7 +1306,11 @@ is the subject's in other letter case only. The holder's record is read by its o
 where an earlier query batch reported it (BLASTX's batches; TBLASTX's batches whose reports are a
 call of their own read such a holder's letters then, `tblastx::database::written_letters`, item
 hr2b6). The library's record of the subject (`ReportedSubject`) gives the holder's `saccver` and
-length, as the tables do.
+length, as the tables do. Since line RG-KB item 12i-b (2026-12-05), a holder whose header holds only
+its ordinal id (`gnl|BL_ORD_ID|` of its own number in a volume after the first, which a parsed
+`gnl|BL_ORD_ID|n` of another volume names: NCBI's data loader keeps it and builds its Bioseq of that
+line) is written alike (rows `db.kb12i.blastp.pordt.*`, `db.id.blastp.ord.alias.6`); before, LOSAT
+refused it in every format that reads the Bioseq.
 
 A definition line without a Seq-id (a hand-edited database: makeblastdb writes none; under any list,
 also one left without ids or taxids, NCBI's header read erases such a line and LOSAT does the same:

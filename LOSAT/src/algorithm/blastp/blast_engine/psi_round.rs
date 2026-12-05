@@ -21,6 +21,7 @@
 //! are written between the calls, where NCBI writes them, after the report of the round before
 //! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
 
+use std::borrow::Cow;
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -2824,26 +2825,32 @@ pub(super) struct SubjectKeys<'a> {
     pub(super) reads: &'a super::database::PssmReads,
 }
 
-impl SubjectKeys<'_> {
+impl<'a> SubjectKeys<'a> {
     /// The letters that the PSSM of the call's query `query` reads by the Seq-align id of subject
     /// `s_idx` (`PssmReads`), in NCBIstdaa: its own are `shown_subjects`' (`None` for no
     /// sequence). A subject whose own letters are missing or empty (no database or `-subject`
     /// record has none) is LOSAT's internal error, not NCBI's warning (review 2 of line DBID
     /// pssmread, L2).
-    pub(super) fn letters(
+    /// The letters are borrowed where they are held already (a database's stored residues, the
+    /// letters that the PSSM reads by an id), so that a long subject is not copied for each of
+    /// its alignments.
+    pub(super) fn letters<'s>(
         &self,
-        shown_subjects: ShownSubjects<'_>,
+        shown_subjects: ShownSubjects<'s>,
         query: usize,
         s_idx: u32,
-    ) -> Result<Option<Vec<u8>>> {
+    ) -> Result<Option<Cow<'s, [u8]>>>
+    where
+        'a: 's,
+    {
         self.reads.letters(query, s_idx, || {
             let letters = match shown_subjects.letters(s_idx as usize) {
                 // A subject's letters are never a query's Bioseq letters; they would read as these.
                 Some(ShownLetters::Ascii(letters) | ShownLetters::Bioseq(letters)) => {
-                    ncbistdaa_letters(letters)
+                    Cow::Owned(ncbistdaa_letters(letters))
                 }
-                Some(ShownLetters::Stored(residues)) => residues.to_vec(),
-                None => Vec::new(),
+                Some(ShownLetters::Stored(residues)) => Cow::Borrowed(residues),
+                None => Cow::Borrowed(&[][..]),
             };
             if letters.is_empty() {
                 bail!("LOSAT internal error: subject {s_idx} of the PSSM has no letters");

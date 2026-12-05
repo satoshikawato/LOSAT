@@ -107,6 +107,8 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let span = (0..usize::MAX, 0..usize::MAX);
     let mut seen = FoundShown::default();
     assert!(!seen.describes_any());
+    // Nothing found nor described: the reports walk no hit list for found records.
+    assert!(!seen.numbered_from(0).shows_any());
     let disp = subject("gi|779|lcl|qd1");
     assert!(disp.display_other_id().is_some());
     seen.note_described(
@@ -122,6 +124,14 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.described_query(0, 4).map(FoundBioseq::length),
         Some(120)
     );
+    // A description alone: the view shows it, though it finds no query (`FoundFrom::any`).
+    let from = seen.numbered_from(0);
+    assert!(from.shows_any() && !from.any());
+    assert!(matches!(
+        from.shown_query(0, 4),
+        Some(ShownQuery::Described(found)) if found.length() == 120
+    ));
+    assert!(from.shown_query(1, 4).is_none());
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
     // Several queries hold the display id: not noted (the description table refuses it).
@@ -170,6 +180,10 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
     assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(179));
+    assert!(matches!(
+        seen.numbered_from(0).shown_query(0, 7),
+        Some(ShownQuery::Found(found)) if found.length() == 179
+    ));
 }
 
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,

@@ -66,6 +66,23 @@ pub(crate) fn shown_masks(
         .map(|mask| (mask.start as u32, mask.end as u32 - 1, 0))
 }
 
+impl AnchoredSequences<'_> {
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
+    /// sequence `s_idx` (`pairwise::Rows::found_at`), asked only where it finds one for some
+    /// sequence: every such find has its record in `found`, so a run that finds none asks nothing
+    /// per row.
+    fn found_at(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        if self.found.is_empty() {
+            return None;
+        }
+        self.rows.found_at(q_idx, s_idx)
+    }
+}
+
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
@@ -79,7 +96,7 @@ impl ReportSequences for AnchoredSequences<'_> {
                 }
             }
             SubjectNames::Database { .. } => {
-                self.rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
+                self.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
             }
         }
     }
@@ -103,7 +120,6 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let found = self
-            .rows
             .found_at(q_idx, s_idx)
             .map(|(found, _)| found.letters());
         let s_idx = s_idx as usize;
@@ -124,7 +140,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// likewise (line RG item X7-3). A subject's own letters hold every row.
     fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
         let size = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
-        if let Some((found, _)) = self.rows.found_at(q_idx, s_idx) {
+        if let Some((found, _)) = self.found_at(q_idx, s_idx) {
             return Some(size(found.letters().len()));
         }
         let s_idx = s_idx as usize;

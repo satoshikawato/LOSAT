@@ -465,6 +465,16 @@ fn holders_of<'r>(
     holders
 }
 
+/// The query Bioseq that a pairwise report shows for a database sequence
+/// ([`FoundFrom::shown_query`]).
+#[derive(Clone, Copy, Debug)]
+pub enum ShownQuery<'a> {
+    /// Found for the sequence's Seq-align id: the report writes the query's record.
+    Found(&'a FoundBioseq),
+    /// Named by the sequence's display id: its description line writes the query's title.
+    Described(&'a FoundBioseq),
+}
+
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it
 /// (`FoundShown::numbered_from`); the default asks nothing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -501,6 +511,27 @@ impl<'a> FoundFrom<'a> {
     #[inline]
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.seen?.described_query(self.first + query, ordinal)
+    }
+
+    /// Whether some reported sequence is found as a query or described as one ([`FoundFrom::any`],
+    /// [`FoundFrom::described_query`]); where none is, `FoundShown::numbered_from` leaves the view
+    /// empty and no report writes a found query's record.
+    #[inline]
+    pub fn shows_any(&self) -> bool {
+        self.seen.is_some()
+    }
+
+    /// The query Bioseq whose record the pairwise reports write in the place of the database
+    /// sequence `ordinal` of the call's query `query` (line RG item X7-3): the one that the scope
+    /// finds for the sequence's Seq-align id ([`FoundFrom::of`]), else the one whose title its
+    /// description line writes ([`FoundFrom::described_query`]).
+    pub fn shown_query(&self, query: usize, ordinal: u32) -> Option<ShownQuery<'a>> {
+        match self.of(query, ordinal) {
+            Some(found) => Some(ShownQuery::Found(found)),
+            None => self
+                .described_query(query, ordinal)
+                .map(ShownQuery::Described),
+        }
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence

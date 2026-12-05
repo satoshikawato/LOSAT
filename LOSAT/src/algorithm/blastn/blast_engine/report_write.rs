@@ -19,6 +19,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::NO_DATA_MESSAGE;
 use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
+use crate::report::query_bioseq::ShownQuery;
 use crate::report::record::{QueryNames, SubjectNames};
 use crate::report::sam::SamFinds;
 use anyhow::Result;
@@ -233,10 +234,11 @@ pub(super) fn found_records(
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
 ) -> Vec<crate::report::pairwise::FoundRecord> {
-    let Some(ordinals) = report.database_ordinals else {
+    // A run whose scope finds and describes no reported sequence walks no hit list.
+    let seen = report.database_seen;
+    let Some(ordinals) = report.database_ordinals.filter(|_| seen.shows_any()) else {
         return Vec::new();
     };
-    let seen = report.database_seen;
     let mut records = Vec::new();
     for hsp_list in hit_lists
         .iter()
@@ -250,13 +252,14 @@ pub(super) fn found_records(
         let Some(&ordinal) = ordinals.get(rank) else {
             continue;
         };
-        let record = match seen.of(q_idx, ordinal) {
-            Some(bioseq) => crate::report::pairwise::found_record(bioseq, report.show_gis),
-            None => {
-                let described = seen
-                    .described_query(q_idx, ordinal)
-                    .zip(report.database_parsed.get(rank).and_then(Option::as_deref));
-                let Some((bioseq, subject)) = described else {
+        let record = match seen.shown_query(q_idx, ordinal) {
+            None => continue,
+            Some(ShownQuery::Found(bioseq)) => {
+                crate::report::pairwise::found_record(bioseq, report.show_gis)
+            }
+            Some(ShownQuery::Described(bioseq)) => {
+                let Some(subject) = report.database_parsed.get(rank).and_then(Option::as_deref)
+                else {
                     continue;
                 };
                 if report.subjects.held(rank) {

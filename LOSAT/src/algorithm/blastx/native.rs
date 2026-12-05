@@ -2465,7 +2465,7 @@ pub(super) fn run_query_batches(
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
                     // threads, at one place a thread.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
-                        Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
+                        Some(k) => super::search::x_bx_mem::flow_bounds(k),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
                     };
                     let x_ahead =
@@ -2486,7 +2486,7 @@ pub(super) fn run_query_batches(
                     &|queries: &[super::input::FastaRecord],
                       layout: Option<&std::sync::Arc<ReaderBatchShape>>| match layout {
                         Some(layout) => prepare_unit(queries, layout, options, search_subjects),
-                        None => prepare_lone_unit(queries, options, false),
+                        None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
                         let queries = unit.queries();
@@ -3359,8 +3359,10 @@ fn x_flow(
                 }
                 // The receiver is gone only when the run already ended at an error.
                 let _ = sender.send((index, searched));
+                crate::utils::threading::x_flow_wake();
                 self.release(scope, &sender);
             });
+            crate::utils::threading::x_flow_wake();
         }
     }
     debug_assert!(rayon::current_thread_index().is_some());
@@ -3450,23 +3452,27 @@ fn x_flow(
                     }
                 }
                 let x_t = super::x_timing::lap();
+                let seen = crate::utils::threading::x_flow_seq();
                 if let Some(rayon::Yield::Executed) = rayon::yield_now() {
                     let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
                     super::x_timing::run_add(XRun::FlowJobs, 1);
                     super::x_timing::run_add(XRun::Search, x_ns);
                 } else {
                     // No task is pending now: the unwritten batches are searched on other
-                    // threads (each sends its result once). Wait for a result, but look for
-                    // pending work again soon: a batch searched alone hands out parts of its
-                    // search as it goes.
-                    match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
-                        Ok((index, searched)) => {
-                            state.borrow_mut().searched.insert(index, searched);
+                    // threads (each sends its result once). Wait on the flow wakeup signal so
+                    // newly spawned build/scan/prepare work or a finished batch wakes this
+                    // worker immediately instead of polling on a 1 ms timer.
+                    let mut got = None;
+                    crate::utils::threading::x_flow_wait(seen, || {
+                        if let Ok(item) = receiver.try_recv() {
+                            got = Some(item);
+                            true
+                        } else {
+                            false
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            unreachable!("the reading thread keeps a sender")
-                        }
+                    });
+                    if let Some((index, searched)) = got {
+                        state.borrow_mut().searched.insert(index, searched);
                     }
                     let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
                     super::x_timing::run_add(XRun::Search, x_ns);
@@ -3495,6 +3501,7 @@ fn x_flow(
                             }
                         });
                     }
+                    crate::utils::threading::x_flow_wake();
                 }
                 for unit in units {
                     {

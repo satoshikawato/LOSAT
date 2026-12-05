@@ -5668,14 +5668,10 @@ fn post_process_hits_and_write(
         } else {
             std::borrow::Cow::Owned(Vec::new())
         };
-    // The records that the pairwise report writes in the places of the reported sequences whose
-    // Bioseq NCBI's scope finds as a query (line RG item X7-3, `report_write::found_records`).
-    let found_list = if output_formats.iter().any(|format| {
-        matches!(
-            format,
-            BlastnOutputFormat::Pairwise(crate::report::pairwise::PairwiseView::Pairwise)
-        )
-    }) {
+    // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
+    // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
+    // RG item X7-3, `report_write::found_records`).
+    let found_list = if output_formats.iter().any(|format| format.is_pairwise()) {
         report_write::found_records(report, &hit_lists)
     } else {
         Vec::new()
@@ -5690,7 +5686,7 @@ fn post_process_hits_and_write(
         &subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
-        found_records,
+        (rows.as_ref(), found_records),
     )?;
     report_write::refuse_described_records(
         output_formats,
@@ -5833,6 +5829,7 @@ fn post_process_hits_and_write(
                             rows: rows
                                 .as_ref()
                                 .expect("the rows' inputs are made for outfmt 0 to 4"),
+                            found: found_records,
                             hit_lists: &hit_lists,
                         }
                     });
@@ -5855,11 +5852,7 @@ fn post_process_hits_and_write(
                         }),
                         masks,
                         report.database_loads,
-                        if view == crate::report::pairwise::PairwiseView::Pairwise {
-                            found_records
-                        } else {
-                            crate::report::pairwise::FoundRecords::default()
-                        },
+                        found_records,
                     )
                     // A subject whose load throws may end the run there
                     // (`x_pairwise_par::alignment_end`).

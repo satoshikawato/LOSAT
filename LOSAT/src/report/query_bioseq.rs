@@ -160,6 +160,17 @@ impl FoundShown {
         self.pairs.get(&(query, ordinal)).map(Arc::as_ref)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+    /// The query Bioseq of [`FoundShown::of`], with whether it is the searched query `query`'s
+    /// own (line RG item X7-3): the one Bioseq made for the query (`made`), which `CAlnMix` tells
+    /// apart from the others by its handle, so that the query-anchored section of that query has
+    /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
+        let found = self.pairs.get(&(query, ordinal))?;
+        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
+        Some((Arc::as_ref(found), own))
+    }
+
     /// The view of a call whose queries are the run's searched queries from `first`: of these
     /// finds, and of the description lines that write a found query's title
     /// ([`FoundShown::described_query`], which a run with no find may hold alone).
@@ -519,6 +530,16 @@ fn holder_record<'r>(
     }
 }
 
+/// The query Bioseq that a pairwise report shows for a database sequence
+/// ([`FoundFrom::shown_query`]).
+#[derive(Clone, Copy, Debug)]
+pub enum ShownQuery<'a> {
+    /// Found for the sequence's Seq-align id: the report writes the query's record.
+    Found(&'a FoundBioseq),
+    /// Named by the sequence's display id: its description line writes the query's title.
+    Described(&'a FoundBioseq),
+}
+
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it
 /// (`FoundShown::numbered_from`); the default asks nothing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -536,6 +557,13 @@ impl<'a> FoundFrom<'a> {
         self.seen?.of(self.first + query, ordinal)
     }
 
+    /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
+    /// (`FoundShown::of_with_own`).
+    #[inline]
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
+        self.seen?.of_with_own(self.first + query, ordinal)
+    }
+
     /// Whether some reported sequence is found as a query (not only described as one,
     /// [`FoundFrom::described_query`]).
     #[inline]
@@ -548,6 +576,27 @@ impl<'a> FoundFrom<'a> {
     #[inline]
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.seen?.described_query(self.first + query, ordinal)
+    }
+
+    /// Whether some reported sequence is found as a query or described as one ([`FoundFrom::any`],
+    /// [`FoundFrom::described_query`]); where none is, `FoundShown::numbered_from` leaves the view
+    /// empty and no report writes a found query's record.
+    #[inline]
+    pub fn shows_any(&self) -> bool {
+        self.seen.is_some()
+    }
+
+    /// The query Bioseq whose record the pairwise reports write in the place of the database
+    /// sequence `ordinal` of the call's query `query` (line RG item X7-3): the one that the scope
+    /// finds for the sequence's Seq-align id ([`FoundFrom::of`]), else the one whose title its
+    /// description line writes ([`FoundFrom::described_query`]).
+    pub fn shown_query(&self, query: usize, ordinal: u32) -> Option<ShownQuery<'a>> {
+        match self.of(query, ordinal) {
+            Some(found) => Some(ShownQuery::Found(found)),
+            None => self
+                .described_query(query, ordinal)
+                .map(ShownQuery::Described),
+        }
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
@@ -778,12 +827,19 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331, 2479
-/// Whether `program`'s pairwise report (outfmt 0) writes a reported sequence whose Bioseq the
-/// scope finds as a query from that query's Bioseq (line RG item X7-3: NCBI's formatter reads
-/// the found Bioseq for the description line, the heading, `Length=` and the rows): BLASTP's,
-/// with psiblast's and deltablast's (`report::pairwise::FoundRecords`, which
-/// `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters), and
-/// BLASTN's (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::list`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+/// Whether `program`'s pairwise report (outfmt 0) and query-anchored formats (outfmt 1 to 4)
+/// write a reported sequence whose Bioseq the scope finds as a query from that query's Bioseq
+/// (line RG item X7-3: NCBI's formatter reads the found Bioseq for the description line, the
+/// heading, `Length=` and the rows; in outfmt 1 to 4 `CAlnVec` reads its letters,
+/// `x_FillSeqid` labels its rows by its Seq-ids and a query's own Bioseq takes the query's row):
+/// BLASTP's, with psiblast's, deltablast's and rpsblast's (`report::pairwise::FoundRecords`,
+/// which `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters and own
+/// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too), and BLASTN's
+/// (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::found_at`, which
+/// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
+/// are the pairwise report's.
 fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(program, Program::Blastp | Program::Blastn)
@@ -932,8 +988,9 @@ impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
-    /// the archive, the pairwise report where [`Self::finds_of`] gives [`WrittenFinds::All`]
-    /// (line RG item X7-3), or every report writes the found query ([`Self::writes_found`]), in a program
+    /// the archive, the pairwise report and the query-anchored formats where [`Self::finds_of`]
+    /// gives [`WrittenFinds::All`] (line RG item X7-3), or every report writes the found query
+    /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
     /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
     /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
@@ -948,21 +1005,26 @@ impl FoundWriters<'_> {
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
                     FoundWriter::Table(spec) => tabular_shows(spec, self.program),
-                    FoundWriter::Pairwise => self.finds_of(writer) == WrittenFinds::All,
+                    FoundWriter::Pairwise | FoundWriter::Anchored => {
+                        self.finds_of(writer) == WrittenFinds::All
+                    }
                     _ => false,
                 }))
     }
 
     /// Which finds the writer `writer` of the call writes as the found query (line RG item X7-3,
     /// RG-XT's Q-XT2): the program's rule `finds` narrowed by the writer's family. The pairwise
-    /// report (outfmt 0, also with `-html` and `-show_gis`) writes an own or weak find where the
-    /// program's pairwise writer reads the found query's record for the description line and the
-    /// heading and its letters and length for the rows ([`pairwise_reads_found`]); its
-    /// generated-id finds keep [`PAIRWISE_EFFECT`] ([`Self::writes_found`]). The query-anchored
-    /// formats (X7-3 PR-C) and the structured reports (X7-2c) keep LOSAT's refusal.
+    /// report (outfmt 0, also with `-html` and `-show_gis`) and the query-anchored formats
+    /// (outfmt 1 to 4) write an own or weak find where the program's writers read the found
+    /// query's record for the description line, the heading and the rows' labels and its letters
+    /// and length for the rows ([`pairwise_reads_found`]); their generated-id finds keep
+    /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
+    /// reports (X7-2c) keep LOSAT's refusal.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
-            FoundWriter::Pairwise if pairwise_reads_found(self.program) => self.finds,
+            FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
+                self.finds
+            }
             FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
                 WrittenFinds::Refused
             }
@@ -971,20 +1033,21 @@ impl FoundWriters<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
-    /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) writes in
-    /// a description line the title of the query that NCBI's scope finds by the line's display id
-    /// (line RG item X7-3, [`FoundShown::note_described`]): where it writes own and weak finds
-    /// ([`Self::finds_of`]), in a call whose search makes no PSSM of the found letters
-    /// (`search_reads`, as [`Self::shows_shown`]): psiblast's and deltablast's rounds that make a
-    /// PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) refuse the title. The
-    /// query-anchored formats' description tables keep LOSAT's refusal
+    /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) or
+    /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
+    /// report's) write in a description line the title of the query that NCBI's scope finds by
+    /// the line's display id (line RG item X7-3, [`FoundShown::note_described`]): where such a
+    /// writer writes own and weak finds ([`Self::finds_of`]), in a call whose search makes no
+    /// PSSM of the found letters (`search_reads`, as [`Self::shows_shown`]): psiblast's and
+    /// deltablast's rounds that make a PSSM (`-num_iterations` 2 or more,
+    /// `-save_pssm_after_last_round`) refuse the title, and the description tables of a writer
+    /// that does not write these finds refuse it on their own
     /// (`common::database::refuse_display_id_of_a_query`).
     pub(crate) fn describes_found(&self) -> bool {
-        self.writers
-            .iter()
-            .any(|writer| matches!(writer, FoundWriter::Pairwise))
-            && self.finds_of(&FoundWriter::Pairwise) == WrittenFinds::All
-            && !self.search_reads.reads()
+        self.writers.iter().any(|writer| {
+            matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+                && self.finds_of(writer) == WrittenFinds::All
+        }) && !self.search_reads.reads()
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the
@@ -996,8 +1059,9 @@ impl FoundWriters<'_> {
     /// ([`rows_read_found`]), and SAM (BLASTN's) the query's length and letters and the SAM id
     /// that `GetAccVer` gives from the Seq-align id and the query's ids
     /// (`ParsedSubject::sam_id_found_as`). The pairwise, query-anchored and structured reports
-    /// (X7-2c, X7-3) keep LOSAT's refusal of these finds (the pairwise report writes own and weak
-    /// finds, [`Self::shows_shown`] by [`Self::finds_of`]). The
+    /// (X7-2c, X7-3) keep LOSAT's refusal of these finds (the pairwise report and the
+    /// query-anchored formats write own and weak finds, [`Self::shows_shown`] by
+    /// [`Self::finds_of`]). The
     /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
     /// are checked apart ([`first_rows_throw`]). Never where the program writes no find
     /// ([`WrittenFinds::Refused`]).

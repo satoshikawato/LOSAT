@@ -2811,7 +2811,11 @@ fn psiblast_held_and_table_call_without_prefetch() {
         if refused {
             let message = result.expect_err("the refusal").to_string();
             assert!(
-                message.contains("that their Seq-ids do not decide"),
+                message.starts_with(
+                    "database sequence 0 has the Seq-align id gb|UU000001|, for which LOSAT cannot \
+                     list whether database sequence 1, which also holds it, is loaded before it (an \
+                     order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
+                ),
                 "{message}"
             );
             continue;

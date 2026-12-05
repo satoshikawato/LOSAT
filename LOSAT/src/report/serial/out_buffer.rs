@@ -1038,7 +1038,9 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
 /// at each of `posts` in `written`, until `limit` of them are known. `tag`: the name of the last
 /// opening tag before `document`, then the last in it; `lines` counts its ends of line (every raw
-/// one is markup: the stream writes a string's as `&#xa;`).
+/// one is markup: the stream writes a string's as `&#xa;`). A call without a post is put without
+/// any (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a
+/// call checks `limit`.
 fn xml_calls(
     buffer: &mut OutBuffer,
     tag: &mut Vec<u8>,
@@ -1049,17 +1051,23 @@ fn xml_calls(
     is_string: impl Fn(&[u8]) -> bool,
     limit: usize,
 ) {
+    if written.len() >= limit {
+        return;
+    }
     let mut next_post = 0;
+    // The offset of the next post, past the document once none is left.
+    let mut post_at = posts.first().copied().unwrap_or(usize::MAX);
+    let mut line_count = 0;
     let mut i = 0;
     // The last opening tag in `document`, once there is one (else `tag`'s).
     let mut opened: Option<&[u8]> = None;
-    while i < document.len() && written.len() < limit {
+    while i < document.len() {
         let start = i;
         // The tags (ends of line with their indentation, opening and closing tags).
         loop {
             match document.get(i) {
                 Some(b'\n') => {
-                    *lines += 1;
+                    line_count += 1;
                     i += 1;
                     i += document[i..].iter().take_while(|&&b| b == b' ').count();
                 }
@@ -1082,17 +1090,27 @@ fn xml_calls(
         } else {
             Piece::Number
         };
-        let mut here = Vec::new();
-        while next_post < posts.len() && posts[next_post] < text_end.max(i + 1) {
-            here.push(posts[next_post] - start);
-            next_post += 1;
+        let call_end = text_end.max(i + 1);
+        if post_at < call_end {
+            let mut here = Vec::new();
+            while next_post < posts.len() && posts[next_post] < call_end {
+                here.push(posts[next_post] - start);
+                next_post += 1;
+            }
+            post_at = posts.get(next_post).copied().unwrap_or(usize::MAX);
+            buffer.put(piece, &document[start..text_end], &here, written);
+            if written.len() >= limit {
+                break;
+            }
+        } else {
+            buffer.put(piece, &document[start..text_end], &[], written);
         }
-        buffer.put(piece, &document[start..text_end], &here, written);
         i = text_end.max(i);
         if i == start {
             break;
         }
     }
+    *lines += line_count;
     if let Some(opened) = opened {
         tag.clear();
         tag.extend_from_slice(opened);

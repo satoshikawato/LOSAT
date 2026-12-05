@@ -2551,7 +2551,11 @@ fn drain_part(
 ) -> Option<(usize, usize, u64)> {
     let part = part.filter(|_| !failed)?;
     let count = part(held.len());
-    let fed_lines = handed.iter().chain(held).filter(|&&byte| byte == b'\n').count() as u64;
+    let fed_lines = handed
+        .iter()
+        .chain(held)
+        .filter(|&&byte| byte == b'\n')
+        .count() as u64;
     handed.extend_from_slice(&held[..count]);
     Some((count, held.len(), fed_lines))
 }
@@ -2976,7 +2980,10 @@ fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_writ
                 assert_eq!(parts, whole, "{kind:?} {case} {bytes}");
                 handed.push(count);
             }
-            assert!(handed[0] > handed[1] && handed[1] > handed[2], "{kind:?} {case} {handed:?}");
+            assert!(
+                handed[0] > handed[1] && handed[1] > handed[2],
+                "{kind:?} {case} {handed:?}"
+            );
             assert_eq!(handed[4], 0, "{kind:?} {case}");
         }
     }

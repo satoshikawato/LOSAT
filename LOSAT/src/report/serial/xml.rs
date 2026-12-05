@@ -782,7 +782,10 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
     /// Counts the ends of line held after those counted (`lines`, from the bytes held after the
     /// last hand-on).
     fn count_lines(&mut self) {
-        debug_assert!(self.lines_to >= self.start, "the lines are counted from the bytes held");
+        debug_assert!(
+            self.lines_to >= self.start,
+            "the lines are counted from the bytes held"
+        );
         self.lines_to = self.lines_to.min(self.out.len());
         self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;
         self.lines_to = self.out.len();

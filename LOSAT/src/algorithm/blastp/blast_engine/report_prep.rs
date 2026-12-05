@@ -808,6 +808,11 @@ pub(super) fn prefetch_reported_subjects(
             Some(io) if held => std::mem::take(&mut io.held.lock().expect("the held report").hits),
             _ => Vec::new(),
         },
+        // The walk of NCBI's run of the other formats that the round before left.
+        table: crate::report::db_subject::TableCarry::new(match reports.psi_round {
+            Some(io) if held => io.held.lock().expect("the held report").table.take(),
+            _ => None,
+        }),
     };
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
@@ -874,12 +879,14 @@ pub(super) fn prefetch_reported_subjects(
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
     // The report held at the call's end goes to the next round or query, or to the rounds'
-    // epilog (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
+    // epilog (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws
+    // and the walk of NCBI's run of the other formats (`db_subject::TableCarry`).
     if let Some(io) = reports.psi_round.filter(|_| held) {
         let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
         *io.held.lock().expect("the held report") = crate::report::db_subject::HeldCarry {
             hits,
             run: after_throw,
+            table: call_reads.table.take(),
         };
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at

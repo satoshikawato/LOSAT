@@ -3624,14 +3624,16 @@ impl ScopeWalk {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
     /// NCBI's run of the other formats of a held call (`CallReads::mixed`), as a walk of its own
-    /// made from this one at the call's start. That run holds no report: it loaded the `Hit`s that
-    /// the calls before hand on (`carried`) at their rows, in the scope of the call before, which
-    /// the formatter empties after each query (`ResetScopeHistory`; the loader's `m_Ids` keeps
-    /// them), so where this call is of another query, its scope does not hold them; it loads each
-    /// row's subject at a report that reads one by one ([`HitLoads::note_row_answer`]), and follows
-    /// this walk's scopes, prefetches and reads after the reports, not its loads of the held report
-    /// ([`HitLoads::make_held`]). LOSAT keeps the order of the call before's reads after its report
-    /// (in the record) before those rows' loads.
+    /// made from this one at the start of a call that no call before left that run's walk
+    /// ([`TableCarry`]: the run's first such call; the later calls go on with the one that the
+    /// call before left). That run holds no report: it loads each row's subject at a report that
+    /// reads one by one ([`HitLoads::note_row_answer`]), and follows this walk's scopes,
+    /// prefetches and reads after the reports, not its loads of the held report
+    /// ([`HitLoads::make_held`]). It loaded the `Hit`s that the calls before hand on (`carried`)
+    /// at their rows, in the scope of the call before, which the formatter empties after each
+    /// query (`ResetScopeHistory`; the loader's `m_Ids` keeps them), so where this call is of
+    /// another query, its scope does not hold them; with no walk of that run left, LOSAT puts
+    /// those rows' loads after the call before's reads after its report (in the record).
     fn table_run<'p>(&self, carried: impl IntoIterator<Item = &'p ParsedSubject>) -> ScopeWalk {
         let mut table = self.clone();
         for subject in carried {
@@ -8652,7 +8654,8 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
 /// not as the cache of their batch's prefetch does, which no writer reads; `mixed`: other formats
 /// of the call (a library call that mixes those documents with others, `report_prep`'s
-/// `mixes_held`) read the subjects at the report, so both reads count ([`HitLoads::written`]).
+/// `mixes_held`) read the subjects at the report, so both reads count ([`HitLoads::written`]);
+/// `table`: the walk of NCBI's run of those formats that the calls before left ([`TableCarry`]).
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8666,6 +8669,7 @@ pub struct CallReads {
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
+    pub table: TableCarry,
 }
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
@@ -8735,12 +8739,43 @@ impl HeldHit {
 
 /// What a call of a run whose reports are written by several calls (psiblast's rounds and
 /// queries) hands to the next call's walk, or to the rounds' epilog: the `Hit`s of the report
-/// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s) and the run's answer for a subject
-/// whose lookup throws ([`FormatThrow`], the same for every call of the run).
+/// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s), the run's answer for a subject
+/// whose lookup throws ([`FormatThrow`], the same for every call of the run), and the walk of
+/// NCBI's run of the other formats after the call ([`TableCarry`]).
 #[derive(Clone, Debug, Default)]
 pub struct HeldCarry {
     pub hits: Vec<HeldHit>,
     pub run: FormatThrow,
+    pub table: Option<Box<ScopeWalk>>,
+}
+
+/// The walk of NCBI's run of the other formats of a held call ([`CallReads::mixed`],
+/// [`ScopeWalk::table_run`]) that the calls before left ([`HeldCarry::table`]): that run is one
+/// process across psiblast's rounds and queries, so its loader's `m_Ids`, its blobs and its
+/// query's scope go on from call to call, its loads in its own order (each round's rows, then
+/// that round's PSSM reads), as the run's record ([`LoadsBefore`]) carries the held run's. The
+/// call's walk takes it (or makes it where it is empty: the run's first such call) and leaves it
+/// after its loads for the next call; a call that walks nothing leaves it as it was.
+#[derive(Clone, Debug, Default)]
+pub struct TableCarry(std::cell::RefCell<Option<Box<ScopeWalk>>>);
+
+impl TableCarry {
+    /// The walk that the calls before left.
+    pub fn new(table: Option<Box<ScopeWalk>>) -> Self {
+        TableCarry(std::cell::RefCell::new(table))
+    }
+
+    /// The walk that the calls before left, or the one that this call's walk left, taken.
+    pub fn take(&self) -> Option<Box<ScopeWalk>> {
+        self.0.take()
+    }
+
+    /// Leaves `table` for the next call, without the loads that only the run's record takes
+    /// ([`ScopeWalk::take_held`]).
+    fn leave(&self, mut table: Box<ScopeWalk>) {
+        table.take_held();
+        self.0.replace(Some(table));
+    }
 }
 
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
@@ -9081,9 +9116,13 @@ impl HitLoads {
         let mut failed_prefetched = std::collections::HashSet::new();
         // NCBI's run of the other formats of a held call (`CallReads::mixed`), which loads each
         // row's subject at a report that reads one by one, where the walk does not
-        // (`HitLoads::note_row_answer`), and makes no held report (`ScopeWalk::table_run`).
+        // (`HitLoads::note_row_answer`), and makes no held report: as the calls before left it
+        // (`TableCarry`), or made from this walk (`ScopeWalk::table_run`).
         let mut table = (call.held && call.mixed).then(|| {
-            walk.table_run(call.held_in.iter().filter_map(|hit| hit.subject.as_deref()))
+            call.table.take().unwrap_or_else(|| {
+                let carried = call.held_in.iter().filter_map(|hit| hit.subject.as_deref());
+                Box::new(walk.table_run(carried))
+            })
         });
         // The records of the call's subjects by sequence, made at the first description of a
         // subject whose load gives another sequence (`ScopeWalk::display_held`); a holder that
@@ -9144,7 +9183,12 @@ impl HitLoads {
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
-                loads.load_after(before, call, (ended, &mut *walk, table.as_mut()), &parsed);
+                loads.load_after(
+                    before,
+                    call,
+                    (ended, &mut *walk, table.as_deref_mut()),
+                    &parsed,
+                );
                 loads.keep_held(before, walk);
             }
             if ended.get() {
@@ -9266,7 +9310,7 @@ impl HitLoads {
                     } else if !cached {
                         counted.insert(key);
                     } else {
-                        match (parsed(key), batch, table.as_mut()) {
+                        match (parsed(key), batch, table.as_deref_mut()) {
                             (Some(subject), _, Some(table)) if read.one_by_one => {
                                 loads.note_row_answer((key, subject), (walk, table), &loaded);
                             }
@@ -9435,8 +9479,17 @@ impl HitLoads {
             }
         }
         if let Some(last) = given.checked_sub(1) {
-            loads.load_after(last, call, (ended, &mut *walk, table.as_mut()), &parsed);
+            loads.load_after(
+                last,
+                call,
+                (ended, &mut *walk, table.as_deref_mut()),
+                &parsed,
+            );
             loads.keep_held(last, walk);
+        }
+        // The next call's run of the other formats goes on from here (`TableCarry`).
+        if let Some(table) = table {
+            call.table.leave(table);
         }
         if ended.get() {
             loads.reached.get_or_insert(given);
@@ -9677,13 +9730,13 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     /// NCBI makes the held report `pending` (`CallReads::held`) at the arrival of report `at`
-    /// (after its batch's prefetch; for the number of the reports, the epilog): each `Hit` loads its
-    /// subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
+    /// (after its batch's prefetch; for the number of the reports, the epilog): each `Hit` loads
+    /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
     /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
-    /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the
-    /// run ends at this arrival, though its batch was prefetched ([`HitLoads::prefetches`]).
-    /// The report is recorded ([`HitLoads::made`]) also where no format reads the subjects
-    /// (`run` `None`: nothing throws or gives another sequence).
+    /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
+    /// ends at this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
+    /// is recorded ([`HitLoads::made`]) also where no format reads the subjects (`run` `None`:
+    /// nothing throws or gives another sequence).
     fn make_held<'p>(
         &mut self,
         at: usize,
@@ -9830,7 +9883,11 @@ impl HitLoads {
         &mut self,
         report: usize,
         call: &CallReads,
-        (ended, walk, mut table): (&std::cell::Cell<bool>, &mut ScopeWalk, Option<&mut ScopeWalk>),
+        (ended, walk, mut table): (
+            &std::cell::Cell<bool>,
+            &mut ScopeWalk,
+            Option<&mut ScopeWalk>,
+        ),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) {
         if ended.get() {

@@ -2505,7 +2505,8 @@ fn write_round_epilogs(
     // The epilog makes the held report after the last query's `ResetScopeHistory`: its `Hit`s load
     // their subjects in a new scope, and the first whose lookup throws fails the report
     // (`Xml2Carry::fail_held`). The first format, where it is one of these documents, writes the
-    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a call's).
+    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a
+    // call's).
     let first_xml2 = outputs
         .formats
         .first()

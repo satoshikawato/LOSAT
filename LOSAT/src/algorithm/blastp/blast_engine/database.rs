@@ -215,9 +215,9 @@ impl BlastpDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
     /// The texts of the loads of a held report's `Hit`s (`hits`, the subjects of `made.hits` in
     /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
-    /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the one
-    /// whose load throws (`made.thrown`), and the first that asks the taxonomy database opens it
-    /// where the run's lookups have not (`shared::RowLookups::Taxids`). The loads are the run's
+    /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the
+    /// one whose load throws (`made.thrown`), and the first that asks the taxonomy database opens
+    /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The loads are the run's
     /// record of the arrival's batch `batch` (`shared::TaxdbRun::note_loaded`; none at the epilog).
     pub(super) fn held_arrival(
         &self,

@@ -6747,6 +6747,60 @@ fn a_lookup_that_gives_a_holder_writes_the_holder() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998
+// Line RG-KB item 12i: where the lookup of the Seq-align id gives another sequence first whose
+// Bioseq the scope does not get for that id (`GivenBuild::Null`: `pdb|1ABC|` of `pdb|1ABC|AB`),
+// the formatters' handle is empty. The reports that write such a subject refuse it with what
+// NCBI writes; the organism report alone, which leaves its HSPs out, does not refuse it.
+#[test]
+fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() {
+    let other = DbSequence::of_unrestricted(0);
+    let subject = |gives_build: GivenBuild| {
+        sequence(vec![gb("AAA00001", 1)], 1).resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(other)),
+            gives: Some(other),
+            gives_build,
+            ..ScopeResolution::default()
+        })
+    };
+    let organism_report = BioseqReads {
+        taxonomy: true,
+        empty_handle: false,
+    };
+    let null = subject(GivenBuild::Null);
+    assert!(null.scope_finds_none_of_other());
+    assert!(!null.scope_finds_none());
+    assert!(null
+        .fetched(false, HitLoad::Loaded)
+        .unwrap_err()
+        .contains("writes Unknown or the id's accession for it with fields left"));
+    assert_eq!(
+        null.fetched_with_scope(organism_report, HitLoad::Loaded, false),
+        Ok(())
+    );
+    // Where the other sequence's header holds no parsed Seq-ids (an ordinal header,
+    // `gnl|BL_ORD_ID|` of its own number: NCBI's scope gets its Bioseq and writes it, review 1
+    // F1 of item 12i), nothing is known of its build (`GivenBuild::Unread`): no empty handle, and
+    // the organism report refuses it with the lookup's refusal, as the other reports do.
+    let unread = subject(GivenBuild::Unread);
+    assert!(!unread.scope_finds_none_of_other());
+    let refused = unread
+        .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+        .unwrap_err();
+    assert!(
+        refused.contains("writes that sequence's names and letters"),
+        "{refused}"
+    );
+    // A build that throws is no empty handle: the organism report still refuses it, with the
+    // refusal of the load that throws (`bioseq_load_throws_reason`), as for any other report.
+    let thrown = subject(GivenBuild::Throws(150));
+    assert!(!thrown.scope_finds_none_of_other());
+    let refused = thrown
+        .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+        .unwrap_err();
+    assert!(refused.contains(LookupFailure::NCBI_THROWS), "{refused}");
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
 // Review hr2br of line DBID hr-2a, H1 (fixture `aHg`): where `m_Ids` already holds the Seq-align
 // id's handle for the holder that its own lookup gives (the holder loaded before by its own id, or
@@ -6931,13 +6985,17 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
     assert!(failed.prefetch_stops().is_some());
     assert!(!failed.throws_alike_from(own));
     // L1: hidden by a query of the scope, X is not refused here (X7's refusal speaks), as the dual record.
-    assert_eq!(x.fetched_with_scope(false, HitLoad::Loaded, true), Ok(()));
+    let tables = BioseqReads {
+        taxonomy: false,
+        empty_handle: true,
+    };
+    assert_eq!(x.fetched_with_scope(tables, HitLoad::Loaded, true), Ok(()));
     assert_eq!(
-        dual().fetched_with_scope(false, HitLoad::Loaded, true),
+        dual().fetched_with_scope(tables, HitLoad::Loaded, true),
         Ok(())
     );
     assert!(x
-        .fetched_with_scope(false, HitLoad::Loaded, false)
+        .fetched_with_scope(tables, HitLoad::Loaded, false)
         .unwrap_err()
         .contains("whose Bioseq load in the database throws"));
 }

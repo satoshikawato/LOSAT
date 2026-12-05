@@ -608,9 +608,16 @@ impl ArchiveHandle {
         self.with_state(|state| state.muted = muted);
     }
 
-    /// Saves a message (the error lines of an aborted run).
+    /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
+    /// of a deltablast PSSM round whose `Close` alone failed (`writer::write_archive`), in the
+    /// words that standard error showed for it: NCBI's texts that name NCBI's C++ Toolkit in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12), as `report::ostream` posts them. Every other saved message is what the
+    /// stream wrote (`feed`, `write_post`), whose writers put it in LOSAT's words, so each message
+    /// is mapped once, and a text that a post quotes from the input stays as it is.
     pub fn post(&self, severity: i32, line: &[u8]) {
-        self.with_state(|state| state.log.post(severity, line));
+        let line = crate::wording::internal_names_bytes(line);
+        self.with_state(|state| state.log.post(severity, &line));
     }
 
     /// Writes `text`, one warning whose text has several lines (an `ERR_POST` of an
@@ -874,7 +881,15 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // (`cli::catch_all_text`).
     let catch_all = native.exit == 255
         && (message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+    // LOSAT's end of the failed write of an object's text after the object manager failed that
+    // stream (`objmgr::annot_index::End::FailedWrite`, exit status 6; NCBI's run ends there with
+    // exit status 0 and its archive of the messages saved before, `silent_end_lines`): its text
+    // is the line feed, which saves an empty message as `CATCH_ALL`'s post does (Owner decision
+    // RGCUT-1, 2026-12-04).
+    let failed_write_after_failed_stream =
+        native.exit == 6 && crate::ncbi_exception::main_diag_failbit();
     let known = catch_all
+        || failed_write_after_failed_stream
         || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
         || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
@@ -931,10 +946,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:351-355
 /// The error lines of a run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`:
-/// the failed write of the object manager's message after its diagnostic stream failed, a PSSM
-/// file that ends after its header): none, and NCBI writes the error archive of the messages saved
-/// before when there are some (`PrintErrorArchive` whatever the status). The command line's and
-/// the library's ends of a run both read it after `error_lines`.
+/// a PSSM file or a database header record that ends early): none, and NCBI writes the error
+/// archive of the messages saved before when there are some (`PrintErrorArchive` whatever the
+/// status). The command line's and the library's ends of a run both read it after `error_lines`.
 pub fn silent_end_lines(handle: &ArchiveHandle, error: &anyhow::Error) -> Option<Vec<Message>> {
     (crate::cli::is_silent_end(error) && handle.has_messages()).then(Vec::new)
 }

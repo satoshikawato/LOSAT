@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.52 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.54 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -175,6 +175,19 @@
   numbered name by a failed rename; the Owner's decision RGCUT-1 (Q-RGCUT=A) and answer
   Q-RGT-PIPE=A of 2026-12-04, as in 1.50; line RG-T items W2b and W2e; numbered after line RG-T
   item W2f's 1.51)
+  1.53 2026-12-05 (exceptions 7 and 17: a failed write of a side file of `-outfmt 13` or `14`, of
+  the file of `-export_search_strategy`, and of an object's text that NCBI's object manager writes
+  to its failed diagnostic stream, which NCBI BLAST+ 2.17.0 ends with exit code 0 (by the signal at
+  a closed pipe), ends LOSAT's run with exit code 6; exception 17 also says that a closed pipe ends
+  NCBI's run by the signal; the same decision RGCUT-1; line RG-T item W2c; numbered after 1.52)
+  1.54 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
+  eFrameClassMember, Member name= taxid` reads `In member taxid`), the texts of the C++ library
+  (`basic_ios::clear: iostream error` reads `output stream error`) and `Self-reference in
+  CSeqMap` read in LOSAT's words, in the same table, also where a refusal of LOSAT's quotes NCBI's
+  message, and the test of the table holds no list of texts still in NCBI's words and also reads
+  the frozen files without an extension; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
+  TAG-D; numbered after line RG-T items W2b and W2e's 1.52 (pull request #1934) and line RG-T item W2c's
+  1.53 (pull request #1931))
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -331,8 +344,8 @@ BLAST+.
    Q-RGCUT, option A (a failed run ends with an exit status other than 0), which is later than the
    Owner's Q-T8b-N2=A of 2026-11-28 above and applies to the program as to the others, with no
    switch of its own; a run that posts nothing to a failing `-logfile`, and a failing standard error
-   without `-logfile`, end as above. The search programs' own `-logfile` ends with exit code 0
-   until line RG-T item W2c.
+   without `-logfile`, end as above. The search programs' own `-logfile` is not yet so: a failed
+   write there ends with exit code 0, as NCBI's does (line RG-T item W2i).
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
    closed (`>&-`), NCBI's first write to `cout` fails: outfmt 0 reports `BLAST failed to
@@ -384,6 +397,9 @@ BLAST+.
    file); a failure of the file's last flush alone posts NCBI's chain of `cannot close output
    stream` and the run goes on. The earlier text above recorded an observation that the probe
    does not repeat (NCBI does not write the remaining side files).
+   Since version 1.53 both end LOSAT's run with exit code 6 (exception 17): the write fault
+   after its post, with `BLAST failed to write output`, and the failed last flush at the end of
+   the run.
 
 8. **A `-query` or `-subject` whose name ends in `.gz`, `.bz2` or `.zst`** (version 1.6,
    2026-11-03, `.gz`; version 1.7, 2026-11-04, `.bz2` and `.zst`; version 1.8, 2026-11-04, the
@@ -916,15 +932,30 @@ BLAST+.
    `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
-   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
-   other families (the object frames such as ` Frame type= eFrameClass, ` and the texts of the
-   C++ library such as `basic_ios::clear: iostream error`) join the table in the pull requests
-   that follow within the same release; until then a test of
-   `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in the frozen files it reads: every line of a standard
+   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. Since version 1.54
+   the object frames of NCBI's serial errors and the texts of the C++ library read in LOSAT's
+   words too: a frame says what the error was in, with the frame's type or member
+   (` Frame type= eFrameClassMember, Member name= taxid` reads ` In member taxid`,
+   ` Frame type= eFrameNamed, Object type= BlastOutput2` reads ` In type BlastOutput2`, and a
+   frame without one, ` Frame type= eFrameArrayElement`, reads ` In an element`);
+   `basic_ios::clear: iostream error` reads `output stream error`, and the C++ runtime's report
+   of such an error that nothing caught, `terminate called after throwing an instance of
+   'std::__ios_failure'` with `  what():  basic_ios::clear: iostream error` on the next line,
+   reads `Stopped on an error that was not caught: output stream error` on one line;
+   `basic_filebuf::xsgetn error reading the file: Is a directory` reads `error reading the file:
+   Is a directory`; `std::bad_alloc` reads `Memory allocation failed`; a string's or a list's
+   length past the library's maximum (`basic_string::_M_create`, `vector::reserve`) reads
+   `String allocation: length above the maximum` or `List allocation: length above the maximum`;
+   a position past a string's end, `basic_string::substr: __pos (which is 4) > this->size()
+   (which is 2)`, reads `Substring: position (which is 4) > the string's length (which is 2)`;
+   and `Self-reference in CSeqMap` reads `Self-reference in the sequence's segments`. A test of
+   `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) fails on
+   any such name in the frozen files it reads: every line of a standard
    error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
-   `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
-   `*.merged`), in LOSAT's words as the comparisons map them, that name an error or a warning
+   `*.exception`, `*.log`, and a file without an extension whose first line is a post); the
+   lines of a standard output or a merged stream (`*.stdout`, `*.merged`, and any other file
+   without an extension, such as the bytes of NCBI's runs that a manifest names by hash), in
+   LOSAT's words as the comparisons map them, that name an error or a warning
    (`Error: `, `error: `, `Warning: `, `warning: `), that start as a post without a severity
    does, with a name and `: ` or `::` (a FASTA reader's warning `FASTA-Reader: ...`,
    `Critical: ...`), or that start with LOSAT's text for an NCBI text of the table (a FASTA
@@ -939,7 +970,10 @@ BLAST+.
    `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for
    NCBI's error message) where its first row names such columns, and otherwise each field that
    holds an escaped line end (`\n`), as a stream of NCBI's messages ends. It does not read a
-   line that holds a zero byte (binary data, such as a binary archive's), the other fields of
+   line that holds a zero byte (binary data, such as a binary archive's), the lines that only
+   NCBI's programs write, where LOSAT refuses the run or reads no network (NCBI's stack trace of
+   an abort, its abort on an NCBI exception that nothing caught, its fatal post, its network
+   reader's posts), the other fields of
    those files (names, command lines, counts, definition lines), the other text of a `*.txt`
    file (inputs, reports written with `-out`), and the table's own samples
    (`LOSAT/tests/fixtures/wording/samples.tsv` and `output_samples.tsv`), which are no run of
@@ -948,14 +982,19 @@ BLAST+.
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
-   `NCBI BLAST+` speak of NCBI's program and stay. One producer: `LOSAT/src/wording.rs`
+   `NCBI BLAST+` speak of NCBI's program and stay; where a refusal of LOSAT's quotes NCBI's message (an exception's
+   message, a database error), the quote reads in LOSAT's words (`wording::quoted_ncbi_message`) and the refusal's other
+   words and the path, id or value it names stay as they are; a test of LOSAT's source fails on a new call that takes
+   NCBI's message as text without it (`from_utf8_lossy` of an exception's `get_msg()` or of a database error's text)
+   outside its list of messages that no refusal quotes unmapped. One producer: `LOSAT/src/wording.rs`
    (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
    C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
    names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
-   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`); the
+   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`,
+   `basic_ios::clear: iostream error` reads `output stream error`); the
    `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,
@@ -1055,12 +1094,14 @@ BLAST+.
    at any value and always applies NCBI BLAST+'s default ASN.1/XML checks.
 
 17. **A failed write of the report that NCBI ends with exit code 0** (version 1.47, 2026-12-04; version 1.48, 2026-12-05,
-   adds the ASCII PSSM file; the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
+   adds the ASCII PSSM file; version 1.53, 2026-12-05, adds the side files of outfmt 13 and 14,
+   the strategy file and the object manager's failed write; the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
    question Q-RGCUT, option A: LOSAT no longer matches the way NCBI fails, and on a failure it
    ends with an exit code other than 0, writes no silently different output and does not panic;
    line RG-T). NCBI BLAST+ 2.17.0's search programs and blast_formatter end with exit code 0
-   where a write of the report to its device (a full disk, a file at its size limit, a closed
-   pipe) fails unreported or after a post that the run goes on from: SAM's records (`-outfmt
+   where a write of the report to its device (a full disk, a file at its size limit; a closed
+   pipe ends NCBI's run by the signal instead, exit code 141 in a shell) fails unreported or
+   after a post that the run goes on from: SAM's records (`-outfmt
    17`, whose writer drops its write errors), the bytes that NCBI's stream holds to the end of
    the formatter or to the exit (`~CBlastFormat`'s flush, the exit's), and the failed flush of
    an object stream's `Close` that posts 802.4 and goes on (such as `-outfmt 11` and
@@ -1077,14 +1118,54 @@ BLAST+.
    LOSAT writes the same bytes at the same points, goes on
    with the rounds and the other files, and ends the run, after its reports, with `BLAST failed
    to write output`, exit code 6, for a file that cannot be opened or written; a stop error of
-   the run comes first (line RG-T item W2d). A run whose writes all succeed is identical to
-   NCBI's. Not in this version: a failed write of a side file of outfmt 13 or 14 and of
-   `-export_search_strategy`'s file still ends with exit code 0 after its post (line RG-T item
-   W2c, a later version).
+   the run comes first (line RG-T item W2d). Since version 1.53 (line RG-T item W2c) the same
+   holds for the other files of a search and for the object manager's failed write:
+   - A side file of `-outfmt 13` or `14` (exception 7). A write that fails inside the document
+     posts NCBI's `Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty:
+     write fault` (in LOSAT's words `Output stream: error at byte <N>: ...`, exception 12), and
+     NCBI's run stops there with exit code 0 (`CATCH_ALL`); LOSAT's stops at the same point
+     after that post, with `BLAST failed to write output`, exit code 6
+     (`cli::NativeError::write_failure_after`). A failure of the file's last flush alone posts
+     NCBI's chain of `cannot close output stream` and NCBI's run goes on to exit code 0; LOSAT's
+     goes on in the same way, notes the failure on the run's report stream, and ends the run,
+     after its reports, with `BLAST failed to write output`, exit code 6 (`Core::end`). The
+     write fault is noted there too, so that a run whose error leaves it out (such as blastx's
+     and rpstblastn's side files, held to the end of a run that ends without a message at a
+     database header record that is cut short) ends with that text, exit code 6.
+   - The file of `-export_search_strategy`, a file or `-` (the standard output). A write that
+     fails while a request is written (a request that NCBI's buffer cannot hold) posts NCBI's
+     write fault, and NCBI's run stops there with exit code 0 (`CATCH_ALL`; frozen row
+     `big.blastp.f6.full` of `f1c1_cases.tsv`: no report, the post alone); LOSAT's stops at the
+     same point after that post (`report::ostream::StrategyWriteFault`). A failure of the file's
+     `Close` alone posts NCBI's chain of `cannot close output stream`, and NCBI's run goes on to
+     exit code 0; LOSAT's goes on in the same way. A closed pipe on `-` ends NCBI's run by the
+     signal. LOSAT writes the same bytes and NCBI's posts in its words (exception 12), and ends
+     the run with `BLAST failed to write output`, exit code 6, where the write fault stopped it
+     or after the search (`report::archive::strategy::end_run`, once per run, also in LOSAT
+     Web's runs). With
+     `-outfmt 11`, the error archive that NCBI writes after the strategy's write fault holds
+     that message too (`{ code 2, message "BLAST failed to write output" }`, after NCBI's
+     messages); where NCBI writes its whole archive (the failed `Close`), an error archive of
+     that message alone follows it. A strategy written into the report's own stream (`-` with
+     the report on the standard output) fails with the report (`Core::end`).
+   - The object manager's write of an object's ASN.1 text to NCBI's failed diagnostic stream:
+     once one of its messages has left the main thread's diagnostic stream failed, an empty
+     location of a later annotation of a PSSM query, a subject or an ASN.1 input makes NCBI's
+     object manager write the object's text to the failed stream, and its `CATCH_ALL` ends the run
+     there with nothing more and exit code 0 (`objmgr::annot_index::End::FailedWrite`; the
+     cases f33, k04, k07, k08, k09, k13, k16, k17 and w1 of the object manager's survey, and
+     makeblastdb's D3c-6 x48 and x51). LOSAT's run, cut at the same point with NCBI's messages
+     before it, ends as a failed write, exit code 6; its text is the line feed that NCBI's
+     `CATCH_ALL` writes after a failed stream (`cli::catch_all_text`), and in `-outfmt 11` the
+     error archive holds NCBI's messages and that line feed's empty message.
+   A run whose writes all succeed is identical to NCBI's.
    Release-notes sentence: A failed write of the report (a full disk, a file size limit, a closed
    pipe) now ends with an error in SAM output, and in the other formats when only the end of the
    report failed. Before, these ended with exit status 0. psiblast and deltablast end with an
-   error too when the ASCII PSSM file (`-out_ascii_pssm`) cannot be written.
+   error too when the ASCII PSSM file (`-out_ascii_pssm`) cannot be written, every search
+   program when a side file of `-outfmt 13` or `14` or the strategy file of
+   `-export_search_strategy` cannot be written, and a run that NCBI's object manager cuts at a
+   failed write of a message.
 
 ## Decided handling that is not an exception
 

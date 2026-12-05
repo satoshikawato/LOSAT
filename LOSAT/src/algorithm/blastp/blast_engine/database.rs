@@ -2309,7 +2309,11 @@ impl ListedTitles<'_> {
     /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
     /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists`, with the
     /// scope of the query whose list reaches it (`scopes`): the reports of each query batch ask for
-    /// the batch's own, also of a subject that a list of another batch reached first.
+    /// the batch's own, also of a subject that a list of another batch reached first. Where the
+    /// pairwise report writes a found query's title in a description line (`run.writers`,
+    /// `FoundWriters::describes_found`), the check also notes the query that the scope finds by
+    /// the subject's display id (`FoundShown::note_described`, line RG item X7-3;
+    /// `refuse_display_ids_of_queries` refuses what it does not note).
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2400,6 +2404,83 @@ impl ListedTitles<'_> {
         rank: usize,
     ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
         self.seen().of(query, *self.listed.ordinals.get(rank)?)
+    }
+
+    /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
+    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
+    /// the subject's description line in the pairwise report writes (line RG item X7-3).
+    pub(super) fn described_at(
+        &self,
+        query: usize,
+        rank: usize,
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
+        self.seen
+            .described_query(self.seen_first + query, *self.listed.ordinals.get(rank)?)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// The record of the subject of rank `rank` whose description line in the pairwise report of
+    /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
+    /// display id (`described_at`): the subject's own record with that title
+    /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
+    fn described_subject(&self, query: usize, rank: usize) -> Option<ParsedSubject> {
+        let bioseq = self.described_at(query, rank)?;
+        Some(crate::report::pairwise::described_record(
+            self.parsed.get(rank)?.as_deref()?,
+            bioseq,
+            true,
+        ))
+    }
+
+    /// The record that the description line of the subject of rank `rank` in the pairwise report
+    /// of the call's query `query` writes in place of the subject's own: the record of the query
+    /// Bioseq that the scope finds by the subject's Seq-align id (`found_at`, whose record the
+    /// reports write, line RG item X7-2b) or the subject's with the title of the query that its
+    /// display id names (`described_subject`, X7-3).
+    fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
+        match self.found_at(query, rank) {
+            Some(bioseq) => Some(Arc::clone(&bioseq.record)),
+            None => self.described_subject(query, rank).map(Arc::new),
+        }
+    }
+
+    /// The records that the pairwise reports write for the subjects of the final hit lists
+    /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
+    /// (the call's query, rank), ascending. Not for a
+    /// subject found by its Seq-align id (`found_at`, whose record the reports write) nor one whose
+    /// loads give another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID
+    /// hr2dl D-6). Empty where no description line shows one.
+    pub(super) fn described_records(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        if !self.seen.describes_any() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
+                    continue;
+                };
+                if held.iter().any(|&(held_rank, _)| held_rank == rank)
+                    || self.found_at(query, rank).is_some()
+                {
+                    continue;
+                }
+                if let Some(record) = self.described_subject(query, rank) {
+                    records.push(((query as u32, rank as u32), Arc::new(record)));
+                }
+            }
+        }
+        records.sort_unstable_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
     }
 
     /// The subjects that the call's one walk leaves out of its loads
@@ -2818,9 +2899,10 @@ impl ListedTitles<'_> {
             faults.push((rank, error));
         }
         // `GetBioseq` builds the Bioseq from the first definition line that holds the id or its
-        // local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where its ids do not hold
-        // the id, the scope finds no Bioseq for it in that blob and asks its next loader (probes
-        // `dg2.*` and `dg.*` of review 2 of item dlz).
+        // local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where none of its ids is
+        // one by whose handle the scope finds the id (`shared::kept_bioseq`, line RG-KB item 12i:
+        // `pdb|1ABC|` does not find `pdb|1ABC|AB`), the scope finds no Bioseq for it in that blob
+        // and asks its next loader (probes `dg2.*` and `dg.*` of review 2 of item dlz).
         if !read.bioseq {
             return Ok(None);
         }
@@ -3005,23 +3087,47 @@ impl ListedTitles<'_> {
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
-    /// description lines the reports show (`described`), with the scope of the query whose list
-    /// reaches each (`scopes`, as `refuse_ids_of_queries`, which refuses their Seq-align ids in
-    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the
-    /// display ids of the records that the reports write (`held`, as `refuse_display_ids`).
+    /// description lines the reports show (`described(query, anchored)`: of outfmt 0 to 4, or of
+    /// outfmt 1 to 4 only), with the scope of the query whose list reaches each (`scopes`, as
+    /// `refuse_ids_of_queries`, which refuses their Seq-align ids in every format; review 3 of
+    /// line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the display ids of the records
+    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line only the
+    /// pairwise report shows with a found query's record or title (`shown_query_record`, line RG
+    /// item X7-3).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
-        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-        described: impl FnMut(usize) -> Result<Vec<u32>>,
+        (held, taxdb_found): (&[(usize, crate::report::shown_bioseq::ShownBioseq)], bool),
+        mut described: impl FnMut(usize, bool) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
             |query| scopes.of_query(query),
             (false, held),
-            described,
+            |query| {
+                let ranks = described(query, false)?;
+                // The pairwise report writes the found query's record or title
+                // (`shown_query_record`), whose checks as a shown title run here
+                // (`check_shown_parsed_subject`: NCBI crashes on a title of punctuation): refused
+                // only where an anchored table (outfmt 1 to 4) also shows the line or the
+                // subject's loads give another sequence (`held`).
+                let anchored = described(query, true)?;
+                shared::pairwise_unshown_ranks(
+                    ranks,
+                    |rank| {
+                        anchored.contains(&rank)
+                            || held
+                                .iter()
+                                .any(|&(held_rank, _)| held_rank == rank as usize)
+                    },
+                    |rank| self.shown_query_record(query, rank as usize),
+                    (true, taxdb_found),
+                    |rank| self.oids.oid(self.listed.ordinals[rank as usize]),
+                    self.program,
+                )
+            },
         )
     }
 
@@ -4459,8 +4565,10 @@ impl ListedTitles<'_> {
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
     /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `taxonomy`: whether a format
-    /// writes the subjects' taxids or their names (13 to 16, a table of taxonomy fields).
+    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
+    /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
+    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
+    /// handle is empty, every one but the organism report).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
@@ -4477,7 +4585,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
-        taxonomy: bool,
+        reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
@@ -4544,7 +4652,7 @@ impl ListedTitles<'_> {
                     written
                         .record
                         .fetched_with_scope(
-                            taxonomy,
+                            reads,
                             written.load,
                             written.seen_by_scope(seen_by_scope),
                         )

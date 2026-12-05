@@ -39,11 +39,11 @@ pub fn calculate_link_hsp_cutoffs_ncbi(
     };
     // NCBI computes these values without unconditional stderr diagnostics.
     if crate::utils::xenv::debug_cutoffs_is_some() && subject_len_nucl > 600_000 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG LINKING_CUTOFF] avg_query_length={}, subject_len_nucl={}, db_length={}, cutoff_score_min={}",
             avg_query_length, subject_len_nucl, db_length, cutoff_score_min
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG LINKING_CUTOFF] cutoff_small_gap={}, cutoff_big_gap={}, gap_prob={}, ignore_small_gaps={}",
             cutoffs.cutoff_small_gap, cutoffs.cutoff_big_gap, cutoffs.gap_prob, cutoffs.ignore_small_gaps()
         );

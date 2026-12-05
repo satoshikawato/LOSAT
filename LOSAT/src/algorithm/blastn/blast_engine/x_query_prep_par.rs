@@ -495,7 +495,7 @@ pub(super) fn ungapped_blocks(
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub fn print_summary() {
     if timing_on() && CALLS.load(Ordering::Relaxed) > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] QPREPPAR encode_s={:.3} karlin_s={:.3} fallbacks={}",
             ENCODE_NANOS.load(Ordering::Relaxed) as f64 / 1e9,
             KARLIN_NANOS.load(Ordering::Relaxed) as f64 / 1e9,

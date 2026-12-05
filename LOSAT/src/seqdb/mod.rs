@@ -4413,7 +4413,9 @@ impl SeqDb {
     }
 
     /// The length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the readers of
-    /// the letters (`Volume::nucleotide_letters_len`).
+    /// the letters (`Volume::nucleotide_letters_len`). Inlined into each caller with the volume's
+    /// reader (blastdbcmd reads it twice per sequence); its refusal stays out of line and cold.
+    #[inline(always)]
     pub fn nucleotide_letters_len_at(&self, at: SeqLocation) -> Result<i64, SeqDbError> {
         self.volumes[at.volume].nucleotide_letters_len(at.vol_oid, self.location_oid(&at))
     }

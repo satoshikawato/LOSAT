@@ -2279,7 +2279,8 @@ impl ScopeDatabase<'_, '_> {
     /// the loader (`common::database::loader_oid`: the lookup's first OID, which it keeps where
     /// one of its ids compares equal to the handle's Seq-id, `db_subject::loader_seq_id`), and
     /// the scope takes the Bioseq of the kept sequence where the definition line that the load
-    /// builds it of holds that id (`common::database::kept_bioseq`). Where the lookup throws for
+    /// builds it of holds that id (`common::database::KeptHeader::into_bioseq`, also of an
+    /// ordinal header's lines, line RG-KB item 12i-b). Where the lookup throws for
     /// the lack of the accession table, its files with the table answer whether a sequence holds
     /// the id (`indexed`; NCBI's lookup gives such a sequence once the run has loaded it). In a
     /// run of several query batches (`several_batches`), LOSAT is unsure where another sequence
@@ -2306,7 +2307,7 @@ impl ScopeDatabase<'_, '_> {
         id: &crate::seqid::ParsedSeqId,
         several_batches: bool,
     ) -> Result<Served, crate::seqdb::SeqDbError> {
-        use crate::algorithm::common::database::{KeptHeader, LoaderOid};
+        use crate::algorithm::common::database::LoaderOid;
         let Some(lookup) = self.lookup else {
             return Ok(Served::Unsure(Unsure::LookupFails));
         };
@@ -2343,13 +2344,12 @@ impl ScopeDatabase<'_, '_> {
             }
             LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
             LoaderOid::NotFound | LoaderOid::NotKept => (lookup, None),
-            LoaderOid::Kept(kept) => (
-                lookup,
-                match kept.header {
-                    KeptHeader::Parsed(_, read) => (read.bioseq || read.throws).then_some(kept.oid),
-                    KeptHeader::Ordinal(_) => Some(kept.oid),
-                },
-            ),
+            LoaderOid::Kept(kept) => {
+                let (_, read) = kept
+                    .header
+                    .into_bioseq(self.seqdb, kept.ordinal, &loader_id)?;
+                (lookup, (read.bioseq || read.throws).then_some(kept.oid))
+            }
         };
         if several_batches {
             if let Some(unsure) = self.other_holder(holders, id, served)? {

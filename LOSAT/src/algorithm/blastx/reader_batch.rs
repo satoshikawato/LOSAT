@@ -346,8 +346,8 @@ pub(crate) fn prepare_unit(
 /// blocks of its contexts. `search::search_core` prepares such a batch with it when it is searched,
 /// and the capped batch flow (`LOSAT_X_BXCAPFILL`, `x_bx_mem.rs`) ahead of its search. Such a batch
 /// has no shape (its unit's values are the batch's) and no cutoff minima to reduce. `on_pool`: a
-/// reader batch searched whole, whose contexts' blocks are computed on the pool
-/// (`parameters::score_block_for_in`).
+/// reader batch searched whole or prepared ahead on the flow's pool, whose contexts' blocks are
+/// computed on idle pool threads (`parameters::score_block_for_in`).
 pub(crate) fn prepare_lone_unit(
     queries: &[FastaRecord],
     options: &ResolvedOptions,

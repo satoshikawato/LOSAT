@@ -4059,10 +4059,9 @@ impl<'a> HeaderReader<'a> {
                     RecordCopy::OtherTaxids => Some(FoundInstead::OtherTaxids(sequence)),
                     RecordCopy::Apart(cause) => Some(FoundInstead::CopyApart(sequence, cause)),
                     RecordCopy::Differs => {
-                        // Its blob registers its lines where `x_GetOid` keeps it.
-                        if let Ok(crate::seqdb::SequenceHeader::Parsed(set)) =
-                            self.db.read_header(other)
-                        {
+                        // Its blob registers its lines where `x_GetOid` keeps it: a header with
+                        // parsed Seq-ids or an ordinal one alike (`bioseq_lines`).
+                        if let Ok(set) = bioseq_lines(self.db, other) {
                             resolution.gives_keys = loader_keeps(&set, &subject.loader_id())
                                 .then(|| subject.shown_keys(&set, sequence));
                             // Where `x_GetOid` keeps it and no line holds the id, `GetBioseq`
@@ -4070,7 +4069,8 @@ impl<'a> HeaderReader<'a> {
                             // prefetch off its formats catch the throw with that sequence's
                             // length (`given_length`); where the line it builds the Bioseq of
                             // holds the id, it is a holder; else the scope gets no Bioseq for
-                            // the id (`GivenBuild::Null`). Another header stays `Unread`.
+                            // the id (`GivenBuild::Null`). A header that does not read stays
+                            // `Unread`.
                             resolution.gives_build = match other_bioseq(&set, other, subject) {
                                 Some(read) if read.throws => match self.given_length(other) {
                                     Ok(length) => GivenBuild::Throws(length),
@@ -4582,19 +4582,19 @@ pub(crate) fn read_header(
     )
 }
 
-/// The definition lines of the database sequence `holder` of `db` with parsed Seq-ids, as its
-/// header holds them (`SeqDb::read_header`): the reader of a call's walk for a holder that no
-/// report of the call names (`report::db_subject::HolderLines`; the pairwise description line
-/// looks its title up again by their display id). `None` for a sequence without parsed Seq-ids
-/// or a header that LOSAT cannot read (the walk then does not know the title).
+/// The definition lines of the database sequence `holder` of `db` as NCBI's data loader builds
+/// its Bioseq of them ([`bioseq_lines`]: the parsed Seq-ids of its header, or an ordinal header's
+/// `gnl|BL_ORD_ID|` line, line RG-KB item 12i-b): the reader of a call's walk for a holder that
+/// no report of the call names (`report::db_subject::HolderLines`; the pairwise description line
+/// looks its title up again by their display id). `None` for a header that LOSAT cannot read
+/// (the walk then does not know the title).
 pub(crate) fn holder_lines(
     db: &SeqDb,
     holder: crate::seqdb::DbSequence,
 ) -> Option<std::sync::Arc<crate::seqid::DeflineSet>> {
-    match db.read_header(holder.ordinal()) {
-        Ok(crate::seqdb::SequenceHeader::Parsed(set)) => Some(std::sync::Arc::new(set)),
-        _ => None,
-    }
+    bioseq_lines(db, holder.ordinal())
+        .ok()
+        .map(std::sync::Arc::new)
 }
 
 /// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be
@@ -4710,27 +4710,43 @@ fn database_record(
         .in_database(db.sequence(ordinal))
 }
 
-/// The record of the sequence `ordinal` of `db` (with parsed Seq-ids) as the reports read a
-/// reported sequence (`database_record`), read by its ordinal id: a holder of another subject's
-/// Seq-align id (`ShownHolders::holder_record`) and the sequence of deltablast's domain database
-/// that NCBI's scope gives for one (`-show_domain_hits`, BLASTP's `ListedTitles::domain_shown`).
-/// `program` names LOSAT's refusals.
+/// The record of the sequence `ordinal` of `db` as the reports read a reported sequence
+/// (`database_record`), read by its ordinal id from the lines that NCBI's data loader builds its
+/// Bioseq of ([`bioseq_lines`]: also an ordinal header's `gnl|BL_ORD_ID|` line, line RG-KB item
+/// 12i-b): a holder of another subject's Seq-align id (`ShownHolders::holder_record`). `program`
+/// names LOSAT's refusals.
 pub(crate) fn sequence_record(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
 ) -> Result<crate::report::db_subject::ParsedSubject> {
-    let header = db
-        .read_header(ordinal)
-        .map_err(|error| database_error(error, program))?;
-    let crate::seqdb::SequenceHeader::Parsed(set) = header else {
-        return Err(parsed_refusal(
-            db.oid(ordinal),
-            "holds the Seq-align id of another sequence without parsed Seq-ids (internal error)",
-            program,
-        ));
-    };
+    let set = bioseq_lines(db, ordinal).map_err(|error| database_error(error, program))?;
     parsed_record(db, ordinal, set, program)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1844-1864
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1971-1994
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-425
+/// The definition lines of the sequence `ordinal` of `db` as NCBI's data loader reads them for
+/// its Bioseq (`GetSeqIDs` in `x_GetOid`, then `GetBioseq`): the set of a header with parsed
+/// Seq-ids as `SeqDb::read_header` gives it, and of an ordinal header (`gnl|BL_ORD_ID|` of its
+/// own number) its whole set (`SeqDb::defline_set`), whose tag NCBI's read makes the OID: the
+/// loader keeps that sequence for its `gnl|BL_ORD_ID|<OID>` and builds a Bioseq that holds it,
+/// whose names, taxids and letters the formatters write for a subject whose Seq-align id the
+/// lookup gives it for (line RG-KB item 12i-b: `gnl|BL_ORD_ID|6` of `pordt_v5` gives the second
+/// sequence of `pordt_x`). The one reader of the lookup's other sequence (`resolution`) and of a
+/// holder's record (`sequence_record`) and lines (`holder_lines`), and of the Bioseq of an
+/// ordinal header that `x_GetOid` keeps ([`KeptHeader::into_bioseq`]: deltablast's domain
+/// sequence, `blastp::blast_engine::database`'s `loader_shown`, and the dropped query's find).
+pub(crate) fn bioseq_lines(
+    db: &SeqDb,
+    ordinal: u32,
+) -> std::result::Result<crate::seqid::DeflineSet, SeqDbError> {
+    match db.read_header(ordinal)? {
+        crate::seqdb::SequenceHeader::Parsed(set) => Ok(set),
+        crate::seqdb::SequenceHeader::Ordinal(_) => db.defline_set(ordinal),
+    }
 }
 
 /// [`sequence_record`] of the definition lines `set` read from the header of the sequence
@@ -14075,6 +14091,37 @@ pub(crate) enum KeptHeader {
     Ordinal(Vec<crate::seqdb::OrdinalDefline>),
 }
 
+impl KeptHeader {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1971-1994
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
+    /// The definition lines that NCBI's loader builds the Bioseq of the kept sequence `ordinal`
+    /// of `db` of ([`bioseq_lines`]), and what the scope gets of that load for the handle's
+    /// Seq-id `loader_id` ([`kept_bioseq`]): those of a header with parsed Seq-ids as
+    /// [`loader_oid`] read them, and of an ordinal header its whole set, whose
+    /// `gnl|BL_ORD_ID|<OID>` the loader kept (a parsed `gnl|BL_ORD_ID|n` of a subject or a
+    /// query that the lookup gives as the sequence of OID `n` without parsed Seq-ids, line RG-KB
+    /// item 12i-b; rows `db.dlz.pbo.*`). The one reader of that Bioseq for the loader's callers:
+    /// deltablast's domain loader for a subject with parsed Seq-ids
+    /// (`ListedTitles::loader_shown`) and the dropped query's find
+    /// (`report::query_bioseq::ScopeDatabase::serves`). `Err`: the read of the ordinal header's
+    /// set fails.
+    pub(crate) fn into_bioseq(
+        self,
+        db: &SeqDb,
+        ordinal: u32,
+        loader_id: &crate::seqid::ParsedSeqId,
+    ) -> Result<(crate::seqid::DeflineSet, ScopeBioseq), SeqDbError> {
+        match self {
+            KeptHeader::Parsed(set, read) => Ok((set, read)),
+            KeptHeader::Ordinal(_) => {
+                let set = bioseq_lines(db, ordinal)?;
+                let read = kept_bioseq(&set, ordinal, loader_id);
+                Ok((set, read))
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1462
@@ -14085,7 +14132,8 @@ pub(crate) enum KeptHeader {
 /// order, version 4 the first that the volumes' ISAMs give in order, the search's list's OIDs
 /// only), `GetSeqIDs` reads its header, and the loader keeps that OID where one of its ids
 /// compares equal to `loader_id` ([`loader_keeps_header`]); for parsed Seq-ids, what the scope
-/// then gets of its load ([`kept_bioseq`]). `utf8_posted`: whether the run has posted NCBI's
+/// then gets of its load ([`kept_bioseq`]; of an ordinal header, read on ask:
+/// [`KeptHeader::into_bioseq`]). `utf8_posted`: whether the run has posted NCBI's
 /// warning of a UTF8String read (`SeqDb::utf8_posted` of the scope's databases), which the
 /// lookup's own reads ([`LoaderOid::LookupUtf8`]) and the header read
 /// ([`LoaderOid::HeaderUtf8`]) post. The one front end of the loader's rule: the dropped

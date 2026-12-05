@@ -1522,6 +1522,44 @@ fn the_library_apis_inputs_count_as_files_the_run_reads() {
         run_with(&log, strategy).unwrap();
         assert!(log.is_file(), "strategy {strategy}");
     }
+    // A PSSM or alignment query is a file that the run reads, as the command line's `-in_pssm`
+    // and `-in_msa` (the call's words, `Search::words`); the query and subject records are in
+    // memory, whatever names they are shown with (`Inputs::named`), so a `-logfile` of those names
+    // is no input of the run (line WQA D40 review r6, M1-r6).
+    let records = dir.join("records.fa");
+    fs::write(&records, PROT_FASTA).unwrap();
+    let records_name = records.to_str().unwrap();
+    let pssm_run = |log: &Path, msa: bool| -> Result<(), Error> {
+        let search = validate(Program::Psiblast, &["-logfile", log.to_str().unwrap()]).unwrap();
+        let (_, subjects) = read_inputs(&search, PROT_FASTA, PROT_FASTA).unwrap();
+        let inputs = match msa {
+            true => Inputs::msa(log, &subjects),
+            false => Inputs::pssm(log, &subjects),
+        };
+        let mut report = Vec::new();
+        run(&search, inputs, &mut [("6", &mut report)], &mut Vec::new())
+    };
+    for msa in [false, true] {
+        let before = snapshot(&records);
+        let error = pssm_run(&records, msa).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("that is also an input file read by this run"),
+            "msa {msa}: {error:?}"
+        );
+        assert_eq!(snapshot(&records), before, "msa {msa}");
+    }
+    let search = validate(Program::Blastp, &["-logfile", records_name]).unwrap();
+    let (queries, subjects) = read_inputs(&search, PROT_FASTA, PROT_FASTA).unwrap();
+    for (query_name, subject_name) in [(records_name, "s"), ("q", records_name)] {
+        let mut report = Vec::new();
+        run(
+            &search,
+            Inputs::new(&queries, &subjects).named(query_name, subject_name),
+            &mut [("6", &mut report)],
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("{query_name} {subject_name}: {error:?}"));
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

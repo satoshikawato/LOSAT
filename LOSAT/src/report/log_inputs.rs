@@ -10,8 +10,8 @@
 //! and in LOSAT Web. The files a run reads include those that the strategy of
 //! `-import_search_strategy` names (its database, the repeat filter's database, the window
 //! masker's counts of its taxid and its MegaBLAST index: `import::StrategyReads`, line RG-F item
-//! F2f), which NCBI reads after it has opened the file of `-logfile`, and the library API's inputs
-//! that its argv does not name (`Supplied`).
+//! F2f), which NCBI reads after it has opened the file of `-logfile`; a library call's words name
+//! its inputs as the command line does, those that it holds in memory too (`Supplied`).
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
@@ -108,17 +108,19 @@ pub(crate) struct NamedDatabase {
     pub(crate) db_use: DbUse,
 }
 
-/// The inputs of a library call that its argv does not name, which the call gives as `api::Inputs`
-/// (its argv holds none of `-db`, `-in_pssm`, `-in_msa` and `-import_search_strategy`): the
-/// command line's words for them. The command line gives none (`Supplied::default`).
+/// What a library call's words say of its inputs beyond the command line's: the words
+/// (`api::Search::words`) name every input as the command line does (`-query`, `-subject`, `-db`,
+/// `-in_pssm`, `-in_msa`, `-phi_pattern`, `-import_search_strategy`), and the call holds some of
+/// them in memory, not in the files that the words name. The command line gives none
+/// (`Supplied::default`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Supplied<'a> {
-    /// The database (`Inputs::database`), the command line's `-db`.
-    pub(crate) database: Option<&'a OsStr>,
-    /// The query's PSSM or alignment file, with its option (`in_pssm`, `in_msa`).
-    pub(crate) query_file: Option<(&'static str, &'a Path)>,
+    /// The options whose values name what the call holds in memory (`api::search::IN_MEMORY`), not
+    /// a file that the run reads; empty for the command line.
+    pub(crate) in_memory: &'static [&'static str],
     /// What the strategy of `Inputs::strategy` makes the run read (its import's
-    /// `ImportRun::reads`), the command line's `-import_search_strategy FILE`.
+    /// `ImportRun::reads`), whose bytes the call holds in place of the file of
+    /// `-import_search_strategy`.
     pub(crate) strategy: Option<&'a StrategyReads>,
 }
 
@@ -189,8 +191,8 @@ pub(crate) enum MbIndexNames {
 }
 
 /// Checks whether `-logfile` `log_name` on `Disk` would open or create an input file read by the
-/// run of `program` with `words`, `start`, the inputs `supplied` that its argv does not name (a
-/// library call's) and the run's files `files` (whose answer to the opening of an `fPreOpen` key
+/// run of `program` with `words`, `start`, what a library call holds in memory of its words'
+/// inputs (`supplied`) and the run's files `files` (whose answer to the opening of an `fPreOpen` key
 /// decides whether the reader accepts the command line: `collect_run_inputs`), returning
 /// `Err(reason)` (without `is not supported` suffix, matching `RunFiles::log_target`) if refused.
 /// Where it is not refused, the reading of the arguments that the check made (`RunInputs::reading`,
@@ -643,8 +645,8 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
 /// Collects input files for search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`,
 /// `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`) and all remaining tools (`blastdbcmd`,
 /// `blastdb_aliastool`, `blastdbcheck`, `convert2blastmask`, `makeprofiledb`, and any future
-/// programs whose input files use `Kind::InputFile` or `-archive`), with the library call's inputs
-/// `supplied` read as the command line's words for them. A run that imports a strategy
+/// programs whose input files use `Kind::InputFile` or `-archive`), but the inputs that a library
+/// call holds in memory (`supplied`). A run that imports a strategy
 /// ([`StrategyRun`]) reads of the command line only what the import keeps, and also what the
 /// strategy makes it read (`strategy_names`, the library call's `Supplied::strategy`).
 fn collect_general_inputs<S: AsRef<OsStr>>(
@@ -671,7 +673,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     let mut seqid_dbtype: Option<SeqType> = None;
     let unread = unread_options(program, words);
     let mut visit = |name: &'static str, kind: Kind, value: Option<&OsStr>| {
-        if unread.contains(&name) {
+        if supplied.in_memory.contains(&name) || unread.contains(&name) {
             return;
         }
         if name == "html" {
@@ -772,9 +774,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         }
     };
     scan_argv_kinds(program, words, &mut visit);
-    if let Some(database) = supplied.database {
-        visit("db", Kind::Text, Some(database));
-    }
     // The defaults of the options that name a database (blastdbcmd's `-db` `nr`, deltablast's
     // `-rpsdb` `cdd_delta`), which the reader `args` gives the run where no given argument
     // excludes them.
@@ -782,9 +781,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         if (name == "db" && !db_given) || name == "rpsdb" {
             visit(name, Kind::Text, Some(value));
         }
-    }
-    if let Some((option, path)) = supplied.query_file {
-        visit(option, Kind::InputFile, Some(path.as_os_str()));
     }
     inputs.walk = dir_walk(program, args);
     let seqid_db_types: &'static [SeqType] = match seqid_dbtype {
@@ -800,8 +796,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         );
     }
     if let Some(run) = strategy_run {
-        // Library calls (`Supplied::strategy`) carry no `-import_search_strategy` on argv.
-        inputs.db_use.note_option("import_search_strategy", None);
         let reads = supplied.strategy.cloned().or_else(|| {
             run.path
                 .and_then(|path| strategy_names(program, &path, run.database_given))
@@ -962,8 +956,8 @@ pub struct SearchDatabases<'a> {
 struct StrategyRun {
     /// The file of `-import_search_strategy` (`None` for the library call's strategy).
     path: Option<OsString>,
-    /// `KeptDatabase::has_been_set`: the command line gives `-db` (or the library call
-    /// `Inputs::database`) or `-subject`.
+    /// `KeptDatabase::has_been_set`: the command line gives `-db` or `-subject` (a library
+    /// call's words, `Inputs::database`, too).
     database_given: bool,
 }
 
@@ -978,15 +972,16 @@ struct CommandLine {
     /// `-template_type` or `-template_length` given: the discontiguous template of a run that
     /// imports no strategy (the import drops it, [`run_index`]).
     template: bool,
-    /// The command line gives `-db` (or the library call `Inputs::database`).
+    /// The command line gives `-db` (a library call's words, `Inputs::database`, too).
     db_given: bool,
 }
 
 impl CommandLine {
-    /// The command line of `program` with `words` and the library call's inputs `supplied`.
+    /// The command line of `program` with `words`, of which a library call holds `supplied` in
+    /// memory.
     fn of<S: AsRef<OsStr>>(program: &str, words: &[S], supplied: Supplied<'_>) -> Self {
         let mut path = None;
-        let mut db = supplied.database.map(OsStr::to_os_string);
+        let mut db = None;
         let mut subject_given = false;
         let mut use_index = None;
         let mut task = None;
@@ -997,7 +992,10 @@ impl CommandLine {
                 return;
             };
             match name {
-                "import_search_strategy" => path = Some(value.to_os_string()),
+                // A library call's strategy is bytes in memory (`Supplied::strategy`), not a file.
+                "import_search_strategy" if !supplied.in_memory.contains(&name) => {
+                    path = Some(value.to_os_string());
+                }
                 "db" => db = Some(value.to_os_string()),
                 "subject" => subject_given = true,
                 "use_index" => use_index = value.to_str().and_then(crate::ncbi_str::string_to_bool),
@@ -1023,7 +1021,7 @@ impl CommandLine {
         let imports =
             (path.is_some() && imports_strategies(program)) || supplied.strategy.is_some();
         let strategy = imports.then(|| StrategyRun {
-            path: path.filter(|_| supplied.strategy.is_none()),
+            path,
             database_given: KeptDatabase::has_been_set(db.is_some(), subject_given),
         });
         Self {

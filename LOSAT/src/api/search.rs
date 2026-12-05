@@ -312,7 +312,8 @@ const DATABASE: &str = "-db";
 /// pattern (`-phi_pattern`) and the bytes of its strategy (`-import_search_strategy`). An argv
 /// holds none of them (`validate`), so every one comes from the call; the start's `-logfile` check
 /// reads them as such (`report::log_inputs::Supplied::in_memory`).
-pub(crate) const IN_MEMORY: &[&str] = &["query", "subject", "phi_pattern", "import_search_strategy"];
+pub(crate) const IN_MEMORY: &[&str] =
+    &["query", "subject", "phi_pattern", "import_search_strategy"];
 
 /// The key of an argv word: the option name, without a value joined by `=`.
 fn key(word: &str) -> &str {

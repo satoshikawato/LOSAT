@@ -477,7 +477,9 @@ pub struct CallerStart {
 /// whose file of `-logfile` has its messages. A version word (`-version` or a full version) is
 /// printed where the command line's entry prints it, after the `-logfile` target is open and
 /// before the load, which the start then does not make (`CallerStart::version`; line WQA's D14,
-/// 2026-11-20).
+/// 2026-11-20). `words` are those that the run's reader reads after `losat <program>`
+/// (`web_adapter::try_parse_cli`), which takes the reading that the start's `-logfile` check made
+/// of them (`CallerStart::take_reading`), so that the run reads its arguments once.
 pub fn begin_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],

@@ -285,6 +285,7 @@ impl Search {
         let command = self.strategy_command(
             None,
             &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
         )?;
         let applied = apply(command, strategy)?;
         let records = read_search_inputs(

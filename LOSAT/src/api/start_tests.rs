@@ -1250,3 +1250,52 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         assert!(!log.exists(), "{name}: validate makes no file");
     }
 }
+
+// No NCBI counterpart: NCBI's application reads its arguments once per run (cited at
+// `cli::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
+// (`report::log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
+// call's start reads the words of the call's reader (`Search::words`: its inputs' words, `-out`
+// too), and a caller's start (`begin_with`, LOSAT Web's) those of `web_adapter::try_parse_cli`, so
+// that every run reads its arguments once, with a disk `-logfile` or without (line WQA D40 review
+// r6, M1-r6). The count is the readings' test seam (`ncbi_app::args::readings`).
+#[test]
+fn a_run_reads_its_arguments_once() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::ncbi_app::args::readings;
+    use crate::report::run_files::RunFiles;
+    let dir = scratch("one-reading");
+    let log = dir.join("log.txt");
+    let out = dir.join("out.txt");
+    let (query, subject) = proteins();
+    for logged in [false, true] {
+        let mut words = vec!["-max_target_seqs", "5"];
+        if logged {
+            words.extend(["-logfile", path_text(&log)]);
+        }
+        let search = validate(Program::Blastp, &words).unwrap();
+        for search in [search.clone(), search.writing_to(&out)] {
+            let before = readings();
+            let started = CallStart::new(&search, Inputs::new(&query, &subject), &mut Vec::new());
+            assert!(started.is_ok(), "{words:?}");
+            assert_eq!(
+                readings() - before,
+                1,
+                "library {words:?} {:?}",
+                search.out_path()
+            );
+        }
+        let before = readings();
+        let mut started = begin_with(
+            ApplicationStart::with_files("blastp", &words, &[], &Files(Vec::new())),
+            &words,
+            &RunFiles::Disk,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let argv = ["losat", "blastp"].into_iter().chain(words.iter().copied());
+        assert!(crate::web_adapter::try_parse_cli(argv, Some(&mut started)).is_ok());
+        assert_eq!(readings() - before, 1, "caller {words:?}");
+        started.finish();
+    }
+    assert!(log.is_file());
+}

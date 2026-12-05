@@ -7,7 +7,7 @@ fn the_argv_is_parsed_as_on_the_command_line() {
     assert_eq!(search.program(), Program::Blastp);
     assert_eq!(search.argv(), ["-evalue", "0.1", "-num_threads", "2"]);
     let inputs = Inputs::new(&[], &[]).named("q.faa", "s.faa");
-    match search.command(inputs, &DiagTarget::Stderr).unwrap() {
+    match search.command(inputs, &DiagTarget::Stderr, None).unwrap() {
         Commands::Blastp(args) => {
             assert_eq!(args.evalue, Some(0.1));
             assert_eq!(args.num_threads, 2);
@@ -143,7 +143,7 @@ fn the_alignment_master_options_go_with_the_alignment_input() {
         ] {
             assert_eq!(inputs.query_count(), 1);
             match search
-                .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr)
+                .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr, None)
                 .unwrap()
             {
                 Commands::Psiblast(args) => {
@@ -156,12 +156,12 @@ fn the_alignment_master_options_go_with_the_alignment_input() {
         }
         // Without the alignment the parser's message: the options need `-in_msa`.
         let error = search
-            .command(Inputs::new(&records, &records), &DiagTarget::Stderr)
+            .command(Inputs::new(&records, &records), &DiagTarget::Stderr, None)
             .unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{argv:?}: {error:?}");
         assert!(!error.to_string().contains("library API"), "{error}");
         let error = search
-            .command(Inputs::pssm(path, &records), &DiagTarget::Stderr)
+            .command(Inputs::pssm(path, &records), &DiagTarget::Stderr, None)
             .unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{argv:?}: {error:?}");
     }
@@ -177,7 +177,7 @@ fn the_alignment_master_options_go_with_the_alignment_input() {
     .is_err());
     let ranged = validate(Program::Psiblast, &["-query_loc", "1-10"]).unwrap();
     let error = ranged
-        .command(Inputs::msa(path, &[]), &DiagTarget::Stderr)
+        .command(Inputs::msa(path, &[]), &DiagTarget::Stderr, None)
         .unwrap_err();
     assert!(
         matches!(&error, Error::Argv(_))
@@ -202,7 +202,7 @@ fn an_alignment_query_is_psiblasts_and_a_file() {
     let search = validate(Program::Psiblast, &["-evalue", "1"]).unwrap();
     for inputs in [Inputs::msa(path, &[]), Inputs::msa_database(path, "db")] {
         let in_msa = match search
-            .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr)
+            .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr, None)
             .unwrap()
         {
             Commands::Psiblast(args) => args.in_msa,
@@ -212,7 +212,7 @@ fn an_alignment_query_is_psiblasts_and_a_file() {
     }
     let standard_input = std::path::Path::new("-");
     let error = search
-        .command(Inputs::msa(standard_input, &[]), &DiagTarget::Stderr)
+        .command(Inputs::msa(standard_input, &[]), &DiagTarget::Stderr, None)
         .unwrap_err();
     assert!(matches!(error, Error::Argv(_)), "{error:?}");
     assert!(error.to_string().contains("standard input"), "{error}");
@@ -226,7 +226,7 @@ fn an_alignment_query_is_psiblasts_and_a_file() {
         let search = validate(program, &[]).unwrap();
         assert_eq!(
             search
-                .command(Inputs::msa(path, &[]), &DiagTarget::Stderr)
+                .command(Inputs::msa(path, &[]), &DiagTarget::Stderr, None)
                 .unwrap_err(),
             Error::Argv(
                 format!(
@@ -260,7 +260,7 @@ fn psiblast_pssm_files_are_the_command_lines_options() {
         let search = validate(Program::Psiblast, argv).unwrap();
         let query = crate::api::read_fasta(Program::Psiblast, Role::Query, b">q\nMKT\n").unwrap();
         match search
-            .command(Inputs::new(&query, &query), &DiagTarget::Stderr)
+            .command(Inputs::new(&query, &query), &DiagTarget::Stderr, None)
             .unwrap()
         {
             Commands::Psiblast(args) => assert!(
@@ -319,7 +319,7 @@ fn a_pssm_query_is_an_input_that_the_search_gives_the_parser() {
         for inputs in [Inputs::pssm(path, &[]), Inputs::pssm_database(path, "db")] {
             assert_eq!(inputs.query_count(), 1);
             let in_pssm = match search
-                .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr)
+                .command(inputs.named("q.faa", "s.faa"), &DiagTarget::Stderr, None)
                 .unwrap()
             {
                 Commands::Psiblast(args) => args.in_pssm,
@@ -332,7 +332,7 @@ fn a_pssm_query_is_an_input_that_the_search_gives_the_parser() {
         // `-subject_loc`.
         let ranged = validate(program, &["-query_loc", "1-10"]).unwrap();
         let error = ranged
-            .command(Inputs::pssm(path, &[]), &DiagTarget::Stderr)
+            .command(Inputs::pssm(path, &[]), &DiagTarget::Stderr, None)
             .unwrap_err();
         assert!(
             matches!(&error, Error::Argv(_))
@@ -343,14 +343,14 @@ fn a_pssm_query_is_an_input_that_the_search_gives_the_parser() {
     let search = validate(Program::Psiblast, &[]).unwrap();
     let standard_input = std::path::Path::new("-");
     let error = search
-        .command(Inputs::pssm(standard_input, &[]), &DiagTarget::Stderr)
+        .command(Inputs::pssm(standard_input, &[]), &DiagTarget::Stderr, None)
         .unwrap_err();
     assert!(matches!(error, Error::Argv(_)), "{error:?}");
     assert!(error.to_string().contains("standard input"), "{error}");
     let search = validate(Program::Blastp, &[]).unwrap();
     assert_eq!(
         search
-            .command(Inputs::pssm(path, &[]), &DiagTarget::Stderr)
+            .command(Inputs::pssm(path, &[]), &DiagTarget::Stderr, None)
             .unwrap_err(),
         Error::Argv(
             "a PSSM query (Inputs::pssm) is searched by psiblast and tblastn, not by blastp".into()
@@ -372,7 +372,7 @@ fn psiblast_rounds_are_accepted_by_validate_and_every_search() {
     let inputs = Inputs::new(&query, &query).named("q.faa", "s.faa");
     for (rounds, number) in [("0", 0), ("1", 1), ("3", 3)] {
         let search = validate(Program::Psiblast, &["-num_iterations", rounds]).unwrap();
-        match search.command(inputs, &DiagTarget::Stderr).unwrap() {
+        match search.command(inputs, &DiagTarget::Stderr, None).unwrap() {
             Commands::Psiblast(args) => assert_eq!(args.num_iterations, number),
             other => panic!("{other:?}"),
         }
@@ -409,7 +409,7 @@ fn the_file_of_run_to_file_is_the_parsers_out() {
     for name in names {
         let writing = search.writing_to(std::path::Path::new(&name));
         assert!(!writing.dry_run(), "{name:?}");
-        match writing.command(inputs, &DiagTarget::Stderr).unwrap() {
+        match writing.command(inputs, &DiagTarget::Stderr, None).unwrap() {
             Commands::Blastn(args) => {
                 assert_eq!(args.out.as_deref(), Some(std::path::Path::new(&name)));
                 assert!(args.ungapped, "{name:?}");
@@ -420,7 +420,7 @@ fn the_file_of_run_to_file_is_the_parsers_out() {
     let long = "a".repeat(256);
     let error = search
         .writing_to(std::path::Path::new(&long))
-        .command(inputs, &DiagTarget::Stderr)
+        .command(inputs, &DiagTarget::Stderr, None)
         .unwrap_err();
     assert!(matches!(error, Error::Argv(_)), "{error:?}");
     assert!(

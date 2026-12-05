@@ -156,6 +156,58 @@ pub(crate) struct AlnScores {
     pub(crate) use_this_gi: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+/// The values of `GetSeqAlignSetCalcParamsFromASN` of a subject's run of Seq-aligns: the scores
+/// of the list of the run's first Seq-align that `table_scores` reads, as `s_GetBlastScore` reads
+/// them (the last of a name), each -1 where the list has none (`hsp_num` 0). Where `hsp_num` is
+/// not 0 the description table shows the run's row from these (`x_GetScoreInfoForTable`): bits,
+/// E-value, total, query cover, identity and `sum_n` (1 for -1); no search writes `seq_hspnum`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TableValues {
+    pub(crate) hsp_num: i64,
+    pub(crate) evalue: f64,
+    pub(crate) bit_score: f64,
+    pub(crate) total_bit_score: f64,
+    pub(crate) percent_coverage: i64,
+    pub(crate) percent_identity: f64,
+    pub(crate) sum_n: i64,
+}
+
+impl Default for TableValues {
+    fn default() -> Self {
+        Self {
+            hsp_num: 0,
+            evalue: -1.0,
+            bit_score: -1.0,
+            total_bit_score: -1.0,
+            percent_coverage: -1,
+            percent_identity: -1.0,
+            sum_n: -1,
+        }
+    }
+}
+
+impl TableValues {
+    /// The score of a name of `table_scores`' list into the value it sets, `value` of the kind
+    /// its `Get*` reads (checked by the caller); a `seq_percent_identity` of another kind is not
+    /// read (`IsInt`, `IsReal`).
+    #[inline(always)]
+    fn set(&mut self, name: &[u8], value: V<'_>) {
+        match (name, value.choice()) {
+            (b"seq_evalue", (_, v)) => self.evalue = v.real(),
+            (b"seq_bit_score", (_, v)) => self.bit_score = v.real(),
+            (b"seq_total_bit_score", (_, v)) => self.total_bit_score = v.real(),
+            (b"seq_percent_coverage", (_, v)) => self.percent_coverage = v.int(),
+            (b"seq_hspnum", (_, v)) => self.hsp_num = v.int(),
+            (b"sum_n", (_, v)) => self.sum_n = v.int(),
+            (b"seq_percent_identity", ("int", v)) => self.percent_identity = v.int() as f64,
+            (b"seq_percent_identity", ("real", v)) => self.percent_identity = v.real(),
+            _ => {}
+        }
+    }
+}
+
 impl AlnScores {
     /// The raw score as the `int` that NCBI reads it into: a value past the `int` range is
     /// refused (NCBI's ASN.1 read of `Score.value.int` fails on it before any format).
@@ -359,22 +411,25 @@ impl<'a> ReadAlign<'a> {
     /// other kind its `CInvalidChoiceSelection`; the `use_this_gi` scores are not read by the
     /// tabular formats, but a `gi:` score that is no number throws there and is refused.
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
-        self.scores_of::<false>()
+        self.scores_of::<false>(&mut TableValues::default())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
     /// [`Self::scores`] of the first Seq-align of a subject's run whose description table is
     /// checked later (`print_object`'s deferred `table_end`): each list that
     /// [`Self::table_hsp_num`] reads is also read as it reads it (`table_scores`), in the same
-    /// pass, so that the error of either read ends here.
-    pub(crate) fn table_checked_scores(&self) -> Result<AlnScores, ReadStop> {
-        self.scores_of::<true>()
+    /// pass, so that the error of either read ends here; with the table's values it reads
+    /// ([`TableValues`]).
+    pub(crate) fn table_checked_scores(&self) -> Result<(AlnScores, TableValues), ReadStop> {
+        let mut table = TableValues::default();
+        let scores = self.scores_of::<true>(&mut table)?;
+        Ok((scores, table))
     }
 
     /// [`Self::scores`]; with `TABLE`, the scores that `table_scores` reads too, of the own list
-    /// and, where it has no score of a string id, of the first segment's.
+    /// and, where it has no score of a string id, of the first segment's, into `table`.
     #[inline(always)]
-    fn scores_of<const TABLE: bool>(&self) -> Result<AlnScores, ReadStop> {
+    fn scores_of<const TABLE: bool>(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
         let mut scores = AlnScores {
             score: -1,
             bit_score: -1.0,
@@ -386,7 +441,7 @@ impl<'a> ReadAlign<'a> {
         };
         let mut named = false;
         if let Some(list) = self.own_scores() {
-            let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores)?;
+            let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores, table)?;
             if has_score {
                 return Ok(scores);
             }
@@ -396,7 +451,7 @@ impl<'a> ReadAlign<'a> {
             if named {
                 read_scores(list, &mut scores)?;
             } else {
-                read_scores_of::<TABLE>(list, &mut scores)?;
+                read_scores_of::<TABLE>(list, &mut scores, table)?;
             }
         }
         Ok(scores)
@@ -547,16 +602,16 @@ impl<'a> ReadAlign<'a> {
     /// its first segment (`segment_scores`). Not 0: the table takes its values from these scores
     /// and reads none of the run's segments (`GetSeqAlignSetCalcParams`).
     pub(crate) fn table_hsp_num(&self) -> Result<i64, ReadStop> {
-        let mut hsp_num = 0;
+        let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
-            if table_scores(list, &mut hsp_num)? {
-                return Ok(hsp_num);
+            if table_scores(list, &mut table)? {
+                return Ok(table.hsp_num);
             }
         }
         if let Some(list) = self.segment_scores()? {
-            table_scores(list, &mut hsp_num)?;
+            table_scores(list, &mut table)?;
         }
-        Ok(hsp_num)
+        Ok(table.hsp_num)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592
@@ -1081,16 +1136,19 @@ fn check_rows(value: V<'_>, dim: M, ids: M) -> Result<(), ReadStop> {
 
 /// `s_GetBlastScore` of `list` into `scores`: whether it has an `e_value` or `sum_e`.
 fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
-    read_scores_of::<false>(list, scores).map(|(has_score, _)| has_score)
+    read_scores_of::<false>(list, scores, &mut TableValues::default())
+        .map(|(has_score, _)| has_score)
 }
 
 /// [`read_scores`]; with `TABLE`, each score that `table_scores` reads besides is read as it
-/// reads it (`seq_hspnum` and the other `seq_` scores of `GetSeqAlignSetCalcParamsFromASN`).
-/// Whether the list has an `e_value` or `sum_e`, and whether it has a score of a string id.
+/// reads it (`seq_hspnum` and the other `seq_` scores of `GetSeqAlignSetCalcParamsFromASN`), its
+/// value into `table`. Whether the list has an `e_value` or `sum_e`, and whether it has a score
+/// of a string id.
 #[inline(always)]
 fn read_scores_of<const TABLE: bool>(
     list: V<'_>,
     scores: &mut AlnScores,
+    table: &mut TableValues,
 ) -> Result<(bool, bool), ReadStop> {
     let mut has_score = false;
     let mut named = false;
@@ -1136,7 +1194,12 @@ fn read_scores_of<const TABLE: bool>(
                 int()?;
                 scores.use_this_gi = true;
             }
-            b"sum_n" => scores.sum_n = int()?,
+            b"sum_n" => {
+                scores.sum_n = int()?;
+                if TABLE {
+                    table.sum_n = scores.sum_n;
+                }
+            }
             b"comp_adjustment_method" => scores.comp_adjustment_method = int()?,
             b"num_ident" => scores.num_ident = int()?,
             text if text.starts_with(b"gi:") => {
@@ -1151,10 +1214,13 @@ fn read_scores_of<const TABLE: bool>(
                 if TABLE =>
             {
                 real()?;
+                table.set(name.str(), value);
             }
             b"seq_percent_coverage" | b"seq_hspnum" if TABLE => {
                 int()?;
+                table.set(name.str(), value);
             }
+            b"seq_percent_identity" if TABLE => table.set(name.str(), value),
             _ => {}
         }
     }
@@ -1163,12 +1229,12 @@ fn read_scores_of<const TABLE: bool>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410
 /// `s_GetBlastScore` of `GetSeqAlignSetCalcParamsFromASN` over `list`: whether a score has a
-/// string id; `hsp_num` takes the value of each `seq_hspnum`. Each score it reads is read as it
+/// string id; `table` takes the value of each score it reads ([`TableValues`]). Each score it reads is read as it
 /// reads it: one without an id is NCBI's unset member (`GetId()`), a value of the other kind
 /// (`GetInt()`, `GetReal()`) its `CInvalidChoiceSelection`; `seq_percent_identity` is read as
 /// either kind and else not at all; a `gi:` name that is no number throws, which is refused (as
 /// `read_scores` refuses it).
-fn table_scores(list: V<'_>, hsp_num: &mut i64) -> Result<bool, ReadStop> {
+fn table_scores(list: V<'_>, table: &mut TableValues) -> Result<bool, ReadStop> {
     let mut has_score = false;
     for score in list.items() {
         let Some(id) = score.get(member::score::ID) else {
@@ -1195,11 +1261,13 @@ fn table_scores(list: V<'_>, hsp_num: &mut i64) -> Result<bool, ReadStop> {
         match name.str() {
             b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen" => {
                 read("real")?;
+                table.set(name.str(), value);
             }
-            b"seq_percent_coverage" | b"score" | b"use_this_gi" | b"sum_n" => {
+            b"seq_percent_coverage" | b"score" | b"use_this_gi" | b"sum_n" | b"seq_hspnum" => {
                 read("int")?;
+                table.set(name.str(), value);
             }
-            b"seq_hspnum" => *hsp_num = read("int")?.int(),
+            b"seq_percent_identity" => table.set(name.str(), value),
             text if text.starts_with(b"gi:") && gi_of_name(text).is_none() => {
                 return Err(ReadStop::Unsupported(
                     "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws",

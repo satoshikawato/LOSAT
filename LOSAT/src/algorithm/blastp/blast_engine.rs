@@ -9012,6 +9012,7 @@ fn write_reports_without_queries(
                     unreadable_query: None,
                     section: None,
                     unconverted: None,
+                    table_values: Vec::new(),
                     rows_nucleotide: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before

@@ -467,6 +467,7 @@ impl QuerySections for RoundSections<'_> {
                 &group.subject_order[..group.subject_order.len().min(report.num_descriptions)],
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
+                &[],
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
                 // its `config.sort` sorts nothing; blast_formatter hands its own

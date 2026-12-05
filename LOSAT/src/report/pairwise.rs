@@ -71,6 +71,10 @@ pub struct PairwiseConfig {
     /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
     pub(crate) unconverted: Option<Box<crate::ncbi_exception::NcbiException>>,
+    /// The rows of the query's description table, by subject index in increasing order, that
+    /// NCBI takes from the scores of their subject's first Seq-align of an archive, which carries
+    /// a `seq_hspnum` other than 0 (`TableValues`; `blast_formatter`). Empty for every search.
+    pub(crate) table_values: Vec<(u32, super::serial::seqalign_read::TableValues)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -113,6 +117,7 @@ impl Default for PairwiseConfig {
             unreadable_query: None,
             section: None,
             unconverted: None,
+            table_values: Vec::new(),
             rows_nucleotide: None,
         }
     }
@@ -2863,6 +2868,8 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     subject_order: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    // The rows taken from their first Seq-align's scores (`PairwiseConfig::table_values`).
+    given: &[(u32, super::serial::seqalign_read::TableValues)],
     subject_labels: &[DescriptionLabel],
     show_sum_n: bool,
     columns: Option<SortColumns>,
@@ -2885,6 +2892,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
         subject_order,
         last_row_counted,
         subject_hits,
+        given,
         show_sum_n,
         columns,
         |s_idx| {
@@ -4419,6 +4427,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             group.described(report.num_descriptions),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
+            &self.config.table_values,
             false,
             self.config.sort_columns(query.query_length),
             |s_idx| {
@@ -4686,12 +4695,18 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
 // `eShowPercentIdent`) the header and the rows add the total score, the query cover and the
 // identity of the subject's best HSP. `m_MaxPercentIdentityLen` starts at the 9 letters of
 // "Max ident" and grows only for a percentage of more digits, which none has.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
+// A subject of `given` (an archive's first Seq-align of the subject with a `seq_hspnum` other than
+// 0, `PairwiseConfig::table_values`) shows the values of its `seq_` scores instead, -1 where it
+// has none (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1).
 #[allow(clippy::too_many_arguments)]
 fn write_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    given: &[(u32, super::serial::seqalign_read::TableValues)],
     show_sum_n: bool,
     columns: Option<SortColumns>,
     mut label_of: impl FnMut(u32) -> DescriptionLabel,
@@ -4729,25 +4744,30 @@ fn write_description_table<W: Write>(
     if described.is_empty() {
         return writeln!(writer);
     }
-    let rows: Vec<(
-        u32,
-        Option<&PairwiseHit>,
-        f64,
-        i32,
-        Option<SortColumnValues>,
-    )> = described
+    // A row: the subject, its bits and E-value, its total, its `sum_n` and its columns.
+    let rows: Vec<(u32, (f64, f64), f64, i64, Option<SortColumnValues>)> = described
         .iter()
         .filter_map(|s_idx| {
             let hits = subject_hits.get(s_idx)?;
             let first = *hits.first()?;
+            if let Ok(at) = given.binary_search_by_key(s_idx, |(s_idx, _)| *s_idx) {
+                let values = &given[at].1;
+                return Some((
+                    *s_idx,
+                    (values.bit_score, values.evalue),
+                    values.total_bit_score,
+                    if values.sum_n == -1 { 1 } else { values.sum_n },
+                    columns.map(|_| SortColumnValues::given(values)),
+                ));
+            }
             let best = shown_hsp(hits);
             let sum_n = first.sum_n.filter(|&num| num > 1).unwrap_or(1);
             Some((
                 *s_idx,
-                best,
+                table_scores(best),
                 hits.iter()
                     .fold(0.0, |total, hit| total + hit.hit.bit_score),
-                sum_n,
+                i64::from(sum_n),
                 columns.map(|columns| SortColumnValues::of(hits, best, columns)),
             ))
         })
@@ -4757,9 +4777,9 @@ fn write_description_table<W: Write>(
     let mut max_evalue = "Value".len();
     let mut max_total = "Total".len();
     let mut max_sum_n = 1;
-    for (index, (_, best, total, sum_n, _)) in rows.iter().enumerate() {
-        max_score = max_score.max(format_bitscore_ncbi(table_scores(*best).0).len());
-        max_evalue = max_evalue.max(format_evalue_ncbi(table_scores(*best).1).len());
+    for (index, (_, (bits, evalue), total, sum_n, _)) in rows.iter().enumerate() {
+        max_score = max_score.max(format_bitscore_ncbi(*bits).len());
+        max_evalue = max_evalue.max(format_evalue_ncbi(*evalue).len());
         max_sum_n = max_sum_n.max(sum_n.to_string().len());
         let total_len = format_total_bitscore_ncbi(*total).len();
         if index + 1 == rows.len() && last_row_counted {
@@ -4815,13 +4835,13 @@ fn write_description_table<W: Write>(
     writeln!(writer)?;
     // Where the `-html` rows end the run (`HtmlRows::end`).
     let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
-    for (index, (s_idx, best, total, sum_n, values)) in rows.iter().enumerate() {
+    for (index, (s_idx, (bits, evalue), total, sum_n, values)) in rows.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
         // Each line loads its subject (`x_GetDeflineInfo` of `x_DisplayDeflineTableBody`) after
         // the lines before it are written (`QueryWarnings::subject_read`).
         place.load(*s_idx, writer)?;
         super::x_pairwise_par::end_here(end, index)?;
-        let bits = format_bitscore_ncbi(table_scores(*best).0);
+        let bits = format_bitscore_ncbi(*bits);
         write_description_row_start(
             writer,
             &label_of(*s_idx),
@@ -4841,11 +4861,7 @@ fn write_description_table<W: Write>(
             let coverage = format!("{}%", values.percent_coverage);
             write!(writer, "  {coverage:<5}")?;
         }
-        write!(
-            writer,
-            "  {:<max_evalue$}",
-            format_evalue_ncbi(table_scores(*best).1)
-        )?;
+        write!(writer, "  {:<max_evalue$}", format_evalue_ncbi(*evalue))?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:961-965
         if show_sum_n {
             write!(writer, "  {sum_n:<max_sum_n$}")?;
@@ -4907,6 +4923,20 @@ struct SortColumnValues {
 }
 
 impl SortColumnValues {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539,966-970
+    /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
+    /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`.
+    fn given(values: &super::serial::seqalign_read::TableValues) -> Self {
+        let mut percent_identity = (0.5 + values.percent_identity) as i64;
+        if percent_identity > 100 {
+            percent_identity = percent_identity.min(99);
+        }
+        Self {
+            percent_coverage: values.percent_coverage,
+            percent_identity,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1525-1530
     /// The columns of the subject whose HSPs are `hits` and whose shown HSP is `best`
@@ -5249,6 +5279,8 @@ fn write_blastn_description_table<W: Write>(
     described: &[u32],
     last_row_counted: bool,
     subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    // The rows taken from their first Seq-align's scores (`PairwiseConfig::table_values`).
+    given: &[(u32, super::serial::seqalign_read::TableValues)],
     subject_titles: &std::collections::HashMap<u32, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
@@ -5271,6 +5303,7 @@ fn write_blastn_description_table<W: Write>(
         described,
         last_row_counted,
         subject_hits,
+        given,
         show_sum_n,
         columns,
         |s_idx| {
@@ -5728,6 +5761,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             described,
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
+            &self.config.table_values,
             &group.subject_titles,
             &report.parsed_subjects,
             &report.subject_sources,
@@ -6445,6 +6479,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             group.described(report.num_descriptions),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
+            &self.config.table_values,
             &group.subject_titles,
             &report.parsed_subjects,
             &report.subject_sources,
@@ -6837,6 +6872,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             descriptions,
             order.len() <= self.report.num_descriptions,
             grouped,
+            &self.config.table_values,
             &group.subject_titles,
             self.parsed_subjects,
             self.subject_sources,
@@ -7478,6 +7514,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             descriptions,
             order.len() <= self.options.num_descriptions,
             grouped,
+            &self.config.table_values,
             self.subject_labels,
             !self.options.gapped && self.options.sum_stats,
             self.config.sort_columns(query.query_length),

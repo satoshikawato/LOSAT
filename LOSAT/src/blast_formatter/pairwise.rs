@@ -65,7 +65,9 @@ use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
-use crate::report::serial::seqalign_read::{iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{
+    iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
+};
 use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
@@ -283,6 +285,14 @@ struct PlannedQuery<'a> {
     /// segments and scores, the first of each run that the table reads with its scores,
     /// `ReadAlign::table_checked_scores`; any stop or error replays `table_end`).
     table_unchecked: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+    /// Without a sort, the runs (`s_idx` below it) whose row the description table takes from
+    /// the scores of their first Seq-align where those give it an `hspNum` (`TableValues`, read
+    /// by `build_query_hits`): `-num_descriptions` where the table runs, else 0.
+    table_rows: usize,
+    /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs (refused
+    /// where any Seq-align's scores could give it its values: `validate_object_hits`).
+    sorted_table: bool,
     /// `subjects.sources.len()` before this query was planned, for truncating on a deferred stop.
     sources_before: usize,
     mask_mismatch: bool,
@@ -1116,6 +1126,10 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
+        let sorted_table = sort.sorts()
+            && table_runs
+            && num_descriptions > 0
+            && !aligns.iter().any(|align| align.is_global());
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,
@@ -1128,6 +1142,8 @@ pub(super) fn print_object(
             query_id: first_query_id,
             run_ids,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
+            table_rows: if table_steps { num_descriptions } else { 0 },
+            sorted_table,
             sources_before,
             mask_mismatch: mask_check.mismatch,
         });
@@ -1267,6 +1283,7 @@ pub(super) fn print_object(
         // and deltablast's archives); it writes no domain search section.
         section: None,
         unconverted: None,
+        table_values: Vec::new(),
     };
     let query_titles: Vec<Arc<[u8]>> = queries
         .iter()
@@ -1508,6 +1525,9 @@ pub(super) fn print_object(
             .end
             .as_ref()
             .map(|(_, exception)| Box::new(exception.clone()));
+        // The rows that the description table takes from their first Seq-align's scores.
+        let given = RefCell::new(std::mem::take(&mut config.table_values));
+        given.borrow_mut().clear();
         build_query_hits(
             q,
             pq,
@@ -1530,8 +1550,10 @@ pub(super) fn print_object(
                     0
                 },
             ),
+            Some(&given),
             &mut q_hits,
         )?;
+        config.table_values = given.into_inner();
         if view == PairwiseView::Pairwise {
             if let Some(masks) = q_html_masks.as_mut() {
                 masks.clear();
@@ -2129,6 +2151,7 @@ fn object_query_reads<'r>(
             rows,
             matrix,
             (usize::MAX, 0),
+            None,
             &mut hits,
         )?;
         let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
@@ -2216,9 +2239,22 @@ fn validate_object_hits<'r>(
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
+    // The table's values that the reads below find are the writer's (`build_query_hits`).
+    let table_unused = RefCell::new(Vec::new());
 
     for (q, pq) in planned.iter().enumerate() {
         for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+            // Under a sort any Seq-align may come first in its run of the description table
+            // (`PlannedQuery::sorted_table`), whose row LOSAT takes from the HSPs alone.
+            if pq.sorted_table && !matches!(align.table_hsp_num(), Ok(0)) {
+                return Err(refused(
+                    "a Seq-align with -sorthits or -sorthsps above 0 whose scores carry a \
+                     seq_hspnum score other than 0 (from which the description table takes its \
+                     values where the sort puts the Seq-align first in its subject's) or seq_ \
+                     scores that do not read",
+                ));
+            }
             // The Seq-aligns from the first that does not convert are never converted (under a
             // sort, those of `sorted_placeholders`).
             if pq.never_converted(i).is_some() {
@@ -2257,7 +2293,14 @@ fn validate_object_hits<'r>(
             };
             // An HSP of length 0 has no letters to read (`empty_rows_hit`).
             if empty_rows(&ds, translated) {
-                hsp_scores(align, table_first).map_err(read_stop)?;
+                hsp_scores(
+                    align,
+                    table_first.then_some(TableSink {
+                        s_idx,
+                        given: &table_unused,
+                    }),
+                )
+                .map_err(read_stop)?;
                 continue;
             }
             let range = row_extent(&ds, 1);
@@ -2305,7 +2348,10 @@ fn validate_object_hits<'r>(
                 rows_nucleotide,
                 translated,
                 lengths,
-                table_first,
+                table_first.then_some(TableSink {
+                    s_idx,
+                    given: &table_unused,
+                }),
                 scratch,
             )
             .map_err(read_stop)?;
@@ -2376,6 +2422,7 @@ fn validate_object_hits<'r>(
                 translated,
                 matrix,
                 (usize::MAX, 0),
+                None,
                 &mut q_hits,
             )?;
             refuse_anchored_aborts(
@@ -2402,6 +2449,9 @@ fn validate_object_hits<'r>(
 /// undisplayed subjects past `num_descriptions.max(num_alignments)` when unsorted). Row strings
 /// are decoded only for `s_idx < align_s_idx_end` (`0` for query-anchored formats `1`–`4`, which
 /// read sequences through `ReportSequences`, and for description-only subjects in outfmt 0).
+/// With `given`, the first Seq-align of each run that the description table reads
+/// (`PlannedQuery::table_rows`) is read with the table's scores, whose values go there where they
+/// give the table its row (`TableSink`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     q: usize,
@@ -2418,6 +2468,7 @@ fn build_query_hits<'r>(
     translated: Option<Translated>,
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
+    given: Option<&RefCell<Vec<(u32, TableValues)>>>,
     out: &mut Vec<PairwiseHit>,
 ) -> Result<()> {
     out.clear();
@@ -2447,6 +2498,11 @@ fn build_query_hits<'r>(
             subject_length: shown[source_at].length,
             title: &shown[source_at].title,
             translated,
+            table: given
+                .filter(|_| {
+                    (rank as usize) < pq.table_rows && (i == 0 || pq.align_s_idx[i - 1] != rank)
+                })
+                .map(|given| TableSink { s_idx: rank, given }),
         };
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
@@ -3379,6 +3435,27 @@ struct HitContext<'c> {
     title: &'c [u8],
     /// The translated program of the HSP (`None`: blastn's or blastp's rows).
     translated: Option<Translated>,
+    /// The first Seq-align of a run that the description table reads
+    /// (`PlannedQuery::table_rows`): its scores are read with the table's (`hsp_scores`).
+    table: Option<TableSink<'c>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+/// Where the scores of the first Seq-align of the run of hit `s_idx` that the description table
+/// reads put the table's values ([`TableValues`]) where they give it its row (`hsp_num` not 0):
+/// `given`, the query's `PairwiseConfig::table_values`.
+#[derive(Clone, Copy)]
+struct TableSink<'c> {
+    s_idx: u32,
+    given: &'c RefCell<Vec<(u32, TableValues)>>,
+}
+
+impl TableSink<'_> {
+    fn take(self, values: TableValues) {
+        if values.hsp_num != 0 {
+            self.given.borrow_mut().push((self.s_idx, values));
+        }
+    }
 }
 
 /// Reusable scratch buffers for `hsp_core` (`Denseg`, `MapBuffers`, `GapEditOp`s, and `Segments`)
@@ -3444,16 +3521,19 @@ fn read_aln_row(
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
 /// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
 /// NCBI BLAST+ chooses the definition lines by, is refused. With `table`, read with the
-/// description table's scores (`ReadAlign::table_checked_scores`).
+/// description table's scores (`ReadAlign::table_checked_scores`), whose values it takes.
 #[inline(always)]
 fn hsp_scores(
     align: &ReadAlign<'_>,
-    table: bool,
+    table: Option<TableSink<'_>>,
 ) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
-    let scores = if table {
-        align.table_checked_scores()?
-    } else {
-        align.scores()?
+    let scores = match table {
+        Some(sink) => {
+            let (scores, values) = align.table_checked_scores()?;
+            sink.take(values);
+            scores
+        }
+        None => align.scores()?,
     };
     if scores.use_this_gi {
         return Err(ReadStop::Unsupported(
@@ -3483,7 +3563,7 @@ fn hsp_core<'s>(
     nucleotide: bool,
     translated: Option<Translated>,
     lengths: [usize; 2],
-    table: bool,
+    table: Option<TableSink<'_>>,
     scratch: &'s mut HspScratch,
 ) -> std::result::Result<HspCore<'s>, ReadStop> {
     let (scores, raw_score, sum_n) = hsp_scores(align, table)?;
@@ -3956,7 +4036,14 @@ fn unconverted_hit(
         Some(v) => *v,
         None => {
             let mut v = SortValues::default();
-            if let Ok(scores) = align.scores() {
+            let scores = match context.table {
+                Some(sink) => align.table_checked_scores().map(|(scores, values)| {
+                    sink.take(values);
+                    scores
+                }),
+                None => align.scores(),
+            };
+            if let Ok(scores) = scores {
                 v.bits = scores.bit_score;
                 v.evalue = scores.evalue;
                 v.num_ident = scores.num_ident;
@@ -4030,7 +4117,7 @@ fn empty_rows_hit(
     s_idx: u32,
     context: &HitContext<'_>,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
-    let (scores, raw_score, sum_n) = hsp_scores(align, false)?;
+    let (scores, raw_score, sum_n) = hsp_scores(align, context.table)?;
     let (q_from, s_from) = (ds.starts[0] as usize, ds.starts[1] as usize);
     let (q_start, q_end) = if ds.strands[0] == Strand::Minus {
         (q_from, q_from + 1)
@@ -4102,7 +4189,7 @@ fn pairwise_hit(
         context.rows_nucleotide,
         context.translated,
         [context.query_length, context.subject_length],
-        false,
+        context.table,
         scratch,
     )?;
     let (

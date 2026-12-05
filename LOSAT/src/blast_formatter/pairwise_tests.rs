@@ -242,6 +242,8 @@ fn plan_of(
         query_id: None,
         run_ids: Vec::new(),
         table_unchecked: false,
+        table_rows: 0,
+        sorted_table: false,
         sources_before: 0,
         mask_mismatch: false,
     }

@@ -530,7 +530,7 @@ fn write_device_gathered(
 /// into NCBI's buffer `buffer`, from the stream's position `position`, against a device that took
 /// the stream's first `landed` bytes: the first piece at which the buffer writes past them (the
 /// write that fails), by its index and the stream's position at its end; `None` where every write
-/// of the buffer inside the object succeeds (`Core::resolve_object`, `side_file_failure`).
+/// of the buffer inside the object succeeds (`Core::resolve_object`, `SideFileWriter::part`).
 fn failed_piece(
     mut buffer: NcbiBuffer,
     mut position: u64,
@@ -3521,140 +3521,197 @@ impl ReportWrite for NcbiOstream<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896 (`COStreamBuffer::FlushBuffer`)
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:339-354, :385-395
-/// Writes `document`, the report of a side file of outfmt 13 or 14, to `file` as NCBI's
-/// `CNcbiOfstream` (no exception mask; its file buffer, `NcbiStdio::File`) gets it from the buffer
-/// of its object stream: `pieces` are that buffer's writes (`out_buffer::xml_pieces`,
-/// `json_pieces`, each with the bytes it leaves in the buffer, its `m_BackLimit` but at the end),
-/// each one insertion of the stream.
+/// Writes `document`, the report of a side file of outfmt 13 or 14 made whole, to `file`: its one
+/// part and its end (`SideFileWriter`), with `pieces`, NCBI's writes of the document's object
+/// stream (`out_buffer::xml_pieces`, `json_pieces`), made where the writer writes them.
+pub fn write_side_file(
+    file: std::fs::File,
+    document: &[u8],
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
+) -> anyhow::Result<()> {
+    SideFileWriter::open(file)?.whole(document, pieces)
+}
+
+/// A side file of outfmt 13 or 14 written as NCBI's `CNcbiOfstream` (no exception mask; its file
+/// buffer, `NcbiStdio::File`) gets its report from the buffer of its object stream, in parts as
+/// the report is serialized (`blast_xml2::framing`: a report written in parts while it is made, or
+/// one made whole, `write_side_file`). Each part comes with its pieces, that buffer's writes
+/// (`out_buffer::ObjectPieces`, each with the bytes it leaves in the buffer, its `m_BackLimit`
+/// but at the end), each one insertion of the stream; the file's buffer holds at most 8,190
+/// bytes between parts (`held`), and `finish` is `Close`.
 ///
 /// A piece whose write of the file fails is the buffer's "write fault" (`CIOException::eWrite`):
 /// the stream's `Close` posts 802.5 at the buffer's position then (the bytes it had written and
 /// those it held, the piece's and the back limit's) with an empty stack, and the exception ends
 /// the run at `CATCH_ALL`, which swallows that code: exit status 0, no later report and no master
 /// file (an error of exit status 0, its text posted here). Where only `Close`'s flush fails, its
-/// chain of posts ends in the destructor's 802.4 and the run goes on. Without the command line's
-/// run (a library call writes its side files without a stream of NCBI's) the document is one
-/// write, and a failed write is the old error, `blast_xml2::framing::side_file_write_error`.
-pub fn write_side_file(
-    mut file: std::fs::File,
-    document: &[u8],
-    pieces: impl FnOnce() -> Vec<BufferPiece>,
-) -> anyhow::Result<()> {
-    // NCBI's writes of the report before the side file are made first.
-    sync_report()?;
-    let program = *lock(&RUN_PROGRAM);
-    write_side_document(
-        &mut file,
-        document,
-        pieces,
-        crate::cli::is_command_line_run(),
-        program,
-    )
+/// chain of posts ends in the destructor's 802.4 and the run goes on. The command line's process
+/// (`cli::is_command_line_run`) writes NCBI's pieces, for the run's search (`program`,
+/// `ReportStream::of_cli`) and for blast_formatter's report alike (whose stream,
+/// `formatter_output`, is not the search's: its failed side file keeps the old error,
+/// `blast_xml2::framing::side_file_write_error`). Without the command line's run (a library call
+/// writes its side files without a stream of NCBI's) each part is one write, and a failed write
+/// is that old error.
+pub struct SideFileWriter<W: std::io::Write = std::fs::File> {
+    file: W,
+    /// The command line's process: NCBI's pieces are written.
+    in_pieces: bool,
+    /// The run's search program (`RUN_PROGRAM`), whose stream posts NCBI's failure.
+    program: Option<&'static str>,
+    /// NCBI's file buffer, and the bytes it holds.
+    buffer: NcbiBuffer,
+    held: Vec<u8>,
+    /// The bytes the file took.
+    landed: u64,
+    /// The stream's position: the bytes of the pieces given so far.
+    position: u64,
+    /// A write failed where no piece's write fails NCBI's, only `Close`'s flush: nothing more is
+    /// written, and `finish` posts NCBI's chain.
+    failed: bool,
 }
 
-/// `write_side_file`'s writes of `document` to `file`: the command line's process
-/// (`command_line`, `cli::is_command_line_run`) writes NCBI's pieces (`write_file_pieces`), for
-/// the run's search (`program`, `ReportStream::of_cli`) and for blast_formatter's report alike;
-/// a library call writes the document in one write.
-fn write_side_document(
-    file: &mut dyn std::io::Write,
-    document: &[u8],
-    pieces: impl FnOnce() -> Vec<BufferPiece>,
-    command_line: bool,
-    program: Option<&str>,
-) -> anyhow::Result<()> {
-    if !command_line {
-        return file
-            .write_all(document)
-            .and_then(|()| file.flush())
-            .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
-    }
-    // Where the file fails, NCBI's pieces decide where NCBI's writes failed (`side_file_failure`).
-    let pieces = pieces();
-    let mut landed = 0u64;
-    if write_file_pieces(file, &mut landed, document, &pieces)
-        .and_then(|()| file.flush())
-        .is_ok()
-    {
-        return Ok(());
-    }
-    match program {
-        Some(program) => side_file_failure(program, landed, &pieces),
-        // blast_formatter's stream (`formatter_output`) is not the search's: its failed side file
-        // keeps the old error.
-        None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
+impl SideFileWriter<std::fs::File> {
+    /// The writer of the side file `file`, just opened: NCBI's writes of the report before the side
+    /// file are made first.
+    pub fn open(file: std::fs::File) -> anyhow::Result<Self> {
+        sync_report()?;
+        let program = *lock(&RUN_PROGRAM);
+        Ok(Self::new(file, crate::cli::is_command_line_run(), program))
     }
 }
 
-/// NCBI's writes of `document` to a file of its own (`write_side_file`): each of `pieces` is one
-/// insertion into the file's buffer (`NcbiStdio::File`), which writes as the `-out` file's does
-/// (`Core::write_file`: a piece that the buffer cannot keep, with what it holds 8,191 bytes or
-/// more, is written with what the buffer holds in one gathered write); the bytes after the last
-/// piece are one more insertion; `Close` writes what it holds at the end.
-fn write_file_pieces(
-    file: &mut dyn std::io::Write,
-    landed: &mut u64,
-    document: &[u8],
-    pieces: &[BufferPiece],
-) -> std::io::Result<()> {
-    let mut buffer = NcbiBuffer::new(NcbiStdio::File);
-    // `document[held..at]`: the bytes the buffer holds.
-    let mut held = 0;
-    let mut at = 0;
-    let ends = pieces
-        .iter()
-        .scan(0, |end: &mut usize, piece| {
-            *end = (*end + piece.size).min(document.len());
-            Some(*end)
-        })
-        .chain(std::iter::once(document.len()));
-    for end in ends {
-        let n = end - at;
-        if n == 0 {
-            continue;
+impl<W: std::io::Write> SideFileWriter<W> {
+    fn new(file: W, in_pieces: bool, program: Option<&'static str>) -> Self {
+        Self {
+            file,
+            in_pieces,
+            program,
+            buffer: NcbiBuffer::new(NcbiStdio::File),
+            held: Vec::new(),
+            landed: 0,
+            position: 0,
+            failed: false,
         }
-        let before = buffer.held();
-        buffer.sputn(n, &document[..end]);
-        if buffer.held() != before + n {
-            let written = n - buffer.held();
-            write_device_gathered(
-                file,
-                landed,
-                &document[held..at],
-                &document[at..at + written],
-            )?;
-            held = at + written;
-        }
-        at = end;
     }
-    write_device(file, landed, &document[held..])
+
+    /// `document` whole: its one part (with `pieces()`, made where they are written) and its end.
+    fn whole(
+        mut self,
+        document: &[u8],
+        pieces: impl FnOnce() -> Vec<BufferPiece>,
+    ) -> anyhow::Result<()> {
+        let pieces = if self.in_pieces { pieces() } else { Vec::new() };
+        self.part(document, &pieces)?;
+        self.finish()
+    }
+
+    /// The next part of the side file, `bytes`, of which `pieces` are NCBI's writes of its object
+    /// stream's buffer, in order; bytes after the last piece are one more insertion.
+    pub fn part(&mut self, bytes: &[u8], pieces: &[BufferPiece]) -> anyhow::Result<()> {
+        if !self.in_pieces {
+            return self
+                .file
+                .write_all(bytes)
+                .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
+        }
+        let (buffer, position) = (self.buffer, self.position);
+        self.position += pieces.iter().map(|piece| piece.size as u64).sum::<u64>();
+        if self.failed || self.write_pieces(bytes, pieces).is_ok() {
+            return Ok(());
+        }
+        self.failed = true;
+        let Some(program) = self.program else {
+            return Err(crate::report::blast_xml2::framing::side_file_write_error());
+        };
+        // The parts before took every byte they wrote: the failing piece, if any, is this part's.
+        let sizes = pieces.iter().map(|piece| piece.size);
+        match failed_piece(buffer, position, sizes, self.landed) {
+            // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
+            // write leaves none).
+            Some((k, end)) => Err(crate::cli::NativeError {
+                exit: 0,
+                message: write_fault_post(program, end as usize + pieces[k].leave),
+            }
+            .into()),
+            None => Ok(()),
+        }
+    }
+
+    /// `Close`: what the file's buffer holds is written, and the file flushed; where the file failed
+    /// and no piece's write failed NCBI's, `Close`'s chain of posts (`close_failure_posts`).
+    pub fn finish(mut self) -> anyhow::Result<()> {
+        if !self.in_pieces {
+            return self
+                .file
+                .flush()
+                .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
+        }
+        if !self.failed
+            && write_device(&mut self.file, &mut self.landed, &self.held)
+                .and_then(|()| self.file.flush())
+                .is_ok()
+        {
+            return Ok(());
+        }
+        match self.program {
+            Some(program) => close_failed(program, self.position),
+            None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
+        }
+    }
+
+    /// NCBI's writes of `bytes` to the file (`part`): each of `pieces` is one insertion into the
+    /// file's buffer (`NcbiStdio::File`), which writes as the `-out` file's does
+    /// (`Core::write_file`: a piece that the buffer cannot keep, with what it holds 8,191 bytes or
+    /// more, is written with what the buffer holds in one gathered write); the bytes after the
+    /// last piece are one more insertion.
+    fn write_pieces(&mut self, bytes: &[u8], pieces: &[BufferPiece]) -> std::io::Result<()> {
+        let mut at = 0;
+        let ends = pieces
+            .iter()
+            .scan(0, |end: &mut usize, piece| {
+                *end = (*end + piece.size).min(bytes.len());
+                Some(*end)
+            })
+            .chain(std::iter::once(bytes.len()));
+        for end in ends {
+            let n = end - at;
+            if n == 0 {
+                continue;
+            }
+            let before = self.buffer.held();
+            // The bytes are not read: a file's buffer counts them.
+            self.buffer.sputn(n, &[]);
+            if self.buffer.held() == before + n {
+                self.held.extend_from_slice(&bytes[at..end]);
+            } else {
+                let written = n - self.buffer.held();
+                write_device_gathered(
+                    &mut self.file,
+                    &mut self.landed,
+                    &self.held,
+                    &bytes[at..at + written],
+                )?;
+                self.held.clear();
+                self.held.extend_from_slice(&bytes[at + written..end]);
+            }
+            at = end;
+        }
+        Ok(())
+    }
 }
 
-/// NCBI's end where a side file's device took `landed` bytes of its document, whose object
-/// stream's buffer inserts `pieces` into the file's buffer (`NcbiStdio::File`, `write_side_file`).
+/// NCBI's end where only `Close`'s flush of a side file failed, after `end` bytes of its object
+/// stream (`SideFileWriter::finish`).
 #[cold]
 #[inline(never)]
-fn side_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyhow::Result<()> {
+fn close_failed(program: &str, end: u64) -> anyhow::Result<()> {
     use std::io::Write;
-    // A write of the file's buffer inside the object that passes the bytes the file took.
-    let buffer = NcbiBuffer::new(NcbiStdio::File);
-    let sizes = pieces.iter().map(|piece| piece.size);
-    if let Some((k, end)) = failed_piece(buffer, 0, sizes, landed) {
-        // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
-        // write leaves none).
-        return Err(crate::cli::NativeError {
-            exit: 0,
-            message: write_fault_post(program, end as usize + pieces[k].leave),
-        }
-        .into());
-    }
-    let end: usize = pieces.iter().map(|piece| piece.size).sum();
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907 (`COStreamBuffer::Flush`)
     // NCBI's chain, written in LOSAT's words (`crate::wording::losat_bytes`: without the
     // exceptions' classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) by the
     // run's standard error (`CliStderr`, tied to the report).
     let mut stderr = CliStderr::process();
-    let chain: Vec<u8> = close_failure_posts(program, end)
+    let chain: Vec<u8> = close_failure_posts(program, end as usize)
         .into_iter()
         .flatten()
         .collect();

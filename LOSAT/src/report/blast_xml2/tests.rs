@@ -2703,13 +2703,15 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
     }
 }
 
-/// A document of `kind` (16 or 15) put together from its parts: the bytes, the posts at offsets
-/// of the document, and where NCBI's insertions end (`ostream::Cuts::ends`).
+/// A document of `kind` put together from its parts: the bytes, the posts at offsets of the
+/// document, where NCBI's insertions end (`ostream::Cuts::ends`), and the exceptions that end the
+/// run (`DocumentPosts::ends_run`, of 14 and 13).
 #[derive(Debug, Default, PartialEq)]
 struct PartsDocument {
     bytes: Vec<u8>,
     posts: Vec<crate::report::blast_xml::writer::DocumentPost>,
     ends: Vec<usize>,
+    ends_run: Vec<String>,
 }
 
 impl PartsDocument {
@@ -2724,22 +2726,28 @@ impl PartsDocument {
             }));
         self.ends
             .extend(made.cuts.ends().into_iter().map(|end| base + end));
+        self.ends_run.extend(
+            made.ends_run
+                .map(|exception| String::from_utf8_lossy(exception.get_msg()).into_owned()),
+        );
         self.bytes.extend_from_slice(bytes);
     }
 }
 
-/// The document of `kind` (16 or 15) of one query with `hits` `Hit`s titled `title(n)`, its report
-/// handed on after each `Hit` (`HitSink::drain`, `ReportParts::hand`) where `drain`, else written
-/// at its end (`ReportParts::end`); and the number of parts handed on before the report's end.
+/// The document of `kind` of one query with `hits` `Hit`s titled `title(n)`, its report handed on
+/// after each `Hit` (`HitSink::drain`, `ReportParts::hand`) where `drain`, else written at its end
+/// (`ReportParts::end`); and the number of parts handed on before the report's end. The side file
+/// of 14 or 13 goes next to `out`.
 fn hits_report(
     kind: Xml2Kind,
     hits: usize,
     title: &dyn Fn(usize) -> &'static [u8],
     drain: bool,
+    out: Option<&std::path::Path>,
 ) -> (PartsDocument, usize) {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(Some(&matrix), "db/sprot");
-    let mut writer = Xml2Writer::new(kind, params(Xml2Target::Database));
+    let mut writer = Xml2Writer::for_run(kind, params(Xml2Target::Database), out, None);
     let query = XmlQuery {
         id: b"Query_1",
         title: b"q1",
@@ -2846,9 +2854,9 @@ fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at
             }),
         ];
         for (case, hits, title) in cases {
-            let (whole, none) = hits_report(kind, hits, title, false);
+            let (whole, none) = hits_report(kind, hits, title, false, None);
             assert_eq!(none, 0);
-            let (parts, handed) = hits_report(kind, hits, title, true);
+            let (parts, handed) = hits_report(kind, hits, title, true, None);
             assert!(handed > 3, "{kind:?} {case}: {handed} parts");
             // NCBI's JSON stream escapes a control character (`\u0001`) without a post, and
             // writes a UTF-8 title as it is (it throws only at a NaN or an infinity): of 15, only
@@ -2863,4 +2871,74 @@ fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at
             assert_eq!(parts, whole, "{kind:?} {case}");
         }
     }
+}
+
+#[test]
+fn a_side_file_written_after_each_hit_is_the_file_of_the_report_written_at_its_end() {
+    // M-F3b S4: a report of 14 or 13 that is not held goes to its side file in parts while it is
+    // made (`Xml2Document::begin_report_in_parts`, `ostream::SideFileWriter`), each what NCBI's
+    // object stream's buffer has written after a `Hit`; the file is the report written at its end,
+    // and the master file, the posts (at the output's place) and the exception that ends the run
+    // (an XML title that US-ASCII cannot write) are the same.
+    const PLAIN: &[u8] = b"s1 title";
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_parts_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        let side = if kind == Xml2Kind::Files14 {
+            "o.out_1.xml"
+        } else {
+            "o.out_1.json"
+        };
+        let cases: [(&str, usize, &dyn Fn(usize) -> &'static [u8]); 3] = [
+            ("plain", 90, &|_| PLAIN),
+            ("control characters", 70, &|n| {
+                if n % 7 == 3 {
+                    b"s1 \x02title"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("throw", 70, &|n| {
+                if n == 50 {
+                    b"s1 a\xc3\xa9b"
+                } else {
+                    PLAIN
+                }
+            }),
+        ];
+        for (case, hits, title) in cases {
+            let file = |name: &str, drain: bool| {
+                let at = dir.join(name);
+                std::fs::create_dir_all(&at).unwrap();
+                let (document, parts) =
+                    hits_report(kind, hits, title, drain, Some(&at.join("o.out")));
+                (document, parts, std::fs::read(at.join(side)).unwrap())
+            };
+            let (whole, none, whole_file) = file("whole", false);
+            assert_eq!(none, 0);
+            let (parts, handed, parts_file) = file("parts", true);
+            assert!(handed > 3, "{kind:?} {case}: {handed} parts");
+            assert!(whole_file.len() > 20_000, "{kind:?} {case}");
+            let xml = kind == Xml2Kind::Files14;
+            assert_eq!(
+                !whole.posts.is_empty(),
+                xml && case != "plain",
+                "{kind:?} {case}"
+            );
+            assert_eq!(
+                !whole.ends_run.is_empty(),
+                xml && case == "throw",
+                "{kind:?} {case}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&parts_file),
+                String::from_utf8_lossy(&whole_file),
+                "{kind:?} {case}"
+            );
+            assert_eq!(parts, whole, "{kind:?} {case}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1603,9 +1603,11 @@ fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
     for sizes in cases {
         let pieces: Vec<BufferPiece> = sizes.iter().map(|&n| BufferPiece::new(n, 0)).collect();
         let side = Kinds::default();
-        let mut landed = 0;
-        write_file_pieces(&mut side.clone(), &mut landed, &document, &pieces).unwrap();
-        assert_eq!(landed, document.len() as u64, "{sizes:?}");
+        SideFileWriter::new(side.clone(), true, Some("BLASTN"))
+            .whole(&document, || pieces)
+            .unwrap();
+        let landed: usize = lock(&side.0).iter().map(|&(_, n)| n).sum();
+        assert_eq!(landed, document.len(), "{sizes:?}");
         let (mut report, kinds) = report_over_kinds(NcbiStdio::File);
         let mut at = 0;
         for &n in sizes {
@@ -1772,16 +1774,86 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
             .collect()
     };
     let expected = Kinds::default();
-    write_file_pieces(&mut expected.clone(), &mut 0, &document, &pieces()).unwrap();
+    let (mut report, kinds) = report_over_kinds(NcbiStdio::File);
+    let mut at = 0;
+    for piece in pieces() {
+        std::io::Write::write_all(&mut report, &document[at..at + piece.size]).unwrap();
+        at += piece.size;
+    }
+    drop(report);
+    *lock(&expected.0) = lock(&kinds.0).clone();
     assert!(lock(&expected.0).len() > 1);
     for program in [Some("BLASTN"), None] {
         let side = Kinds::default();
-        write_side_document(&mut side.clone(), &document, pieces, true, program).unwrap();
+        SideFileWriter::new(side.clone(), true, program)
+            .whole(&document, pieces)
+            .unwrap();
         assert_eq!(*lock(&side.0), *lock(&expected.0), "{program:?}");
     }
     let side = Kinds::default();
-    write_side_document(&mut side.clone(), &document, pieces, false, None).unwrap();
+    SideFileWriter::new(side.clone(), false, None)
+        .whole(&document, pieces)
+        .unwrap();
     assert_eq!(*lock(&side.0), [(false, document.len())]);
+}
+
+/// M-F3b S4: a side file written in parts (`SideFileWriter::part`: a report of outfmt 13 or 14
+/// written while it is made, in parts that end after NCBI's buffer writes) makes the device writes
+/// of the file written in one part, and a device that fails at a piece's write ends it as the one
+/// part does (that piece's 802.5 post, exit status 0), whichever part the failing piece is in.
+#[test]
+fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
+    let sizes = [100usize, 4_096, 4_096, 9_000, 4_096, 4_096, 4_516];
+    let document: Vec<u8> = (0..sizes.iter().sum::<usize>())
+        .map(|i| b'a' + (i % 26) as u8)
+        .collect();
+    let pieces: Vec<BufferPiece> = sizes.iter().map(|&n| BufferPiece::new(n, 7)).collect();
+    let splits: [&[usize]; 4] = [
+        &[0, 7],
+        &[0, 2, 4, 5, 7],
+        &[0, 1, 2, 3, 4, 5, 6, 7],
+        &[0, 0, 3, 7],
+    ];
+    let write = |device: &mut dyn std::io::Write, split: &[usize]| -> anyhow::Result<()> {
+        let mut writer = SideFileWriter::new(device, true, Some("BLASTN"));
+        let mut at = 0;
+        for ends in split.windows(2) {
+            let part = &pieces[ends[0]..ends[1]];
+            let n: usize = part.iter().map(|piece| piece.size).sum();
+            writer.part(&document[at..at + n], part)?;
+            at += n;
+        }
+        writer.finish()
+    };
+    let one = Kinds::default();
+    write(&mut one.clone(), splits[0]).unwrap();
+    assert_eq!(lock(&one.0).len(), 4, "{:?}", lock(&one.0));
+    for split in splits {
+        let side = Kinds::default();
+        write(&mut side.clone(), split).unwrap();
+        assert_eq!(*lock(&side.0), *lock(&one.0), "{split:?}");
+    }
+    // The device's writes: 8,292 bytes at the third piece, 9,000 at the fourth, 8,192 at the
+    // sixth, 4,516 at `Close`; a limit inside each of the first three fails that piece.
+    for limit in [0, 50, 8_292, 17_000] {
+        let end = |split: &[usize]| {
+            let took = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut device = Limited {
+                took: took.clone(),
+                limit,
+            };
+            let error = write(&mut device, split).unwrap_err();
+            let native = error
+                .downcast_ref::<crate::cli::NativeError>()
+                .expect("NCBI's end");
+            (native.exit, native.message.clone(), lock(&took).len())
+        };
+        let whole = end(splits[0]);
+        assert_eq!(whole.0, 0, "{limit}");
+        for split in splits {
+            assert_eq!(end(split), whole, "{limit} {split:?}");
+        }
+    }
 }
 
 /// `Core::insert_write_ends` (direct LEB128 walk) and `Core::insert_cut_run` (with `room` skip)

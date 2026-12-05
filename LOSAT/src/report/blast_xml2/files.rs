@@ -132,6 +132,17 @@ impl SideFiles for FsSideFiles {
         })
     }
 
+    /// Opens the n-th side file for a report written in parts while it is made
+    /// (`SideFiles::open_parts`): the parts go to the file as NCBI's stream writes them
+    /// (`ostream::SideFileWriter`), as `write_file` writes a report made whole.
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<super::framing::SideFileParts> {
+        let file = std::fs::File::create(self.path(n))
+            .map_err(|_| super::framing::side_file_open_error())?;
+        Ok(super::framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::open(file)?,
+        ))
+    }
+
     /// Opens the side file of the n-th report as NCBI does when it writes the report, without
     /// leaving a mark: a path that exists is opened for writing and not truncated (a directory or a
     /// file without write permission fails), a path that does not exist is created and removed. The

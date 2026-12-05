@@ -88,9 +88,9 @@ impl Xml2Encoder for JsonEncoder<'_> {
 }
 
 /// The calls of the framing (`Xml2Document`) that a report written in parts makes
-/// (`ReportParts`), without the framing's side files.
+/// (`ReportParts`).
 trait PartFrame {
-    fn begin_report(&mut self, out: &[u8]);
+    fn begin_report(&mut self, out: &[u8]) -> Result<()>;
     fn report_part(
         &mut self,
         bytes: &[u8],
@@ -99,15 +99,19 @@ trait PartFrame {
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
-    );
-    fn end_report(&mut self, out: &[u8]);
+    ) -> Result<()>;
+    fn end_report(
+        &mut self,
+        out: &[u8],
+        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    ) -> Result<()>;
     fn take_posts(&mut self) -> DocumentPosts;
     fn report_failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()>;
 }
 
 impl<F: SideFiles> PartFrame for Xml2Document<F> {
-    fn begin_report(&mut self, out: &[u8]) {
-        Xml2Document::begin_report(self, out);
+    fn begin_report(&mut self, out: &[u8]) -> Result<()> {
+        Xml2Document::begin_report_in_parts(self, out)
     }
 
     fn report_part(
@@ -118,12 +122,16 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
-    ) {
-        Xml2Document::report_part(self, bytes, pieces, after, posts, last, out);
+    ) -> Result<()> {
+        Xml2Document::report_part(self, bytes, pieces, after, posts, last, out)
     }
 
-    fn end_report(&mut self, out: &[u8]) {
-        Xml2Document::end_report(self, out);
+    fn end_report(
+        &mut self,
+        out: &[u8],
+        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    ) -> Result<()> {
+        Xml2Document::end_report(self, out, ends_run)
     }
 
     fn take_posts(&mut self) -> DocumentPosts {
@@ -137,9 +145,10 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:716-724
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-/// A report of outfmt 16 or 15 that is not held, written to the query's output `out` in parts
-/// while its `Hit`s are serialized (`Xml2Hits::drain`, `end`): NCBI serializes the report into
-/// its object stream, whose buffer writes its pieces to the output stream as it fills
+/// A report that is not held, written in parts while its `Hit`s are serialized
+/// (`Xml2Hits::drain`, `end`): of outfmt 16 or 15 to the query's output `out`, of 14 or 13 to its
+/// side file (`Xml2Document::begin_report_in_parts`). NCBI serializes the report into its object
+/// stream, whose buffer writes its pieces to the output stream (or the side file) as it fills
 /// (`out_buffer::ObjectPieces`, the model of that buffer, fed the report's bytes as they are
 /// made). A part is the bytes of the buffer's writes so far, handed to the framing
 /// (`PartFrame::report_part`) with the bytes the buffer kept after them (`BufferPiece::leave` of
@@ -153,8 +162,8 @@ pub(crate) struct ReportParts<'p> {
     out: &'p mut Vec<u8>,
     program: &'p str,
     kind: Xml2Kind,
-    /// NCBI's buffer of the report (`ObjectPieces::xml_document` for 16, `json` for 15), less the
-    /// writes handed on.
+    /// NCBI's buffer of the report (`ObjectPieces::xml_document` for 16 and 14, `json` for 15 and
+    /// 13), less the writes handed on.
     model: crate::report::serial::out_buffer::ObjectPieces,
     /// The bytes of the report fed to `model`.
     fed: usize,
@@ -178,13 +187,12 @@ impl<'p> ReportParts<'p> {
         kind: Xml2Kind,
     ) -> Self {
         use crate::report::serial::out_buffer::ObjectPieces;
-        debug_assert!(matches!(kind, Xml2Kind::Single16 | Xml2Kind::Single15));
         Self {
             frame,
             out,
             program,
             kind,
-            model: if kind == Xml2Kind::Single16 {
+            model: if kind.is_xml() {
                 ObjectPieces::xml_document()
             } else {
                 ObjectPieces::json()
@@ -203,7 +211,7 @@ impl<'p> ReportParts<'p> {
     /// report).
     fn feed(&mut self, held: &[u8], to: usize, replaced: Vec<XmlPost>) {
         let bytes = &held[self.fed - self.handed..to - self.handed];
-        if self.kind == Xml2Kind::Single16 {
+        if self.kind.is_xml() {
             let mut posts = std::mem::take(&mut self.waiting);
             posts.extend(replaced);
             let at: Vec<usize> = posts
@@ -265,11 +273,11 @@ impl<'p> ReportParts<'p> {
             - held[count..].iter().filter(|&&byte| byte == b'\n').count() as u64;
         let posts = self.posts_to((self.handed + count) as u64);
         if !std::mem::replace(&mut self.begun, true) {
-            self.frame.begin_report(self.out);
+            self.frame.begin_report(self.out)?;
         }
         let pieces = self.model.take_pieces(all);
         self.frame
-            .report_part(&held[..count], pieces, &held[kept], posts, false, self.out);
+            .report_part(&held[..count], pieces, &held[kept], posts, false, self.out)?;
         part(self.out, self.frame.take_posts())?;
         self.out.clear();
         self.handed += count;
@@ -320,13 +328,12 @@ impl<'p> ReportParts<'p> {
             stream_threw(&mut made, self.kind, self.program, thrown, at);
         }
         if !self.begun {
-            self.frame.begin_report(self.out);
+            self.frame.begin_report(self.out)?;
         }
         let pieces = self.model.into_pieces();
         self.frame
-            .report_part(&held[..at], pieces, &[], made.posts, true, self.out);
-        self.frame.end_report(self.out);
-        Ok(())
+            .report_part(&held[..at], pieces, &[], made.posts, true, self.out)?;
+        self.frame.end_report(self.out, made.ends_run)
     }
 }
 
@@ -597,7 +604,7 @@ struct Xml2Hits<'a, 'p, E> {
     /// the query's own or, for a `-subject` run, the one held before it (no database, so no
     /// posts at its `Hit`s).
     start: usize,
-    /// The report is written in parts between its `Hit`s (`drain`): not held, of outfmt 16 or 15
+    /// The report is written in parts between its `Hit`s (`drain`): not held
     /// (`Xml2Writer::query`).
     parts: Option<&'a mut ReportParts<'p>>,
 }
@@ -1258,16 +1265,21 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
             &[]
         };
         let mut search = 0..0;
-        // A report of 16 or 15 that is not held is written in parts while it is made, as NCBI's
-        // buffer writes it (`ReportParts`), after what the framing writes before it.
-        if !self.document.holds_back() && !kind.is_files() {
+        // A report that is not held is written in parts while it is made, as NCBI's buffer writes
+        // it (`ReportParts`), after what the framing writes before it: of 16 and 15 to the output,
+        // of 14 and 13 to its side file.
+        if !self.document.holds_back() {
             self.document.start_report_in_parts(out)?;
             let start = out.len();
             let report = &mut self.report;
             report.clear();
             let mut parts = ReportParts::new(&mut self.document, out, run.app, kind);
-            let result = if kind == Xml2Kind::Single16 {
-                let mut enc = XmlEncoder::xml2_report(report);
+            let result = if kind.is_xml() {
+                let mut enc = if kind == Xml2Kind::Single16 {
+                    XmlEncoder::xml2_report(report)
+                } else {
+                    XmlEncoder::xml2_document(report)
+                };
                 let result = write_report(
                     &mut enc,
                     run,
@@ -1285,7 +1297,11 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 let thrown = enc.take_thrown().map(StreamThrow::Xml);
                 parts.end(enc.report_held(), result, replaced, thrown)
             } else {
-                let mut enc = JsonEncoder::array_element(report);
+                let mut enc = if kind == Xml2Kind::Single15 {
+                    JsonEncoder::array_element(report)
+                } else {
+                    JsonEncoder::new(report)
+                };
                 let result = write_report(
                     &mut enc,
                     run,

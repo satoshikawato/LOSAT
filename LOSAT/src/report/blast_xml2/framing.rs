@@ -97,6 +97,11 @@ impl Xml2Kind {
         matches!(self, Self::Files14 | Self::Files13)
     }
 
+    /// Whether the document is XML (outfmt 16 and 14), not JSON (15 and 13).
+    pub fn is_xml(self) -> bool {
+        matches!(self, Xml2Kind::Single16 | Xml2Kind::Files14)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417, 750-760
     // (cited at `report::db_subject::HitLoads`: the `Hit` whose lookup throws, and the report
     // function that catches it)
@@ -156,6 +161,48 @@ pub trait SideFiles {
     fn check_openable(&self, _n: u32) -> io::Result<()> {
         Ok(())
     }
+
+    /// Opens the n-th report's side file for a report written in parts while it is made
+    /// (`Xml2Document::begin_report_in_parts`), as NCBI opens it before it serializes the report
+    /// (a failure is "Cannot open output file", `side_file_open_error`). Side files that are no
+    /// files of their own keep the parts and take the report whole at its end (`write_file`).
+    fn open_parts(&mut self, _n: u32) -> Result<SideFileParts> {
+        Ok(SideFileParts::Whole(Vec::new()))
+    }
+}
+
+/// The side file of a report of outfmt 13 or 14 written in parts while it is made
+/// (`SideFiles::open_parts`).
+pub enum SideFileParts {
+    /// The parts kept, handed to `SideFiles::write_file` whole at the report's end.
+    Whole(Vec<u8>),
+    /// The parts written to the file as NCBI's stream writes them (`ostream::SideFileWriter`).
+    File(crate::report::ostream::SideFileWriter),
+}
+
+impl SideFileParts {
+    /// The next part, `bytes`, of which `pieces` are the writes of NCBI's object stream's buffer.
+    fn part(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[crate::report::serial::out_buffer::BufferPiece],
+    ) -> Result<()> {
+        match self {
+            SideFileParts::Whole(kept) => {
+                kept.extend_from_slice(bytes);
+                Ok(())
+            }
+            SideFileParts::File(writer) => writer.part(bytes, pieces),
+        }
+    }
+
+    /// The end of the n-th report's side file of `files`.
+    fn finish<F: SideFiles + ?Sized>(self, files: &mut F, n: u32) -> Result<()> {
+        match self {
+            SideFileParts::Whole(kept) => files.write_file(n, &kept),
+            SideFileParts::File(writer) => writer.finish(),
+        }
+    }
 }
 
 /// The side files of a run that writes none (outfmt 15 and 16), and of the callers that have
@@ -192,6 +239,10 @@ impl SideFiles for RunSideFiles {
 
     fn check_openable(&self, n: u32) -> io::Result<()> {
         (**self).check_openable(n)
+    }
+
+    fn open_parts(&mut self, n: u32) -> Result<SideFileParts> {
+        (**self).open_parts(n)
     }
 }
 
@@ -281,6 +332,9 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     /// LOSAT's refusal of the held report (`hold_refused`), returned where it would be written.
     held_refusal: Option<anyhow::Error>,
     files: F,
+    /// The side file of the report of outfmt 13 or 14 written in parts now
+    /// (`begin_report_in_parts`).
+    side: Option<SideFileParts>,
     /// The posts of the reports written to the output buffers since `take_posts`, and the
     /// exception of a 14 side file that ends the run after them.
     posts: DocumentPosts,
@@ -438,6 +492,7 @@ impl<F: SideFiles> Xml2Document<F> {
             held: HeldSearches::default(),
             held_refusal: None,
             files,
+            side: None,
             posts: DocumentPosts::default(),
         }
     }
@@ -552,16 +607,12 @@ impl<F: SideFiles> Xml2Document<F> {
         result
     }
 
-    /// What the framing writes before a report of outfmt 16 or 15 that is not held and is written
-    /// in parts while it is made (`blast_xml2::writer`'s `ReportParts`), as `report` writes it
-    /// before the report it makes: the document's start if it is not written yet, outfmt 15's
-    /// separator. The report then starts (`begin_report`) at its first part, or fails
-    /// (`report_failed`).
+    /// What the framing writes before a report that is not held and is written in parts while it
+    /// is made (`blast_xml2::writer`'s `ReportParts`), as `report` writes it before the report it
+    /// makes: the document's start if it is not written yet, outfmt 15's separator. The report
+    /// then starts (`begin_report_in_parts`) at its first part, or fails (`report_failed`).
     pub(crate) fn start_report_in_parts(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        debug_assert!(
-            !self.delayed && !self.kind.is_files(),
-            "a report written at once"
-        );
+        debug_assert!(!self.delayed, "a report written at once");
         self.release_held()?;
         self.prolog(out);
         self.separator(out);
@@ -756,9 +807,8 @@ impl<F: SideFiles> Xml2Document<F> {
             // The report written whole: its one part, the last.
             let site = self.begin_report(out);
             let pieces = crate::report::ostream::report_pieces(site, report);
-            self.report_part(report, pieces, &[], posts, true, out);
-            self.end_report(out);
-            return Ok(());
+            self.report_part(report, pieces, &[], posts, true, out)?;
+            return self.end_report(out, None);
         }
         self.written += 1;
         // A side file's posts only keep their order: at the output's place before them.
@@ -788,13 +838,27 @@ impl<F: SideFiles> Xml2Document<F> {
     /// the site returned), then `Close`'s flush (`end_report`); what follows is outside.
     pub(crate) fn begin_report(&mut self, out: &[u8]) -> crate::report::ostream::Site {
         use crate::report::ostream::{Cut, Site};
-        debug_assert!(!self.kind.is_files(), "a side file is written whole");
+        debug_assert!(!self.kind.is_files(), "a report on the output stream");
         self.written += 1;
         let site = Site::Xml2Report {
             json: self.kind == Xml2Kind::Single15,
         };
         self.posts.cuts.push(out.len(), Cut::Site(site));
         site
+    }
+
+    /// The start of a report written in parts while it is made (`blast_xml2::writer`'s
+    /// `ReportParts`), at its first part: of outfmt 16 or 15 on the output stream
+    /// (`begin_report`); of 13 or 14 in its side file, counted as written and opened
+    /// (`SideFiles::open_parts`).
+    pub(crate) fn begin_report_in_parts(&mut self, out: &[u8]) -> Result<()> {
+        if !self.kind.is_files() {
+            self.begin_report(out);
+            return Ok(());
+        }
+        self.written += 1;
+        self.side = Some(self.files.open_parts(self.written)?);
+        Ok(())
     }
 
     /// A part of the report that `begin_report` started: its `bytes`, made of NCBI's writes of
@@ -806,7 +870,9 @@ impl<F: SideFiles> Xml2Document<F> {
     /// (`end_report`'s flush) and no insertion's. A report written whole is one last part.
     /// The pieces go with the part's cuts (`ostream::Cuts::object_pieces`), with `after`, the
     /// report's bytes that NCBI's buffer kept after them (none for the last part): where a write
-    /// of the part fails, they decide NCBI's end.
+    /// of the part fails, they decide NCBI's end. A part of a report of 13 or 14 goes to its side
+    /// file (`begin_report_in_parts`), its posts at the output's place before them, as `write`
+    /// places a side file's.
     pub(crate) fn report_part(
         &mut self,
         bytes: &[u8],
@@ -815,9 +881,21 @@ impl<F: SideFiles> Xml2Document<F> {
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
-    ) {
+    ) -> Result<()> {
         use crate::report::ostream::Cut;
         let base = out.len();
+        if self.kind.is_files() {
+            self.posts.posts.extend(
+                posts
+                    .into_iter()
+                    .map(|post| DocumentPost { at: base, ..post }),
+            );
+            let side = self
+                .side
+                .as_mut()
+                .expect("a side file opened at the report's start");
+            return side.part(bytes, &pieces);
+        }
         self.posts
             .posts
             .extend(posts.into_iter().map(|post| DocumentPost {
@@ -839,14 +917,34 @@ impl<F: SideFiles> Xml2Document<F> {
         );
         self.posts.cuts.object_pieces(base, pieces, after);
         out.extend_from_slice(bytes);
+        Ok(())
     }
 
     /// The end of the report that `begin_report` started, after its last part (`report_part`):
-    /// `Close`'s flush, then the bytes outside the report function's `try`.
-    pub(crate) fn end_report(&mut self, out: &[u8]) {
+    /// `Close`'s flush, then the bytes outside the report function's `try`. A report of 13 or 14
+    /// closes its side file, and the exception of its stream's throw (`ends_run`) ends the run
+    /// after it, as `write` ends it.
+    pub(crate) fn end_report(
+        &mut self,
+        out: &[u8],
+        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    ) -> Result<()> {
         use crate::report::ostream::{Cut, Site};
+        if self.kind.is_files() {
+            let side = self
+                .side
+                .take()
+                .expect("a side file opened at the report's start");
+            side.finish(&mut self.files, self.written)?;
+            if let Some(exception) = ends_run {
+                self.posts.ends_run = Some(exception);
+            }
+            return Ok(());
+        }
+        debug_assert!(ends_run.is_none(), "16 and 15 catch their exceptions");
         self.posts.cuts.push(out.len(), Cut::Flush);
         self.posts.cuts.push(out.len(), Cut::Site(Site::Report));
+        Ok(())
     }
 
     /// `PrintEpilog` (blast_format.cpp:2203-2230): the held report of a `-subject` run, then

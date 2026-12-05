@@ -1169,7 +1169,7 @@ pub fn write_error_archive(
 /// unless `Close`'s write of them again succeeds (`ostream::Core::resolve_object`).
 #[cold]
 #[inline(never)]
-pub(super) fn error_archive_pieces(
+pub(crate) fn error_archive_pieces(
     encoding: ArchiveEncoding,
     messages: &[Message],
 ) -> (Vec<BufferPiece>, Vec<u8>) {

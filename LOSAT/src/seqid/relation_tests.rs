@@ -520,6 +520,21 @@ fn a_text_id_matches_without_a_version_and_across_the_genbank_kinds() {
     assert!(!scope_finds(&id("gb|KCW91010|"), &id("gb|KCW91010.1|")));
 }
 
+// A PDB id without a chain compares equal to an id of another chain of its molecule
+// (`CPDB_seq_id::Match`), so NCBI's data loader keeps such a sequence that the lookup gives for
+// it, but its handle matches only its own molecule and chain: the scope finds no Bioseq of the
+// other chain for it (line RG-KB item 12i).
+#[test]
+fn a_pdb_id_without_a_chain_finds_no_bioseq_of_another_chain() {
+    use crate::seqid::defline_set::{compare, Sic};
+    for chain in ["pdb|1ABC|AB", "pdb|1ABC|a"] {
+        assert_eq!(compare(&id(chain), &id("pdb|1ABC|")), Sic::Yes, "{chain}");
+        assert!(!scope_finds(&id(chain), &id("pdb|1ABC|")), "{chain}");
+    }
+    assert!(scope_finds(&id("pdb|1ABC|"), &id("pdb|1ABC|")));
+    assert!(scope_finds(&id("pdb|1ABC|AB"), &id("pdb|1ABC|AB")));
+}
+
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
 // a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
 #[test]

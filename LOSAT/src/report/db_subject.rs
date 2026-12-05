@@ -8762,13 +8762,18 @@ pub enum HeldKey {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
 /// A held report that NCBI made in a call's walk ([`HitLoads::made`]): at the arrival of report
 /// `at` of those given (after its batch's prefetch; the number of the reports for the epilog), its
-/// `Hit`s in the order of their loads, and the place among them of the `Hit` whose load threw
-/// (`thrown`): no `Hit` after it is loaded, and the report fails there (outfmt 15 and 16 leave it
-/// out with the exception's post, 13 and 14 end the run).
+/// `Hit`s in the order of their loads, what each `Hit`'s load there gave (`answers`, by place, up
+/// to the one that threw; `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
+/// one without parsed Seq-ids: the record that the writers write for the `Hit` at the made point,
+/// a `Key`'s and a `Carried` one's alike; empty for a run whose formats refuse a lookup that
+/// throws, whose held reports load nothing, `HitLoads::held_unordered`), and the place among them
+/// of the `Hit` whose load threw (`thrown`): no `Hit` after it is loaded, and the report fails
+/// there (outfmt 15 and 16 leave it out with the exception's post, 13 and 14 end the run).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldMade {
     pub at: usize,
     pub hits: Vec<HeldKey>,
+    pub answers: Vec<HitLoad>,
     pub thrown: Option<usize>,
 }
 
@@ -9805,6 +9810,7 @@ impl HitLoads {
         }
         let mut thrown = None;
         let mut hits = Vec::with_capacity(pending.len());
+        let mut answers = Vec::with_capacity(pending.len());
         for (place, (hit, keys)) in pending.drain(..).enumerate() {
             hits.push(hit);
             if thrown.is_some() {
@@ -9816,13 +9822,16 @@ impl HitLoads {
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
             let (Some(run), Some(subject)) = (run, subject) else {
+                answers.push(HitLoad::Loaded);
                 loaded.extend(keys);
                 continue;
             };
             // The `Hit`'s load here gives the holder that the writers write
             // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
-            // `BlastpDatabase::check_held_in`).
+            // `BlastpDatabase::check_held_in`), and the made report's answer of the `Hit`
+            // (`HeldMade::answers`), a `Key`'s and a `Carried` one's alike.
             let answer = walk.load(subject);
+            answers.push(answer);
             let exception = match answer {
                 HitLoad::Shown(shown) => {
                     match hit {
@@ -9865,7 +9874,12 @@ impl HitLoads {
                 self.ended_at_arrival = true;
             }
         }
-        self.made.push(HeldMade { at, hits, thrown });
+        self.made.push(HeldMade {
+            at,
+            hits,
+            answers,
+            thrown,
+        });
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
@@ -9980,6 +9994,7 @@ impl HitLoads {
                 self.made.push(HeldMade {
                     at: report,
                     hits: std::mem::take(&mut pending),
+                    answers: Vec::new(),
                     thrown: None,
                 });
             }
@@ -9991,6 +10006,7 @@ impl HitLoads {
             HeldEnd::Epilog if !pending.is_empty() => self.made.push(HeldMade {
                 at: reports.len(),
                 hits: pending,
+                answers: Vec::new(),
                 thrown: None,
             }),
             HeldEnd::Later => self.held_out = pending,

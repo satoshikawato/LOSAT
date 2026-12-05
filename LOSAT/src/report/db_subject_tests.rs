@@ -1441,6 +1441,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
         &[HeldMade {
             at: 1,
             hits: vec![HeldKey::Key(0), HeldKey::Key(1)],
+            answers: vec![HitLoad::Throws],
             thrown: Some(0),
         }]
     );
@@ -1527,6 +1528,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
         &[HeldMade {
             at: 1,
             hits: vec![HeldKey::Carried(0), HeldKey::Carried(1), HeldKey::Key(3)],
+            answers: vec![HitLoad::Throws],
             thrown: Some(0),
         }]
     );
@@ -5373,6 +5375,105 @@ fn a_subjects_loads_are_placed_only_where_every_load_is() {
     // A subject whose lookup gives itself notes nothing for its own record.
     loads.note_own(4, HitLoad::Loaded, &subjects[0]);
     assert!(!loads.placed.contains_key(&4));
+}
+
+/// The walk of a call of psiblast's held reports (`CallReads::held`, made at the epilog) over the
+/// subjects of `placed_subjects`, whose reports read one by one (no prefetch): `reports` gives
+/// each report's batch and `Hit`s, `held_in` the `Hit`s that the calls before handed on.
+fn placed_held_walk(
+    subjects: &[ParsedSubject; 3],
+    reports: &[(usize, &[usize])],
+    (held_in, joins): (Vec<HeldHit>, Vec<bool>),
+) -> HitLoads {
+    let call = CallReads {
+        held: true,
+        epilog: true,
+        held_in,
+        joins,
+        ..CallReads::default()
+    };
+    let reports = reports.iter().map(|&(batch, keys)| {
+        (
+            ReportRead {
+                one_by_one: true,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(keys.iter().map(|&key| Some(key)).collect()),
+        )
+    });
+    HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        reports,
+        |key: usize| subjects.get(key),
+        |_: usize, _: usize| 0,
+        (&call, NO_HOLDER_LINES),
+    )
+}
+
+// Line PS, PS15b-7 U5: each held report has its own answers where NCBI makes it. Query 1's report
+// (S) is made at query 2's arrival, where nothing has loaded S's blob: S's load gives H. Query 2's
+// report (T, then S) is made at the epilog: T's load loads S's blob, and S's load then gives S
+// itself from that place (`HitLoad::Placed`, as U1's). The subject's per-key answer is the walk's
+// as before (`HitLoads::load`, from the per-key notes that the made reports still make).
+#[test]
+fn each_held_report_answers_its_hits_where_it_is_made() {
+    let subjects = placed_subjects();
+    let loads = placed_held_walk(
+        &subjects,
+        &[(0, &[1]), (1, &[2, 1])],
+        (Vec::new(), Vec::new()),
+    );
+    let made = loads.made();
+    assert_eq!(made.len(), 2);
+    assert_eq!((made[0].at, made[1].at), (1, 2));
+    assert_eq!(made[0].hits, [HeldKey::Key(1)]);
+    assert!(matches!(
+        made[0].answers[..],
+        [HitLoad::Shown(shown)] if shown.holder() == Some(DbSequence::of_unrestricted(0))
+    ));
+    assert_eq!(made[1].hits, [HeldKey::Key(2), HeldKey::Key(1)]);
+    assert!(matches!(
+        made[1].answers[..],
+        [HitLoad::Shown(shown), HitLoad::Placed]
+            if shown.holder() == Some(DbSequence::of_unrestricted(1))
+    ));
+    assert_eq!(made[0].thrown.or(made[1].thrown), None);
+    // The per-key answer of S is the first report's holder, as the walk gave it before.
+    assert!(matches!(
+        loads.load(1),
+        HitLoad::Shown(shown) if shown.holder() == Some(DbSequence::of_unrestricted(0))
+    ));
+}
+
+// Line PS, PS15b-7 U6: the `Hit`s that a round's call handed on get their answers where the next
+// call makes the report (its epilog, after its own round joined the report): T's load loads S's
+// blob, and S's load gives S itself, as U1's and U5's epilog; a `Hit` without parsed Seq-ids is
+// itself (`HitLoad::Loaded`).
+#[test]
+fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
+    let subjects = placed_subjects();
+    let carried = |key: Option<usize>| HeldHit {
+        subject: key.map(|key| std::sync::Arc::new(subjects[key].clone())),
+        ordinal: key.map_or(9, |key| key as u32),
+        written: None,
+    };
+    let held_in = vec![carried(Some(2)), carried(Some(1)), carried(None)];
+    let loads = placed_held_walk(&subjects, &[(0, &[])], (held_in, vec![true]));
+    let [made] = loads.made() else {
+        panic!("one held report, made at the epilog: {:?}", loads.made());
+    };
+    assert_eq!(made.at, 1);
+    assert_eq!(
+        made.hits,
+        [HeldKey::Carried(0), HeldKey::Carried(1), HeldKey::Carried(2)]
+    );
+    assert!(matches!(
+        made.answers[..],
+        [HitLoad::Shown(shown), HitLoad::Placed, HitLoad::Loaded]
+            if shown.holder() == Some(DbSequence::of_unrestricted(1))
+    ));
 }
 
 #[test]

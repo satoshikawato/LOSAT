@@ -1,4 +1,5 @@
 - LOSAT Web and the WebAssembly build of the `losat` command: a `blastp`, `blastx` or `tblastn` search with
-  `-word_size` 5 to 7 and a low `-threshold` whose lookup table grows past the memory that WebAssembly can address now
-  ends with "BLAST ran out of memory" (exit code 4 for the command) where it crashed before. Reports of searches that
-  fit do not change.
+  `-task blastp-fast`, `blastx-fast` or `tblastn-fast`, or with `-word_size` 5 to 7, whose lookup table needs more
+  memory than the browser or the WebAssembly runtime can give now ends with "BLAST ran out of memory" where it crashed
+  before; LOSAT Web shows that message, and the `losat` command exits with code 4. Reports of searches that fit do not
+  change.

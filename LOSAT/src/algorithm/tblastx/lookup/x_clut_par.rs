@@ -718,21 +718,6 @@ impl<H> XFlatSpare<H> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1217-1219 (`finalize`)
-// Buffer reuse (LOSAT_X_BPLKPAHEAD, LOSAT_X_BXCLUTPOOL): the PV array is zeroed as `calloc` zeroes
-// NCBI's.
-/// `len` zeroed entries in `pv`'s buffer where it has the room (a build ahead's,
-/// `XFlatSpare::x_room_for`, or a lent set's), else in a fresh zeroed vector (`x_zeroed_on`'s);
-/// `XRefused` where the allocator refuses that one.
-fn x_zeroed_in(mut pv: Vec<u32>, len: usize) -> Result<Vec<u32>, XRefused> {
-    if pv.capacity() < len {
-        return x_try_zeroed(len);
-    }
-    pv.clear();
-    pv.resize(len, 0);
-    Ok(pv)
-}
-
 // No NCBI counterpart: buffer reuse (LOSAT_X_BPLKPFLAT; module header: no entry is read before the
 // stripes write it). It changes no value NCBI computes.
 /// `len` entries in `spare`'s buffer when it has room for them (its values kept, new entries 0),
@@ -1826,33 +1811,6 @@ enum XFlatStage<H: XQueryOffset = i32> {
     Appends(XFlatAppends),
 }
 
-// No NCBI counterpart: why a pass of the parallel build ends without its result (item X-wasmcell
-// of line RG-X); it changes no value NCBI computes.
-/// The end of the build before its table: `XFlatBuild::TooLarge` or `XFlatBuild::OutOfMemory`.
-#[derive(Clone, Copy)]
-enum XFlatStop {
-    /// The appends pass `max_appends`.
-    TooLarge,
-    /// The allocator refused a vector (`XRefused`).
-    OutOfMemory,
-}
-
-impl From<XRefused> for XFlatStop {
-    fn from(_: XRefused) -> Self {
-        XFlatStop::OutOfMemory
-    }
-}
-
-impl XFlatStop {
-    /// The build's outcome.
-    fn x_built<H: XQueryOffset>(self) -> XFlatBuild<H> {
-        match self {
-            XFlatStop::TooLarge => XFlatBuild::TooLarge,
-            XFlatStop::OutOfMemory => XFlatBuild::OutOfMemory,
-        }
-    }
-}
-
 // SAFETY: all-zero bytes are 0 for `usize` (`x_try_zeroed` of the stripes' hits, `x_wave_appends`).
 unsafe impl XZeroed for usize {}
 
@@ -2216,7 +2174,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         let buffer = x_ahead_pv
             .take()
             .unwrap_or_else(|| std::mem::take(&mut lent_pv));
-        match x_zeroed_in(buffer, (backbone_size >> PV_ARRAY_BTS) + 1) {
+        match x_zeroed_on(buffer, (backbone_size >> PV_ARRAY_BTS) + 1) {
             Ok(pv) => pv,
             Err(_) => return Some(XFlatBuild::OutOfMemory),
         }
@@ -2453,7 +2411,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     if !pv_in_stripes {
         // LOSAT_X_BPLKPAHEAD: in the spare's buffer for a build ahead of its block (above).
         let buffer = x_ahead_pv.take().unwrap_or(lent_pv);
-        pv = match x_zeroed_in(buffer, (backbone_size >> pv_array_bts) + 1) {
+        pv = match x_zeroed_on(buffer, (backbone_size >> pv_array_bts) + 1) {
             Ok(made) => made,
             Err(_) => return Some(XFlatBuild::OutOfMemory),
         };

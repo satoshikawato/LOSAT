@@ -329,6 +329,7 @@ fn flat_table(build: Option<XFlatBuild>) -> XFlatCompressedLookup {
     match build.expect("word size 5") {
         XFlatBuild::Table(table) => table,
         XFlatBuild::TooLarge => panic!("too large"),
+        XFlatBuild::OutOfMemory => panic!("out of memory"),
     }
 }
 
@@ -972,6 +973,7 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
                                 x_give_back_wide_flat(&mut got);
                             }
                         }
+                        Some(XFlatBuild::OutOfMemory) => panic!("{what}: out of memory"),
                         None => panic!("{what}: no table"),
                     }
                 };
@@ -2612,4 +2614,137 @@ fn bp_buckets_in_pool_declines_when_segment_pool_is_shared() {
         Ok(())
     })
     .expect("test pool");
+}
+
+// Item X-wasmcell of line RG-X: where the allocator refuses a vector of the serial builders
+// (count and fill, `x_flat_of`), of the record fill (one wave at word size 5, waves at 6; its
+// record's blocks, its offsets' appends, its starts, hits, PV and scratch) or of BLASTX's bucket
+// fill (its chunks, starts, hits and PV), the build ends `OutOfMemory`: no panic, not `TooLarge`.
+// At each limit of the seam (`X_TEST_REFUSED_BYTES`) from 4 bytes to 64 MiB, at 1 and 3 parts,
+// the outcome is `OutOfMemory` or the count-and-fill table; at 4 bytes `OutOfMemory`, with no
+// limit the table. The record fill in blocks of 64 entries with its starts from a spare
+// (`XFlatSpare`, LOSAT_X_BPLKPFLAT) meets the refusal past its blocks: at 1 KiB (its offsets'
+// appends), `OutOfMemory`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
+    // `build` on a pool of `threads` threads, each of which refuses the flat builders' allocations
+    // of at least `limit` bytes (the pool's start handler sets the seam; this thread never has it).
+    fn refusing<R: Send>(limit: usize, threads: usize, build: impl FnOnce() -> R + Send) -> R {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .start_handler(move |_| X_TEST_REFUSED_BYTES.set(limit))
+            .build()
+            .expect("test pool")
+            .install(build)
+    }
+    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let query = random_subject(&mut rng, 600, 0);
+    let segments = [(0, 299), (303, 599)];
+    let (mut refused_seen, mut built_seen) = (0usize, 0usize);
+    for (word, threshold) in [(5, 1100), (6, 2100)] {
+        let want = flat_table(x_try_build_flat_in_chunks(
+            word,
+            threshold,
+            &query,
+            &segments,
+            X_COUNT_CHUNK,
+            0,
+        ));
+        let backbone_size = XHeader::new(word).expect("word size").backbone_size;
+        for parts in [1, 3] {
+            let builds: [(&str, &(dyn Fn() -> Option<XFlatBuild> + Sync)); 4] = [
+                ("count and fill", &|| {
+                    x_try_build_flat_in_chunks(word, threshold, &query, &segments, X_COUNT_CHUNK, 0)
+                }),
+                ("record fill", &|| {
+                    let fill = XRecordFill {
+                        parts,
+                        ..XRecordFill::default()
+                    };
+                    match x_buckets_with::<_, X_RECORD_BLOCK, X_COUNT_CHUNK>(
+                        Blosum62Compressed,
+                        word,
+                        threshold,
+                        &query,
+                        &segments,
+                        fill,
+                        None,
+                    ) {
+                        XBucketBuild::Built(built) => built,
+                        XBucketBuild::Declined => panic!("the record fill declines this query"),
+                    }
+                }),
+                ("small blocks on a spare", &|| {
+                    let spare = XFlatSpare(
+                        Mutex::new((Vec::with_capacity(backbone_size + 1), Vec::new())),
+                        Mutex::new(Vec::new()),
+                    );
+                    let fill = XRecordFill {
+                        parts,
+                        spare: Some(&spare),
+                        ..XRecordFill::default()
+                    };
+                    match x_buckets_with::<_, 64, X_COUNT_CHUNK>(
+                        Blosum62Compressed,
+                        word,
+                        threshold,
+                        &query,
+                        &segments,
+                        fill,
+                        None,
+                    ) {
+                        XBucketBuild::Built(built) => built,
+                        XBucketBuild::Declined => panic!("the record fill declines this query"),
+                    }
+                }),
+                (
+                    "BLASTX's bucket fill",
+                    &|| match x_bx_buckets_with::<_, i32, [u8], X_COUNT_CHUNK>(
+                        Blosum62Compressed,
+                        word,
+                        threshold,
+                        &query,
+                        &segments,
+                        false,
+                        parts,
+                        None,
+                        |letters| letters,
+                    ) {
+                        XBucketBuild::Built(built) => built,
+                        XBucketBuild::Declined => panic!("BLASTX's fill declines this query"),
+                    },
+                ),
+            ];
+            for (name, build) in builds {
+                for limit in (1..=13).map(|k| 1usize << (2 * k)).chain([usize::MAX]) {
+                    let what = format!("word {word}, {name} in {parts} parts, limit {limit}");
+                    // Where the outcome is known: every vector refused, none refused, and the
+                    // small blocks' offsets refused past them.
+                    let refused = match limit {
+                        4 => Some(true),
+                        1024 if name == "small blocks on a spare" => Some(true),
+                        usize::MAX => Some(false),
+                        _ => None,
+                    };
+                    match refusing(limit, parts, build).expect("word sizes 5 and 6") {
+                        XFlatBuild::Table(built) => {
+                            assert_ne!(refused, Some(true), "{what}: a table");
+                            x_assert_same_flat_tables_as(&what, &built, &want);
+                            built_seen += 1;
+                        }
+                        XFlatBuild::OutOfMemory => {
+                            assert_ne!(refused, Some(false), "{what}: out of memory");
+                            refused_seen += 1;
+                        }
+                        XFlatBuild::TooLarge => panic!("{what}: too large"),
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused_seen > 0 && built_seen > 0);
 }

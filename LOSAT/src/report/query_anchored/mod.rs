@@ -242,7 +242,18 @@ impl Hsps {
 
     /// Marks each query row of the HSPs (`query_rows`) for which `other` tells that its Bioseq
     /// is of the other molecule, a protein or not (`set_other_query_row`).
+    /// The search programs' sections (one query row, `query_rows` empty) ask `other` once and
+    /// collect nothing.
     pub(crate) fn set_other_query_rows(&mut self, other: impl Fn(SeqKey) -> Option<bool>) {
+        if self.query_rows.is_empty() {
+            if self.hsps.is_empty() {
+                return;
+            }
+            if let Some(protein) = other(SeqKey::Query) {
+                self.set_other_query_row(SeqKey::Query, protein);
+            }
+            return;
+        }
         for query in self.query_rows() {
             if let Some(protein) = other(query) {
                 self.set_other_query_row(query, protein);
@@ -310,10 +321,18 @@ impl Hsps {
             }
         };
         let (mut protein, mut nucleotide) = (false, false);
-        for &index in group {
-            let query = other(self.hsp(index).query).unwrap_or(query_protein);
-            protein |= query || subject_protein;
-            nucleotide |= !query || !subject_protein;
+        if self.other_queries.is_empty() {
+            // Every HSP's query row is the program's own: one molecule each, no loop.
+            if !group.is_empty() {
+                protein = query_protein || subject_protein;
+                nucleotide = !query_protein || !subject_protein;
+            }
+        } else {
+            for &index in group {
+                let query = other(self.hsp(index).query).unwrap_or(query_protein);
+                protein |= query || subject_protein;
+                nucleotide |= !query || !subject_protein;
+            }
         }
         let width = |protein: bool| if protein { 1 } else { 3 };
         let mixed = (protein && nucleotide) || self.translate_nuc_to_nuc;
@@ -726,8 +745,9 @@ pub(crate) trait Sequences {
     /// The size of `seq`'s sequence vector where a row can read past its end, which
     /// `aln_vec::AlnMap::seq_string` then reads as `GetSeqString` does
     /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
-    /// letters (a holder shorter than the subject, line DBID hr-2), the tabular formats' rows.
-    /// `None` where every row lies in its sequence.
+    /// letters (a holder shorter than the subject, line DBID hr-2), the tabular formats' rows,
+    /// blast_formatter's query-anchored subjects (`ReportSequences::subject_size`). `None` where
+    /// every row lies in its sequence.
     fn size(&self, _seq: SeqKey) -> Option<u32> {
         None
     }
@@ -784,7 +804,8 @@ pub(crate) trait ReportSequences: Sync {
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
 
     /// The size of subject `s_idx`'s sequence vector where its rows can read past its end
-    /// (`Sequences::size`).
+    /// (`Sequences::size`): blast_formatter's sections give it for every subject (a section of
+    /// an archive that mixes the widths 1 and 3 reads a subject's rows at the other width).
     fn subject_size(&self, _s_idx: u32) -> Option<u32> {
         None
     }
@@ -1114,8 +1135,8 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiFreesSegment => {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
-        // Only a query read at the width 3 whose letters are a protein's gets there
-        // (`write_unreadable_section`): a translated row's segments have their HSP's frame.
+        // Only a section that mixes the widths gets there (`write_unreadable_section`,
+        // `refuse_other_row_merge`): a translated row's segments have their HSP's frame.
         aln_mix::MixError::NcbiNullSecondRow => {
             internal("a section whose merge NCBI BLAST+ writes through a null row in")
         }
@@ -1427,8 +1448,9 @@ pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
                     "a match of length 0 in a section with the query's own Bioseq",
                 ))
             }
-            // Only a query read at the width 3 whose letters are a protein's gets there, and such
-            // a query is never one of the subjects' Bioseqs (`write_unreadable_section`).
+            // Only a section that mixes the widths gets there, whose query rows are never one of
+            // the subjects' Bioseqs (another molecule; `write_unreadable_section`,
+            // `refuse_other_row_merge`).
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd
@@ -1470,8 +1492,9 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
                     "a section of length 0 matches that NCBI BLAST+ aborts on",
                 ))
             }
-            // Only a query read at the width 3 whose letters are a protein's gets there, and its
-            // program (psiblast) makes no segment of length 0 (`write_unreadable_section`).
+            // Only a section that mixes the widths gets there: psiblast's makes no segment of
+            // length 0 (`write_unreadable_section`), and blast_formatter refuses an archive's
+            // before the object's first byte (`refuse_other_row_merge`).
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd

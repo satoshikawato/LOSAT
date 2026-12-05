@@ -1350,7 +1350,8 @@
   1.156 2026-12-05 (blast_formatter `-outfmt 1` to `4` of a hand-made archive whose untranslated
   Seq-align's query id names a query sequence of the other molecule than its subjects, line RG-F3
   item L2Q: the explicit rejection of a section whose merge NCBI cannot finish there (it writes
-  through a null row and crashes), rule 3 as 1.23, before the object's first byte; the sections of
+  through a null row and crashes, reads past a row's starts and stops with an error, reads freed
+  memory, or never ends), rule 3 as 1.23, before the object's first byte; the sections of
   such rows whose merge NCBI finishes reproduced, rule 2; and `-outfmt 5`, `13` to `16` of a
   query sequence whose best Seq-id matches no query's first Seq-id, where NCBI crashes, rejected
   the same way; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's
@@ -3868,8 +3869,16 @@ file would differ, and NCBI's programs still could not open the database).
   row whose first match has no second row, and NCBI writes through that null row
   (`alnmerger.cpp:499-501`): official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both runs of the
   fixture rows `l2q_bpng1_1` to `l2q_bpng1_4` (BLASTP, a query letter alone) and `l2q_bnpg2_1` to
-  `l2q_bnpg2_4` (BLASTN, a subject letter alone), after the 17 bytes of its program line. LOSAT
-  runs the same merge and refuses (exit 1) where it fails, before the object's first byte
+  `l2q_bnpg2_4` (BLASTN, a subject letter alone), after the 17 bytes of its program line. The
+  same merge reaches the other three ends that the PSSM query of the molecule `other` reaches
+  (1.23's), with hand-made layouts of a nucleotide query row of BLASTP (from the random HSP sets
+  of line PS item PS15b-2): it reads past the end of a row's starts and stops with an error
+  ("CObject is corrupted", exit 255, case z147 round 2 at `-outfmt` 1 and 3), reads freed memory
+  (SIGSEGV, exit 139, case 586 at `-outfmt` 1 and 4) or computes a segment length below zero and
+  never ends (no end in 60 s, case 2890 at `-outfmt` 1); the same layouts at `-outfmt 0`, which
+  does not merge, exit 0 with LOSAT's bytes equal (review R-L2Q-1a of the line's record). LOSAT
+  runs the same merge and refuses (exit 1) where it fails, at all four ends, before the object's
+  first byte
   (`report::pairwise::refuse_other_row_section`, `report::query_anchored::refuse_other_row_merge`,
   asked in blast_formatter's pass over the object's HSPs): NCBI's output before the crash is what
   its stream had flushed, which depends on its buffer, so no prefix of it is NCBI's (as 1.23). The

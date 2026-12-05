@@ -2694,11 +2694,85 @@ fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8
     }
 }
 
+/// The letters of a subject that [`QueryArchiveSequences`] reads: a protein's or a Bioseq's whole,
+/// or a database nucleotide's ambiguity data, whose ranges are read on demand.
+enum SubjectRead<'c> {
+    Letters(&'c [u8]),
+    Nucleotide(
+        &'c crate::seqdb::SeqDb,
+        u32,
+        &'c crate::seqdb::NucleotideAmbiguity,
+    ),
+}
+
 impl QueryArchiveSequences<'_, '_> {
     /// Checks the query index a writer passes: 0 from the writers without a query range
     /// (TBLASTN's, BLASTX's), which write their one query as their first, else this query's.
     fn check_query(&self, q_idx: usize) {
         debug_assert_eq!(q_idx, if self.rebased { 0 } else { self.query_idx });
+    }
+
+    /// Calls `f` with the letters of subject `s_idx` (`subject_letters`, `subject_size`), read
+    /// into the one-entry cache first.
+    fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(SubjectRead<'_>) -> R) -> R {
+        let at = self.q_runs[s_idx as usize] as usize;
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self.sources[at] {
+            SubjectSource::Database { ordinal, .. } => {
+                let db = self.db.expect("a database subject");
+                if db.seqtype() == SeqType::Protein {
+                    if cache.protein.as_ref().is_none_or(|(id, _)| *id != ordinal) {
+                        let block = db
+                            .read_sequence(ordinal)
+                            .expect("database protein validated in pre-pass");
+                        let letters =
+                            crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0));
+                        cache.protein = Some((ordinal, letters));
+                    }
+                    let (_, letters) = cache.protein.as_ref().expect("cached above");
+                    f(SubjectRead::Letters(letters))
+                } else {
+                    if cache
+                        .ambiguity
+                        .as_ref()
+                        .is_none_or(|(id, _)| *id != ordinal)
+                    {
+                        let ambiguity = db
+                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+                            .expect("database nucleotide validated in pre-pass");
+                        cache.ambiguity = Some((ordinal, ambiguity));
+                    }
+                    let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
+                    f(SubjectRead::Nucleotide(db, ordinal, ambiguity))
+                }
+            }
+            SubjectSource::Bioseq(idx) => {
+                let key = (1u8, idx);
+                if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let letters = read_bioseq(self.subject_bioseqs[idx], "a -subject Bioseq")
+                        .ok()
+                        .expect("subject Bioseq validated in pre-pass");
+                    cache.bioseq = Some((key, letters));
+                }
+                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
+                f(SubjectRead::Letters(letters))
+            }
+            SubjectSource::Query(idx) => {
+                let key = (0u8, idx);
+                if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let bioseq = self.queries[idx].bioseq().expect("a query Bioseq");
+                    let letters = read_bioseq(bioseq, "a query Bioseq")
+                        .ok()
+                        .expect("query Bioseq validated in pre-pass");
+                    cache.bioseq = Some((key, letters));
+                }
+                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
+                f(SubjectRead::Letters(letters))
+            }
+        }
     }
 }
 
@@ -2739,72 +2813,36 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
-        let at = self.q_runs[s_idx as usize] as usize;
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match self.sources[at] {
-            SubjectSource::Database { ordinal, .. } => {
-                let db = self.db.expect("a database subject");
-                if db.seqtype() == SeqType::Protein {
-                    if cache.protein.as_ref().is_none_or(|(id, _)| *id != ordinal) {
-                        let block = db
-                            .read_sequence(ordinal)
-                            .expect("database protein validated in pre-pass");
-                        let letters =
-                            crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0));
-                        cache.protein = Some((ordinal, letters));
-                    }
-                    let (_, letters) = cache.protein.as_ref().expect("cached above");
-                    push_letters(letters, 0, from, to, out);
-                } else {
-                    if cache
-                        .ambiguity
-                        .as_ref()
-                        .is_none_or(|(id, _)| *id != ordinal)
-                    {
-                        let ambiguity = db
-                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
-                            .expect("database nucleotide validated in pre-pass");
-                        cache.ambiguity = Some((ordinal, ambiguity));
-                    }
-                    let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
-                    let length = ambiguity.length();
-                    let lo = (from as usize).min(length);
-                    let hi = (to as usize).saturating_add(1).min(length);
-                    if lo < hi {
-                        let letters = db
-                            .loader_iupac_range_with(ordinal, lo, hi, ambiguity)
-                            .expect("database nucleotide range validated in pre-pass");
-                        out.extend_from_slice(&letters);
-                    }
+        self.subject_read(s_idx, |read| match read {
+            SubjectRead::Letters(letters) => push_letters(letters, 0, from, to, out),
+            SubjectRead::Nucleotide(db, ordinal, ambiguity) => {
+                let length = ambiguity.length();
+                let lo = (from as usize).min(length);
+                let hi = (to as usize).saturating_add(1).min(length);
+                if lo < hi {
+                    let letters = db
+                        .loader_iupac_range_with(ordinal, lo, hi, ambiguity)
+                        .expect("database nucleotide range validated in pre-pass");
+                    out.extend_from_slice(&letters);
                 }
             }
-            SubjectSource::Bioseq(idx) => {
-                let key = (1u8, idx);
-                if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let letters = read_bioseq(self.subject_bioseqs[idx], "a -subject Bioseq")
-                        .ok()
-                        .expect("subject Bioseq validated in pre-pass");
-                    cache.bioseq = Some((key, letters));
-                }
-                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                push_letters(letters, 0, from, to, out);
-            }
-            SubjectSource::Query(idx) => {
-                let key = (0u8, idx);
-                if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let bioseq = self.queries[idx].bioseq().expect("a query Bioseq");
-                    let letters = read_bioseq(bioseq, "a query Bioseq")
-                        .ok()
-                        .expect("query Bioseq validated in pre-pass");
-                    cache.bioseq = Some((key, letters));
-                }
-                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                push_letters(letters, 0, from, to, out);
-            }
-        }
+        });
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The length of the letters that `subject_letters` reads for subject `s_idx`: a row of the
+    /// width 3 over a subject of the width 1 (a section that mixes widths, line RG-F3 item L2Q: a
+    /// BLASTN section with a protein query row) can read past the subject's end, where NCBI's
+    /// minus-strand read wraps and gives none (`row_letters::seq_string_range`); a row that lies
+    /// in its sequence reads the same letters with it or without it.
+    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+        self.subject_read(s_idx, |read| {
+            u32::try_from(match read {
+                SubjectRead::Letters(letters) => letters.len(),
+                SubjectRead::Nucleotide(_, _, ambiguity) => ambiguity.length(),
+            })
+            .ok()
+        })
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

@@ -2694,7 +2694,9 @@ fn loader_answers_join_the_latest_batch_of_a_record() {
 
 /// `LoaderAnswers`' records give the answers of the registry of fix round 1 of line DBID item
 /// dlzpdb, which kept each batch's ask of a handle (`EveryBatchAsk`), for asks of ids of a few
-/// handles by both databases and both kinds of call over many query batches, in each scope rule.
+/// handles by both databases and both kinds of call over many query batches, in each scope rule:
+/// whether an ask joins one and the id that does, with one of the asks that it joins (a later one
+/// than the registry's first may be named: `AskRecord::first_join`).
 #[test]
 fn loader_answers_records_answer_as_every_batch_ask() {
     let ids: Vec<_> = [
@@ -2737,7 +2739,15 @@ fn loader_answers_records_answer_as_every_batch_ask() {
                     false => Vec::new(),
                 };
                 let expected = reference.ask_joins(&answers, id, &held, ask);
-                assert_eq!(answers.ask_joins(id, held.iter().copied(), ask), expected);
+                match (answers.ask_joins(id, held.iter().copied(), ask), &expected) {
+                    (None, None) => {}
+                    (Some((named_id, earlier, either_held)), Some((joined_id, joining))) => {
+                        assert_eq!(named_id, *joined_id);
+                        let named = (earlier, either_held);
+                        assert!(joining.contains(&named), "{named:?} {joining:?}");
+                    }
+                    (named, reference) => panic!("{named:?} {reference:?}"),
+                }
                 (joined, asked) = (joined + usize::from(expected.is_some()), asked + 1);
             }
         }
@@ -2749,7 +2759,8 @@ fn loader_answers_records_answer_as_every_batch_ask() {
 }
 
 /// The registry of fix round 1 of line DBID item dlzpdb (each batch's ask of a handle kept and
-/// scanned), the reference of `loader_answers_records_answer_as_every_batch_ask`.
+/// scanned), the reference of `loader_answers_records_answer_as_every_batch_ask`: the first id
+/// with an earlier ask of its handle that joins, with every such ask.
 #[derive(Default)]
 struct EveryBatchAsk(
     std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskEntry>>,
@@ -2762,7 +2773,7 @@ impl EveryBatchAsk {
         id: &'a crate::seqid::ParsedSeqId,
         held: &[&'a crate::seqid::ParsedSeqId],
         ask: LoaderAsk,
-    ) -> Option<(&'a crate::seqid::ParsedSeqId, LoaderAsk, bool)> {
+    ) -> Option<(&'a crate::seqid::ParsedSeqId, Vec<(LoaderAsk, bool)>)> {
         use crate::report::db_subject::handle_key;
         let entry = |held| answers.entry(ask, held);
         let asked = handle_key(id);
@@ -2774,8 +2785,12 @@ impl EveryBatchAsk {
             .collect();
         for &(id, key, later) in &keyed {
             let entries = self.0.get(&key).map_or(&[][..], Vec::as_slice);
-            if let Some(earlier) = entries.iter().find(|&&e| answers.joins(e, later)) {
-                return Some((id, earlier.ask, earlier.held || later.held));
+            let joining: Vec<_> = (entries.iter())
+                .filter(|&&earlier| answers.joins(earlier, later))
+                .map(|earlier| (earlier.ask, earlier.held || later.held))
+                .collect();
+            if !joining.is_empty() {
+                return Some((id, joining));
             }
         }
         for (_, key, later) in keyed {

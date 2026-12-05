@@ -2217,33 +2217,37 @@ struct AskEntry {
 /// The asks in `LoaderAnswers` of the ids of one handle that one sequence answered for one kind of
 /// call, as asked or as held ids: one record per handle and answer whatever the number of query
 /// batches, as each NCBI loader keeps one sequence per handle (`m_Ids`), and whether NCBI also
-/// asks them in the next batch's scope. Of its asks only the first and the first of each of its
-/// two latest batches decide (`AskRecord::first_join`), each with its place among the ids
-/// recorded (`LoaderAnswers::recorded`).
+/// asks them in the next batch's scope. Of its asks only the first and the first of its latest
+/// batch decide (`AskRecord::first_join`), each with its place among the ids recorded
+/// (`LoaderAnswers::recorded`).
 #[derive(Clone, Copy, Debug)]
 struct AskRecord {
     first: (u64, AskEntry),
-    previous: (u64, AskEntry),
     latest: (u64, AskEntry),
 }
 
 impl AskRecord {
-    /// The record's first ask, in the order recorded, that `joins` holds for: its first, else the
-    /// first of the batch before its latest, else its latest batch's. The asks of the batches
-    /// before the one before the ask to come join it alike (`LoaderAnswers::joins`: their scopes,
-    /// `AskEntry::scopes`, come before the ask's), so an ask of a batch between the first and the
-    /// previous joins it only where the first does.
+    /// An ask of the record that `joins` holds for, where one does: its first, else the first of
+    /// its latest batch. The record's asks differ only in their batch, and whether one joins the
+    /// ask to come, of batch B, depends only on whether its batch is B, B - 1 or an earlier one
+    /// (`LoaderAnswers::joins`: the scopes of an earlier batch's ask, `AskEntry::scopes`, come
+    /// before B's, but for B - 1's deferred ask, which NCBI also makes in B's). With a first
+    /// before B - 1 and a latest of B, one of the two joins wherever an ask of B - 1 does: two
+    /// asked ids join in B's scope (the latest); an asked id of B joins another id of a domain
+    /// Bioseq of any earlier batch alike (the first); another id of B joins B - 1's asked id
+    /// only through that ask's copy in B's scope, after B's prefetches, and so the latest's copy
+    /// in B + 1's; two other ids never join. So `LoaderAnswers::ask_joins` may name a later
+    /// joining ask than the earliest, never one that does not join.
     fn first_join(&self, joins: impl Fn(AskEntry) -> bool) -> Option<(u64, AskEntry)> {
-        [self.first, self.previous, self.latest]
+        [self.first, self.latest]
             .into_iter()
             .find(|&(_, entry)| joins(entry))
     }
 
     /// Records `later`, an ask of the record's answer, recorded as the `at`th: the first of its
-    /// batch becomes the latest, and the latest before it the previous.
+    /// batch becomes the latest.
     fn record(&mut self, later: AskEntry, at: u64) {
         if self.latest.1.batch != later.batch {
-            self.previous = self.latest;
             self.latest = (at, later);
         }
     }
@@ -2378,7 +2382,6 @@ impl LoaderAnswers {
             Some(record) => record.record(later, at),
             None => records.push(AskRecord {
                 first: (at, later),
-                previous: (at, later),
                 latest: (at, later),
             }),
         }

@@ -397,6 +397,265 @@ struct SourceShown {
     oid: Option<crate::seqdb::Oid>,
 }
 
+/// The values of each source as the writers show them, checked as the search programs check the
+/// subjects that their reports show, and the refusals of the subjects' description lines and of
+/// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
+/// the taxonomy database was found, and `-show_gis`.
+fn shown_sources(
+    planned: &[PlannedQuery<'_>],
+    sources: &mut [SubjectSource],
+    scope: &ScopeBioseqs<'_, '_>,
+    inputs: &ObjectInputs<'_>,
+    request: &Request,
+    shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
+) -> Result<Vec<SourceShown>> {
+    let (db, protein_subjects, taxdb_found, show_gis) = shows;
+    let mut records = BioseqRecords::of(
+        sources,
+        scope,
+        inputs.believe,
+        inputs.database.is_some(),
+        false,
+        query_sets_taxon(&request.queries),
+        inputs.formats(),
+    )?;
+    let mut shown: Vec<SourceShown> = Vec::with_capacity(sources.len());
+    for (at, source) in sources.iter_mut().enumerate() {
+        shown.push(source_shown(
+            source,
+            at,
+            &mut records,
+            scope,
+            db,
+            protein_subjects,
+            taxdb_found,
+            show_gis,
+        )?);
+    }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
+    // Every subject of a query may print a description line (a superset of those that the
+    // counts show: the refusal is the same); checked once per unique subject source.
+    {
+        let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
+            shown.iter().map(|source| source.parsed.clone()).collect();
+        let reported = |q: usize| -> Vec<u32> {
+            let mut found = planned[q].runs[..planned[q].hits].to_vec();
+            found.dedup();
+            found
+        };
+        match db {
+            Some(db) => refuse_described_lines(
+                planned.len(),
+                reported,
+                |q| Ok(reported(q)),
+                &source_parsed,
+                |_| HitLoad::Loaded,
+                |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
+                protein_subjects,
+                PROGRAM,
+            )?,
+            None => refuse_described_records(
+                planned.len(),
+                reported,
+                |q| Ok(reported(q)),
+                &source_parsed,
+                protein_subjects,
+                PROGRAM,
+            )?,
+        }
+    }
+    refuse_writer_groups(planned, &shown)?;
+    Ok(shown)
+}
+
+/// What the object's report reads of the run besides the hits (`report_parts`).
+struct ReportShape<'a, 'r> {
+    program: EProgram,
+    values: &'a super::formatter_options::FormatterOptions,
+    counts: &'a crate::blastinput::report_counts::ReportCounts,
+    queries: &'a [QueryEntry<'r>],
+    translated: Option<Translated>,
+    rows: Option<Translated>,
+    nucleotide: bool,
+    matrix_only: bool,
+    ungapped: bool,
+    num_sequences: i64,
+    total_letters: i64,
+    database: &'a Option<PairwiseDatabase>,
+}
+
+/// The reports of each program, with their queries' values, as the object's writers take them.
+struct ReportParts {
+    blastn_report: Option<BlastnPairwiseReport>,
+    blastn_queries: Vec<BlastnPairwiseQuery>,
+    blastp_report: BlastpPairwiseReport,
+    blastp_queries: Vec<BlastpPairwiseQuery>,
+    tblastx_report: Option<TblastxPairwiseReport>,
+    tblastx_queries: Vec<TblastxPairwiseQuery>,
+    blastx_options: Option<BlastxPairwiseOptions>,
+}
+
+/// The values of each program's report: BLASTN's, BLASTP's (also BLASTX's and TBLASTN's),
+/// TBLASTX's and BLASTX's, from the archive's ancillary data.
+fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportParts {
+    let ReportShape {
+        program,
+        values,
+        counts,
+        queries,
+        translated,
+        rows,
+        nucleotide,
+        matrix_only,
+        ungapped,
+        num_sequences,
+        total_letters,
+        database,
+    } = *shape;
+
+    let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
+        lambda: 0.0,
+        k: 0.0,
+        h: 0.0,
+        alpha: 0.0,
+        beta: 0.0,
+    });
+    let blastn_report = nucleotide.then(|| BlastnPairwiseReport {
+        intro: BlastnIntro {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:417-418
+            megablast: program == EProgram::Megablast,
+            indexed_megablast: false,
+            matrix_only,
+        },
+        database_name: scan_mode_definition_bytes(b""),
+        database_num_sequences: num_sequences,
+        database_total_letters: total_letters,
+        database: database.clone(),
+        reward: values.reward,
+        penalty: values.penalty,
+        gap_open: values.gap_open,
+        gap_extend: values.gap_extend,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2275
+        // (`m_Program` is "blastn" for every task of a nucleotide search.)
+        zero_gap_extension_formula: true,
+        window_size: values.window_size,
+        gapped: values.gapped,
+        num_descriptions: counts.num_descriptions,
+        num_alignments: counts.num_alignments,
+        unsearched: vec![false; queries.len()],
+        epilog: false,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        subject_oids: None,
+        ancillary: Some(Box::new(ancillary)),
+    });
+    let blastn_queries: Vec<BlastnPairwiseQuery> = if nucleotide {
+        queries
+            .iter()
+            .map(|query| BlastnPairwiseQuery {
+                query_name: query.title.clone(),
+                query_length: usize::try_from(query.length).unwrap_or(0),
+                karlin: None,
+                effective_search_space: 0,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let blastp_report = BlastpPairwiseReport {
+        version: crate::wording::REPORT_VERSION.to_string(),
+        database_name: scan_mode_definition_bytes(b""),
+        database_num_sequences: num_sequences,
+        database_total_letters: total_letters,
+        matrix_name: values
+            .matrix_name
+            .as_deref()
+            .map(|name| String::from_utf8_lossy(name).into_owned()),
+        gap_open: values.gap_open,
+        gap_extend: values.gap_extend,
+        word_threshold: f64::from(values.word_threshold),
+        window_size: values.window_size,
+        gapped_karlin,
+        gumbel: None,
+        gapped: values.gapped,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:164-166
+        show_linked_set_size: values.sum_statistics && ungapped,
+        num_descriptions: counts.num_descriptions,
+        num_alignments: counts.num_alignments,
+        ancillary: Some(Box::new(ancillary)),
+    };
+    let blastp_queries: Vec<BlastpPairwiseQuery> =
+        if !nucleotide || matches!(rows, Some(Translated::Blastx | Translated::Tblastn)) {
+            queries
+                .iter()
+                .map(|query| BlastpPairwiseQuery {
+                    // BLASTX's writer reads its `Query=` text here, the others by query index.
+                    query_name: if rows == Some(Translated::Blastx) {
+                        query.title.to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    query_length: usize::try_from(query.length).unwrap_or(0),
+                    ungapped_karlin: gapped_karlin,
+                    effective_search_space: 0,
+                    valid: true,
+                    batch_skipped: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
+    // TBLASTX's report (`write_tblastx_pairwise_report`): each query's footer is the archive's.
+    let tblastx_report = (translated == Some(Translated::Tblastx)).then(|| TblastxPairwiseReport {
+        database_name: scan_mode_definition_bytes(b""),
+        database_num_sequences: num_sequences,
+        database_total_letters: total_letters,
+        matrix_name: blastp_report.matrix_name.clone(),
+        word_threshold: f64::from(values.word_threshold),
+        window_size: values.window_size,
+        num_descriptions: counts.num_descriptions,
+        num_alignments: counts.num_alignments,
+        unsearched: vec![false; queries.len()],
+        epilog: false,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        sum_stats: values.sum_statistics,
+    });
+    let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
+        queries
+            .iter()
+            .map(|query| TblastxPairwiseQuery {
+                query_name: query.title.clone(),
+                query_length: usize::try_from(query.length).unwrap_or(0),
+                ancillary,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1548-1565
+    // BLASTX's and RPSTBLASTN's report (`write_blastx_pairwise_report`), and their epilog.
+    let blastx_options = (rows == Some(Translated::Blastx)
+        || translated == Some(Translated::Blastx))
+    .then(|| BlastxPairwiseOptions {
+        word_threshold: f64::from(values.word_threshold),
+        gapped: values.gapped,
+        sum_stats: values.sum_statistics,
+        num_descriptions: counts.num_descriptions,
+        num_alignments: counts.num_alignments,
+    });
+    ReportParts {
+        blastn_report,
+        blastn_queries,
+        blastp_report,
+        blastp_queries,
+        tblastx_report,
+        tblastx_queries,
+        blastx_options,
+    }
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -881,61 +1140,14 @@ pub(super) fn print_object(
     let codes = super::tabular::genetic_codes(options);
     let (shown, load_texts, query_masks, plain_masks, rows, rows_nucleotide) = loop {
         let validated = (|| -> Result<_> {
-            let mut records = BioseqRecords::of(
-                &subjects.sources,
+            let shown = shown_sources(
+                &planned,
+                &mut subjects.sources,
                 &scope,
-                inputs.believe,
-                inputs.database.is_some(),
-                false,
-                query_sets_taxon(&request.queries),
-                inputs.formats(),
+                inputs,
+                request,
+                (db, protein_subjects, taxdb_found, formatting.show_gis),
             )?;
-            let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
-            for (at, source) in subjects.sources.iter_mut().enumerate() {
-                shown.push(source_shown(
-                    source,
-                    at,
-                    &mut records,
-                    &scope,
-                    db,
-                    protein_subjects,
-                    taxdb_found,
-                    formatting.show_gis,
-                )?);
-            }
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
-            // Every subject of a query may print a description line (a superset of those that the
-            // counts show: the refusal is the same); checked once per unique subject source.
-            {
-                let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
-                    shown.iter().map(|source| source.parsed.clone()).collect();
-                let reported = |q: usize| -> Vec<u32> {
-                    let mut found = planned[q].runs[..planned[q].hits].to_vec();
-                    found.dedup();
-                    found
-                };
-                match db {
-                    Some(db) => refuse_described_lines(
-                        planned.len(),
-                        reported,
-                        |q| Ok(reported(q)),
-                        &source_parsed,
-                        |_| HitLoad::Loaded,
-                        |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
-                        protein_subjects,
-                        PROGRAM,
-                    )?,
-                    None => refuse_described_records(
-                        planned.len(),
-                        reported,
-                        |q| Ok(reported(q)),
-                        &source_parsed,
-                        protein_subjects,
-                        PROGRAM,
-                    )?,
-                }
-            }
-            refuse_writer_groups(&planned, &shown)?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
             // BLAST+'s prefetch cannot read) write theirs where the report reads them
@@ -1106,139 +1318,31 @@ pub(super) fn print_object(
             (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
         );
     let loads = HitLoads::default();
-    let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
-        lambda: 0.0,
-        k: 0.0,
-        h: 0.0,
-        alpha: 0.0,
-        beta: 0.0,
-    });
-    let mut blastn_report = nucleotide.then(|| BlastnPairwiseReport {
-        intro: BlastnIntro {
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:417-418
-            megablast: options.program == EProgram::Megablast,
-            indexed_megablast: false,
+    let ReportParts {
+        mut blastn_report,
+        blastn_queries,
+        blastp_report,
+        blastp_queries,
+        mut tblastx_report,
+        tblastx_queries,
+        blastx_options,
+    } = report_parts(
+        &ReportShape {
+            program: options.program,
+            values,
+            counts,
+            queries: &queries,
+            translated,
+            rows,
+            nucleotide,
             matrix_only,
+            ungapped,
+            num_sequences,
+            total_letters,
+            database: &database,
         },
-        database_name: scan_mode_definition_bytes(b""),
-        database_num_sequences: num_sequences,
-        database_total_letters: total_letters,
-        database: database.clone(),
-        reward: values.reward,
-        penalty: values.penalty,
-        gap_open: values.gap_open,
-        gap_extend: values.gap_extend,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2275
-        // (`m_Program` is "blastn" for every task of a nucleotide search.)
-        zero_gap_extension_formula: true,
-        window_size: values.window_size,
-        gapped: values.gapped,
-        num_descriptions: counts.num_descriptions,
-        num_alignments: counts.num_alignments,
-        unsearched: vec![false; queries.len()],
-        epilog: false,
-        parsed_subjects: Vec::new(),
-        subject_sources: Vec::new(),
-        subject_oids: None,
-        ancillary: Some(Box::new(ancillary)),
-    });
-    let blastn_queries: Vec<BlastnPairwiseQuery> = if nucleotide {
-        queries
-            .iter()
-            .map(|query| BlastnPairwiseQuery {
-                query_name: query.title.clone(),
-                query_length: usize::try_from(query.length).unwrap_or(0),
-                karlin: None,
-                effective_search_space: 0,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let blastp_report = BlastpPairwiseReport {
-        version: crate::wording::REPORT_VERSION.to_string(),
-        database_name: scan_mode_definition_bytes(b""),
-        database_num_sequences: num_sequences,
-        database_total_letters: total_letters,
-        matrix_name: values
-            .matrix_name
-            .as_deref()
-            .map(|name| String::from_utf8_lossy(name).into_owned()),
-        gap_open: values.gap_open,
-        gap_extend: values.gap_extend,
-        word_threshold: f64::from(values.word_threshold),
-        window_size: values.window_size,
-        gapped_karlin,
-        gumbel: None,
-        gapped: values.gapped,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:164-166
-        show_linked_set_size: values.sum_statistics && ungapped,
-        num_descriptions: counts.num_descriptions,
-        num_alignments: counts.num_alignments,
-        ancillary: Some(Box::new(ancillary)),
-    };
-    let blastp_queries: Vec<BlastpPairwiseQuery> =
-        if !nucleotide || matches!(rows, Some(Translated::Blastx | Translated::Tblastn)) {
-            queries
-                .iter()
-                .map(|query| BlastpPairwiseQuery {
-                    // BLASTX's writer reads its `Query=` text here, the others by query index.
-                    query_name: if rows == Some(Translated::Blastx) {
-                        query.title.to_vec()
-                    } else {
-                        Vec::new()
-                    },
-                    query_length: usize::try_from(query.length).unwrap_or(0),
-                    ungapped_karlin: gapped_karlin,
-                    effective_search_space: 0,
-                    valid: true,
-                    batch_skipped: false,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
-    // TBLASTX's report (`write_tblastx_pairwise_report`): each query's footer is the archive's.
-    let mut tblastx_report =
-        (translated == Some(Translated::Tblastx)).then(|| TblastxPairwiseReport {
-            database_name: scan_mode_definition_bytes(b""),
-            database_num_sequences: num_sequences,
-            database_total_letters: total_letters,
-            matrix_name: blastp_report.matrix_name.clone(),
-            word_threshold: f64::from(values.word_threshold),
-            window_size: values.window_size,
-            num_descriptions: counts.num_descriptions,
-            num_alignments: counts.num_alignments,
-            unsearched: vec![false; queries.len()],
-            epilog: false,
-            parsed_subjects: Vec::new(),
-            subject_sources: Vec::new(),
-            sum_stats: values.sum_statistics,
-        });
-    let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
-        queries
-            .iter()
-            .map(|query| TblastxPairwiseQuery {
-                query_name: query.title.clone(),
-                query_length: usize::try_from(query.length).unwrap_or(0),
-                ancillary,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1548-1565
-    // BLASTX's and RPSTBLASTN's report (`write_blastx_pairwise_report`), and their epilog.
-    let blastx_options = (rows == Some(Translated::Blastx)
-        || translated == Some(Translated::Blastx))
-    .then(|| BlastxPairwiseOptions {
-        word_threshold: f64::from(values.word_threshold),
-        gapped: values.gapped,
-        sum_stats: values.sum_statistics,
-        num_descriptions: counts.num_descriptions,
-        num_alignments: counts.num_alignments,
-    });
+        ancillary,
+    );
     let round_number = match inputs.iteration {
         Ok(Some(number)) => number,
         _ => 0,

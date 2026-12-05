@@ -3157,10 +3157,13 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
 }
 
 // No NCBI counterpart: gives pooled vectors back on `TooLarge` (`x_buckets_one_wave`,
-// `x_buckets_waves`).
-fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>) {
+// `x_buckets_waves`). The hits are dropped, not pooled: past the bound they hold the earlier
+// waves' hits (up to the bound x 4 B), and on targets where the pool keeps large vectors they
+// would stay resident while the reference table is built.
+fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, hits: Vec<i32>, mut pv: Vec<u32>) {
+    drop(hits);
     if pooled {
-        let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut pv);
+        let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut Vec::new(), &mut pv);
         let refused = x_flat_pool::<i32>().take_back(vectors).err();
         drop(refused);
     }

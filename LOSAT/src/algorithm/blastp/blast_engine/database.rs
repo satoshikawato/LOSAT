@@ -3671,9 +3671,10 @@ impl ListedTitles<'_> {
     /// The letters that psiblast's PSSM reads of the database sequence `ordinal` where NCBI's
     /// scope gives its Bioseq for a subject's Seq-align id, in NCBIstdaa (by the subject reader by
     /// ordinal id), up to `end` (`pssm_subject_end`: the end of the subject's ranges that the
-    /// reads take); `None` where that Bioseq is null (`Failed to retrieve sequence`). Each read of
-    /// an included Seq-align then takes them where they reach its range's end
-    /// (`psiblast::pssm::input_msa`), which those up to `end` do as the whole sequence's do.
+    /// reads take), between two sentinels (`PssmReads::letters` reads them without);
+    /// `None` where that Bioseq is null (`Failed to retrieve sequence`). Each read of an included
+    /// Seq-align then takes them where they reach its range's end (`psiblast::pssm::input_msa`),
+    /// which those up to `end` do as the whole sequence's do.
     fn pssm_letters(
         &self,
         database: &BlastpDatabase,
@@ -3687,12 +3688,13 @@ impl ListedTitles<'_> {
         if len < 1 {
             return Ok(None);
         }
-        // In a buffer of exactly those letters (`SeqDb::x_read_protein_head`: none of the pool's,
-        // which the reports keep for the subjects they show, and none past the reads' end).
+        // In a buffer of exactly those letters and the sentinels (`SeqDb::x_read_protein_head`:
+        // none of the pool's, which the reports keep for the subjects they show, and none past
+        // the reads' end).
         database
             .db
-            .x_read_protein_head(ordinal, end)
-            .map(Some)
+            .x_read_protein_head(ordinal, end, (0, 0))
+            .map(|(letters, _)| Some(letters))
             .map_err(|error| shared::database_error(error, self.program))
     }
 
@@ -4993,6 +4995,8 @@ fn x_taxids_allow_blocks(
 /// at a time, so the batch keeps no list of them.
 #[derive(Default)]
 pub(super) struct PssmReads {
+    /// By rank, the letters of the reads that the lookup answers with another sequence's
+    /// (`ListedTitles::pssm_letters`: between two sentinels), or `None` for no sequence.
     read: std::collections::BTreeMap<usize, Option<Vec<u8>>>,
     /// The OID, the reason and the program of the refusal.
     refused: Option<(crate::seqdb::Oid, String, &'static str)>,
@@ -5016,9 +5020,9 @@ pub(super) struct PssmReads {
     /// sequence holds, so the call's walk does not take them (`after_reads`).
     unparsed: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
-    /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, or `None` for no
-    /// sequence), before `read`; set where a PSSM is made, after the call's walk, for the round
-    /// only (nothing of it outlives the call).
+    /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
+    /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
+    /// made, after the call's walk, for the round only (nothing of it outlives the call).
     held: std::sync::OnceLock<std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>>,
 }
 
@@ -5129,7 +5133,9 @@ impl PssmReads {
             .get()
             .and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
-            Some(read) => Ok(read.clone()),
+            Some(read) => Ok(read
+                .as_deref()
+                .map(|between| between[1..between.len() - 1].to_vec())),
             None => own().map(Some),
         }
     }

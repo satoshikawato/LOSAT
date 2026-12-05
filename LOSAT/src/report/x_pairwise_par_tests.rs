@@ -712,19 +712,44 @@ fn the_model_of_the_reads_is_the_writers_group() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
 // Each HSP goes to the part of its subject (found before or new) until `-num_descriptions` HSPs
-// (at least one) are put; an HSP of the subject of the part's last line joins that line.
+// (at least one) are put; an HSP joins the part's last line where its subject is, or Matches,
+// the subject of the part's HSP before it (showdefline.cpp:697-725, `previous_id`).
 #[test]
 fn the_two_part_lines_split_the_first_hsps_by_their_subjects() {
-    let hsps = [(5, 5), (5, 6), (2, 2), (5, 5), (7, 7)];
-    let found = |own: &u32| *own == 6 || *own == 7;
-    let [repeated, new] = two_part_lines(hsps, 4, found);
-    assert_eq!(repeated, [(5, vec![6])]);
+    let hsps = [5, 6, 2, 5, 7, 7];
+    let found = |own: u32| own == 6 || own == 7;
+    // 6 joins 5's hit in the whole list; in its part it follows no HSP of 5.
+    let joins = |previous: u32, s_idx: u32| matches!((previous, s_idx), (5, 6) | (6, 5));
+    let parts = |count| two_part_lines(hsps, count, |&own| own, found, joins);
+    let [repeated, new] = parts(4);
+    assert_eq!(repeated, [(6, vec![6])]);
     assert_eq!(new, [(5, vec![5]), (2, vec![2]), (5, vec![5])]);
-    let [repeated, new] = two_part_lines(hsps, 0, found);
+    let [repeated, new] = parts(0);
     assert!(repeated.is_empty());
     assert_eq!(new, [(5, vec![5])]);
-    let [repeated, _] = two_part_lines(hsps, 500, found);
-    assert_eq!(repeated, [(5, vec![6]), (7, vec![7])]);
+    let [repeated, _] = parts(500);
+    assert_eq!(repeated, [(6, vec![6]), (7, vec![7, 7])]);
+}
+
+// Line DBID item s7v (`blastdb-ids-20261021/R/ad73/s7v/NOTES.md`, fix round 1): deltablast
+// `-num_iterations 2` on `gb|X.1| A, gb|X.2| B, gb|X| M` (each Matches `gb|X|`, not each other):
+// round 2's Seq-aligns A (found before) then M (new) make the line A in the first part and the
+// line M in the new part, M's own (NCBI BLAST+ 2.17.0: `AAA00001 M`), though M joins A's hit in
+// the alignments; and two subjects found before around a new one that Matches both stay two
+// lines where they do not Match each other.
+#[test]
+fn a_part_groups_its_lines_by_its_own_hsps() {
+    let (a, b, m) = (0, 1, 2);
+    let joins = |previous: u32, s_idx: u32| previous == m || s_idx == m;
+    let found = |own: u32| own != m;
+    let [repeated, new] = two_part_lines([a, m], 500, |&own| own, found, joins);
+    assert_eq!(repeated, [(a, vec![a])]);
+    assert_eq!(new, [(m, vec![m])]);
+    let [repeated, new] = two_part_lines([a, m, b], 500, |&own| own, found, joins);
+    assert_eq!(repeated, [(a, vec![a]), (b, vec![b])]);
+    assert_eq!(new, [(m, vec![m])]);
+    let [repeated, _] = two_part_lines([m, a], 500, |&own| own, |_| true, joins);
+    assert_eq!(repeated, [(m, vec![m, a])]);
 }
 
 #[test]

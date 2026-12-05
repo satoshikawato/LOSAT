@@ -188,9 +188,6 @@ pub(super) fn read_subjects(
                     settings.data_loaders,
                 )
                 .with_defline(archive.is_some() || strategy.is_some())
-                .with_weak_subjects_answered(crate::blastinput::app::outfmt_answers_weak_subjects(
-                    crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-                ))
                 .with_parse_deflines(args.parse_deflines),
             );
             source.set_id_scope(id_scope.clone());

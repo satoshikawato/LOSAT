@@ -456,24 +456,6 @@ pub enum ReportFormat {
 }
 
 impl ReportFormat {
-    /// Whether LOSAT's report of this format writes NCBI's bytes for two `-subject` records of
-    /// one weak id family under `-parse_deflines` (an accession with and without a version, a
-    /// name with and without an accession; `believed::duplicate_id`): the archive (outfmt 11),
-    /// which lists the record that NCBI's scope finds (`report::db_subject::archive_listed`), and
-    /// the tables (outfmt 6, 7, 10), whose rows show each record as itself where NCBI's scope
-    /// reads each by its own id (the default prefetch) and are refused where it reads them one by
-    /// one (`report::db_subject::refuse_weak_batches`). NCBI's pairwise and XML reports put the
-    /// two records' alignments under one hit, the first record's (probes of line DBID item s7v,
-    /// `blastdb-ids-20261021/R/ad73/s7v/NOTES.md`: every program, with and without a search
-    /// strategy), which LOSAT does not write; the reader refuses the family for the other formats.
-    pub fn answers_weak_subjects(self) -> bool {
-        use ReportFormat::*;
-        matches!(
-            self,
-            Tabular | TabularWithComments | CommaSeparatedValues | ArchiveFormat
-        )
-    }
-
     /// The report of NCBI's format number; `None` for 19 and 21 (the formats of other
     /// programs) and for a number outside `EOutputFormat`.
     pub fn from_number(number: i32) -> Option<Self> {
@@ -1091,15 +1073,6 @@ pub fn early_format_choice(
         Err(_) if strategy => Ok(EarlyFormat::Deferred),
         Err(error) => Err(error),
     }
-}
-
-/// Whether the report of the `-outfmt` value `outfmt` answers two `-subject` records of one weak
-/// id family (`ReportFormat::answers_weak_subjects`); not for a value that does not parse.
-pub fn outfmt_answers_weak_subjects(outfmt: impl AsRef<[u8]>) -> bool {
-    parse_formatting_string(outfmt)
-        .ok()
-        .and_then(|choice| ReportFormat::from_number(choice.number))
-        .is_some_and(ReportFormat::answers_weak_subjects)
 }
 
 /// A `-seg` value as NCBI's filtering handler reads it, with NCBI's errors. Every locut and

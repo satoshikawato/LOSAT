@@ -171,18 +171,31 @@ fn two_subjects_with_one_id_are_refused() {
     );
 }
 
-// The pairwise report, where NCBI BLAST+ shows the two records as one sequence. The tables
-// (outfmt 6, 7, 10) and the archive (11) write each record as NCBI does (line DBID item s7v,
-// `ReportFormat::answers_weak_subjects`; rows `db.x7.s7.v.*`).
+// Two subjects of one accession with and without a version: every report of NCBI BLAST+ shows
+// each as its scope reads it, the pairwise report among them (line DBID item s7v; NCBI's bytes in
+// rows `db.x7.s7.v.*`).
 #[test]
-fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
-    refused(
-        "dupver",
-        &["q1 a"],
-        &["NP_000001 x", "NP_000001.1 y"],
-        "0",
-        "with and without a version",
-    );
+fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "dupver",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["NP_000001 x", "NP_000001.1 y"],
+            "0",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(
+            !stderr.contains("not supported by LOSAT"),
+            "{program}: {stderr}"
+        );
+        assert!(
+            String::from_utf8_lossy(&stdout).contains("Query= q1"),
+            "{program}"
+        );
+    }
 }
 
 #[test]

@@ -4302,8 +4302,8 @@ pub(crate) fn blastp_described_subjects(
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, rows, &[], joins).map_or_else(Vec::new, |group| {
-        group.described_subjects(num_descriptions, found_before)
+    blastp_report_group(sort, q_idx, rows, &[], &joins).map_or_else(Vec::new, |group| {
+        group.described_subjects(num_descriptions, found_before, joins)
     })
 }
 

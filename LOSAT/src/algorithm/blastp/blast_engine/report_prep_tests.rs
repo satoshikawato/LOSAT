@@ -5,9 +5,7 @@ use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
 /// as `prefetch_call` gives them to `report_values`.
 fn records(fasta: &[u8]) -> Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    let config = ReaderConfig::subject("BLASTP", true, false)
-        .with_parse_deflines(true)
-        .with_weak_subjects_answered(true);
+    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
     let mut source = FastaInputSource::from_bytes(fasta, config);
     let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
     crate::report::db_subject::parsed_records(

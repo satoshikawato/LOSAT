@@ -365,8 +365,8 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
 /// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
-/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
+/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it
+/// (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -1531,22 +1531,15 @@ mod tests {
     }
 
     // Two subject records of one name with and without an accession, or of one accession with
-    // and without a version, are read only by a run that writes the BLAST archive (outfmt 11),
-    // whose list of the `-subject` records answers them (`believed::duplicate_id`). A run that
-    // writes a search strategy keeps the deflines too, but its reports list only the first record
-    // in NCBI BLAST+ (outfmt 0 and 5): the reader refuses the family there, as the CLI's reader
-    // does (review 2 of line DBID item s7wk-a11, B1, 2026-12-05).
+    // and without a version, are read by every run: each report of NCBI BLAST+ shows each record
+    // as its scope reads it, which LOSAT's reports model, the archive's list
+    // (`report::db_subject::archive_listed`) and outfmt 0 and 5 among them (line DBID items
+    // s7wk-a11 and s7v, 2026-12-05; the Web writes outfmt 0, 6 and 7 with every run).
     #[test]
-    fn a_weak_id_family_is_read_only_for_the_archive() {
+    fn a_weak_id_family_is_read_by_every_run() {
         let families = [
-            (
-                ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
-                "with and without an accession",
-            ),
-            (
-                ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
-                "with and without a version",
-            ),
+            ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
+            ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
         ];
         let strategy = ["-export_search_strategy", "s.asn"];
         let protein = "MKVLAAGIVA";
@@ -1558,7 +1551,7 @@ mod tests {
         ] {
             let base = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
             let query = format!(">q\n{query}\n");
-            for (deflines, family) in families {
+            for deflines in families {
                 let subject = deflines
                     .map(|defline| format!(">{defline}\n{letters}\n"))
                     .concat();
@@ -1567,15 +1560,7 @@ mod tests {
                     &[][..],
                     &strategy,
                     &[&strategy[..], &["-outfmt", "5"]].concat(),
-                ] {
-                    let words = [&base[..], extra].concat();
-                    match register_inputs(&words, query, subject) {
-                        Err(error) => assert!(error.contains(family), "{words:?}: {error}"),
-                        Ok(read) => panic!("{words:?} read the family: {read:?}"),
-                    }
-                }
-                for extra in [
-                    &["-outfmt", "11"][..],
+                    &["-outfmt", "11"],
                     &[&strategy[..], &["-outfmt", "11"]].concat(),
                 ] {
                     let words = [&base[..], extra].concat();

@@ -713,7 +713,6 @@ impl<R: Read> FastaReader<R> {
                         self.config.role,
                         self.config.program,
                         self.config.program,
-                        self.config.weak_subjects_answered,
                     )
                 })
                 .flatten()

@@ -204,14 +204,11 @@ impl<'a> RoundSections<'a> {
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let [repeated, new] = crate::report::x_pairwise_par::two_part_lines(
-            group.hsps(),
+            group.hsps().map(|(_, hit)| hit),
             self.report.num_descriptions,
-            |hit: &&PairwiseHit| {
-                found_before
-                    .get(hit.hit.s_idx as usize)
-                    .copied()
-                    .unwrap_or(false)
-            },
+            |hit: &&PairwiseHit| hit.hit.s_idx,
+            |own| found_before.get(own as usize).copied().unwrap_or(false),
+            |previous, s_idx| self.joins(previous, s_idx),
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
         writeln!(writer)?;

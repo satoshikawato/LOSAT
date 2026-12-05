@@ -445,11 +445,9 @@ pub fn inputs_together(words: &[&str]) -> bool {
 }
 
 /// Whether the run of `words` writes the BLAST archive (outfmt 11) and whether it writes a search
-/// strategy file (`-export_search_strategy`), two facts the reader keeps apart: the Bioseqs of
-/// either show the whole records, as the command line's reader keeps them for either
-/// (`store::with_inputs`), and only the archive's list answers two subject records of one weak id
-/// family (`register_inputs`; review 2 of line DBID item s7wk-a11, B1, 2026-12-05). Neither for an
-/// argv that the CLI's parser rejects.
+/// strategy file (`-export_search_strategy`): the Bioseqs of either show the whole records, as the
+/// command line's reader keeps them for either (`store::with_inputs`). Neither for an argv that
+/// the CLI's parser rejects.
 pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
     parse_run(words).map_or_else(
         |_| losat::web_adapter::RecordFiles::default(),

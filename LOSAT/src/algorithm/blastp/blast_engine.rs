@@ -4995,9 +4995,6 @@ pub fn run(
             &settings,
             &mut *diagnostics,
             archive.is_some() || args.strategy.is_some(),
-            crate::blastinput::app::outfmt_answers_weak_subjects(
-                crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            ),
         ) {
             Ok(subjects) => subjects,
             Err(error) => {
@@ -5161,14 +5158,12 @@ fn open_out_file(args: &BlastpArgs) -> Result<Option<std::fs::File>> {
 /// The subjects of the command line's `-subject`, read where NCBI's handler of the
 /// database arguments reads them (`run`). `diagnostics` takes the reader's messages;
 /// `keep_deflines` is whether the BLAST archive or the search strategy is written (they need the
-/// deflines), `weak_subjects_answered` whether the run's report answers two records of one weak id
-/// family (`ReaderConfig::with_weak_subjects_answered`).
+/// deflines).
 fn read_cli_subjects(
     args: &BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn Write + Send),
     keep_deflines: bool,
-    weak_subjects_answered: bool,
 ) -> Result<SubjectSet<'static>> {
     use crate::blastinput::app;
     use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
@@ -5204,7 +5199,6 @@ fn read_cli_subjects(
         subject_file,
         ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
             .with_defline(keep_deflines)
-            .with_weak_subjects_answered(weak_subjects_answered)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());

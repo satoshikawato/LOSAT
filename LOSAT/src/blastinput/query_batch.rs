@@ -630,7 +630,7 @@ impl QueryScope {
             record: record.0,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
-            ids, &mut adder, "query", program, name, false,
+            ids, &mut adder, "query", program, name,
         ) {
             return Err(refusal);
         }

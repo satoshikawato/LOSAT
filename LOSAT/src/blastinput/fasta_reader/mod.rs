@@ -53,11 +53,6 @@ pub struct ReaderConfig {
     /// (`keep_defline`), and refuses what the archive cannot write as it reads
     /// (`refuse_range_in_archive`). The library API reads before it knows the formats.
     pub archive_known: bool,
-    /// Whether the run's report answers two `-subject` records of one accession with and without a
-    /// version, or of one name with and without an accession
-    /// (`app::ReportFormat::answers_weak_subjects`: the archive and the tables): the subject
-    /// reader leaves them to it (`believed::duplicate_id`).
-    pub weak_subjects_answered: bool,
 }
 
 impl ReaderConfig {
@@ -73,13 +68,6 @@ impl ReaderConfig {
     /// (`archive_known`).
     pub fn with_archive_unknown(mut self) -> Self {
         self.archive_known = false;
-        self
-    }
-
-    /// The reader of a run whose report answers two `-subject` records of one weak id family or
-    /// does not (`weak_subjects_answered`).
-    pub fn with_weak_subjects_answered(mut self, answered: bool) -> Self {
-        self.weak_subjects_answered = answered;
         self
     }
 
@@ -107,7 +95,6 @@ impl ReaderConfig {
             role: "query",
             keep_defline: false,
             archive_known: true,
-            weak_subjects_answered: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -129,7 +116,6 @@ impl ReaderConfig {
             role: "subject",
             keep_defline: false,
             archive_known: true,
-            weak_subjects_answered: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown

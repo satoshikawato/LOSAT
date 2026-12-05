@@ -778,7 +778,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 112] = [
+const REFUSED_ROWS: [RefusedRow; 124] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1751,6 +1751,105 @@ const REFUSED_ROWS: [RefusedRow; 112] = [
         ncbi_status: 134,
         ncbi_err: "double free or corruption",
         losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    // Review R-L2Q-4a H-1: a section with a self-hit or its query as the subject and a Seq-align of
+    // the other molecule's query whose merge NCBI cannot finish (in/l2q_u5.asn and in/l2q_u1.asn,
+    // BLASTN; in/l2q_bu5.asn, BLASTP): NCBI crashes (exit 139); LOSAT refuses before its first byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u5_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u5_2",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u5_3",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u5_4",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bu5_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bu5_2",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bu5_3",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bu5_4",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u1_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u1_2",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u1_3",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_u1_4",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
 ];
 

@@ -79,8 +79,10 @@ authoritative, current guidance for agent behavior in LOSAT.
      text and stops at its first line; exception 8); exception 9 is withdrawn (PD 1.38:
      `losat rpsbproc`'s failed writes are NCBI's, but a run that NCBI ends with exit 0
      ends with exit 6, PD 1.50); a closed pipe in the tools' outputs and messages
-     (`blastdbcmd`, `dustmasker`, ..., `blastdb_aliastool`, `blastdbcheck`) ends the
-     run at once with exit 6, and in the paths exception 10 lists as not yet so
+     (`blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`,
+     makeblastdb, `makembindex`, `makeprofiledb`, `rpsbproc`, `blastdb_aliastool`,
+     `blastdbcheck`) ends the run at once with exit 6, and in the paths exception 10
+     lists as not yet so
      (version/help texts among them) stops with exit 0 or ignores the closed pipe
      (exception 10); on a terminal, the command line's
      `blastn` draws a progress bar on the standard error while it searches with `-num_threads` 2

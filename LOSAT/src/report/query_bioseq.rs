@@ -160,16 +160,14 @@ impl FoundShown {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
-    /// Whether the query Bioseq that the scope of the run's searched query `query` finds for the
-    /// database sequence `ordinal` is that query's own (line RG item X7-3): the one Bioseq made
-    /// for the query (`made`), which `CAlnMix` tells apart from the others by its handle, so that
-    /// the query-anchored section of that query has it on both rows
-    /// (`query_anchored::Hsps::set_query_bioseq`).
-    pub fn finds_own(&self, query: usize, ordinal: u32) -> bool {
-        match (self.pairs.get(&(query, ordinal)), self.made.get(&query)) {
-            (Some(found), Some(Some(own))) => Arc::ptr_eq(found, own),
-            _ => false,
-        }
+    /// The query Bioseq of [`FoundShown::of`], with whether it is the searched query `query`'s
+    /// own (line RG item X7-3): the one Bioseq made for the query (`made`), which `CAlnMix` tells
+    /// apart from the others by its handle, so that the query-anchored section of that query has
+    /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
+        let found = self.pairs.get(&(query, ordinal))?;
+        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
+        Some((Arc::as_ref(found), own))
     }
 
     /// The view of a call whose queries are the run's searched queries from `first`: of these
@@ -484,12 +482,11 @@ impl<'a> FoundFrom<'a> {
         self.seen?.of(self.first + query, ordinal)
     }
 
-    /// Whether the query Bioseq that the scope of the call's query `query` finds for the
-    /// database sequence `ordinal` is that query's own (`FoundShown::finds_own`).
+    /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
+    /// (`FoundShown::of_with_own`).
     #[inline]
-    pub fn finds_own(&self, query: usize, ordinal: u32) -> bool {
-        self.seen
-            .is_some_and(|seen| seen.finds_own(self.first + query, ordinal))
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
+        self.seen?.of_with_own(self.first + query, ordinal)
     }
 
     /// Whether some reported sequence is found as a query (not only described as one,

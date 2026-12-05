@@ -5686,7 +5686,7 @@ fn post_process_hits_and_write(
         &subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
-        found_records,
+        (rows.as_ref(), found_records),
     )?;
     report_write::refuse_described_records(
         output_formats,

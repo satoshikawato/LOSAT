@@ -28,8 +28,9 @@ use std::sync::Arc;
 /// to 4 shows what LOSAT does not write as NCBI (`common::database::refuse_described_lines`), or
 /// when one of its query-anchored reports (outfmt 1 to 4) is a report that NCBI BLAST+ aborts: a
 /// query whose own record is one of the subjects (`-subject`) or whose own Bioseq NCBI's scope
-/// finds for a reported database sequence. `rows_of` renders the hits of a range of queries;
-/// `pairwise_hits` holds those of every query when the call made them already.
+/// finds for a reported database sequence (`rows`, `pairwise::Rows::found_at`). `rows_of` renders
+/// the hits of a range of queries; `pairwise_hits` holds those of every query when the call made
+/// them already.
 ///
 /// No NCBI counterpart: the refusal is LOSAT's (PD-LOSAT-NCBI-DEFECTS rule 3); NCBI writes bytes before
 /// the abort that depend on its buffers. It runs once per call, after `subject_titles` is made.
@@ -43,7 +44,10 @@ pub(super) fn refuse_anchored_reports(
     pairwise_hits: Option<&[PairwiseHit]>,
     subject_titles: &[Arc<[u8]>],
     rows_of: &dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
-    found: crate::report::pairwise::FoundRecords<'_>,
+    (rows, found): (
+        Option<&crate::algorithm::blastn::pairwise::Rows<'_>>,
+        crate::report::pairwise::FoundRecords<'_>,
+    ),
 ) -> Result<()> {
     // The query-anchored formats (outfmt 1 to 4, line RG T3b), before any format of the call is
     // written, as BLASTP's (`blast_engine::run_call`): a query whose own record is one of the
@@ -139,18 +143,18 @@ pub(super) fn refuse_anchored_reports(
         _ => None,
     });
     // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
-    // for a reported sequence (line RG item X7-3, `pairwise::Rows::finds_own`: that sequence's
-    // rows in the query's section are the query's, `anchored::AnchoredSequences`); asked only
-    // where the scope finds some reported sequence.
+    // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
+    // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,
+    // `anchored::AnchoredSequences`); asked only where the scope finds some reported sequence
+    // (`found`, the records of those sequences).
     let own_found = report
         .database_ordinals
-        .filter(|_| report.database_seen.any());
+        .and(rows)
+        .filter(|_| !found.is_empty());
     if let Some(view) = anchored_view {
         for (q_idx, record) in report.queries.iter().enumerate() {
             let is_query = |s_idx: u32| match own_found {
-                Some(ordinals) => ordinals
-                    .get(s_idx as usize)
-                    .is_some_and(|&ordinal| report.database_seen.finds_own(q_idx, ordinal)),
+                Some(rows) => rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own),
                 None => report
                     .subjects
                     .records()

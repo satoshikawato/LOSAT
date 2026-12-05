@@ -66,6 +66,11 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) query_batches: &'a [RangedBatch],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
+    /// Whether the scope of some query finds its Bioseq for a reported subject of the call
+    /// (`listed_titles`, `ListedTitles::seen`, `FoundFrom::any`), made once for the call: only
+    /// then do the query-anchored abort check of a database search and the readers of the found
+    /// subjects (`HeldLetters::recounted`) ask which.
+    pub(super) finds_queries: bool,
     pub(super) subject_records: &'a [FastaRecord],
     /// The `-subject` records whose ids `-parse_deflines` read, by subject index
     /// (`db_subject::parsed_records`; empty for a database search and without them).
@@ -1707,6 +1712,7 @@ pub(super) fn refuse_unreportable(
         query_batches,
         database,
         listed_titles,
+        finds_queries,
         subject_records,
         subject_titles,
         records_parsed,
@@ -1758,16 +1764,18 @@ pub(super) fn refuse_unreportable(
         )?;
     }
     // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
-    // for a reported subject (line RG item X7-3, `ListedTitles::found_is_own`: that subject's rows
+    // for a reported subject (line RG item X7-3, `ListedTitles::found_at`: that subject's rows
     // in the query's section are the query's, `HeldLetters::found_is_query`); asked only where
-    // the scope finds some reported subject.
+    // the scope finds some reported subject (`finds_queries`).
     let own_found = database
         .and(listed_titles.as_ref())
-        .filter(|titles| titles.seen().any());
+        .filter(|_| finds_queries);
     if let (Some(view), true) = (anchored_view, args.parse_deflines) {
         for (q_idx, record) in query_records.iter().enumerate() {
             let is_query = |s_idx: u32| match own_found {
-                Some(titles) => titles.found_is_own(q_idx, s_idx as usize),
+                Some(titles) => titles
+                    .found_at(q_idx, s_idx as usize)
+                    .is_some_and(|(_, own)| own),
                 None => subject_records.get(s_idx as usize).is_some_and(|subject| {
                     crate::report::query_anchored::subject_is_query_record(record, subject)
                 }),
@@ -2210,7 +2218,7 @@ pub(super) struct HeldLetters {
     found_records: Vec<crate::report::pairwise::FoundRecord>,
     /// The pairs of `found` whose found query is the call's query of the pair itself, ascending:
     /// its query-anchored section (outfmt 1 to 4) has that one Bioseq on both rows (line RG item
-    /// X7-3, `report::query_bioseq::FoundShown::finds_own`).
+    /// X7-3, `report::query_bioseq::FoundShown::of_with_own`).
     own: Vec<(u32, u32)>,
 }
 
@@ -2264,9 +2272,9 @@ impl HeldLetters {
     /// (deltablast's domain sequences from the domain database, `domain`, and the domain
     /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
-    /// query, `database::ListedTitles::found_at`, with whether that query is the call's query
-    /// itself, `found_is_own`; `None` where the scope finds no reported subject, so that other
-    /// calls pay one test; `described`: the records of the subjects whose
+    /// query, with whether that query is the call's query itself,
+    /// `database::ListedTitles::found_at`; `None` where the scope finds no reported subject, so
+    /// that other calls pay one test; `described`: the records of the subjects whose
     /// description lines write a found query's title, `database::ListedTitles::described_records`,
     /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
     /// (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc`

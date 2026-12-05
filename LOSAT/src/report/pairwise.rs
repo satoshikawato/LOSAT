@@ -5033,6 +5033,11 @@ impl<'a> FoundRecords<'a> {
         Self(records)
     }
 
+    /// Whether no reported subject is found (or described) as a query.
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The parsed subjects `parsed` (by subject index) as the report of the call's query `q_idx`
     /// reads them: borrowed where the scope of that query finds none of them, else a copy with
     /// the found queries' records in their places.

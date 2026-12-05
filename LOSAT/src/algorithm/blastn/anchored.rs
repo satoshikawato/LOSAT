@@ -12,7 +12,7 @@
 //!   (line RG item X7-3), that query's rows read the found Bioseq's letters and length
 //!   (`pairwise::Rows::found_at`, as outfmt 0's rows) and its label (`FoundRecords`, the records
 //!   that outfmt 0's description lines and headings read); a query's own Bioseq takes the query's
-//!   row (`pairwise::Rows::finds_own`).
+//!   row (`pairwise::Rows::found_at` tells which).
 //! - Masks: the query's `TMaskedQueryRegions` (`pairwise::Rows::query_masks`) and each subject's
 //!   masks of its HSP list with the query (`GetSubjectMasks`, `pairwise::Rows::subject_masks`).
 
@@ -27,7 +27,6 @@ use crate::report::query_anchored::{
     ReportSequences,
 };
 use crate::report::record::SubjectNames;
-use crate::report::shown_bioseq::FoundBioseq;
 
 /// What the sections of a BLASTN report read (module doc).
 pub(crate) struct AnchoredSequences<'a> {
@@ -70,7 +69,7 @@ pub(crate) fn shown_masks(
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
-    /// the query's own Bioseq (`pairwise::Rows::finds_own`, line RG item X7-3).
+    /// the query's own Bioseq (`pairwise::Rows::found_at`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SubjectNames::Records(records) => {
@@ -79,7 +78,9 @@ impl ReportSequences for AnchoredSequences<'_> {
                     _ => false,
                 }
             }
-            SubjectNames::Database { .. } => self.rows.finds_own(q_idx, s_idx),
+            SubjectNames::Database { .. } => {
+                self.rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
+            }
         }
     }
 
@@ -101,14 +102,17 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
-        let found = self.rows.found_at(q_idx, s_idx).map(FoundBioseq::letters);
+        let found = self
+            .rows
+            .found_at(q_idx, s_idx)
+            .map(|(found, _)| found.letters());
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let len = found.map_or_else(|| self.subjects.len(s_idx), <[u8]>::len);
         let end = (to as usize + 1 - shift).min(len);
         let start = (from as usize - shift).min(end);
         match found {
-            // The found query's letters, upper case (`FoundBioseq::letters`).
+            // The found query's letters, upper case (`shown_bioseq::FoundBioseq::letters`).
             Some(found) => out.extend_from_slice(&found[start..end]),
             None => out.extend(self.subjects.upper_letters(s_idx, start, end)),
         }
@@ -120,7 +124,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// likewise (line RG item X7-3). A subject's own letters hold every row.
     fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
         let size = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
-        if let Some(found) = self.rows.found_at(q_idx, s_idx) {
+        if let Some((found, _)) = self.rows.found_at(q_idx, s_idx) {
             return Some(size(found.letters().len()));
         }
         let s_idx = s_idx as usize;

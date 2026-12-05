@@ -2249,23 +2249,16 @@ impl ListedTitles<'_> {
 
     /// The query Bioseq that the scope of the call's query `query` finds for the subject of rank
     /// `rank` (`seen`), whose letters and record its reports read in the subject's place (line RG
-    /// item X7-2b, `report_prep::HeldLetters`).
+    /// item X7-2b, `report_prep::HeldLetters`), with whether it is that query's own
+    /// (`FoundFrom::of_with_own`): its query-anchored section (outfmt 1 to 4) has that Bioseq on
+    /// both rows (line RG item X7-3).
     pub(super) fn found_at(
         &self,
         query: usize,
         rank: usize,
-    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
-        self.seen().of(query, *self.listed.ordinals.get(rank)?)
-    }
-
-    /// Whether the query Bioseq that the scope of the call's query `query` finds for the subject
-    /// of rank `rank` is that query's own (`FoundFrom::finds_own`): its query-anchored section
-    /// (outfmt 1 to 4) has that Bioseq on both rows (line RG item X7-3).
-    pub(super) fn found_is_own(&self, query: usize, rank: usize) -> bool {
-        self.listed
-            .ordinals
-            .get(rank)
-            .is_some_and(|&ordinal| self.seen().finds_own(query, ordinal))
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        self.seen()
+            .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
@@ -2301,7 +2294,7 @@ impl ListedTitles<'_> {
     /// display id names (`described_subject`, X7-3).
     fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
         match self.found_at(query, rank) {
-            Some(bioseq) => Some(Arc::clone(&bioseq.record)),
+            Some((bioseq, _)) => Some(Arc::clone(&bioseq.record)),
             None => self.described_subject(query, rank).map(Arc::new),
         }
     }

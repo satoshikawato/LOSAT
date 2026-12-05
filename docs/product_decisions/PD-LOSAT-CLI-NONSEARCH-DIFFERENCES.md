@@ -336,8 +336,8 @@ BLAST+.
    Q-RGCUT, option A (a failed run ends with an exit status other than 0), which is later than the
    Owner's Q-T8b-N2=A of 2026-11-28 above and applies to the program as to the others, with no
    switch of its own; a run that posts nothing to a failing `-logfile`, and a failing standard error
-   without `-logfile`, end as above. The search programs' own `-logfile` ends with exit code 0
-   in version 1.53 (line RG-T item W2c did not change it).
+   without `-logfile`, end as above. The search programs' own `-logfile` is not yet so: a failed
+   write there ends with exit code 0, as NCBI's does (line RG-T item W2i).
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
    closed (`>&-`), NCBI's first write to `cout` fails: outfmt 0 reports `BLAST failed to

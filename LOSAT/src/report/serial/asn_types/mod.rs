@@ -50,6 +50,8 @@ pub(crate) use crate::report::serial::asn_input::{Encoding, StringKind};
 pub(crate) use read::{read_ber_document, read_document, Post, ReadError};
 pub(crate) use typed::NestPart;
 
+use crate::report::serial::encoder::StackStep;
+
 /// `Member::flags`: an OPTIONAL member (`->SetOptional()`).
 pub(crate) const OPTIONAL: u8 = 1;
 /// `Member::flags`: a member with a DEFAULT (`SetDefault`; NCBI reads it as optional).
@@ -340,6 +342,39 @@ pub(crate) fn class_named(root: u16, name: &[u8]) -> Option<u16> {
         }
     }
     None
+}
+
+/// Whether `class` is the type of `root` or of a value on the way from it down the steps `steps`
+/// (a member or variant by its name, an element of a list; aliases followed): the types of the
+/// values that NCBI's reader has open at the end of the steps, whose type information it has
+/// built (`read::TypedReader::surely_built`).
+pub(crate) fn on_path(root: u16, steps: &[StackStep<'_>], class: u16) -> bool {
+    let mut ty = root;
+    let mut steps = steps.iter();
+    loop {
+        loop {
+            if ty == class {
+                return true;
+            }
+            match type_info(ty).kind {
+                Kind::Alias(target) => ty = target,
+                _ => break,
+            }
+        }
+        let next = match (steps.next(), &type_info(ty).kind) {
+            (Some(StackStep::Member(name)), Kind::Sequence(span) | Kind::Choice(span)) => span
+                .members()
+                .iter()
+                .find(|member| member.name.is(name.as_bytes()))
+                .map(|member| member.ty),
+            (Some(StackStep::Element), Kind::List { element, .. }) => Some(*element),
+            _ => None,
+        };
+        match next {
+            Some(next) => ty = next,
+            None => return false,
+        }
+    }
 }
 
 /// The type `ty` with its aliases followed.

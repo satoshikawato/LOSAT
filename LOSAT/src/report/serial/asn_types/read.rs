@@ -59,7 +59,9 @@ use crate::report::serial::asn_input::{
     throw_error, utf8_tag_message, EnumItems, Fail, Input, Items, Names, StringKind, StringPost,
     TextInput, Utf8TagOnce, R,
 };
-use crate::report::serial::asn_text_reader::{AsnSource, PointerType, ReplacedSink, SliceSource};
+use crate::report::serial::asn_text_reader::{
+    AsnSource, OtherPointer, PointerType, ReplacedSink, SliceSource,
+};
 use crate::report::serial::encoder::{object_stack_trace, ReplacedChar, StackStep, StreamPosition};
 use crate::report::serial::object_frame::{
     frame_info, frame_name, update_delayed_buffer_frame_end, FrameKind, CLASS_NOT_FOUND,
@@ -434,6 +436,69 @@ impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
     pub(crate) fn skip_raw_spaces_and_peek(&mut self) -> Option<u8> {
         self.reader.inp.skip_raw_spaces_and_peek()
     }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+    /// `ReadPointer` of an empty `CRef<>` to a value of the type `declared`, inside an object that
+    /// a hand grammar reads over the same input (`rpsbproc::archive`): false for `NULL`, true for
+    /// a value of `declared`, written as it is or after `:` and the name of `declared`, which the
+    /// hand grammar reads. The other forms are the typed reader's (`TypedReader::begin_pointer`),
+    /// below the object's root `root` and the steps to the pointer (`steps`, made only for
+    /// them, `read_typed_member`): `@n` is NCBI's error, and a value of another type is read as
+    /// NCBI reads it, or refused (`TypedReader::other_type`).
+    #[inline]
+    pub(crate) fn pointer(
+        &mut self,
+        declared: u16,
+        root: u16,
+        steps: impl FnOnce() -> Vec<StackStep<'static>>,
+    ) -> std::result::Result<bool, ReadError> {
+        match self.reader.pointer_type(declared) {
+            Ok(PointerType::Null) => Ok(false),
+            Ok(PointerType::This) => Ok(true),
+            Ok(kind) => self.other_pointer(kind, declared, root, steps()),
+            Err(fail) => Err(ReadError::from(fail)),
+        }
+    }
+
+    /// [`pointer`](Self::pointer) of `@n` or `:Type`. The named frame of `:declared` ends at once:
+    /// the hand grammar reads the value (its posts name no named frame, `stack_trace`), and the
+    /// text stream's `ReadOtherPointerEnd` reads nothing.
+    #[cold]
+    #[inline(never)]
+    fn other_pointer(
+        &mut self,
+        kind: PointerType,
+        declared: u16,
+        root: u16,
+        steps: Vec<StackStep<'static>>,
+    ) -> std::result::Result<bool, ReadError> {
+        self.read_typed_member(root, steps, |r| {
+            match r.begin_other_pointer(kind, declared, false)? {
+                Pointee::Null => Ok(false),
+                Pointee::This => Ok(true),
+                Pointee::Other => r.pop(Ok(true)),
+            }
+        })
+    }
+
+    /// `:name` where a value of the type `declared` belongs, met by a hand grammar that has taken
+    /// the name (`asn_text_reader::OtherPointer`): read on by the typed reader below `root` and
+    /// the pointer's steps (`TypedReader::other_type`), which ends with NCBI's error or LOSAT's
+    /// refusal.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn other_type(&mut self, root: u16, other: OtherPointer) -> ReadError {
+        let OtherPointer {
+            name,
+            declared,
+            steps,
+        } = other;
+        let read = self.read_typed_member(root, steps, |r| {
+            r.built.note(declared);
+            Err::<(), _>(r.other_type(&name, super::type_info(declared).name(), false))
+        });
+        read.expect_err("a value of another type fails")
+    }
 }
 
 impl<S: AsnSource> ObjectStream<BerReader<S>> {
@@ -532,7 +597,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
     /// One value of the type `ty` at the stream's position, inside an object that a hand grammar
     /// reads over the same input (rpsbproc's archive reader, `rpsbproc::archive`), which does not
     /// use it. NCBI reads the whole object with its typed reader; the value is read as that
-    /// reader reads it, below the object's named frame (`root`, its type's name) and the member
+    /// reader reads it, below the object's named frame (`root`, its type) and the member
     /// and element frames of `steps`, which its posts' stack traces name (`TypedReader::outer`),
     /// and is not kept (`TypedReader::keep`: only the values that a hook reads are). The frames
     /// of the classes and containers around it (which show in no trace) are not there: a failure
@@ -541,7 +606,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
     pub(crate) fn read_value(
         &mut self,
         ty: u16,
-        root: &'static str,
+        root: u16,
         steps: Vec<StackStep<'static>>,
     ) -> std::result::Result<(), ReadError> {
         self.read_typed_member(root, steps, |r| r.read_value(ty, false).map(drop))
@@ -555,7 +620,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
     /// (`TypedReader::text_kept`) are returned.
     pub(crate) fn read_typed_member<T>(
         &mut self,
-        root: &'static str,
+        root: u16,
         steps: Vec<StackStep<'static>>,
         read: impl FnOnce(&mut TypedReader<I, P>) -> R<T>,
     ) -> std::result::Result<T, ReadError> {
@@ -609,10 +674,10 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
     unkept: Vec<u8>,
-    /// The object around a value that a hand grammar reads (`ObjectStream::read_value`): the
-    /// name of its root and the steps to the value, which come before the frames in a stack
-    /// trace (`stack_trace`).
-    outer: Option<(&'static str, Vec<StackStep<'static>>)>,
+    /// The object around a value that a hand grammar reads (`ObjectStream::read_value`): its
+    /// root type and the steps to the value, which come before the frames in a stack trace
+    /// (`stack_trace`), and whose types NCBI's reader has built (`surely_built`).
+    outer: Option<(u16, Vec<StackStep<'static>>)>,
     /// The values being read, outermost first (`Open`): NCBI's recursion of `ReadObject` as a list
     /// on the heap, so that a value nested to any depth is read in LOSAT's own stack.
     open: Vec<Open>,
@@ -1094,11 +1159,21 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// its process has read before does not show, and refused elsewhere (`other_type`).
     #[inline(always)]
     pub(super) fn begin_pointer(&mut self, declared: u16, skip: bool) -> R<Pointee> {
-        match self.inp.read_pointer_type()? {
+        match self.pointer_type(declared)? {
             PointerType::Null => Ok(Pointee::Null),
             PointerType::This => Ok(Pointee::This),
             other => self.begin_other_pointer(other, declared, skip),
         }
+    }
+
+    /// `ReadPointerType` of a `CRef<>` to a value of the type `declared`, whose type information
+    /// NCBI's `ReadPointer` is given (`CPointerTypeInfo::GetPointedType` builds it, `Built`): the
+    /// start of every pointer that LOSAT reads, by this reader or a hand grammar beside it
+    /// (`ObjectStream::pointer`).
+    #[inline(always)]
+    fn pointer_type(&mut self, declared: u16) -> R<PointerType> {
+        self.built.note(declared);
+        self.inp.read_pointer_type()
     }
 
     /// [`begin_pointer`](Self::begin_pointer) of an object index (`@n`) or a value of a named type
@@ -1156,21 +1231,33 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// (`SkipPointer` skips a class it knows and stops at another) and the other streams
     /// (makeblastdb and search-strategy import print the exception's own text, so
     /// `own_serial_message` is false there) are LOSAT's refusal.
+    ///
+    /// rpsbproc ends its input at any exception of its reader and prints nothing of it
+    /// (`Names::ends_at_any_exception`): what shows is what NCBI posts while it reads the value,
+    /// which LOSAT gives where NCBI's process has surely built the class (`surely_built`; the
+    /// value is read below the hand grammar's root, `outer`) and refuses elsewhere when the read
+    /// posts (NCBI rpsbproc 0.5.1: a `:Seq-id` value with a bad byte where a `Seqdesc` belongs,
+    /// after a Seq-id was read, posts it; `:Nope` posts nothing).
     #[cold]
     #[inline(never)]
     fn other_type(&mut self, name: &[u8], declared: &str, skip: bool) -> Fail {
         if skip || !self.names.own_serial_message || self.posts.other.is_some() {
             return self.other_type_refusal(name, declared);
         }
-        let Some(class) = super::class_named(self.root, name) else {
+        let root = self.outer.as_ref().map_or(self.root, |(root, _)| *root);
+        let Some(class) = super::class_named(root, name) else {
             return Fail::serial(NcbiException::new(
                 CLASS_NOT_FOUND,
                 format!("class not found: {}", String::from_utf8_lossy(name)),
             ));
         };
-        self.posts.other = Some(false);
+        let ends = self.names.ends_at_any_exception;
+        let given = ends && self.surely_built(class);
+        if !given {
+            self.posts.other = Some(false);
+        }
         let read = self.read_other(class);
-        let posted = self.posts.other.take() == Some(true);
+        let posted = !given && self.posts.other.take() == Some(true);
         match read {
             // NCBI's posts there depend on its registry: the refusal is LOSAT's alone (the posts
             // were not given, `Posts`).
@@ -1181,8 +1268,22 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 "incompatible member type",
             ),
             Err(fail @ Fail::Serial(_)) => fail,
+            Err(fail) if ends && !matches!(fail, Fail::Unsupported(_)) => fail,
             Err(_) => self.other_type_refusal(name, declared),
         }
+    }
+
+    /// Whether NCBI's process has surely built the type information of the class `class`, so that
+    /// its `MapType` finds it: a class that a pointer read before was given (`Built`), or the
+    /// type of a value open around the read, in its frames or on the steps of the hand grammar
+    /// around them (`outer`, `super::on_path`).
+    fn surely_built(&self, class: u16) -> bool {
+        self.built.has(class)
+            || self.frames.iter().any(|frame| frame.ty == class)
+            || self
+                .outer
+                .as_ref()
+                .is_some_and(|(root, steps)| super::on_path(*root, steps, class))
     }
 
     /// The value of the class `class` after `:name` (`other_type`): read in a named frame of the
@@ -2002,7 +2103,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
 /// and steps come first, and every frame adds its step.
 fn stack_trace(
     frames: &[Frame],
-    outer: &Option<(&'static str, Vec<StackStep<'static>>)>,
+    outer: &Option<(u16, Vec<StackStep<'static>>)>,
 ) -> String {
     let step = |frame: &Frame| match frame.kind {
         FrameKind::ClassMember | FrameKind::ChoiceVariant => {
@@ -2013,7 +2114,7 @@ fn stack_trace(
     };
     match outer {
         Some((root, steps)) => object_stack_trace(
-            root,
+            super::type_info(*root).name(),
             steps.iter().copied().chain(frames.iter().filter_map(step)),
         ),
         None => object_stack_trace(
@@ -2036,7 +2137,7 @@ fn stack_trace(
 fn posted(
     post: StringPost<'_>,
     frames: &[Frame],
-    outer: &Option<(&'static str, Vec<StackStep<'static>>)>,
+    outer: &Option<(u16, Vec<StackStep<'static>>)>,
     utf8_once: &mut Utf8TagOnce,
     posts: &mut dyn PostSink,
     trace: &mut Option<String>,

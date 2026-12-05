@@ -187,6 +187,10 @@ pub(crate) struct Names {
     /// (psiblast's and tblastn's "Unrecognized format for PSSM", `CPsiBlastArgs`), so that what
     /// the exception says does not show (`read::TypedReader::other_type`).
     pub(crate) own_serial_message: bool,
+    /// Whether the program ends its input at any exception of the read and prints nothing of it
+    /// (rpsbproc), so that what NCBI posts while it reads is all that shows of a value of another
+    /// type than the declared one (`read::TypedReader::other_type`).
+    pub(crate) ends_at_any_exception: bool,
 }
 
 impl Names {
@@ -198,6 +202,7 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: true,
+        ends_at_any_exception: false,
     };
     /// A profile file of makeprofiledb (`-in`, ASN.1 text or `-binary`). makeprofiledb prints the
     /// exception's own text, so `:OtherType` depends on the types its process has met before.
@@ -208,6 +213,7 @@ impl Names {
         allocator: "makeprofiledb",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// Binary definition lines (`ASN1_BlastDefLine` user object) of makeprofiledb.
     pub(crate) const BINARY_DEFLINES: Names = Names {
@@ -217,6 +223,7 @@ impl Names {
         allocator: "makeprofiledb",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// A mask data file of makeblastdb's `-mask_data`.
     pub(crate) const MASK: Names = Names {
@@ -226,6 +233,7 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// A Seq-entry or Bioseq-set of makeblastdb's `-input_type asn1_txt` / `asn1_bin`.
     pub(crate) const BIOSEQ: Names = Names {
@@ -235,6 +243,7 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// Binary definition lines (`ASN1_BlastDefLine`) of a Bioseq.
     pub(crate) const DEFLINE_HEADER: Names = Names {
@@ -244,15 +253,20 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// The input of `losat rpsbproc`: `Blast4-archive` objects in ASN.1 text (`rpsbproc::archive`).
+    /// NCBI's rpsbproc catches every exception of its reader, ends the input there and prints
+    /// none of it.
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:780-792
     pub(crate) const ARCHIVE: Names = Names {
         document: "archive",
         reader: "rpsbproc",
         input: "input",
         allocator: "NCBI's rpsbproc",
         one_stream: false,
-        own_serial_message: false,
+        own_serial_message: true,
+        ends_at_any_exception: true,
     };
     /// The bytes of a delayed member that a writer reads again (`CDelayBuffer::Update`). The read
     /// that kept them took them whole, so no length passes their end.
@@ -263,6 +277,7 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// A search strategy file of `-import_search_strategy` (`report::archive::read::import`). The
     /// import has no message of its own for a `CSerialException`: a value of another class
@@ -275,6 +290,7 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: false,
+        ends_at_any_exception: false,
     };
     /// A BLAST archive of blast_formatter's `-archive` (`report::archive::read`). blast_formatter
     /// reports every `CSerialException` of the read as "Invalid input format for BLAST Archive."
@@ -288,6 +304,7 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: true,
         own_serial_message: true,
+        ends_at_any_exception: false,
     };
     /// The documents of the tests of the readers.
     #[cfg(test)]
@@ -298,6 +315,7 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: true,
+        ends_at_any_exception: false,
     };
 }
 

@@ -1018,8 +1018,8 @@ fn bad_char_posts_below_first_level_keep_ncbi_trace() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:699-725
-// NCBI reference (598d8ae6): c++/src/serial/stdtypes.cpp:747-755
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1606-1646
 // First-level archive OPTIONAL|REF members and refs:true lists accept `:Type` prefixes (matching
 // the expected ASN.1 type, without adding an extra frame to Bad-char traces) and `NULL`, while
 // rejecting wrong `:Type` names, `@N` object references, and `NULL` on mandatory REF members.

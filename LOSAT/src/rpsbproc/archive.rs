@@ -655,30 +655,55 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     #[cold]
     #[inline(never)]
     fn typed_member(&mut self, parent: u16, at: &Frame<'_>) -> Result<()> {
-        let name = at.name().expect("a member or variant is being read");
-        let ty = asn_types::members(parent)[asn_types::member_index(parent, name)].ty;
-        let root = self.r().root;
-        match self.objects.read_value(ty, root, at.steps()) {
+        let ty = Self::member_type(parent, at);
+        match self.objects.read_value(ty, named::BLAST4_ARCHIVE, at.steps()) {
             Ok(()) => Ok(()),
-            Err(ReadError::Unsupported(what)) => Err(self.r().not_supported(&format!(
-                "an archive value that LOSAT's reader does not read ({what})"
-            ))),
-            // Only the kind of this error is read: `next_archive` ends the input at a format
-            // error without a message, as NCBI's rpsbproc ends it at any exception of its reader,
-            // which it catches whatever its class, so this text is never shown.
-            Err(_) => Err(self.r().error("the typed reader failed")),
+            Err(error) => Err(self.typed_failure(error)),
         }
     }
 
-    /// An OPTIONAL `CRef<>` member delegated to `typed_member`: reads the pointer prefix first
-    /// (`NULL` leaves the member unset; `:expected_type` reads the value).
-    fn typed_optional_ref(
-        &mut self,
-        parent: u16,
-        at: &Frame<'_>,
-        expected_type: &str,
-    ) -> Result<()> {
-        if self.r().read_pointer(expected_type)? {
+    /// The type of the member or variant of the frame `at` of the SEQUENCE or CHOICE `parent`.
+    fn member_type(parent: u16, at: &Frame<'_>) -> u16 {
+        let name = at.name().expect("a member or variant is being read");
+        asn_types::members(parent)[asn_types::member_index(parent, name)].ty
+    }
+
+    /// The archive's error for a failure of the typed reader: LOSAT's refusal, or the end of the
+    /// input for any other (`next_archive` ends it at a format error without a message, as
+    /// NCBI's rpsbproc ends it at any exception of its reader, which it catches whatever its
+    /// class, so this text is never shown).
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:780-792
+    #[cold]
+    #[inline(never)]
+    fn typed_failure(&mut self, error: ReadError) -> AsnTextError {
+        match error {
+            ReadError::Unsupported(what) => self.r().not_supported(&format!(
+                "an archive value that LOSAT's reader does not read ({what})"
+            )),
+            _ => self.r().error("the typed reader failed"),
+        }
+    }
+
+    /// `ReadPointer` of the `CRef<>` to a value of the type `declared` (the table's index) that
+    /// the member or element of the frame `at` holds: false for `NULL`, true for its value, which
+    /// the caller reads. `@n` and a value of another type are the typed reader's
+    /// (`ObjectStream::pointer`): the end of the input after what NCBI posts there, or LOSAT's
+    /// refusal.
+    #[inline]
+    fn pointer(&mut self, declared: u16, at: &Frame<'_>) -> Result<bool> {
+        match self
+            .objects
+            .pointer(declared, named::BLAST4_ARCHIVE, || at.steps())
+        {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.typed_failure(error)),
+        }
+    }
+
+    /// An OPTIONAL `CRef<>` member delegated to `typed_member`: its pointer first (`NULL` leaves
+    /// the member unset).
+    fn typed_optional_ref(&mut self, parent: u16, at: &Frame<'_>) -> Result<()> {
+        if self.pointer(Self::member_type(parent, at), at)? {
             self.typed_member(parent, at)?;
         }
         Ok(())
@@ -702,7 +727,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     fn seq_id(&mut self, at: &Frame<'_>) -> Result<ParsedSeqId> {
         let (r, posts) = self.reader_and_posts();
-        r.seq_id(at, posts)
+        let mut other = None;
+        let id = r.seq_id(at, posts, &mut other);
+        match other {
+            None => id,
+            Some(other) => {
+                let error = self.objects.other_type(named::BLAST4_ARCHIVE, other);
+                Err(self.typed_failure(error))
+            }
+        }
     }
 
     fn object_id(&mut self, at: &Frame<'_>) -> Result<ObjectId> {
@@ -814,7 +847,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.string(at)?;
                 }
                 5 => {
-                    if self.r().read_pointer("Blast4-parameters")? {
+                    if self.pointer(named::BLAST4_PARAMETERS, at)? {
                         search.has_algorithm_options = true;
                         let (matrix, evalue) = self.parameters(at, true)?;
                         search.matrix_name = matrix;
@@ -822,7 +855,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                 }
                 _ => {
-                    if self.r().read_pointer("Blast4-parameters")? {
+                    if self.pointer(named::BLAST4_PARAMETERS, at)? {
                         self.parameters(at, false)?;
                     }
                 }
@@ -851,7 +884,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let (mut matrix, mut evalue) = (None, None);
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
-            if !self.r().read_pointer("Blast4-parameter")? {
+            if !self.pointer(named::BLAST4_PARAMETER, items.at())? {
                 if track_null {
                     if matrix.is_none() {
                         matrix = Some(ParamValue::NullElement);
@@ -936,20 +969,16 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             let at = members.at();
             match index {
                 0 => {
-                    if self.r().read_pointer("Seq-align-set")? {
+                    if self.pointer(named::SEQ_ALIGN_SET, at)? {
                         results.alignments = Some(self.seq_align_set(at)?);
                     }
                 }
-                1 => self.typed_optional_ref(
-                    named::BLAST4_GET_SEARCH_RESULTS_REPLY,
-                    at,
-                    "Blast4-phi-alignments",
-                )?,
+                1 => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
                 2 => {
                     let mut masks = Vec::new();
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Blast4-mask")? {
+                        if self.pointer(named::BLAST4_MASK, items.at())? {
                             masks.push(self.blast4_mask(items.at())?);
                         } else {
                             masks.push(Mask {
@@ -965,7 +994,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 3 => {
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if !self.r().read_pointer("Blast4-ka-block")? {
+                        if !self.pointer(named::BLAST4_KA_BLOCK, items.at())? {
                             continue;
                         }
                         let mut members = self
@@ -993,16 +1022,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                     self.r().end_block()?;
                 }
-                5 => self.typed_optional_ref(
-                    named::BLAST4_GET_SEARCH_RESULTS_REPLY,
-                    at,
-                    "PssmWithParameters",
-                )?,
-                _ => self.typed_optional_ref(
-                    named::BLAST4_GET_SEARCH_RESULTS_REPLY,
-                    at,
-                    "Blast4-simple-results",
-                )?,
+                5 => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
+                _ => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
             }
         }
         Ok(results)
@@ -1016,7 +1037,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 locations = true;
                 let mut items = self.r().begin_list(members.at())?;
                 while self.r().next_item(&mut items)? {
-                    let location = if self.r().read_pointer("Seq-loc")? {
+                    let location = if self.pointer(named::SEQ_LOC, items.at())? {
                         self.mask_location(items.at())?
                     } else {
                         MaskLocation::NullElement("a NULL Seq-loc in Blast4-mask.locations")
@@ -1052,7 +1073,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 let mut saw_null = false;
                 let mut items = self.r().begin_list(&variant)?;
                 while self.r().next_item(&mut items)? {
-                    if self.r().read_pointer("Seq-interval")? {
+                    if self.pointer(named::SEQ_INTERVAL, items.at())? {
                         ids.push(self.seq_interval(items.at())?);
                     } else {
                         saw_null = true;
@@ -1089,7 +1110,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 1 => to = Some(self.r().uint4()?),
                 2 => strand = Some(self.r().enumerated(&NA_STRAND)?.1),
                 3 => id = Some(self.seq_id(members.at())?),
-                _ => self.typed_optional_ref(named::SEQ_INTERVAL, members.at(), "Int-fuzz")?,
+                _ => self.typed_optional_ref(named::SEQ_INTERVAL, members.at())?,
             }
         }
         match (from, to, id) {
@@ -1127,7 +1148,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         match index {
                             2 => {
-                                if self.r().read_pointer("Seq-id")? {
+                                if self.pointer(named::SEQ_ID, items.at())? {
                                     self.seq_id(items.at())?;
                                 }
                             }
@@ -1138,7 +1159,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                                 self.r().enumerated(&NA_STRAND)?;
                             }
                             _ => {
-                                if self.r().read_pointer("Score")? {
+                                if self.pointer(named::SCORE, items.at())? {
                                     let mut scratch = Align::scratch();
                                     self.align_score(items.at(), &mut scratch)?;
                                 }
@@ -1170,7 +1191,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
             let first = align.segs.is_empty();
-            if !self.r().read_pointer("Std-seg")? {
+            if !self.pointer(named::STD_SEG, items.at())? {
                 if matches!(align.query_id, QueryRowId::Missing) {
                     align.query_id = QueryRowId::NullElement("a NULL Std-seg in Seq-align.segs");
                 }
@@ -1199,7 +1220,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         let mut id_items = self.r().begin_list(members.at())?;
                         let mut count = 0usize;
                         while self.r().next_item(&mut id_items)? {
-                            if self.r().read_pointer("Seq-id")? {
+                            if self.pointer(named::SEQ_ID, id_items.at())? {
                                 let id = self.seq_id(id_items.at())?;
                                 if count == 0 && matches!(align.query_id, QueryRowId::Missing) {
                                     align.query_id = QueryRowId::Id(id);
@@ -1225,7 +1246,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                             let wanted = count == 0
                                 && !ids_found
                                 && matches!(align.query_id, QueryRowId::Missing);
-                            if !self.r().read_pointer("Seq-loc")? {
+                            if !self.pointer(named::SEQ_LOC, loc_items.at())? {
                                 if wanted {
                                     align.query_id =
                                         QueryRowId::NullElement("a NULL Seq-loc in Std-seg.loc");
@@ -1259,7 +1280,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         let mut scratch = Align::scratch();
                         let mut score_items = self.r().begin_list(members.at())?;
                         while self.r().next_item(&mut score_items)? {
-                            if self.r().read_pointer("Score")? {
+                            if self.pointer(named::SCORE, score_items.at())? {
                                 self.align_score(score_items.at(), &mut scratch)?;
                             }
                         }
@@ -1313,7 +1334,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         0 => point = Some(self.r().uint4()?),
                         1 => strand = Some(self.r().enumerated(&NA_STRAND)?.1),
                         2 => id = Some(self.seq_id(members.at())?),
-                        _ => self.typed_optional_ref(named::SEQ_POINT, members.at(), "Int-fuzz")?,
+                        _ => self.typed_optional_ref(named::SEQ_POINT, members.at())?,
                     }
                 }
                 let (Some(point), Some(id)) = (point, id) else {
@@ -1333,7 +1354,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     fn messages(&mut self, at: &Frame<'_>) -> Result<()> {
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
-            if !self.r().read_pointer("Blast4-error")? {
+            if !self.pointer(named::BLAST4_ERROR, items.at())? {
                 continue;
             }
             let mut members = self.r().begin_members(items.at(), &["code", "message"])?;
@@ -1364,12 +1385,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             let at = members.at();
             match index {
                 0 => {
-                    if self.r().read_pointer("Object-id")? {
+                    if self.pointer(named::OBJECT_ID, at)? {
                         self.object_id(at)?;
                     }
                 }
                 1 => {
-                    if self.r().read_pointer("Dbtag")? {
+                    if self.pointer(named::DBTAG, at)? {
                         let (r, posts) = self.reader_and_posts();
                         r.dbtag(at, posts)?;
                     }
@@ -1384,13 +1405,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.string(at)?;
                 }
                 5 => {
-                    if self.r().read_pointer("Date")? {
+                    if self.pointer(named::DATE, at)? {
                         let (r, posts) = self.reader_and_posts();
                         r.date(at, posts)?;
                     }
                 }
                 6 => {
-                    if self.r().read_pointer("Seq-descr")? {
+                    if self.pointer(named::SEQ_DESCR, at)? {
                         let mut ignored = Query::default();
                         self.seq_descr(at, &mut ignored, false)?;
                     }
@@ -1399,7 +1420,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let mut list = Vec::new();
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if !self.r().read_pointer("Seq-entry")? {
+                        if !self.pointer(named::SEQ_ENTRY, items.at())? {
                             list.push(SeqEntry::Null);
                             continue;
                         }
@@ -1431,7 +1452,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 0 => {
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Seq-id")? {
+                        if self.pointer(named::SEQ_ID, items.at())? {
                             let id = self.seq_id(items.at())?;
                             query.ids.push(id);
                         } else {
@@ -1444,7 +1465,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     ids = true;
                 }
                 1 => {
-                    if self.r().read_pointer("Seq-descr")? {
+                    if self.pointer(named::SEQ_DESCR, at)? {
                         self.seq_descr(at, &mut query, true)?;
                     }
                 }
@@ -1482,9 +1503,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let annot_list_ty = member::bioseq::ANNOT.ty;
         let annot_data_idx = member::seq_annot::DATA.index();
         let ftable_idx = member::seq_annot::data::FTABLE.index();
-        let root = self.r().root;
         let mut found = AnnotTitle::None;
-        let read = self.objects.read_typed_member(root, at.steps(), |r| {
+        let read = self.objects.read_typed_member(named::BLAST4_ARCHIVE, at.steps(), |r| {
             r.list(annot_list_ty, |r, elem| {
                 let Some(annot_ty) = elem else {
                     if matches!(found, AnnotTitle::None) {
@@ -1513,12 +1533,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         });
         match read {
             Ok(()) => Ok(found),
-            Err(ReadError::Unsupported(what)) => Err(self.r().not_supported(&format!(
-                "an archive value that LOSAT's reader does not read ({what})"
-            ))),
-            // Same as `typed_member`: `next_archive` treats any format error as the end of the
-            // input, as NCBI's rpsbproc catches any exception of its reader.
-            Err(_) => Err(self.r().error("the typed reader failed")),
+            Err(error) => Err(self.typed_failure(error)),
         }
     }
 
@@ -1533,7 +1548,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
             count += 1;
-            if !self.r().read_pointer("Seqdesc")? {
+            if !self.pointer(named::SEQDESC, items.at())? {
                 if track_null {
                     query
                         .null_element
@@ -1592,7 +1607,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     data_seen = true;
                     let mut items = self.r().begin_list(members.at())?;
                     while self.r().next_item(&mut items)? {
-                        if !self.r().read_pointer("User-field")? {
+                        if !self.pointer(named::USER_FIELD, items.at())? {
                             if fasta_reader {
                                 cfasta_null = true;
                             }
@@ -1690,7 +1705,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     mol = true;
                 }
                 2 => query.length = Some(self.r().uint4()?),
-                3 => self.typed_optional_ref(named::SEQ_INST, members.at(), "Int-fuzz")?,
+                3 => self.typed_optional_ref(named::SEQ_INST, members.at())?,
                 4 => {
                     self.r().enumerated(&SEQ_INST_TOPOLOGY)?;
                 }
@@ -1698,16 +1713,16 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.r().enumerated(&SEQ_INST_STRAND)?;
                 }
                 6 => {
-                    if self.r().read_pointer("Seq-data")? {
+                    if self.pointer(named::SEQ_DATA, members.at())? {
                         query.seq_data = Some(self.seq_data(members.at())?);
                     }
                 }
                 7 => {
-                    if self.r().read_pointer("Seq-ext")? {
+                    if self.pointer(named::SEQ_EXT, members.at())? {
                         self.seq_ext(members.at(), query)?;
                     }
                 }
-                _ => self.typed_optional_ref(named::SEQ_INST, members.at(), "Seq-hist")?,
+                _ => self.typed_optional_ref(named::SEQ_INST, members.at())?,
             }
         }
         if !(repr && mol) {
@@ -1745,7 +1760,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         }
         let mut items = self.r().begin_list(&variant)?;
         while self.r().next_item(&mut items)? {
-            if !self.r().read_pointer("Delta-seq")? {
+            if !self.pointer(named::DELTA_SEQ, items.at())? {
                 query.delta_null = true;
                 continue;
             }
@@ -1762,9 +1777,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         self.r().uint4()?;
                         length = true;
                     }
-                    1 => self.typed_optional_ref(named::SEQ_LITERAL, members.at(), "Int-fuzz")?,
+                    1 => self.typed_optional_ref(named::SEQ_LITERAL, members.at())?,
                     _ => {
-                        if self.r().read_pointer("Seq-data")? {
+                        if self.pointer(named::SEQ_DATA, members.at())? {
                             let data = self.seq_data(members.at())?;
                             if data.0 != "gap" && !query.delta_null {
                                 query.delta_literals.push(data);
@@ -1785,7 +1800,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut aligns = Vec::new();
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
-            if self.r().read_pointer("Seq-align")? {
+            if self.pointer(named::SEQ_ALIGN, items.at())? {
                 aligns.push(self.seq_align(items.at())?);
             } else {
                 let mut null_align = Align::scratch();
@@ -1815,7 +1830,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 2 => {
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Score")? {
+                        if self.pointer(named::SCORE, items.at())? {
                             self.align_score(items.at(), &mut align)?;
                         } else {
                             align.null_score = true;
@@ -1842,7 +1857,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 5 => {
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Object-id")? {
+                        if self.pointer(named::OBJECT_ID, items.at())? {
                             self.object_id(items.at())?;
                         }
                     }
@@ -1866,7 +1881,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut value_seen = false;
         while let Some(index) = self.r().next_member(&mut members)? {
             if index == 0 {
-                if self.r().read_pointer("Object-id")? {
+                if self.pointer(named::OBJECT_ID, members.at())? {
                     name = match self.object_id(members.at())? {
                         ObjectId::Str(text) => match text.as_slice() {
                             b"score" => Some("score"),
@@ -1949,7 +1964,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let mut items = self.r().begin_list(at)?;
                     let mut pos = 0usize;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Seq-id")? {
+                        if self.pointer(named::SEQ_ID, items.at())? {
                             let id = self.seq_id(items.at())?;
                             seg.ids.push(id);
                         } else if pos < 2 && seg.null_id.is_none() {
@@ -1984,7 +1999,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let mut scratch = Align::scratch();
                     let mut items = self.r().begin_list(at)?;
                     while self.r().next_item(&mut items)? {
-                        if self.r().read_pointer("Score")? {
+                        if self.pointer(named::SCORE, items.at())? {
                             self.align_score(items.at(), &mut scratch)?;
                         }
                     }

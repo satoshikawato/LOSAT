@@ -5,7 +5,10 @@
 //! (The PSSM reader, psiblast and tblastn `-in_pssm`, and makeblastdb's mask reader read them with
 //! the table-driven reader, which builds the same model, `report::serial::asn_types::seq_id`.)
 
-use crate::report::serial::asn_text_reader::{AsnSource, Frame, Reader, ReplacedSink, Result};
+use crate::report::serial::asn_text_reader::{
+    AsnSource, Frame, OtherPointer, PointerType, Reader, ReplacedSink, Result,
+};
+use crate::report::serial::asn_types::{self, table::named};
 use crate::seqid::model::{
     Date, DateStd, Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId,
     PdbSeqId, TextseqId, SEQ_ID_ALTERNATIVES,
@@ -88,7 +91,37 @@ impl<S: AsnSource> Reader<S> {
         Ok(Date::Std(date))
     }
 
-    /// A `Seq-id` of any variant.
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+    /// `ReadPointer` of `PDB-seq-id.rel`, a `CRef<Date>` at the member `at`: false for `NULL`,
+    /// true for a `Date` (as it is, or after `:Date`). `@n` is NCBI's error, here a format error,
+    /// and so is `:name` of another type, noted in `other` for the typed reader, which reads it
+    /// on as NCBI does (`OtherPointer`).
+    fn date_pointer(&mut self, at: &Frame<'_>, other: &mut Option<OtherPointer>) -> Result<bool> {
+        match self.pointer_type()? {
+            PointerType::Null => Ok(false),
+            PointerType::This => Ok(true),
+            PointerType::Object => Err(self.error("invalid object index")),
+            PointerType::Other => {
+                let Some(id) = self.type_id()? else {
+                    return Err(self.error("class name expected"));
+                };
+                let name = self.bytes(id);
+                if name == asn_types::type_info(named::DATE).name().as_bytes() {
+                    return Ok(true);
+                }
+                *other = Some(OtherPointer {
+                    name: name.to_vec(),
+                    declared: named::DATE,
+                    steps: at.steps(),
+                });
+                Err(self.error("a value of another type"))
+            }
+        }
+    }
+
+    /// A `Seq-id` of any variant. `:name` of another type than `Date` where `PDB-seq-id.rel`
+    /// belongs is noted in `other` and ends the read with a format error: the caller reads on
+    /// with the typed reader (`OtherPointer`).
     // NCBI reference (598d8ae6): c++/src/objects/seqloc/seqloc.asn:24-74
     // NCBI reference (598d8ae6): c++/src/objects/biblio/biblio.asn:119-124
     // `gi` is `TGi`, an `Int8` in NCBI's 64-bit build.
@@ -96,6 +129,7 @@ impl<S: AsnSource> Reader<S> {
         &mut self,
         at: &Frame<'_>,
         posts: &mut K,
+        other: &mut Option<OtherPointer>,
     ) -> Result<ParsedSeqId> {
         let at = &self.choice(at, &SEQ_ID_ALTERNATIVES)?;
         let variant = at.index();
@@ -187,7 +221,7 @@ impl<S: AsnSource> Reader<S> {
                         }
                         1 => pdb.chain = Some(self.int4()?),
                         2 => {
-                            if self.read_pointer("Date")? {
+                            if self.date_pointer(members.at(), other)? {
                                 pdb.rel = Some(self.date(members.at(), posts)?);
                             }
                         }

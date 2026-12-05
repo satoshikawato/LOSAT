@@ -788,6 +788,17 @@ pub(crate) enum PointerType {
     This,
 }
 
+/// `:name` where a value of the type `declared` (the table's index) belongs, met by a hand grammar
+/// of this reader that has taken the name and stops there (`Reader::seq_id`): NCBI's
+/// `ReadPointer` reads on as the typed reader does, below the steps `steps` to the pointer
+/// (`asn_types::read::ObjectStream::other_type`), which a caller that owns both readers asks.
+#[derive(Debug)]
+pub(crate) struct OtherPointer {
+    pub(crate) name: Vec<u8>,
+    pub(crate) declared: u16,
+    pub(crate) steps: Vec<StackStep<'static>>,
+}
+
 /// The members of a SEQUENCE as they are read: each name in turn, in the order of the module.
 pub(crate) struct Members<'a> {
     block_start: bool,
@@ -1635,30 +1646,6 @@ impl<S: AsnSource> Reader<S> {
                 Ok(PointerType::Other)
             }
             _ => Ok(PointerType::This),
-        }
-    }
-
-    /// Reads an ASN.1 text pointer prefix (`ReadPointer` / `ReadPointerType`) before an OPTIONAL
-    /// `CRef<>` member or an element of a `CRef<>` list whose declared type is `expected_type`:
-    /// `Ok(false)` for `NULL`, `Ok(true)` for a direct value or `:expected_type`, and a format
-    /// error for `@n`, a missing type name, or another type name.
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1510-1545
-    // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1606-1645
-    #[inline]
-    pub(crate) fn read_pointer(&mut self, expected_type: &str) -> Result<bool> {
-        match self.pointer_type()? {
-            PointerType::This => Ok(true),
-            PointerType::Null => Ok(false),
-            PointerType::Object => Err(self.error("invalid object index")),
-            PointerType::Other => {
-                let Some(range) = self.type_id()? else {
-                    return Err(self.error("class name expected"));
-                };
-                if self.bytes(range) != expected_type.as_bytes() {
-                    return Err(self.error("incompatible type"));
-                }
-                Ok(true)
-            }
         }
     }
 

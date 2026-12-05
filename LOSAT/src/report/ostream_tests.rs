@@ -1411,6 +1411,66 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
     );
 }
 
+/// A PSSM file's and a side file's write fault inside a byte block takes the search strategy's
+/// form (`write_fault_post`, one form for all): NCBI's line and the stack's trace, then LOSAT's
+/// write failure (exit status 6). A file that did not open fails at the object stream's first
+/// write (`write_object_file`); one that opened fails where its buffer first writes to the
+/// device, outside the command line (`object_file_failure`) and on it (`side_file_failure`).
+#[test]
+fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
+    let mut doc = b"line1\nline2\n".repeat(350);
+    doc.resize(13_000, b'A');
+    let trace = "PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa";
+    let traced = |size, leave| BufferPiece {
+        size,
+        leave,
+        byte_block_trace: Some(trace.to_string()),
+    };
+    // NCBI's post at the line of the document's byte `position`, in LOSAT's words.
+    let want = |position: usize| {
+        let line = 1 + doc[..position].iter().filter(|&&b| b == b'\n').count();
+        let post = crate::wording::losat_text(&format!(
+            "Error: (802.5) [psiblast] CObjectOStream: error at line {line}: {trace}: write fault\n"
+        ))
+        .into_owned();
+        (6, format!("{post}BLAST failed to write output\n"))
+    };
+    let text = |result: anyhow::Result<()>| {
+        let error = result.expect_err("the run fails");
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .expect("LOSAT's write failure");
+        (
+            native.exit,
+            String::from_utf8(native.text().into_owned()).unwrap(),
+        )
+    };
+    // A file that did not open: the first write, 4,016 bytes and the 80 it leaves (byte 4,096).
+    let first = || vec![traced(4016, 80), BufferPiece::new(8904, 0)];
+    let unopened = write_object_file(
+        Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+        &doc,
+        first,
+        "psiblast",
+    );
+    assert_eq!(text(unopened.map(|_| ())), want(4096));
+    // A device that takes nothing: the file's buffer holds the first two pieces (8,032 bytes) and
+    // writes at the third, inside the byte block (byte 12,128).
+    let third = || {
+        vec![
+            full_asn_piece(),
+            full_asn_piece(),
+            traced(4016, 80),
+            BufferPiece::new(951, 0),
+            BufferPiece::new(1, 0),
+        ]
+    };
+    let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast");
+    assert_eq!(text(opened.map(|_| ())), want(12_128));
+    let side = write_side_document(&mut FailAt(0), &doc, third, true, Some("psiblast"), || None);
+    assert_eq!(text(side), want(12_128));
+}
+
 #[test]
 fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     // Both device writes and diagnostics land in one shared buffer (modelling `2>&1` on one pipe).

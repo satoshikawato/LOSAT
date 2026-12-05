@@ -1176,7 +1176,10 @@ BLAST+.
      A file that cannot be opened (a missing folder; `/dev/stdout.1` of `-save_each_pssm -out_pssm
      /dev/stdout`) or written (`/dev/full`) makes that stream post `Error: (802.5) [<program>]
      CObjectOStream: error at byte <N>: stack is empty: write fault` (in LOSAT's words
-     `Output stream: error at byte <N>: ...`, exception 12) at its first write of its buffer, and
+     `Output stream: error at byte <N>: ...`, exception 12) at its first write of its buffer, or,
+     where the failing write falls inside the hex of the query's letters, `error at line <N>:
+     PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa: write fault` (line 65 for
+     `pol.faa` into a missing folder, line 167 for a 6,077-letter query on `/dev/full`), and
      NCBI's run ends there with exit code 0 (`CATCH_ALL`), after the report so far: psiblast's
      after the first query's report without its epilog, or round 1's report, and deltablast's with
      `-save_each_pssm`, which saves before round 1, before any report. NCBI 2.17.0's bytes, frozen in the rows

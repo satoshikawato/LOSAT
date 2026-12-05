@@ -1314,12 +1314,7 @@ impl Core {
             if rewritten {
                 return Ok(());
             }
-            let tag = post_tag(self.program);
-            return self.post(&format!(
-                "Error: (802.5) {tag}CObjectOStream: error at byte {}: stack is empty: write \
-                 fault\n",
-                to - from
-            ));
+            return self.post(&object_stream_error(self.program, to - from, "write fault"));
         }
         if let Site::Xml2Report { json } = self.site {
             return self.xml2_caught(json, rewritten);
@@ -3470,7 +3465,7 @@ fn write_side_document(
     match program {
         Some(program) => {
             note_side_failure(report());
-            side_file_failure(program, landed, &pieces)
+            side_file_failure(program, landed, document, &pieces)
         }
         // blast_formatter's stream (`formatter_output`) is not the search's: its failed side file
         // keeps the old error.
@@ -3535,16 +3530,17 @@ fn write_file_pieces(
 /// report's writes. The document is written whole; `Ok(true)` where the file took it.
 ///
 /// A file that did not open is a failed `ofstream`, which takes no byte: the object stream's first
-/// write of its buffer fails, posted at the buffer's position then (NCBI BLAST+ 2.17.0:
-/// `-save_each_pssm -out_pssm /dev/stdout`, `error at byte 4094`; a missing folder). A file whose
-/// write fails ends as a side file's (`side_file_failure`): a write of the object stream's buffer
-/// that fails posts the write fault. NCBI's `CATCH_ALL` ends the run there with exit status 0;
-/// LOSAT's ends there with `BLAST failed to write output`, exit status 6, after the post
-/// (`NativeError::write_failure_after`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A, and
-/// 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), on the command line, in a library call and in
-/// LOSAT Web's run alike. Where only `Close`'s flush fails, the command line writes NCBI's chain of
-/// posts and its run goes on, as NCBI's (`Ok(false)`: the caller ends the run so after its
-/// reports); a run without the command line's standard error ends there with that chain.
+/// write of its buffer fails, posted at the buffer's position then (`write_fault_post`; NCBI
+/// BLAST+ 2.17.0: deltablast `-save_each_pssm -out_pssm /dev/stdout`, `error at byte 4094`; a
+/// missing folder), or at its line where that write is inside the hex of the query's letters. A
+/// file whose write fails ends as a side file's (`side_file_failure`): a write of the object
+/// stream's buffer that fails posts the write fault. NCBI's `CATCH_ALL` ends the run there with
+/// exit status 0; LOSAT's ends there with `BLAST failed to write output`, exit status 6, after
+/// the post (`NativeError::write_failure_after`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A,
+/// and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), on the command line, in a library call
+/// and in LOSAT Web's run alike. Where only `Close`'s flush fails, the command line writes NCBI's
+/// chain of posts and its run goes on, as NCBI's (`Ok(false)`: the caller ends the run so after
+/// its reports); a run without the command line's standard error ends there with that chain.
 pub fn write_object_file(
     file: std::io::Result<impl std::io::Write>,
     document: &[u8],
@@ -3563,26 +3559,34 @@ pub fn write_object_file(
     }
     let pieces = pieces();
     if opened {
-        return object_file_failure(program, landed, &pieces);
+        return object_file_failure(program, landed, document, &pieces);
     }
-    let position = pieces.first().map_or(0, |piece| piece.size + piece.leave);
-    Err(crate::cli::NativeError::write_failure_after(&write_fault_post(program, position)).into())
+    let post = match pieces.first() {
+        Some(first) => write_fault_post(program, document, first.size, first),
+        None => write_fault_post(program, document, 0, &BufferPiece::new(0, 0)),
+    };
+    Err(crate::cli::NativeError::write_failure_after(&post).into())
 }
 
-/// `write_object_file`'s end where the file took `landed` bytes: the write fault
+/// `write_object_file`'s end where the file took `landed` bytes of `document`: the write fault
 /// (`side_file_failure`), or, where only `Close`'s flush failed, NCBI's chain of posts, written to
 /// the command line's standard error (`Ok(false)`, the run goes on) or, without it, the run's end
 /// with them.
 #[cold]
 #[inline(never)]
-fn object_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyhow::Result<bool> {
+fn object_file_failure(
+    program: &str,
+    landed: u64,
+    document: &[u8],
+    pieces: &[BufferPiece],
+) -> anyhow::Result<bool> {
     if crate::cli::is_command_line_run() {
-        return side_file_failure(program, landed, pieces).map(|()| false);
+        return side_file_failure(program, landed, document, pieces).map(|()| false);
     }
     let buffer = NcbiBuffer::new(NcbiStdio::File);
     let sizes = pieces.iter().map(|piece| piece.size);
     let posts = match failed_piece(buffer, 0, sizes, landed) {
-        Some((k, end)) => write_fault_post(program, end as usize + pieces[k].leave),
+        Some((k, end)) => write_fault_post(program, document, end as usize, &pieces[k]),
         None => {
             let end: usize = pieces.iter().map(|piece| piece.size).sum();
             close_failure_posts(program, end).concat()
@@ -3591,21 +3595,25 @@ fn object_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> an
     Err(crate::cli::NativeError::write_failure_after(&posts).into())
 }
 
-/// NCBI's end where a side file's device took `landed` bytes of its document, whose object
-/// stream's buffer inserts `pieces` into the file's buffer (`NcbiStdio::File`, `write_side_file`).
+/// NCBI's end where a side file's device took `landed` bytes of its document `document`, whose
+/// object stream's buffer inserts `pieces` into the file's buffer (`NcbiStdio::File`,
+/// `write_side_file`).
 #[cold]
 #[inline(never)]
-fn side_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyhow::Result<()> {
+fn side_file_failure(
+    program: &str,
+    landed: u64,
+    document: &[u8],
+    pieces: &[BufferPiece],
+) -> anyhow::Result<()> {
     use std::io::Write;
     // A write of the file's buffer inside the object that passes the bytes the file took.
     let buffer = NcbiBuffer::new(NcbiStdio::File);
     let sizes = pieces.iter().map(|piece| piece.size);
     if let Some((k, end)) = failed_piece(buffer, 0, sizes, landed) {
-        // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
-        // write leaves none). NCBI's `CATCH_ALL` swallows the write fault (exit status 0); LOSAT's
-        // run ends there as a failed write, its post first (Owner decision RGCUT-1, 2026-12-04,
-        // Q-RGCUT=A).
-        let post = write_fault_post(program, end as usize + pieces[k].leave);
+        // NCBI's `CATCH_ALL` swallows the write fault (exit status 0); LOSAT's run ends there as
+        // a failed write, its post first (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+        let post = write_fault_post(program, document, end as usize, &pieces[k]);
         return Err(crate::cli::NativeError::write_failure_after(&post).into());
     }
     let end: usize = pieces.iter().map(|piece| piece.size).sum();
@@ -3636,10 +3644,31 @@ fn object_stream_error(program: &str, position: usize, detail: &str) -> String {
 }
 
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:894-897
-// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-402
-/// The single post of a failed piece write of an object stream on a file (`CIOException::eWrite`).
-fn write_fault_post(program: &str, position: usize) -> Vec<u8> {
-    object_stream_error(program, position, "write fault").into_bytes()
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-402, :1138-1148
+// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:100-103
+/// The single post of an object stream's write of its buffer that fails (`CIOException::eWrite`):
+/// the write `piece` of the object's bytes `document`, which ends at the stream's position `end`,
+/// with the buffer's end then `piece.leave` bytes further (what the write leaves in the buffer).
+/// A write outside every byte block is posted by `~CObjectOStream`'s `Close`, at the buffer's end
+/// with an empty stack; one inside a
+/// constructed `ByteBlock` (an OCTET STRING, such as the hex of a sequence's letters:
+/// `BufferPiece::byte_block_trace`) by `~ByteBlock`, while the ASN.1 text stream still lives, at
+/// its line (one more than the line breaks of `document` before the buffer's end) with the
+/// stack's trace (NCBI BLAST+ 2.17.0, `psiblast -out_pssm` of a 2,351-letter query in a folder
+/// that does not exist: `error at line 65:
+/// PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa: write fault`). The one form of the
+/// post for the PSSM files (`write_object_file`), the side files (`side_file_failure`) and the
+/// search strategy (`StrategyStream::write_object`).
+fn write_fault_post(program: &str, document: &[u8], end: usize, piece: &BufferPiece) -> Vec<u8> {
+    let position = end + piece.leave;
+    let Some(trace) = piece.byte_block_trace.as_deref() else {
+        return object_stream_error(program, position, "write fault").into_bytes();
+    };
+    let before = &document[..position.min(document.len())];
+    let line = 1 + before.iter().filter(|&&byte| byte == b'\n').count();
+    let tag = post_tag(program);
+    format!("Error: (802.5) {tag}CObjectOStream: error at line {line}: {trace}: write fault\n")
+        .into_bytes()
 }
 
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907
@@ -3818,30 +3847,18 @@ impl StrategyStream {
     }
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:367-402, :1138-1148
-    // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:100-103
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    /// Marks the stream `bad`, posts `802.5 ... write fault` (either `line N: <trace>: write fault`
-    /// when `~ByteBlock()` unwinds while `CObjectOStreamAsn` is still alive, or `byte P: stack is
-    /// empty: write fault` from `~CObjectOStream::Close`), and returns `StrategyWriteFault`.
+    /// Marks the stream `bad`, posts the write fault `fault` (`write_fault_post`), and returns
+    /// `StrategyWriteFault`.
     fn fail_write(
         &mut self,
-        position: usize,
-        unended: Option<(usize, &str)>,
+        fault: &[u8],
         diagnostics: &mut dyn std::io::Write,
         archive: StrategyArchive<'_>,
     ) -> std::io::Result<()> {
         self.bad = true;
         self.buffer.flush();
-        let fault = match unended {
-            Some((line, trace)) => format!(
-                "Error: (802.5) [{}] CObjectOStream: error at line {line}: {trace}: write fault\n",
-                self.program
-            )
-            .into_bytes(),
-            None => write_fault_post(self.program, position),
-        };
-        post_strategy_error(diagnostics, archive, &fault)?;
+        post_strategy_error(diagnostics, archive, fault)?;
         Err(strategy_write_fault())
     }
 
@@ -3905,13 +3922,8 @@ impl StrategyStream {
                 }
             };
             if failed {
-                let byte_pos = pos + piece.size + piece.leave;
-                let unended = piece.byte_block_trace.as_deref().map(|trace| {
-                    let prefix = &bytes[..byte_pos.min(bytes.len())];
-                    let line = 1 + prefix.iter().filter(|&&b| b == b'\n').count();
-                    (line, trace)
-                });
-                return self.fail_write(byte_pos, unended, diagnostics, archive);
+                let fault = write_fault_post(self.program, bytes, pos + piece.size, piece);
+                return self.fail_write(&fault, diagnostics, archive);
             }
             pos += piece.size;
         }

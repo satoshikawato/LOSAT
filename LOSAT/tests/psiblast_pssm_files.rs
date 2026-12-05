@@ -240,6 +240,110 @@ fn a_pssm_file_in_a_missing_directory_ends_with_the_write_failure() {
     assert!(names(&dir).is_empty());
 }
 
+/// LOSAT's standard error where NCBI's run ends with status 0 at the post of a PSSM file's write
+/// that fails inside the hex of the query's letters, at line `line` of the PSSM's ASN.1 text with
+/// the byte block's place in the object: the post in LOSAT's words, then `BLAST failed to write
+/// output` (status 6).
+#[cfg(target_os = "linux")]
+fn letters_write_failure(line: usize) -> Vec<u8> {
+    let post = format!(
+        "Error: (802.5) [psiblast] CObjectOStream: error at line {line}: \
+         PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa: write fault\n"
+    );
+    [
+        losat::wording::losat_output_bytes(post.as_bytes()).as_ref(),
+        b"BLAST failed to write output\n",
+    ]
+    .concat()
+}
+
+// NCBI 2.17.0 (probe polx of P-D48h, line WQA D48, 2026-12-05, and polw of I-D48i on ws,
+// 2026-12-06; the standard output of row db.ps.pssm.pol.6): the hex of pol.faa's 2,351 letters
+// runs past byte 4,096 of the PSSM's ASN.1 text, so the first write of the object stream's buffer
+// to an -out_pssm file that cannot be opened is inside that byte block. NCBI posts it at its line
+// (65: one more than the line breaks before it) with the byte block's place, not at its byte, and
+// the run ends after the query's report with status 0; LOSAT's then with `BLAST failed to write
+// output`, status 6.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_cannot_be_opened_fails_inside_the_querys_letters_at_ncbis_line() {
+    let (_base, dir, home) = scratch("letters");
+    let missing = dir.join("nodir").join("p.asn");
+    let output = psiblast(
+        "pol.faa",
+        &["-out_pssm", path(&missing), "-outfmt", "6"],
+        &home,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, ncbi_out("db.ps.pssm.pol.6"));
+    assert_eq!(output.stderr, letters_write_failure(65));
+    assert!(names(&dir).is_empty());
+}
+
+/// NCBI 2.17.0's standard output of psiblast's search of WSSV.faa's YP_009220597.1 in paja
+/// (`-outfmt 6`; probes vfile, vfull and vnodir of I-D48i on ws, 2026-12-06: the same bytes with
+/// each -out_pssm).
+#[cfg(target_os = "linux")]
+const CAPSID_OUT: &str = "\
+YP_009220597.1\tBDT63580.1\t54.458\t6203\t2525\t102\t13\t6074\t14\t6057\t0.0\t6361
+YP_009220597.1\tBDT63516.1\t25.455\t55\t41\t0\t2692\t2746\t893\t947\t0.94\t28.5
+YP_009220597.1\tBDT63544.1\t37.209\t43\t24\t1\t5854\t5896\t86\t125\t1.9\t26.9
+YP_009220597.1\tBDT63572.1\t29.412\t51\t27\t1\t2687\t2737\t44\t85\t3.3\t25.8
+YP_009220597.1\tBDT63523.1\t27.778\t54\t35\t1\t1760\t1813\t615\t664\t9.4\t25.4
+";
+
+// NCBI 2.17.0 (probes vfile, vfull and vnodir of I-D48i on ws, 2026-12-06): the query is
+// WSSV.faa's YP_009220597.1, whose 6,077 letters make a hex from byte 354 to byte 12,675 of the
+// PSSM's ASN.1 text. An -out_pssm /dev/full opens, and its file's buffer first writes to the
+// device (and fails) inside that hex: NCBI posts line 167 with the byte block's place; a file
+// that cannot be opened fails at the first write of the object stream's buffer, line 65. Each
+// run ends after the query's report with status 0; LOSAT's then with `BLAST failed to write
+// output`, status 6. A file that can be written ends the run well.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_on_a_full_device_fails_inside_the_querys_letters_at_ncbis_line() {
+    let (_base, dir, home) = scratch("letters_full");
+    let fasta =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/WSSV.faa"))
+            .unwrap();
+    let start = fasta.find(">YP_009220597.1 ").unwrap();
+    let end = fasta[start + 1..]
+        .find('>')
+        .map_or(fasta.len(), |at| start + 1 + at);
+    let query = home.join("capsid.faa");
+    std::fs::write(&query, &fasta[start..end]).unwrap();
+    let run = |target: &str| {
+        losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja"])
+            .args(["-query", path(&query)])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "6", "-out_pssm", target])
+            .output()
+            .expect("run LOSAT CLI")
+    };
+    let written = run(path(&dir.join("p.asn")));
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(written.stdout, CAPSID_OUT.as_bytes());
+    let missing = dir.join("nodir").join("p.asn");
+    for (target, line) in [("/dev/full", 167), (path(&missing), 65)] {
+        let output = run(target);
+        assert_eq!(
+            output.status.code(),
+            Some(6),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, CAPSID_OUT.as_bytes(), "{target}");
+        assert_eq!(output.stderr, letters_write_failure(line), "{target}");
+    }
+    assert_eq!(names(&dir), ["p.asn"]);
+}
+
 // NCBI 2.17.0 (probes e1 and e2 of P-D48h, line WQA D48, 2026-12-05: this command with
 // `nodir/f.asn` and with `/dev/stdout`): -save_each_pssm saves round N's PSSM as `<name>.N`, and
 // `/dev/stdout.1` cannot be made (EACCES), as `nodir/f.asn.1` (ENOENT). The run ends at the first

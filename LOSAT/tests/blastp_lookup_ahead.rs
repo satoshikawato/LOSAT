@@ -388,7 +388,9 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
 // in turn. Where blastp-fast's block plan is taken, the search of all queries searches with the
 // table the plan's first block built (`x_resolve_block_mode`, `x_initial_lookup`): its report is
 // also the one of `LOSAT_X_BPQBLOCK=0` (no block plan: the search builds its own table) and, for
-// the built-in block, of one thread, so a wrong table handed on would show.
+// the built-in block, of one thread, so a wrong table handed on would show; and the run builds one
+// flat table (`[X_STATS] BPLKPFLAT tables=1`, the plan's), so a table the search of all queries
+// does not take (it then builds its own, with the same report) would show too.
 #[test]
 fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
     let dir = test_dir("one");
@@ -415,6 +417,11 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
             "{task} {blocks:?} {extra:?}: {counts:?}"
         );
         if task == fast {
+            let flat = on.printed("BPLKPFLAT");
+            assert_eq!(
+                flat["tables"], 1,
+                "{task} {blocks:?} {extra:?}: the plan's table not taken: {flat:?}"
+            );
             let no_plan = with(acts, &[("LOSAT_X_BPQBLOCK", "0")]);
             let mut others = vec![(
                 "LOSAT_X_BPQBLOCK=0",

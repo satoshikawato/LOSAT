@@ -15,13 +15,14 @@
 //! comparisons run with `-db` on a database of the subject proteome made with `losat makeblastdb`.
 //!
 //! The searches run four of the fixture's 101 queries (`queries`), except the default test's
-//! (blocks of 50,000 letters need all of them) and the split batch's (five, `queries_with_split`). The block plan reads no other size whose outcome the
-//! four change (it needs more than one block, the `Int8` search space of the database and the
-//! longest query, the diagonal table's window, the batches' split sizes and, for blastp-fast, their
-//! words: the table's build closes a block on them at a batch boundary, `x_cut_in_build`). Two
-//! rules of other default switches that read sizes are not reached by the four: a table built ahead that passes the largest before it by more than a half
-//! (`LOSAT_X_BPLKPAHEAD`: `blastp_lookup_ahead.rs`) and several redo windows that end inside queries
-//! (`LOSAT_X_BPREDOPAR`: the default test, `blastp_redo_par.rs`).
+//! (blocks of 50,000 letters need all of them) and the split batch's (five, `queries_with_split`).
+//! The block plan reads no other size whose outcome the four change (it needs more than one block,
+//! the `Int8` search space of the database and the longest query, the diagonal table's window, the
+//! batches' split sizes and, for blastp-fast, their words: the table's build closes a block on them
+//! at a batch boundary, `x_cut_in_build`). Two rules of other default switches that read sizes are
+//! not reached by the four: a table built ahead that passes the largest before it by more than a
+//! half (`LOSAT_X_BPLKPAHEAD`: `blastp_lookup_ahead.rs`) and several redo windows that end inside
+//! queries (`LOSAT_X_BPREDOPAR`: the default test, `blastp_redo_par.rs`).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-287
 

@@ -569,3 +569,54 @@ fn domain_search_refusal_names_deltablast() {
         run.stderr
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+/// deltablast's held JSON report against three databases (multidb/lkH, lkS and lkT), where the
+/// first two hold `ref|NP_100001.1|` with the same letters and the second's second definition
+/// line has the third's Seq-align id `ref|NP_200001.1|`, with the prefetch off: NCBI makes the
+/// second query's report (the third database's letters) after the first query's, at the epilog
+/// with one round, and at the first query's round 2 with `-num_iterations 0`, where its third
+/// database's `Hit` loads the second database's sequence first and its `Hit` of the second
+/// database's sequence then finds that sequence. Each call of the search (each result of round 1
+/// and each later round) hands the held report's `Hit`s on to the call that makes the report,
+/// which refuses there, after the first query's whole report; before, round 1's calls dropped
+/// them and the run wrote the first database's names for that `Hit`. Rows `db.ps15b5.dlk.*`
+/// freeze the runs of one query and of the second query first.
+#[test]
+fn a_held_report_is_checked_where_ncbi_makes_it_after_round_1s_calls() {
+    let dbs = ["lkH", "lkS", "lkT"].map(|db| format!("tests/db_search/multidb/{db}"));
+    let dbs = dbs.join(" ");
+    for iterations in ["1", "0"] {
+        let what = format!("-num_iterations {iterations}");
+        let run = run_raw(
+            &[
+                "-db",
+                &dbs,
+                "-rpsdb",
+                "tests/db_search/delta/deltatest",
+                "-query",
+                "tests/db_search/multidb/lk_q12.faa",
+                "-num_iterations",
+                iterations,
+                "-outfmt",
+                "15",
+            ],
+            &[("PRE_FETCH_SEQS_LIMIT", "0")],
+        );
+        assert_eq!(run.rc, 1, "{what}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(
+                "database sequence 1 has the Seq-align id ref|NP_100001.1|, by which NCBI \
+                 BLAST+'s lookup gives database sequence 0 first"
+            ),
+            "{what}: {}",
+            run.stderr
+        );
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            stdout.contains("\"query_title\": \"q1 S letters\"") && !stdout.contains("Query_2"),
+            "{what}: {stdout}"
+        );
+    }
+}

@@ -1816,8 +1816,8 @@ fn held_call_loads(
 // on; this query's report shows U (`gb|UU000001|`, which matches X's id weakly), then the PSSM
 // reads U. NCBI makes the held report at this query's arrival and loads X in this query's scope,
 // so the PSSM's read of U finds X (a weak match). Where U's id is X's own, the read finds X by it.
-// (A library call that writes other formats too does not hold the report: it refuses this shape,
-// `FormatThrow::Refused`, as `tests/library_api.rs` shows through its real entry.)
+// A library call that writes another format too refuses this shape (`FormatThrow::Refused`,
+// `HitLoads::unordered`), which `tests/library_api.rs` tests through the library's entry.
 #[test]
 fn a_pssm_read_finds_a_hit_handed_on_where_the_held_report_is_made() {
     let x = DbSequence::of_unrestricted(0);

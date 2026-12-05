@@ -5219,11 +5219,159 @@ fn a_read_that_the_places_give_the_subject_itself_takes_its_letters_where_the_lo
     let held = walk.take_held();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].sequence, DbSequence::of_unrestricted(2));
-    // A report's load of the same (`ScopeWalk::load`) writes the subject itself.
+    // A report's load of the same (`ScopeWalk::load`) writes the subject itself, which the places
+    // give where the lookup does not (`HitLoad::Placed`).
     let before = recorded(0, &[&s_as_loaded], Some(1), false);
     let mut walk = ScopeWalk::new(before, Some(false));
     walk.enter(Some(1));
-    assert_eq!(walk.load(&s), HitLoad::Loaded);
+    assert_eq!(walk.load(&s), HitLoad::Placed);
+}
+
+fn refseq(accession: &str, version: i32) -> ParsedSeqId {
+    ParsedSeqId::Other(crate::seqid::model::TextseqId {
+        accession: Some(accession.as_bytes().to_vec()),
+        version: Some(version),
+        ..Default::default()
+    })
+}
+
+/// Line PS, PS15b-7 (S1): H (`gi|5301|ref|NP_100001.1|`, sequence 0), S (`ref|NP_100001.1|` with
+/// a second line `ref|NP_200001.1|`, sequence 1) and T (`ref|NP_200001.1|`, sequence 2). S's
+/// Seq-align id is on H's line, and its lookup gives H; T's is on S's second line, and its lookup
+/// gives S.
+fn placed_subjects() -> [ParsedSubject; 3] {
+    let h_sequence = DbSequence::of_unrestricted(0);
+    let s_sequence = DbSequence::of_unrestricted(1);
+    let h = sequence(vec![ParsedSeqId::Gi(5301), refseq("NP_100001", 1)], 0);
+    let s = lines(vec![
+        vec![refseq("NP_100001", 1)],
+        vec![refseq("NP_200001", 1)],
+    ])
+    .in_database(s_sequence);
+    let t = sequence(vec![refseq("NP_200001", 1)], 2);
+    let s_keys = s.shown_keys(&h.set, h_sequence);
+    let t_keys = t.shown_keys(&s.set, s_sequence);
+    let s = s.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(h_sequence)),
+        gives: Some(h_sequence),
+        gives_keys: Some(s_keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    let t = t.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(s_sequence)),
+        gives: Some(s_sequence),
+        gives_keys: Some(t_keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    [h, s, t]
+}
+
+/// The walk of a one-round call's held report: the prefetch of the batch's hits (`with_t`: T's
+/// too), then the epilog's scope, where the held report is made.
+fn placed_walk(subjects: &[ParsedSubject; 3], with_t: bool) -> ScopeWalk {
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.enter(Some(0));
+    let hits = subjects.iter().enumerate().take(if with_t { 3 } else { 2 });
+    walk.bulk(hits);
+    walk.enter(Some(EPILOG_SCOPE));
+    walk
+}
+
+// U1: the prefetch's load of T loads S's blob, which registers S's Seq-align id after H's; the
+// epilog's load of S gets S itself from that place, before the lookup that gives H: NCBI writes S.
+#[test]
+fn the_epilogs_load_of_a_subject_whose_blob_a_later_hit_loaded_is_placed() {
+    let subjects = placed_subjects();
+    let mut walk = placed_walk(&subjects, true);
+    assert_eq!(walk.load(&subjects[1]), HitLoad::Placed);
+    assert_eq!(
+        subjects[1].fetched_with_scope(true, HitLoad::Placed, false),
+        Ok(())
+    );
+    // The lookup's answer (`HitLoad::Loaded`) stays refused: it gives H.
+    assert!(subjects[1].fetched(true, HitLoad::Loaded).is_err());
+}
+
+// U2: without T's hit, nothing loads S's blob: the epilog's load of S gives H's blob, as before.
+#[test]
+fn the_epilogs_load_of_a_subject_whose_blob_no_hit_loaded_gives_the_holder() {
+    let subjects = placed_subjects();
+    let mut walk = placed_walk(&subjects, false);
+    assert!(matches!(
+        walk.load(&subjects[1]),
+        HitLoad::Shown(shown) if shown.holder() == Some(DbSequence::of_unrestricted(0))
+    ));
+}
+
+// U3: a read of the same subject (the PSSM's, `ScopeWalk::read`) takes S's own letters from the
+// place that holds S's blob, as before (`HitLoad::Shown` with S as holder).
+#[test]
+fn a_read_of_a_placed_subject_takes_its_own_blob() {
+    let subjects = placed_subjects();
+    let mut walk = placed_walk(&subjects, true);
+    assert_eq!(walk.read(&subjects[1]), shown_at(1, ShownBy::Holder, 0));
+}
+
+// U4: the subject's own blob from a place that LOSAT does not know NCBI reaches (an order that
+// its record does not keep, the calls before) stays refused where the lookup gives another
+// sequence: `HitLoad::Shown` without a holder, never `HitLoad::Placed`.
+#[test]
+fn an_own_blob_by_order_is_never_placed() {
+    let subjects = placed_subjects();
+    let s = &subjects[1];
+    let own = DbSequence::of_unrestricted(1);
+    for by in [ShownBy::Order, ShownBy::Calls] {
+        assert_eq!(
+            ScopeWalk::answer(s, Some(Resolved::Blob(own, by, 0))),
+            HitLoad::Shown(ShownInstead::new(None, by, 0))
+        );
+    }
+    assert_eq!(
+        ScopeWalk::answer(s, Some(Resolved::Blob(own, ShownBy::Holder, 0).unsure())),
+        HitLoad::Shown(ShownInstead::new(None, ShownBy::Order, 0))
+    );
+    for by in [ShownBy::Holder, ShownBy::Weak] {
+        assert_eq!(
+            ScopeWalk::answer(s, Some(Resolved::Blob(own, by, 0))),
+            HitLoad::Placed
+        );
+    }
+    // A subject whose lookup gives itself: its own blob is the lookup's answer.
+    let h = &subjects[0];
+    let h_own = DbSequence::of_unrestricted(0);
+    assert_eq!(
+        ScopeWalk::answer(h, Some(Resolved::Blob(h_own, ShownBy::Holder, 0))),
+        HitLoad::Loaded
+    );
+}
+
+// The loads of a subject in a call: `HitLoad::Placed` where every load gave its own record from a
+// place before the lookup; one load of the lookup's answer leaves it to the lookup's refusal; a load
+// of another sequence elsewhere is the subject's answer.
+#[test]
+fn a_subjects_loads_are_placed_only_where_every_load_is() {
+    let subjects = placed_subjects();
+    let s = &subjects[1];
+    let mut loads = HitLoads::default();
+    loads.note_own(0, HitLoad::Placed, s);
+    loads.note_own(0, HitLoad::Placed, s);
+    assert_eq!(loads.load(0), HitLoad::Placed);
+    loads.note_own(1, HitLoad::Placed, s);
+    loads.note_own(1, HitLoad::Loaded, s);
+    assert_eq!(loads.load(1), HitLoad::Loaded);
+    loads.note_own(2, HitLoad::Loaded, s);
+    loads.note_own(2, HitLoad::Placed, s);
+    assert_eq!(loads.load(2), HitLoad::Loaded);
+    let loaded = std::collections::HashSet::new();
+    let holder = ShownInstead::new(Some(DbSequence::of_unrestricted(0)), ShownBy::Holder, 0);
+    loads.note_own(3, HitLoad::Placed, s);
+    loads.note_shown(3, holder, &loaded);
+    assert_eq!(loads.load(3), HitLoad::Shown(holder));
+    // A subject whose lookup gives itself notes nothing for its own record.
+    loads.note_own(4, HitLoad::Loaded, &subjects[0]);
+    assert!(!loads.placed.contains_key(&4));
 }
 
 #[test]
@@ -6027,13 +6175,14 @@ fn a_report_takes_no_answer_as_its_batchs_own_load() {
     // sequence writes its holder, and a later batch's load of the subject itself clears it.
     let mut loads = HitLoads::default();
     let loaded = std::collections::HashSet::new();
+    let subject = sequence(vec![gb("AAA00001", 1)], 0);
     let holder = Some((DbSequence::of_unrestricted(1), 0));
     let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
     loads.note_prefetched(Some(1), 0, HitLoad::Shown(shown));
-    loads.note_batch_answer((Some(1), 0), &loaded);
+    loads.note_batch_answer((Some(1), 0, &subject), &loaded);
     assert_eq!(loads.written.get(&0), Some(&holder));
     loads.note_prefetched(Some(2), 0, HitLoad::Loaded);
-    loads.note_batch_answer((Some(2), 0), &loaded);
+    loads.note_batch_answer((Some(2), 0, &subject), &loaded);
     assert_eq!(loads.written.get(&0), Some(&None));
     let batches: Vec<Option<usize>> = loads
         .prefetched_batches(0)

@@ -8884,7 +8884,7 @@ impl RowBlobs {
             return Some(None);
         };
         let gives = match answer {
-            HitLoad::Loaded => subject.own(sequence),
+            HitLoad::Loaded | HitLoad::Placed => subject.own(sequence),
             HitLoad::Shown(shown) => {
                 shown.by() != ShownBy::Order && shown.holder() == Some(sequence)
             }
@@ -8902,7 +8902,7 @@ impl RowBlobs {
     fn note(&mut self, subject: &ParsedSubject, answer: HitLoad, walk: &ScopeWalk) {
         let row = subject.id_handle();
         let (sequence, keys) = match answer {
-            HitLoad::Loaded => (subject.sequence, None),
+            HitLoad::Loaded | HitLoad::Placed => (subject.sequence, None),
             HitLoad::Shown(shown) => {
                 let holder = shown.holder();
                 let Some(keys) = holder.and_then(|holder| walk.holder_keys(subject, holder)) else {
@@ -9288,7 +9288,7 @@ impl HitLoads {
                     if run.is_some_and(|run| run.after.is_pairwise()) {
                         for &(key, subject) in &subjects {
                             match answers.get(&key) {
-                                Some(HitLoad::Loaded) => {
+                                Some(HitLoad::Loaded | HitLoad::Placed) => {
                                     if let Some(shown) = walk.display(subject) {
                                         loads.shown.insert(key, shown);
                                     }
@@ -9316,7 +9316,7 @@ impl HitLoads {
                                 let subject = parsed(key)?;
                                 let row = match answers.get(&key)? {
                                     HitLoad::Shown(shown) => AnchoredRow::Shown(shown.written()),
-                                    HitLoad::Loaded => AnchoredRow::Own {
+                                    HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
                                         sequence: None,
                                         line: NO_LINE,
                                         target: subject.target,

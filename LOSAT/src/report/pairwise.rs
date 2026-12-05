@@ -507,17 +507,19 @@ impl PairwiseHit {
     /// negative distance: -1, 0 or +1.
     pub(crate) fn shown_subject_frame(&self) -> Option<i8> {
         let frame = self.subject_frame?;
+        // A plus-strand frame does not depend on the length (the row's start alone).
+        let Some(length) = self.subject_length.filter(|_| frame < 0) else {
+            return Some(frame);
+        };
         let high = self.hit.s_start.max(self.hit.s_end);
-        match self.subject_length {
-            Some(length) if frame < 0 && high > length => {
-                Some(crate::report::tabular_seqalign::frame(
-                    high as i64 - 1,
-                    crate::report::serial::seqalign::Strand::Minus,
-                    length as i64,
-                ) as i8)
-            }
-            _ => Some(frame),
+        if high <= length {
+            return Some(frame);
         }
+        Some(crate::report::tabular_seqalign::frame(
+            high as i64 - 1,
+            crate::report::serial::seqalign::Strand::Minus,
+            length as i64,
+        ) as i8)
     }
 
     /// Whether outfmt 0 skips this HSP inside NCBI's per-HSP `try` block before `x_PrintDefLine`
@@ -7247,7 +7249,7 @@ fn write_tblastn_hsp_info<W: Write>(
     // a shown frame of 0 (`PairwiseHit::shown_subject_frame`).
     if let Some(frame) = hit
         .query_frame
-        .or(hit.shown_subject_frame())
+        .or_else(|| hit.shown_subject_frame())
         .filter(|&frame| frame != 0 && !hit.rows_empty())
     {
         if frame > 0 {

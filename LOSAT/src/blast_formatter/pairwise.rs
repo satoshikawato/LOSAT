@@ -3225,6 +3225,13 @@ fn hsp_core<'s>(
                     rows[row] = (first, last);
                     continue;
                 }
+                // Every search's query row lies inside the query's record: only a subject row
+                // gets a Bioseq other than its searched record (below).
+                if row == 0 && last > lengths[0] {
+                    return Err(ReadStop::Unsupported(
+                        "a translated query row past the end of the query's sequence",
+                    ));
+                }
                 // A row past the end of its Bioseq (a protein that NCBI's scope finds for a
                 // nucleotide row) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
                 // `row_letters::seq_string_range`). Its frame is the one of its strand that the

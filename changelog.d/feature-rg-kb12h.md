@@ -9,5 +9,8 @@
   past it; in every one of these formats) and writes NCBI's "no longer exists" line for
   an alignment whose row ends there without whole codons; a blastx query-anchored report ends with
   NCBI's error ("Start iterator already exists for seq2") and exit status 255 where NCBI BLAST+'s
-  does. A query-anchored report on which NCBI BLAST+ crashes because its merge leaves out the rows
-  of the query's own record stays refused.
+  does. The same holds for a tblastx `-db` search: a subject read from a query's nucleotide record
+  shows `-` past the record's end and the frame NCBI BLAST+ shows, and the query-anchored report
+  of the query whose record is among its subjects ends with that error. A query-anchored report
+  on which NCBI BLAST+ crashes because its merge leaves out the rows of the query's own record
+  stays refused.

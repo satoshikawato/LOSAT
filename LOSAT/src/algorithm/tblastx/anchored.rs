@@ -70,7 +70,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let length = self.subject_letters.length(s_idx);
@@ -83,7 +83,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.names {
             SeqalignSubjects::Database {

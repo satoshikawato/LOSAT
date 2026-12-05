@@ -96,7 +96,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.subjects[s_idx as usize], from, to, out);
     }
 
@@ -105,7 +105,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         seq_id_label(query.believed(), query.seq_id(), self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
             SeqalignSubjects::Database { oids, .. } => database_label(
                 self.names.parsed_subject(s_idx as usize),

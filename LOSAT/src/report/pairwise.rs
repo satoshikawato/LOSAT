@@ -4231,14 +4231,15 @@ fn section_joins(
     }
 }
 
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// `-subject` search (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
+/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
+/// (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
 /// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
-/// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block). Only a `-subject` search has such a subject. The hits
+/// `-parse_deflines`: a `-subject` record, or a database sequence for which the scope of the query
+/// finds the query's own Bioseq, line RG item X7-3), so that the refusal comes before the first
+/// byte of the call's reports (in a block search, of the query's block). The hits
 /// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
 /// index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]
@@ -5038,6 +5039,11 @@ impl<'a> FoundRecords<'a> {
         Self(records)
     }
 
+    /// Whether no reported subject is found (or described) as a query.
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The parsed subjects `parsed` (by subject index) as the report of the call's query `q_idx`
     /// reads them: borrowed where the scope of that query finds none of them, else a copy with
     /// the found queries' records in their places.
@@ -5053,12 +5059,17 @@ impl<'a> FoundRecords<'a> {
     }
 
     /// The record in the place of the subject `s_idx` in the report of the call's query `q_idx`,
-    /// if any.
+    /// if any: one test where the scope finds no reported subject, as every row label of the
+    /// query-anchored formats asks it.
+    #[inline]
     pub(crate) fn record(
         self,
         q_idx: usize,
         s_idx: u32,
     ) -> Option<&'a Arc<crate::report::db_subject::ParsedSubject>> {
+        if self.0.is_empty() {
+            return None;
+        }
         let key = (u32::try_from(q_idx).ok()?, s_idx);
         self.0
             .binary_search_by_key(&key, |&(pair, _)| pair)

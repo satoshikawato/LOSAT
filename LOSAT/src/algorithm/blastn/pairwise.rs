@@ -358,6 +358,23 @@ impl Rows<'_> {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
+    /// sequence `s_idx` (by rank) of a database search (`with_found`; none for a subject set):
+    /// the one Bioseq whose letters and length outfmt 0's rows and the query-anchored sections
+    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), with
+    /// whether it is the query `q_idx`'s own (`report::query_bioseq::FoundFrom::of_with_own`):
+    /// its query-anchored section has that one Bioseq on both rows, and NCBI BLAST+ may abort on
+    /// it (`blast_engine::report_write::refuse_anchored_reports`).
+    pub(crate) fn found_at(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        let (seen, ordinals) = self.found;
+        seen.of_with_own(q_idx, *ordinals.get(s_idx as usize)?)
+    }
+
     /// The half-open subject mask ranges `[start, end)` that the rows of the HSPs `hsps` (one
     /// subject's list of a query) show, in NCBI's order and unmerged: of a subject set's record,
     /// those NCBI's `GetSubjectMasks` gives with them (`subject_mask_regions`); of a database
@@ -432,11 +449,12 @@ impl Rows<'_> {
                     )
                 })
         });
-        // The query Bioseq that the scope finds for the list's subject (`with_found`).
-        let found = hsp_list.hsps.first().and_then(|hsp| {
-            let (seen, ordinals) = self.found;
-            seen.of(hsp.q_idx as usize, *ordinals.get(hsp.s_idx as usize)?)
-        });
+        // The query Bioseq that the scope finds for the list's subject (`found_at`).
+        let found = hsp_list
+            .hsps
+            .first()
+            .and_then(|hsp| self.found_at(hsp.q_idx as usize, hsp.s_idx))
+            .map(|(found, _)| found);
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)

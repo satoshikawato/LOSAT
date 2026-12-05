@@ -107,6 +107,8 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let span = (0..usize::MAX, 0..usize::MAX);
     let mut seen = FoundShown::default();
     assert!(!seen.describes_any());
+    // Nothing found nor described: the reports walk no hit list for found records.
+    assert!(!seen.numbered_from(0).shows_any());
     let disp = subject("gi|779|lcl|qd1");
     assert!(disp.display_other_id().is_some());
     seen.note_described(
@@ -122,6 +124,14 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.described_query(0, 4).map(FoundBioseq::length),
         Some(120)
     );
+    // A description alone: the view shows it, though it finds no query (`FoundFrom::any`).
+    let from = seen.numbered_from(0);
+    assert!(from.shows_any() && !from.any());
+    assert!(matches!(
+        from.shown_query(0, 4),
+        Some(ShownQuery::Described(found)) if found.length() == 120
+    ));
+    assert!(from.shown_query(1, 4).is_none());
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
     // Several queries hold the display id: not noted (the description table refuses it).
@@ -170,6 +180,10 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
     assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(179));
+    assert!(matches!(
+        seen.numbered_from(0).shown_query(0, 7),
+        Some(ShownQuery::Found(found)) if found.length() == 179
+    ));
 }
 
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
@@ -1180,8 +1194,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
 // writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
-// the found query's record and letters; other programs, the query-anchored formats, the
-// structured reports, and the programs' narrower rules keep LOSAT's refusal.
+// the found query's record and letters, and so do its query-anchored formats (PR-C,
+// `a_blastp_anchored_report_writes_finds`); other programs, the structured reports, and the
+// programs' narrower rules keep LOSAT's refusal.
 #[test]
 fn the_pairwise_report_writes_blastp_finds() {
     use crate::blastinput::app::Program;
@@ -1221,16 +1236,18 @@ fn the_pairwise_report_writes_blastp_finds() {
         );
         assert!(!other.shows_shown(), "{program:?}");
     }
-    for writer in [FoundWriter::Anchored, FoundWriter::Structured] {
-        assert_eq!(blastp.finds_of(&writer), WrittenFinds::Refused);
-        let run = writers(
-            Program::Blastp,
-            vec![FoundWriter::Pairwise, writer],
-            WrittenFinds::All,
-            SearchReads::None,
-        );
-        assert!(!run.shows_shown());
-    }
+    // The structured reports keep LOSAT's refusal (X7-2c).
+    assert_eq!(
+        blastp.finds_of(&FoundWriter::Structured),
+        WrittenFinds::Refused
+    );
+    let structured = writers(
+        Program::Blastp,
+        vec![FoundWriter::Pairwise, FoundWriter::Structured],
+        WrittenFinds::All,
+        SearchReads::None,
+    );
+    assert!(!structured.shows_shown());
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
     // A round that makes a PSSM of the found letters refuses an own-id find at once.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
@@ -1241,6 +1258,63 @@ fn the_pairwise_report_writes_blastp_finds() {
             search_reads,
         );
         assert!(!rounds.shows_shown());
+    }
+}
+
+// Line RG item X7-3 PR-C: BLASTP's engine's query-anchored formats (outfmt 1 to 4: blastp,
+// psiblast, deltablast, rpsblast) and BLASTN's write own and weak finds from the found query's
+// Bioseq (`blastp::blast_engine::anchored::AnchoredSequences`,
+// `blastn::anchored::AnchoredSequences`), and their description tables, which are the pairwise
+// report's, the titles that display ids name; the mixed-molecule programs' anchored formats,
+// PHI-BLAST's narrower rule, generated-id finds and PSSM rounds keep LOSAT's refusal.
+#[test]
+fn a_blastp_anchored_report_writes_finds() {
+    use crate::blastinput::app::Program;
+    let anchored = |program, finds, search_reads| FoundWriters {
+        program,
+        writers: vec![FoundWriter::Anchored],
+        search_reads,
+        finds,
+    };
+    for program in [Program::Blastp, Program::Blastn] {
+        let writes = anchored(program, WrittenFinds::All, SearchReads::None);
+        assert_eq!(
+            writes.finds_of(&FoundWriter::Anchored),
+            WrittenFinds::All,
+            "{program:?}"
+        );
+        assert!(writes.shows_shown(), "{program:?}");
+        assert!(writes.describes_found(), "{program:?}");
+        // Generated-id finds keep `QUERY_ANCHORED_EFFECT` (`writes_found`).
+        assert!(!writes.writes_found(), "{program:?}");
+    }
+    // PHI-BLAST (`WithoutRows`) and the narrower rules keep the refusal.
+    for finds in [
+        WrittenFinds::GeneratedOnly,
+        WrittenFinds::WithoutRows,
+        WrittenFinds::Refused,
+    ] {
+        let narrower = anchored(Program::Blastp, finds, SearchReads::None);
+        assert_eq!(narrower.finds_of(&FoundWriter::Anchored), finds);
+        assert!(!narrower.shows_shown(), "{finds:?}");
+        assert!(!narrower.describes_found(), "{finds:?}");
+    }
+    // A round that makes a PSSM of the found letters refuses at once.
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
+        assert!(!rounds.shows_shown());
+        assert!(!rounds.describes_found());
+    }
+    // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
+    for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
+        let other = anchored(program, WrittenFinds::All, SearchReads::None);
+        assert_eq!(
+            other.finds_of(&FoundWriter::Anchored),
+            WrittenFinds::Refused,
+            "{program:?}"
+        );
+        assert!(!other.shows_shown(), "{program:?}");
+        assert!(!other.describes_found(), "{program:?}");
     }
 }
 
@@ -1267,8 +1341,9 @@ fn a_pssm_round_describes_no_found_query() {
 }
 
 // Line RG item X7-3 slice b-3: BLASTN's pairwise report writes own and weak finds and the
-// titles that display ids name, as BLASTP's; a call whose only note is a described title still
-// gives its view (`FoundFrom::described_query`) while `any` stays false (the tables' gate).
+// titles that display ids name, as BLASTP's, and so do its query-anchored formats (PR-C slice
+// c-2); a call whose only note is a described title still gives its view
+// (`FoundFrom::described_query`) while `any` stays false (the tables' gate).
 #[test]
 fn the_pairwise_report_writes_blastn_finds() {
     use crate::blastinput::app::Program;
@@ -1284,14 +1359,17 @@ fn the_pairwise_report_writes_blastn_finds() {
     assert!(blastn.describes_found());
     // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
     assert!(!blastn.writes_found());
-    for writer in [FoundWriter::Anchored, FoundWriter::Structured] {
-        assert_eq!(blastn.finds_of(&writer), WrittenFinds::Refused);
-        let run = pairwise(vec![FoundWriter::Pairwise, writer]);
-        assert!(!run.shows_shown());
-        // The pairwise writer's description lines still read the described titles; the other
-        // writer's description tables refuse them on their own (`refuse_display_id_of_a_query`).
-        assert!(run.describes_found());
-    }
+    assert_eq!(blastn.finds_of(&FoundWriter::Anchored), WrittenFinds::All);
+    assert!(pairwise(vec![FoundWriter::Pairwise, FoundWriter::Anchored]).shows_shown());
+    assert_eq!(
+        blastn.finds_of(&FoundWriter::Structured),
+        WrittenFinds::Refused
+    );
+    let run = pairwise(vec![FoundWriter::Pairwise, FoundWriter::Structured]);
+    assert!(!run.shows_shown());
+    // The pairwise writer's description lines still read the described titles; the structured
+    // writer refuses them on its own (`refuse_display_id_of_a_query`).
+    assert!(run.describes_found());
 
     let queries = [(believed("lcl|kcd8"), &b"q disp pos1"[..], 360)];
     let span = (0..usize::MAX, 0..usize::MAX);

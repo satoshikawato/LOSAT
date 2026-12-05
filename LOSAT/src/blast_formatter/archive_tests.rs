@@ -834,3 +834,162 @@ fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_rea
     let warning = String::from_utf8(prefetch_warning_of(None)).unwrap();
     assert_eq!((status, err), (1, warning + &invalid_archive_text()));
 }
+
+/// The fixture archive `tests/blast_formatter/in/bx_subj.asn` (a `blastx -subject` archive of NCBI
+/// BLAST+ 2.17.0: Query_1's two Std-seg Seq-aligns of Subject_1, of Subject_2, then of
+/// Subject_3) with its Seq-aligns `edit`ed.
+fn bx_subj_with(edit: impl FnOnce(&mut Vec<String>)) -> Vec<u8> {
+    let archive = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bx_subj.asn"
+    ))
+    .unwrap();
+    let (start, end) = (
+        archive.find(ALIGNS).unwrap() + ALIGNS.len(),
+        archive.find("\n    },\n    masks").unwrap(),
+    );
+    let next = ",\n      {\n        type partial";
+    let mut aligns: Vec<String> = archive[start..end]
+        .split(next)
+        .enumerate()
+        .map(|(n, align)| match n {
+            0 => align.to_string(),
+            _ => format!("{}{align}", &next[2..]),
+        })
+        .collect();
+    assert_eq!(aligns.len(), 6);
+    edit(&mut aligns);
+    format!(
+        "{}{}{}",
+        &archive[..start],
+        aligns.join(",\n"),
+        &archive[end..]
+    )
+    .into_bytes()
+}
+
+/// `align` with a second Std-seg whose query location names `Query_9` (`GetSeqRange` of the
+/// query row: CSeqalignException "Row seqids not consistent", as in/r_h_len_full2.asn's).
+fn std_range_broken(align: &str) -> String {
+    let from = align.find("        segs std {\n").unwrap() + "        segs std {\n".len();
+    let to = align.rfind("\n        }\n      }").unwrap();
+    let seg = &align[from..to];
+    let other = seg.replace("id local str \"Query_1\"", "id local str \"Query_9\"");
+    assert_ne!(seg, other);
+    format!("{}{seg},\n{other}{}", &align[..from], &align[to..])
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:522-526
+// Std-seg Seq-aligns: the description table processes a run when it has read the Seq-ids of the
+// next run's first Seq-align, or after the query's last, in its own order of reads (the first
+// Seq-align's `seq_hspnum` and scores, then every range, then each conversion), so a `bit_score`
+// of the other kind in the first run ends the report before the range of a later run that does
+// not read, whether that run is the query's last or not; a range that does not read in a run
+// whose first Seq-align carries a `seq_hspnum` other than 0 is read only by NCBI's alignment
+// display: refused. NCBI by source; probe when ws is back (line WQA item D43, review r4's M1, L4
+// and N1, ad-WQA-41, 2026-12-05).
+#[test]
+fn the_description_table_reads_std_seg_runs_in_its_own_order() {
+    let int_score = |aligns: &mut Vec<String>| {
+        let real = "value real { 831889457671841, 10, -13 }";
+        assert_eq!(aligns[0].matches(real).count(), 1);
+        aligns[0] = aligns[0].replace(real, "value int 83");
+    };
+    let hspnum = |aligns: &mut Vec<String>| {
+        let first = "        score {\n          {\n";
+        let score = "            id str \"seq_hspnum\",\n            value int 1\n          },\n";
+        aligns[4] = aligns[4].replacen(first, &format!("{first}{score}          {{\n"), 1);
+    };
+    let broken = |aligns: &mut Vec<String>| aligns[4] = std_range_broken(&aligns[4]);
+    // Subject_3's run (with the broken range) before Subject_2's: a run follows it.
+    let apart = |aligns: &mut Vec<String>| aligns[2..].rotate_left(2);
+    let plain = run_on(&bx_subj_with(|_| {}), &[]);
+    assert_eq!(plain.0, 0, "{}", plain.2);
+    // The range alone: its error after the query's `Query=` lines.
+    let (status, head, range_err) = run_on(&bx_subj_with(broken), &[]);
+    assert_eq!(status, 255, "{range_err}");
+    assert!(plain.1.starts_with(&head) && plain.1.len() > head.len());
+    let last_line = head[..head.len() - 1]
+        .rsplit(|&b| b == b'\n')
+        .next()
+        .unwrap();
+    assert!(
+        last_line.starts_with(b"Length="),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    // The first run's `bit_score` of the other kind: NCBI's invalid archive first.
+    let (status, out, err) = run_on(&bx_subj_with(int_score), &[]);
+    assert_eq!(
+        (status, out, err),
+        (1, head.clone(), invalid_archive_text())
+    );
+    let warnings = |err: &str| {
+        err.strip_suffix(&invalid_archive_text())
+            .map(str::to_string)
+    };
+    for order in [false, true] {
+        let archive = bx_subj_with(|aligns| {
+            int_score(aligns);
+            broken(aligns);
+            if order {
+                apart(aligns);
+            }
+        });
+        let (status, out, err) = run_on(&archive, &[]);
+        assert_eq!((status, &out), (1, &head), "apart {order}: {err}");
+        let before = warnings(&err).unwrap_or_else(|| panic!("apart {order}: {err}"));
+        assert!(range_err.starts_with(&before), "apart {order}: {err}");
+        // A `seq_hspnum` of 1 on the broken run: only the alignment display reads its ranges.
+        let archive = bx_subj_with(|aligns| {
+            hspnum(aligns);
+            broken(aligns);
+            if order {
+                apart(aligns);
+            }
+        });
+        let (status, out, err) = run_on(&archive, &[]);
+        assert_eq!(
+            (status, out.as_slice()),
+            (1, &b""[..]),
+            "hspnum {order}: {err}"
+        );
+        assert!(
+            err.contains("a Std-seg Seq-align whose ranges or conversion"),
+            "hspnum {order}: {err}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// The description table reads the scores of each run's first Seq-align (`table_hsp_num`) before
+// its other values: in a query without discontinuous segments, whose table is checked with the
+// alignments' reads (`ReadAlign::table_checked_scores`), a `seq_` score of the other kind still
+// ends the report after the query's `Query=` lines with NCBI's invalid archive; where the table
+// reads no run (`-num_descriptions 0`), the report is written as without it. NCBI by source;
+// probe when ws is back (line WQA item D43, review r4's M2, ad-WQA-41, 2026-12-05).
+#[test]
+fn a_run_whose_table_scores_do_not_read_ends_the_report_without_a_disc_seg() {
+    let dense = dense_at(0, 100, 120);
+    let plain = bn_with(std::slice::from_ref(&dense));
+    for score in [
+        "seq_evalue\", value int 1",
+        "seq_hspnum\", value real { 1, 10, 0 }",
+    ] {
+        let first = format!("score {{ {{ id str \"{score} }},");
+        let archive = bn_with(&[dense.replacen("score {", &first, 1)]);
+        let (status, out, err) = run_on(&archive, &["-outfmt", "0"]);
+        assert_eq!((status, err), (1, invalid_archive_text()), "{score}");
+        assert!(
+            out.ends_with(b"Length=120\n"),
+            "{score}: {}",
+            String::from_utf8_lossy(&out)
+        );
+        let words = ["-outfmt", "0", "-num_descriptions", "0"];
+        assert_eq!(run_on(&archive, &words), run_on(&plain, &words), "{score}");
+    }
+}

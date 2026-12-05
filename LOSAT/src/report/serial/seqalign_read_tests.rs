@@ -328,6 +328,65 @@ fn the_description_table_s_hsp_number_reads_as_ncbis_scores_of_the_first_seq_ali
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:229-270
+// The scores of a run's first Seq-align whose description table is checked later read the
+// table's scores in the same pass (`table_checked_scores`): a `seq_` score of the other kind
+// throws there as in `table_hsp_num`, in the own list and, where it has no score of a string id,
+// in the first segment's; `scores` alone reads none of them.
+#[test]
+fn the_table_checked_scores_read_the_description_table_s_scores_too() {
+    let read = |text: &str| {
+        let align = value(text);
+        let set = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        (set[0].scores().is_ok(), set[0].table_checked_scores())
+    };
+    let with = |scores: &str| DENSEG.replacen("score { ", &format!("score {{ {scores}, "), 1);
+    let kind = |(plain, table): (bool, Result<AlnScores, ReadStop>)| match table {
+        Err(ReadStop::Stop(Stop::InvalidSelection {
+            type_name: "Score.value",
+            required,
+            current,
+            ..
+        })) => (plain, required, current),
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(read(DENSEG), (true, Ok(_))));
+    for name in [
+        "seq_evalue",
+        "seq_bit_score",
+        "seq_total_bit_score",
+        "seq_align_totlen",
+    ] {
+        let text = with(&format!("{{ id str \"{name}\", value int 1 }}"));
+        assert_eq!(kind(read(&text)), (true, "real", "int"), "{name}");
+    }
+    for name in ["seq_percent_coverage", "seq_hspnum"] {
+        let text = with(&format!(
+            "{{ id str \"{name}\", value real {{ 1, 10, 0 }} }}"
+        ));
+        assert_eq!(kind(read(&text)), (true, "int", "real"), "{name}");
+    }
+    let identity = "{ id str \"seq_percent_identity\", value int 99 }";
+    assert!(matches!(read(&with(identity)), (true, Ok(_))));
+    // The first segment's scores: read with the table's where the own list has no string id.
+    let segment = |own: &str| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {own} }}, segs denseg {{ dim 2, \
+             numseg 1, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ 0, 10 }}, \
+             lens {{ 4 }}, scores {{ {{ id str \"seq_hspnum\", value real {{ 4, 10, 0 }} }} }} }} }}"
+        )
+    };
+    assert_eq!(
+        kind(read(&segment("{ id id 5, value int 1 }"))),
+        (true, "int", "real")
+    );
+    assert!(matches!(
+        read(&segment("{ id str \"score\", value int 1 }")),
+        (true, Ok(_))
+    ));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:558-566
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
 // `s_IsGlobalSeqAlign`: `type global`; the Dense-diag pieces of an ungapped search keep their

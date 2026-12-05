@@ -3243,3 +3243,38 @@ fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_fa
     assert_eq!(whole.posts[..], written.posts[..kept]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_side_file_whose_close_alone_fails_posts_closes_chain_after_the_reports_posts() {
+    // M-F3b S4 review M2: a 14 report shorter than NCBI's file buffer on a full device fails only
+    // at `Close` (blastxml2_format.cpp:728-742, the object stream's end after the report's
+    // serialization): its chain of posts (`ostream::close_failure_posts` at the report's end)
+    // comes after the report's own posts (a control character's), the run goes on; drained or not.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_close_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kind = Xml2Kind::Files14;
+    let fs = || super::files::FsSideFiles::new(&dir.join("o.out"), kind);
+    let run = |full: bool, drain: bool| {
+        let files = PieceFiles { files: fs(), full };
+        hits_report_to(kind, 5, SIDE_CASES[1].1, drain, Box::new(files))
+    };
+    let (written, _) = run(false, false);
+    let size = std::fs::metadata(fs().path(1)).unwrap().len() as usize;
+    assert!(size < 8_192, "{size}");
+    assert_eq!(written.posts.len(), 1);
+    let (whole, _) = run(true, false);
+    let (parts, handed) = run(true, true);
+    assert!(handed > 0, "{handed}");
+    assert_eq!(parts, whole);
+    assert!(whole.failed.is_empty() && whole.ends_run.is_empty());
+    let chain = crate::report::ostream::close_failure_posts("BLASTP", size).concat();
+    let texts: Vec<&[u8]> = whole.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(texts, [&written.posts[0].text[..], &chain[..]]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

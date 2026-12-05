@@ -3908,7 +3908,7 @@ fn anchored_section_row(
 }
 
 /// `section_hsps` of a BLASTP section (`seqalign::protein_row_segments`: no strands).
-fn blastp_section_hsps(
+pub(crate) fn blastp_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
@@ -3919,7 +3919,11 @@ fn blastp_section_hsps(
     nucleotide: bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
-        super::query_anchored::Hsps::default(),
+        if nucleotide {
+            super::query_anchored::Hsps::of_nucleotides()
+        } else {
+            super::query_anchored::Hsps::default()
+        },
         num_alignments,
         group,
         parsed,
@@ -3956,7 +3960,7 @@ pub(crate) fn blastn_section_hsps(
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
-        super::query_anchored::Hsps::default(),
+        super::query_anchored::Hsps::of_nucleotides(),
         num_alignments,
         group,
         parsed,
@@ -3990,7 +3994,7 @@ fn blastn_row_segments(
 /// (`is_query`: a database sequence of an archive, read by blast_formatter) is merged as the
 /// query's `m_AnotherRow`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-fn blastx_section_hsps(
+pub(crate) fn blastx_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
@@ -4211,7 +4215,7 @@ pub(crate) fn blastx_section_stop(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 /// `section_hsps` of a TBLASTX section of a query whose record has `query_length` nucleotides
 /// (`tblastx_row_segments`), for the report (`TblastxSections::alignments`) and the archive's
-/// check (`tblastx_section_aborts`): NCBI adds TBLASTX's HSPs to the merge with
+/// check (`section_aborts` in `blast_formatter`): NCBI adds TBLASTX's HSPs to the merge with
 /// `fForceTranslation`, so a subject that is the query's own record (`is_query`) is merged as the
 /// query's row (`Hsps::of_translated_nucleotides`).
 pub(crate) fn tblastx_section_hsps(
@@ -4231,43 +4235,6 @@ pub(crate) fn tblastx_section_hsps(
         parsed,
         is_query,
         |hit, segments| tblastx_row_segments(hit, query_length, segments),
-    )
-}
-
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// TBLASTX archive whose query record has `query_length` nucleotides (`section_aborts` of the
-/// report's own `tblastx_section_hsps`), `parsed` the subjects with parsed Seq-ids by subject
-/// index, whose hits join as the report's.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn tblastx_section_aborts(
-    view: PairwiseView,
-    sort: super::hit_sort::ReportSort,
-    num_alignments: usize,
-    q_idx: usize,
-    rows: &[PairwiseHit],
-    subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    is_query: impl Fn(u32) -> bool,
-    query_length: usize,
-) -> io::Result<bool> {
-    section_aborts(
-        view,
-        sort,
-        num_alignments,
-        q_idx,
-        rows,
-        subject_titles,
-        parsed,
-        &is_query,
-        |group| {
-            tblastx_section_hsps(
-                num_alignments,
-                group,
-                (parsed, None),
-                &is_query,
-                query_length,
-            )
-        },
     )
 }
 
@@ -4359,7 +4326,7 @@ pub(crate) fn section_aborts(
 
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).
 #[allow(clippy::too_many_arguments)]
-fn section_merge_stop(
+pub(crate) fn section_merge_stop(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
@@ -6009,14 +5976,18 @@ fn write_anchored_section<W: Write>(
             "LOSAT internal error: a query-anchored report without its sequences",
         ));
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    // Each subject's rows take the molecule of the Bioseq that NCBI's scope finds for its Seq-id
+    // (`ReportSequences::subject_protein`, `CAlnMixSeq::m_IsAA`).
+    let mut hsps = hsps_of(sequences);
+    hsps.set_subject_proteins(|s_idx| sequences.subject_protein(s_idx));
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs
     // as a nucleotide query's (its Bioseq is not a protein), then each merged frame's display
     // throws and is caught; where the merge throws `CAlnException`, LOSAT reproduces it, and where
     // it hits undefined behavior, crashes, or wraps a segment length, LOSAT refuses
     // (`query_anchored::write_unreadable_section`).
     if config.unreadable_query.is_some() {
-        let mut hsps = hsps_of(sequences);
-        hsps.set_query_not_protein();
+        hsps.set_query_protein(false);
         return super::query_anchored::write_unreadable_section(
             writer,
             &hsps,
@@ -6031,7 +6002,7 @@ fn write_anchored_section<W: Write>(
             html: config.html.is_some(),
         },
         config.line_length,
-        &hsps_of(sequences),
+        &hsps,
         &super::query_anchored::OfQuery { sequences, q_idx },
     )
 }

@@ -50,15 +50,16 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_stop,
-    scan_mode_definition_bytes, section_aborts, tblastx_section_aborts,
-    write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
-    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
-    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
-    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
-    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
-    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
-    PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    blastn_section_hsps, blastp_section_frees, blastp_section_hsps, blastx_section_hsps,
+    blastx_section_stop, scan_mode_definition_bytes, section_aborts, section_merge_stop,
+    tblastx_section_hsps, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
+    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
+    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
+    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
+    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
+    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
+    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
+    TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
@@ -2191,6 +2192,11 @@ fn validate_object_hits<'r>(
                 usize::try_from(queries[q].length).unwrap_or(0),
                 check_frees,
                 has_self_hit,
+                |s_idx| {
+                    pq.runs.get(s_idx as usize).map(|&at| {
+                        sources[at as usize].found_protein(scope.subjects, scope.queries, db)
+                    })
+                },
             )?;
             q_hits.clear();
         }
@@ -2724,6 +2730,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         }
     }
 
+    fn subject_protein(&self, s_idx: u32) -> Option<bool> {
+        let at = self.q_runs[s_idx as usize] as usize;
+        Some(self.sources[at].found_protein(self.subject_bioseqs, self.queries, self.db))
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         self.check_query(q_idx);
         out.extend_from_slice(&self.query_label);
@@ -2792,7 +2803,9 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
 /// `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the query whose record
 /// has `query_length` letters. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits
-/// join as the report's.
+/// join as the report's; `found` tells whether the Bioseq that NCBI's scope finds for a subject
+/// is a protein (`SubjectSource::found_protein`), which the section's merge reads as the report
+/// does (`Hsps::set_subject_proteins`).
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -2808,8 +2821,13 @@ fn refuse_anchored_aborts(
     query_length: usize,
     check_frees: bool,
     has_self_hit: bool,
+    found: impl Fn(u32) -> Option<bool>,
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
+    let found = |mut hsps: crate::report::query_anchored::Hsps| {
+        hsps.set_subject_proteins(&found);
+        hsps
+    };
     let is_query = |s_idx: u32| {
         q_runs.get(s_idx as usize).is_some_and(
             |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
@@ -2820,7 +2838,7 @@ fn refuse_anchored_aborts(
     // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
     let aborts = match rows {
         _ if !has_self_hit => false,
-        Some(Translated::Tblastx) => tblastx_section_aborts(
+        Some(Translated::Tblastx) => section_aborts(
             view,
             sort,
             num_alignments,
@@ -2829,14 +2847,22 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
-            query_length,
+            |group| {
+                found(tblastx_section_hsps(
+                    num_alignments,
+                    group,
+                    (parsed, None),
+                    is_query,
+                    query_length,
+                ))
+            },
         )
         .map_err(io_error)?,
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
         // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
         // aborts as the report's section tells.
         Some(Translated::Blastx) if db_subjects => {
-            blastx_section_stop(
+            section_merge_stop(
                 view,
                 sort,
                 num_alignments,
@@ -2845,6 +2871,14 @@ fn refuse_anchored_aborts(
                 subject_titles,
                 parsed,
                 is_query,
+                |group| {
+                    found(blastx_section_hsps(
+                        num_alignments,
+                        group,
+                        (parsed, None),
+                        is_query,
+                    ))
+                },
             )
             .map_err(io_error)?
                 == Some(MergeStop::Aborts)
@@ -2867,10 +2901,17 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query),
+            |group| {
+                found(blastn_section_hsps(
+                    num_alignments,
+                    group,
+                    (parsed, None),
+                    is_query,
+                ))
+            },
         )
         .map_err(io_error)?,
-        None => blastp_section_aborts(
+        None => section_aborts(
             view,
             sort,
             num_alignments,
@@ -2879,6 +2920,15 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
+            |group| {
+                found(blastp_section_hsps(
+                    num_alignments,
+                    group,
+                    (parsed, None),
+                    is_query,
+                    false,
+                ))
+            },
         )
         .map_err(io_error)?,
     };

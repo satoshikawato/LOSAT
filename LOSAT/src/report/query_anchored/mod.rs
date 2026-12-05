@@ -99,33 +99,40 @@ pub(crate) struct Hsp<'a> {
     pub(crate) subject: u32,
     pub(crate) segments: &'a [Segment],
     pub(crate) strands: HspStrands,
+    /// Whether the subject's Bioseq is a protein (`Hsps::set_subject_proteins`).
+    pub(crate) subject_protein: bool,
 }
 
 /// The HSPs of one query's section in the order of its Seq-align set after the sort and the
 /// prune of the report (`PruneSeqalign`): each with its subject's key and its segments.
 pub(crate) struct Hsps {
     segments: Vec<Segment>,
-    /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
-    hsps: Vec<(u32, usize, HspStrands)>,
+    /// Each HSP's subject, the end of its segments in `segments`, `Hsp::strands` and
+    /// `Hsp::subject_protein`.
+    hsps: Vec<(u32, usize, HspStrands, bool)>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
-    /// The width of the query's row and of the subjects' rows: 3 for a nucleotide sequence
-    /// translated against proteins (BLASTX's query, TBLASTN's subjects, TBLASTX's both), whose
-    /// starts are nucleotides and whose segments' lengths are residues; else 1.
+    /// The width of the query's row and of the subjects' rows in the HSPs' Dense-segs: 3 for a
+    /// nucleotide sequence translated against proteins (BLASTX's query, TBLASTN's subjects,
+    /// TBLASTX's both), whose starts are nucleotides and whose segments' lengths are residues;
+    /// else 1 (the program's, whatever Bioseqs NCBI's scope finds).
     query_width: u32,
     subject_width: u32,
     /// TBLASTX (`eTranslateNucToNucAlignment`, blast_format.cpp:651): the HSPs go into the groups of
     /// their query frames and are added with `fForceTranslation`.
     translate_nuc_to_nuc: bool,
-    /// The query's Bioseq is not a protein where its rows are a protein's (a PSSM query of the
-    /// molecule `other`, `pairwise::UnreadableQuery`; `set_query_not_protein`): the merge gives
-    /// its rows the widths of `mix_widths`.
-    query_not_protein: bool,
+    /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
+    /// program's query's, but for a PSSM query of the molecule `other`
+    /// (`pairwise::UnreadableQuery`; `set_query_protein`).
+    query_protein: bool,
+    /// Whether the subjects' Bioseqs are proteins as the program's are, which each HSP takes
+    /// (`push_dense_seg`) unless NCBI's scope finds another's (`set_subject_proteins`).
+    subject_protein: bool,
 }
 
 impl Default for Hsps {
-    /// The HSPs of a section of untranslated rows (BLASTP, BLASTN).
+    /// The HSPs of a section of untranslated protein rows (BLASTP).
     fn default() -> Self {
         Self {
             segments: Vec::new(),
@@ -134,7 +141,8 @@ impl Default for Hsps {
             query_width: 1,
             subject_width: 1,
             translate_nuc_to_nuc: false,
-            query_not_protein: false,
+            query_protein: true,
+            subject_protein: true,
         }
     }
 }
@@ -145,6 +153,7 @@ impl Hsps {
     pub(crate) fn of_translated_subjects() -> Self {
         Self {
             subject_width: 3,
+            subject_protein: false,
             ..Self::default()
         }
     }
@@ -154,6 +163,7 @@ impl Hsps {
     pub(crate) fn of_translated_query() -> Self {
         Self {
             query_width: 3,
+            query_protein: false,
             ..Self::default()
         }
     }
@@ -165,6 +175,15 @@ impl Hsps {
             query_width: 3,
             subject_width: 3,
             translate_nuc_to_nuc: true,
+            ..Self::of_nucleotides()
+        }
+    }
+
+    /// The HSPs of a section of untranslated nucleotide rows (BLASTN).
+    pub(crate) fn of_nucleotides() -> Self {
+        Self {
+            query_protein: false,
+            subject_protein: false,
             ..Self::default()
         }
     }
@@ -197,7 +216,8 @@ impl Hsps {
                     len: len as u32,
                 }),
         );
-        self.hsps.push((subject, self.segments.len(), strands));
+        self.hsps
+            .push((subject, self.segments.len(), strands, self.subject_protein));
     }
 
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
@@ -205,45 +225,34 @@ impl Hsps {
         self.query_bioseq = Some(subject);
     }
 
-    /// Marks the query's Bioseq as not a protein (`query_not_protein`): a PSSM query of the
+    /// Sets whether the query's Bioseq is a protein (`query_protein`): not for a PSSM query of the
     /// molecule `other` (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein
     /// query.
-    pub(crate) fn set_query_not_protein(&mut self) {
-        self.query_not_protein = true;
+    pub(crate) fn set_query_protein(&mut self, protein: bool) {
+        self.query_protein = protein;
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:861-865
-    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:98-102
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
-    /// The widths of the query's and the subjects' rows in the merge (`m_Width` once `x_Merge` has
-    /// set them, `aln_mix::merge`). A sequence's `m_IsAA` is whether its Bioseq's molecule is
-    /// `aa` (`IsProtein`); where the mix holds both kinds, `x_Merge` gives a protein's rows the
-    /// width 1 and the others' 3, and otherwise the Dense-seg's widths stay (1 where it has none).
-    /// For a query of the program's own kind both are `query_width` and `subject_width`. A query
-    /// whose Bioseq is not a protein (`query_not_protein`) has rows of width 1 in its Dense-segs:
-    /// - with psiblast's protein subjects (rows of width 1) the mix holds both kinds, so the
-    ///   query's rows take the width 3 of a nucleotide sequence (its protein positions are read
-    ///   as nucleotide positions, its lengths as residues, so a row of its own for each position
-    ///   modulo 3, `x_SetSeqFrame`) and the subjects' the width 1;
-    /// - with tblastn's nucleotide subjects (rows of width 3) the mix holds nucleotides only and
-    ///   the Dense-seg's widths stay.
-    fn mix_widths(&self) -> (u32, u32) {
-        if self.query_not_protein && self.query_width == 1 && self.subject_width == 1 {
-            (3, 1)
-        } else {
-            (self.query_width, self.subject_width)
+    /// Sets each HSP's `Hsp::subject_protein` to whether NCBI's scope finds its subject's Bioseq a
+    /// protein (`protein_of`; `None` keeps the program's). A Bioseq the scope finds for a
+    /// subject's id (`blast_formatter`'s archive: a database's or a Bioseq record's of another
+    /// molecule than the program's) gives its own molecule to `CAlnMixSeq::m_IsAA`.
+    pub(crate) fn set_subject_proteins(&mut self, protein_of: impl Fn(u32) -> Option<bool>) {
+        for hsp in &mut self.hsps {
+            if let Some(protein) = protein_of(hsp.0) {
+                hsp.3 = protein;
+            }
         }
     }
 
     /// HSP `index`.
     fn hsp(&self, index: usize) -> Hsp<'_> {
-        let (subject, end, strands) = self.hsps[index];
+        let (subject, end, strands, subject_protein) = self.hsps[index];
         let start = index.checked_sub(1).map_or(0, |before| self.hsps[before].1);
         Hsp {
             subject,
             segments: &self.segments[start..end],
             strands,
+            subject_protein,
         }
     }
 
@@ -260,7 +269,7 @@ impl Hsps {
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {
         let mut groups: [Vec<usize>; K_NUM_FRAME] = Default::default();
         let by_frame = self.query_width == 3 || self.translate_nuc_to_nuc;
-        for (index, &(_, _, strands)) in self.hsps.iter().enumerate() {
+        for (index, &(_, _, strands, _)) in self.hsps.iter().enumerate() {
             let group = if !by_frame || (strands.no_widths && !self.translate_nuc_to_nuc) {
                 Some(0)
             } else {
@@ -659,6 +668,14 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
+    /// Whether the Bioseq that NCBI's scope finds for subject `s_idx`'s Seq-id is a protein
+    /// (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where it can be of
+    /// another kind than the program's subjects (`blast_formatter`'s archive: a database's or a
+    /// query's Bioseq); `None` where it is the program's.
+    fn subject_protein(&self, _s_idx: u32) -> Option<bool> {
+        None
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
@@ -703,6 +720,15 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => None,
             SeqKey::Subject(s_idx) => self.sequences.subject_size(s_idx),
+        }
+    }
+
+    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_protein`); the
+    /// query's and the program's subjects' rows keep the reading they have without it.
+    fn is_protein(&self, seq: SeqKey) -> bool {
+        match seq {
+            SeqKey::Query => false,
+            SeqKey::Subject(s_idx) => self.sequences.subject_protein(s_idx).unwrap_or(false),
         }
     }
 
@@ -1025,7 +1051,7 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 
 /// Writes the section of one query whose letters NCBI's display cannot read (`pairwise::
 /// UnreadableQuery`, a PSSM query of the molecule `other`), whose HSPs are `hsps` with the query's
-/// Bioseq marked as not a protein (`Hsps::set_query_not_protein`), in the report of `program`
+/// Bioseq marked as not a protein (`Hsps::set_query_protein`), in the report of `program`
 /// (its name in LOSAT's words, as `PSIBLAST`). The caller writes none for an empty Seq-align set
 /// (`-num_alignments 0`); an empty `hsps` here means every aligned subject had no Bioseq
 /// (`pairwise::blastp_section_hsps` / `section_hsps` left them out), for which NCBI writes the
@@ -1035,8 +1061,8 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 /// `merge_groups` and `write_section`)
 /// NCBI adds and merges the HSPs as `write_section` does: no `Add` throws (each Seq-id resolves,
 /// and the width check of `CAlnMixSequences::Add` is in debug builds only), so each group with
-/// HSPs is merged, its rows with the widths of a query that is not a protein
-/// (`Hsps::mix_widths`). Where every merge returns, NCBI writes the line feed, then each merged
+/// HSPs is merged, its rows with the widths `x_Merge` gives a query that is not a protein
+/// (`aln_mix::Mix::merge`). Where every merge returns, NCBI writes the line feed, then each merged
 /// group's heading `For reading frame` (where more than one group has HSPs) and its display,
 /// whose `x_PrepareRowData` reads the query's letters as the alignment's first step and throws
 /// (`pairwise::UnreadableQuery`), caught by the group's `try`: the section is that line feed.

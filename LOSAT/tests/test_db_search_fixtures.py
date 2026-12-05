@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for db_search_fixtures.py's limits on the runs it starts and its judgment of a library run (no LOSAT
-binary is run).
+"""Tests for db_search_fixtures.py's limits on the runs it starts and its expectation of a run that fails a write
+(no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -64,33 +64,33 @@ class NoCoreDumpTests(unittest.TestCase):
         self.assertEqual(run.stdout, "True 6 False\n", run.stderr)
 
 
-class LibraryRefusalTests(unittest.TestCase):
-    """An `ncbi` row with a `library-expect: ` text (an `-out_pssm` file that cannot be written)."""
+class LosatEndTests(unittest.TestCase):
+    """The end of LOSAT's run of a row whose NCBI run ends with exit status 0 after a failed write (`losat_end`):
+    ` | losat-write-failure` and ` | losat-file-write-failure` (an `-out_pssm` file that cannot be opened)."""
 
     ROW = {"row_id": "db.ps.asn.nodir.7", "kind": "ncbi",
-           "covers": "PS3; a file that cannot be opened | library-expect: a -out_pssm file that cannot be written"}
+           "covers": "PS3; a file that cannot be opened | losat-file-write-failure"}
+    POST = b"Error: (802.5) [psiblast] CObjectOStream: error at byte 4093: stack is empty: write fault\n"
 
-    @staticmethod
-    def run_of(rc: int, stdout: bytes, stderr: bytes) -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess([], rc, stdout, stderr)
+    def test_a_pssm_file_that_cannot_be_written_ends_with_the_write_failure(self):
+        end = db_search_fixtures.losat_end
+        self.assertTrue(db_search_fixtures.losat_file_write_failure(self.ROW))
+        self.assertEqual(end(self.ROW, 0, b"report", self.POST),
+                         (6, b"report", self.POST + b"BLAST failed to write output\n", None))
+        # The flag is a part after the first ` | `, as `losat-write-failure`.
+        self.assertFalse(db_search_fixtures.losat_file_write_failure({"covers": "losat-file-write-failure"}))
+        # NCBI's run ending other than 0 is a problem of the row.
+        rc, _, err, problem = end(self.ROW, 255, b"report", self.POST)
+        self.assertEqual((rc, err), (255, self.POST))
+        self.assertEqual(problem, "losat-file-write-failure, but NCBI's exit status is 255, not 0")
 
-    def test_the_text_is_an_ncbi_row_s_alone(self):
-        self.assertEqual(db_search_fixtures.library_expect(self.ROW), "a -out_pssm file that cannot be written")
-        self.assertIsNone(db_search_fixtures.library_expect({**self.ROW, "covers": "PS3"}))
-        self.assertIsNone(db_search_fixtures.library_expect({**self.ROW, "kind": "losat-rejection"}))
-
-    def test_the_library_s_refusal_after_ncbi_s_standard_output_is_the_row_s(self):
-        refusal = b"LOSAT error: a -out_pssm file that cannot be written (p.asn: No such file or directory)\n"
-        check = db_search_fixtures.library_refusal
-        self.assertEqual(check(self.ROW, self.run_of(1, b"report", refusal), b"report", []), ("rejection", ""))
-        # NCBI's end (status 0 with its post), other bytes before it, another message or a file left are not.
-        status, detail = check(self.ROW, self.run_of(0, b"report", b"Error: (802.5)\n"), b"report", [])
-        self.assertEqual(status, "differs")
-        self.assertIn("exit 0, expected a failure", detail)
-        self.assertIn("stderr lacks", detail)
-        self.assertIn("stdout", check(self.ROW, self.run_of(1, b"repor", refusal), b"report", [])[1])
-        self.assertIn("wrote ['p.asn']", check(self.ROW, self.run_of(1, b"report", refusal), b"report",
-                                               ["p.asn"])[1])
+    def test_the_report_write_failure_and_unflagged_rows_keep_their_ends(self):
+        end = db_search_fixtures.losat_end
+        device = {"covers": "T6a | device: fsize=10 | losat-write-failure"}
+        self.assertEqual(end(device, 0, b"out", b"err"), (6, b"out", b"errBLAST failed to write output\n", None))
+        muted = {"covers": "f33 | losat-write-failure"}
+        self.assertEqual(end(muted, 0, b"out", b"err"), (6, b"out", b"err\n", None))
+        self.assertEqual(end({"covers": "PS3"}, 0, b"out", b"err"), (0, b"out", b"err", None))
 
 
 if __name__ == "__main__":

@@ -133,7 +133,11 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   k04, k07, k08, k09, k13, k16, k17 and w1), whose NCBI run ends with exit status 0 and nothing more: LOSAT's run
   ends with exit status 6 and, after NCBI's stderr, the line feed that the failed stream writes of its text
   (`MUTED_WRITE_FAILURE`); its `-outfmt 11` error archive gains that line feed's empty message
-  (`with_empty_archive_message`). `check --library` skips the device rows (`library-skip`): the library writes
+  (`with_empty_archive_message`). A row with a part ` | losat-file-write-failure` (no device) is one where NCBI's
+  run ends with exit status 0 after its post of a PSSM file that it failed to write (psiblast's `-out_pssm` file
+  that cannot be opened, NCBI's serial-stream post `(802.5) ... write fault`): LOSAT's run ends with exit status 6
+  (the library's call fails) and "BLAST failed to write output\n" after NCBI's stderr (`WRITE_FAILURE`,
+  `losat_file_write_failure`; RGCUT-1). `check --library` skips the device rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.
@@ -183,9 +187,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - kind `losat-rejection`: LOSAT must exit with `rc`, write nothing to stdout, and its stderr must
   contain the text that follows `expect: ` in the `covers` cell (up to the end of the cell or a
   ` | ` separator). The hash columns stay empty. A rejection row with a PSSM files kind must also
-  write no PSSM file. A rejection that LOSAT makes after reports that NCBI writes too (psiblast's
-  `-out_pssm` file that cannot be written: NCBI stops after that query's report with its own error)
-  has a non-empty `stdout_bytes` cell: its stdout must be NCBI's of the same command, frozen as
+  write no PSSM file. A rejection that LOSAT makes after reports that NCBI writes too (a refusal at a
+  later query batch, as tblastn's `db.xs.tblastn.bat.*`) has a non-empty `stdout_bytes` cell: its stdout must be NCBI's of the same command, frozen as
   <row_id>.out by `freeze` (which runs NCBI for such a row and keeps only its stdout) and checked
   against `stdout_sha256`. Its `rc` and stderr are LOSAT's. A rejection row whose `covers` cell has
   `ncbi-near: ROW_ID` takes its stdout from the `ncbi` row ROW_ID of the same outfmt, NCBI's run of a near
@@ -266,10 +269,7 @@ rows, the reports of the query batches before for the refusals at a later query 
 `db.xs.tblastn.bat.*`), a row whose query the reader refuses is
 `library-input-error` when the message is the command line's (the library reads the whole query
 before it searches, so the reports of the batches before the error do not exist; so is a rejection
-row whose query has a reader error after the batch that the command line refuses), and an `ncbi` row
-with a `library-expect: TEXT` in its covers cell is the library's refusal where the command line ends as
-NCBI's run does through a stream that a library call does not have (`library_refusal`: NCBI's standard
-output, a failure with TEXT, no PSSM file; psiblast's `-out_pssm` that cannot be written). psiblast's rounds
+row whose query has a reader error after the batch that the command line refuses). psiblast's rounds
 (`-num_iterations` other than 1), its PSSM files (the PSSM kinds) and the PSSM queries of psiblast
 and tblastn (`-in_pssm`, the library's `Inputs::pssm`) run through the library as on the command line;
 the rows of rpsblast and rpstblastn (the library API has no such program), those that give both
@@ -793,34 +793,6 @@ def expected_text(row: dict[str, str], library: bool = False) -> str:
 EXPECT_TEXT = re.compile(r"(?<![\w-])(library-|)expect: (.*?)(?= \| |$)")
 
 
-def library_expect(row: dict[str, str]) -> str | None:
-    """An `ncbi` row's `library-expect: ` text (`library_refusal`), or None."""
-    if row["kind"] != "ncbi":
-        return None
-    texts = {match[1]: match[2] for match in reversed(list(EXPECT_TEXT.finditer(row["covers"])))}
-    return texts.get("library-")
-
-
-def library_refusal(row: dict[str, str], run: subprocess.CompletedProcess, expected_out: bytes,
-                    written: list[str]) -> tuple[str, str]:
-    """The library's run of an `ncbi` row whose covers cell has a `library-expect: ` text: a run that the command
-    line ends as NCBI's does through a stream of NCBI's that a library call does not have (an `-out_pssm` file that
-    cannot be written: NCBI's post and exit status 0 after the report so far, `report::ostream::write_object_file`)
-    is refused there. The call writes NCBI's standard output (what the run wrote before its end), fails with the
-    text on standard error and leaves no PSSM file (`written`: the files that the run left)."""
-    problems = []
-    if run.returncode == 0:
-        problems.append("exit 0, expected a failure")
-    if run.stdout != expected_out:
-        problems.append("stdout " + first_difference(expected_out, run.stdout))
-    expected = library_expect(row) or ""
-    if expected.encode() not in run.stderr:
-        problems.append(f"stderr lacks {expected!r}: {run.stderr.decode(errors='replace').strip()[:150]!r}")
-    if written:
-        problems.append(f"a refused run wrote {written}")
-    return ("differs", "; ".join(problems)) if problems else ("rejection", "")
-
-
 def near_row(row: dict[str, str]) -> tuple[str, int | None] | None:
     """The `ncbi` row whose frozen NCBI run of a near input is the expectation of `row` and the number of its first
     stdout bytes that are the expectation: (ROW_ID, None) for `ncbi-near: ROW_ID` in the covers cell (all of them),
@@ -928,6 +900,33 @@ def losat_write_failure(row: dict[str, str]) -> bool:
     failed to write output" of a device row (`WRITE_FAILURE`), the line feed of a row without a device, whose failed
     stream is NCBI's diagnostic stream (`MUTED_WRITE_FAILURE`)."""
     return any(part.strip() == "losat-write-failure" for part in row["covers"].split(" | ")[1:])
+
+
+def losat_file_write_failure(row: dict[str, str]) -> bool:
+    """Whether LOSAT's run of `row`, a row without a device, ends with exit status 6 where NCBI's ends with exit
+    status 0 after its post of a PSSM file that it failed to write (a ` | losat-file-write-failure` part of its covers
+    cell; the module's docstring, RGCUT-1): "BLAST failed to write output" after NCBI's stderr (`WRITE_FAILURE`), in
+    the command line's run and the library's."""
+    return any(part.strip() == "losat-file-write-failure" for part in row["covers"].split(" | ")[1:])
+
+
+def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int, bytes, bytes, str | None]:
+    """The exit status, stdout and stderr that LOSAT's run of `row` must have, from NCBI's (`rc`, and `out` and
+    `err` in LOSAT's words), and a problem of the row: a failed write where NCBI's run ends with exit status 0 ends
+    LOSAT's with exit status 6 and its text after NCBI's stderr (`losat_write_failure`, `losat_file_write_failure`,
+    RGCUT-1); the bytes that reached the device or the report stay NCBI's. A flagged row whose NCBI exit status is
+    not 0 is a problem."""
+    file_failure = losat_file_write_failure(row)
+    if not (losat_write_failure(row) or file_failure):
+        return rc, out, err, None
+    if rc != 0:
+        flag = "losat-file-write-failure" if file_failure else "losat-write-failure"
+        return rc, out, err, f"{flag}, but NCBI's exit status is {rc}, not 0"
+    if device_mode(row) or file_failure:
+        rc, text = WRITE_FAILURE
+        return rc, out, err + text, None
+    rc, text = MUTED_WRITE_FAILURE
+    return rc, with_empty_archive_message(out), err + text, None
 
 
 def under_valgrind(row: dict[str, str]) -> bool:
@@ -2085,27 +2084,14 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                                                if effective in counts else (int(row["rc"]), out, err))
     expected_out_losat = in_losat_words(threaded_out)
     expected_err_losat = in_losat_words(threaded_err)
-    # A failed write where NCBI's run ends with exit status 0 ends LOSAT's with exit status 6 and its text after
-    # NCBI's stderr (`losat_write_failure`, RGCUT-1); the device's bytes stay NCBI's.
-    write_failure_problem = None
-    if losat_write_failure(row):
-        if expected_rc != 0:
-            write_failure_problem = f"losat-write-failure, but NCBI's exit status is {expected_rc}, not 0"
-        elif device_mode(row):
-            expected_rc, text = WRITE_FAILURE
-            expected_err_losat += text
-        else:
-            expected_rc, text = MUTED_WRITE_FAILURE
-            expected_err_losat += text
-            expected_out_losat = with_empty_archive_message(expected_out_losat)
+    # A failed write where NCBI's run ends with exit status 0 (`losat_end`, RGCUT-1).
+    expected_rc, expected_out_losat, expected_err_losat, write_failure_problem = losat_end(
+        row, expected_rc, expected_out_losat, expected_err_losat)
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \
             and run.stderr.startswith(losat_wording.QUERY_ERROR) and run.stderr in expected_err_losat:
         return "library-input-error", ""
-    if library and library_expect(row) is not None:
-        written = [name for name, _ in pssms.files] + pssms.stray if pssm else []
-        return library_refusal(row, run, expected_out_losat, written)
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
     problems = copy_row_problems(row) if copies_cell(row) is not None else []
     if write_failure_problem:

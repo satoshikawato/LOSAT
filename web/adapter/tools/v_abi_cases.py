@@ -805,9 +805,10 @@ OUT_PSSM_NAMES = [
 def out_pssm_names() -> list[dict]:
     """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
     2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
-    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
-    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
-    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): NCBI 2.17.0 stops after the query's
+    report with its serial stream's post of the write fault, status 0, and the CLI then with `BLAST failed to write
+    output`, status 6 (Owner decision RGCUT-1, 2026-12-04: a failed write is never a silent difference); LOSAT Web's
+    run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
     searches = []
     for mode, options in (("rounds", ["-num_iterations", "2"]),
                           ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):

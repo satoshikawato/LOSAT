@@ -181,17 +181,171 @@ fn an_unwritable_pssm_file_stops_after_the_querys_report() {
         &["-out_pssm", "/dev/full", "-outfmt", "7"],
         &home,
     );
-    let ncbi = losat::wording::losat_output_bytes(
+    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.stdout, ncbi_out("db.ps.asn.nodir.7"));
+    assert_eq!(output.stderr, write_failure("psiblast", 12105));
+    assert!(names(&dir).is_empty());
+}
+
+/// NCBI 2.17.0's frozen standard output of the `-db` row `row_id` (tests/fixtures/db_search), in
+/// LOSAT's words.
+#[cfg(target_os = "linux")]
+fn ncbi_out(row_id: &str) -> Vec<u8> {
+    losat::wording::losat_output_bytes(
         &std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.ps.asn.nodir.7.out"),
+                .join(format!("tests/fixtures/db_search/{row_id}.out")),
         )
         .unwrap(),
     )
-    .into_owned();
-    assert_eq!(output.status.code(), Some(6));
-    assert_eq!(output.stdout, ncbi);
-    assert_eq!(output.stderr, write_failure("psiblast", 12105));
+    .into_owned()
+}
+
+/// Whether this process runs as root (`/proc/self/status`), which can make files in `/dev`.
+#[cfg(target_os = "linux")]
+fn running_as_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|ids| ids.split_whitespace().nth(1))
+        == Some("0")
+}
+
+/// The byte of the write fault that NCBI's post in `stderr` names (`write_fault`).
+#[cfg(target_os = "linux")]
+fn fault_byte(stderr: &[u8]) -> usize {
+    String::from_utf8_lossy(stderr)
+        .split("error at byte ")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .and_then(|bytes| bytes.parse().ok())
+        .expect("a write fault's post")
+}
+
+// NCBI 2.17.0 (row db.ps.asn.nodir.7): an -out_pssm file in a directory that does not exist cannot
+// be opened; NCBI's serial stream posts its write fault at its first flush (byte 4093) and the run
+// ends after the first query's report, without the epilog, with status 0; LOSAT's then with
+// `BLAST failed to write output`, status 6, and no file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_in_a_missing_directory_ends_with_the_write_failure() {
+    let (_base, dir, home) = scratch("nodir");
+    let missing = dir.join("nodir").join("p.asn");
+    let output = psiblast(
+        "two.faa",
+        &["-out_pssm", path(&missing), "-outfmt", "7"],
+        &home,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, ncbi_out("db.ps.asn.nodir.7"));
+    assert_eq!(output.stderr, write_failure("psiblast", 4093));
+    assert!(names(&dir).is_empty());
+}
+
+// NCBI 2.17.0 (two.faa against paja, `-num_iterations 3 -save_each_pssm -outfmt 6 -out_pssm
+// /dev/stdout`, standard output a pipe or a file; the D48 probe of line WQA, 2026-12-01):
+// -save_each_pssm saves round N's PSSM as `<name>.N`, and `/dev/stdout.1` cannot be made (EACCES),
+// as `nodir/f.asn.1` (ENOENT). The run ends at the first save, after round 1's report (the
+// standard output of row db.ps.it.nodir.6), with the post of a write fault at byte 4089, status
+// 0; LOSAT's then with `BLAST failed to write output`, status 6. Root can make `/dev/stdout.1`:
+// that target is skipped there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rounds_pssm_file_that_cannot_be_made_ends_with_the_write_failure() {
+    let (_base, dir, home) = scratch("each");
+    let missing = dir.join("nodir").join("f.asn");
+    let mut targets = vec![path(&missing).to_owned()];
+    if !running_as_root() {
+        targets.push("/dev/stdout".to_owned());
+    }
+    for target in &targets {
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja"])
+            .args(["-query", "tests/fasta/psiblast/two.faa"])
+            .args(["-num_threads", "1", "-num_iterations", "3"])
+            .args([
+                "-save_each_pssm",
+                "-outfmt",
+                "6",
+                "-out_pssm",
+                target.as_str(),
+            ])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(6),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out("db.ps.it.nodir.6"), "{target}");
+        assert_eq!(output.stderr, write_failure("psiblast", 4089), "{target}");
+    }
+    assert!(names(&dir).is_empty());
+}
+
+// NCBI 2.17.0 (q_serpin.faa, `-num_iterations 3 -save_each_pssm -outfmt 7 -out_pssm /dev/stdout`;
+// the D48 probe of line WQA, 2026-12-01): deltablast saves its first PSSM before round 1, so a
+// `<name>.1` that cannot be made ends the run before any report, with the post of a write fault at
+// byte 4094, status 0; LOSAT's then with `BLAST failed to write output`, status 6. An -out_pssm
+// /dev/full opens and fails at the stream's first flush: the run ends there the same way, its
+// standard output a part of the report's start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deltablast_pssm_file_that_cannot_be_written_ends_with_the_write_failure() {
+    let (_base, dir, home) = scratch("delta_fail");
+    let run = |args: &[&str]| {
+        losat("deltablast", &home)
+            .args(["-query", "tests/db_search/delta/q_serpin.faa"])
+            .args(["-db", "tests/db_search/delta/dbs"])
+            .args(["-rpsdb", "tests/db_search/delta/deltatest"])
+            .args(["-num_threads", "1", "-outfmt", "7"])
+            .args(args)
+            .output()
+            .expect("run LOSAT CLI")
+    };
+    let missing = dir.join("nodir").join("p.asn");
+    let mut targets = vec![path(&missing).to_owned()];
+    if !running_as_root() {
+        targets.push("/dev/stdout".to_owned());
+    }
+    for target in &targets {
+        let output = run(&[
+            "-num_iterations",
+            "3",
+            "-save_each_pssm",
+            "-out_pssm",
+            target.as_str(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(6),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"", "{target}");
+        assert_eq!(output.stderr, write_failure("deltablast", 4094), "{target}");
+    }
+    let report = run(&[]);
+    assert_eq!(report.status.code(), Some(0));
+    let full = run(&["-out_pssm", "/dev/full"]);
+    assert_eq!(
+        full.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+    assert!(report.stdout.starts_with(&full.stdout));
+    assert_eq!(
+        full.stderr,
+        write_failure("deltablast", fault_byte(&full.stderr))
+    );
     assert!(names(&dir).is_empty());
 }
 

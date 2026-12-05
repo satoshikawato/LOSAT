@@ -55,10 +55,11 @@ pub fn main_entry() -> Result<()> {
 /// exit status 0, LOSAT's text of a failed write, "BLAST failed to write output", on the
 /// terminal's standard error (where the run's messages went to the file,
 /// `ncbi_environment::terminal_stderr`), not in the file, as `ncbi_app::Diag::write_failure`
-/// writes it, and exit status 6 (`cli::NativeError::write_failure`), where NCBI's is 0 (a closed
-/// pipe there ends NCBI's process by SIGPIPE): a failed run never ends with 0 (line RG's RGCUT-1,
-/// Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04 Q-RGT-PIPE=A; line RG-T item
-/// W2i). A run that ends with an error keeps it.
+/// writes it, else on standard error as `cli::exit_on_native_error` posts a run's error
+/// (`report::ostream::cerr_post`), and exit status 6 (`cli::NativeError::write_failure`), where
+/// NCBI's is 0 (a closed pipe there ends NCBI's process by SIGPIPE): a failed run never ends with
+/// 0 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04
+/// Q-RGT-PIPE=A; line RG-T item W2i). A run that ends with an error keeps it.
 fn log_end(status: i32) -> i32 {
     if status != 0 || !crate::blastinput::ncbi_environment::log_write_failed() {
         return status;
@@ -69,9 +70,7 @@ fn log_end(status: i32) -> i32 {
             let _ = terminal.write_all(&failure.text());
         }
         None => {
-            let mut stderr = std::io::stderr();
-            let _ = stderr.write_all(&failure.text());
-            let _ = stderr.flush();
+            let _ = crate::report::ostream::cerr_post(crate::cli::catch_all_text(&failure.text()));
         }
     }
     failure.exit

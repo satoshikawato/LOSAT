@@ -746,8 +746,11 @@ class DbSearchFixtureTests(unittest.TestCase):
                 self.assertEqual(db_fixtures.check_row(row, losat, 1, env)[0], status, len(stdout))
 
     def test_every_row_with_the_1_thread_record_is_named_in_the_ncbi_defects_decision(self):
-        # `ncbi-threads: 1` is an NCBI-defect exception, which the Owner reserves: the row must be in the PD.
-        decision = (Path(__file__).resolve().parents[2] / "docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md").read_text()
+        # `ncbi-threads: 1` is an NCBI-defect exception, which the Owner reserves: the row must be in the PD,
+        # its file or one of its fragments (one file per pull request, docs/product_decisions/README.md).
+        records = Path(__file__).resolve().parents[2] / "docs/product_decisions"
+        decision = "\n".join(path.read_text() for path in [records / "PD-LOSAT-NCBI-DEFECTS.md",
+                                                            *sorted((records / "PD-LOSAT-NCBI-DEFECTS.d").glob("*.md"))])
 
         def unnamed(rows):
             return [row["row_id"] for row in rows if db_fixtures.one_thread_record(row)

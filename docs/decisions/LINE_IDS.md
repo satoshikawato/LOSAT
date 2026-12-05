@@ -1,5 +1,7 @@
 # Line and stage IDs
 
+New rows go into `LINE_IDS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none, and its counts cover its own rows.
+
 Code comments, tests, changelog entries and documents in this repository cite the maintainer's work
 lines and their stages by short IDs: "line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3".
 The working records of those lines (plans, state, decision logs) are kept outside the repository.

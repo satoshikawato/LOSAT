@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Line and stage IDs that the repository cites, and their rows in docs/decisions/LINE_IDS.md.
+"""Line and stage IDs that the repository cites, and their rows in docs/decisions/ (LINE_IDS.md, LINE_IDS.d/).
 
 Code comments, tests, changelog fragments and documents cite the maintainer's work lines and their
 stages by short IDs ("line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3"). The work records
-behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row.
+behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row, and so do
+its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows a pull request adds
+go (docs/decisions/README.md).
 
 Usage:
   line_ids.py list [--all]   every cited ID with its number of citing lines and first location
                              (CHANGELOG.md, changelog.d/ and docs/; --all: the whole tree)
   line_ids.py check [--strict]
                              IDs cited in CHANGELOG.md, changelog.d/ and docs/ that have no row in
-                             LINE_IDS.md, as GitHub warnings; exit status 0 (1 with --strict)
+                             LINE_IDS.md or LINE_IDS.d/, as GitHub warnings; exit status 0 (1 with
+                             --strict)
 
 Not counted: families with a registry of their own in the tree (DW-n and TD-n in
 docs/losat_web_gui_plan.md, REQ-nn in docs/web/requirements_trace.tsv, PD-* in docs/product_decisions/,
@@ -30,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DECISIONS = ROOT / "docs" / "decisions"  # the registries themselves; not citations
 REGISTRY = DECISIONS / "LINE_IDS.md"
+FRAGMENTS = DECISIONS / "LINE_IDS.d"  # one file per pull request (docs/decisions/README.md)
 SELF = Path(__file__).resolve()  # its patterns are not citations
 EXTS = (".md", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".rs", ".ts", ".vue", ".toml",
         ".js", ".mjs", ".html", ".css")
@@ -126,10 +130,12 @@ def cited(paths: list[Path]) -> dict[str, list[str]]:
 
 
 def registered() -> set[str]:
-    """IDs in the first column of the tables of LINE_IDS.md (`| \\`ID\\` | ...`)."""
-    if not REGISTRY.exists():
-        return set()
-    return set(re.findall(r"^\| `([^`]+)` \|", REGISTRY.read_text(encoding="utf-8"), re.M))
+    """IDs in the first column of the tables of LINE_IDS.md and LINE_IDS.d/*.md (`| \\`ID\\` | ...`)."""
+    paths = [REGISTRY] if REGISTRY.exists() else []
+    if FRAGMENTS.is_dir():
+        paths.extend(sorted(FRAGMENTS.glob("*.md")))
+    return {cid for path in paths
+            for cid in re.findall(r"^\| `([^`]+)` \|", path.read_text(encoding="utf-8"), re.M)}
 
 
 def fold_sub_lines(found: dict[str, list[str]], rows: set[str]) -> dict[str, list[str]]:
@@ -161,7 +167,8 @@ def main() -> int:
     missing = sorted(set(found) - rows)
     for cid in missing:
         path, line = found[cid][0].rsplit(":", 1)
-        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md")
+        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md; "
+              "a new row goes into docs/decisions/LINE_IDS.d/<pull request number>.md")
     print(f"{len(found)} line IDs cited in CHANGELOG.md, changelog.d/ and docs/; {len(missing)} without a row")
     return 1 if missing and args.strict else 0
 

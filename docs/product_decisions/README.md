@@ -1,0 +1,45 @@
+# Product Decisions
+
+Each `PD-*.md` file here is one record of what LOSAT decided to do and why: where it differs from NCBI
+BLAST+ 2.17.0, and where it keeps a result of NCBI's that looks wrong. A record is its file and the
+files in its fragment directory `PD-<name>.d/`, read in the order of their numbers.
+
+## Adding to a record
+
+A pull request does not add to a record's file: its version list (`- Version:`, `- Date:`), its
+approved exceptions and its lists of rules 2, 3 and 4 stay as they were when the fragments began (an
+entry there may still be corrected). What a pull request adds goes into one file of its own next to the
+record (Owner, 2026-12-05):
+
+- Name: `PD-<name>.d/<pull request number>.md`, for example `PD-LOSAT-NCBI-DEFECTS.d/<n>.md`. Open the
+  draft pull request first, then name the file with its number. One file per pull request and record;
+  a later change of the same entry edits that file.
+- Content: first the entry, a `- Date: YYYY-MM-DD` line and a `- Entry:` line (the entry goes on over
+  lines that start with two spaces; a file may hold several such pairs), then an empty line and what
+  the entry adds: the section of an approved exception, an item of a rule 2, 3 or 4 list under the
+  heading of that list.
+- ID: the pull request's number, which GitHub gives when the pull request is opened and which never
+  changes. The entry is cited `PD-LOSAT-NCBI-DEFECTS #<n>`. A new exception is introduced in the entry
+  as `exception #<n>,` and cited `PD-LOSAT-NCBI-DEFECTS exception #<n>`; a second one of the same pull
+  request is `#<n>-2`. Code comments, tests and manifests cite it from the first commit.
+- The versions (`PD-LOSAT-NCBI-DEFECTS 1.156`) and exception numbers (`exception 42`) given before the
+  fragments keep their meaning; nothing merged is renumbered. An entry names an earlier exception
+  without a comma right after its number (`exception 14 also for ...`, `exception 14:`): `exception 14,`
+  introduces one.
+
+Example, `PD-LOSAT-NCBI-DEFECTS.d/<n>.md`:
+
+```markdown
+- Date: 2026-12-06
+- Entry: approved exception #<n>, <the input where NCBI fails, and what LOSAT writes there>
+  (<who decided it, when, and with which words>)
+
+## Approved exception #<n> (<the input where NCBI fails>)
+
+<what NCBI does, what LOSAT does instead, why, and the evidence>
+```
+
+`python3 -I LOSAT/tests/check_decision_fragments.py --root .` (CI) checks the names of the fragments
+and their first lines; on a pull request into dev it also fails when the version list of a record's
+file takes a new entry, or when a fragment the pull request adds is named for another one.
+`LOSAT/tests/check_pd_numbers.py` checks the version lists of the records' files.

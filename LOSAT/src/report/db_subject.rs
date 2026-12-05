@@ -5580,17 +5580,6 @@ impl ParsedSubject {
         }
     }
 
-    /// The reason of LOSAT's refusal of a subject of a held report (psiblast's XML2 and JSON
-    /// documents) for which the call that found it wrote the record of `holder`, which its
-    /// lookups gave then, where NCBI's load, where it makes the report later, gives the subject
-    /// itself (`BlastpDatabase::check_held_in`).
-    pub fn held_written_reason(&self, holder: DbSequence) -> String {
-        format!(
-            "has the Seq-align id {}, for which LOSAT writes the names and letters of database sequence {holder} in a report that NCBI BLAST+ 2.17.0 makes later (at the next query's or round's report, or at the end of the run), where its load gives the sequence itself",
-            String::from_utf8_lossy(&self.alignment_fasta())
-        )
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357-360, 412-417
     // Where the batch's prefetch is off, the `Hit` loads its subject by the Seq-align id: the
     // lookup throws on the file there, and again in the `catch` (`GetLength` loads by the same id),
@@ -8643,21 +8632,21 @@ pub enum HeldHitCheck {
     /// is that sequence's (`HeldHit::written`), or a later `Hit` of the report throws (no record
     /// of the report is written).
     Texts,
-    /// The load as a call's own `Hit`s' (`ParsedSubject::fetched`): it gives another sequence than
-    /// the one whose record the call of the report wrote, or is refused.
-    Fetched,
-    /// LOSAT's refusal ([`ParsedSubject::held_written_reason`]): the load finds the subject, where
-    /// the call of the report wrote the record of this holder.
-    Written(DbSequence),
+    /// This load checked as a call's own `Hit`s' are (`ParsedSubject::fetched`): the load gives
+    /// another sequence than the one whose record the call of the report wrote, or is refused; or
+    /// it finds the subject, where the call of the report wrote the record of a holder: the
+    /// subject's own load where its lookup refuses it (the words of a one-round search), else the
+    /// holder's (the words of a sequence that also holds its id), so that no byte differs unseen.
+    Fetched(HitLoad),
 }
 
 impl HeldHit {
     /// What LOSAT checks of the `Hit`'s load `load` where a later call made its report, after
     /// which a later `Hit` of the report threw or not (`report_fails`).
     pub fn check_load(&self, load: HitLoad, report_fails: bool) -> HeldHitCheck {
-        if self.subject.is_none() {
+        let Some(subject) = self.subject.as_deref() else {
             return HeldHitCheck::Nothing;
-        }
+        };
         match load {
             HitLoad::Shown(_) | HitLoad::Refused(_) if report_fails => HeldHitCheck::Texts,
             _ if report_fails => HeldHitCheck::Nothing,
@@ -8666,10 +8655,17 @@ impl HeldHit {
             {
                 HeldHitCheck::Texts
             }
-            HitLoad::Shown(_) | HitLoad::Refused(_) => HeldHitCheck::Fetched,
-            _ => self.written.map_or(HeldHitCheck::Nothing, |(holder, _)| {
-                HeldHitCheck::Written(holder)
-            }),
+            HitLoad::Shown(_) | HitLoad::Refused(_) => HeldHitCheck::Fetched(load),
+            _ => match self.written {
+                None => HeldHitCheck::Nothing,
+                Some(_) if subject.fetched(true, HitLoad::Loaded).is_err() => {
+                    HeldHitCheck::Fetched(HitLoad::Loaded)
+                }
+                Some((holder, _)) => {
+                    let shown = ShownInstead::unlined(Some(holder), ShownBy::Holder);
+                    HeldHitCheck::Fetched(HitLoad::Shown(shown))
+                }
+            },
         }
     }
 }

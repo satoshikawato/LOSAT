@@ -1737,7 +1737,8 @@ fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
 // `-db "hpP pP"`, whose `Hit` of `ref|NP_100001.1|` in pP gives hpP's `gi|5009|ref|NP_100001.1|`
 // loaded before it. Where a later call makes the report, a load that gives that holder by the
 // same line writes the same bytes (only its taxonomy texts are checked); another holder or line,
-// or the subject itself, does not.
+// or the subject itself, does not (fix 3: the subject itself is refused with the words of its own
+// lookup where that refuses it, as the same search with one round, else as a load of the holder).
 #[test]
 fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
     let h = DbSequence::of_unrestricted(0);
@@ -1759,22 +1760,45 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         Some((DbSequence::of_unrestricted(1), 1)),
         None,
     ] {
-        assert_eq!(hit(written).check_load(at_h, false), HeldHitCheck::Fetched);
+        assert_eq!(
+            hit(written).check_load(at_h, false),
+            HeldHitCheck::Fetched(at_h)
+        );
     }
+    let ordered = shown(Some(0), ShownBy::Order);
     assert_eq!(
-        hit(Some((h, 1))).check_load(shown(Some(0), ShownBy::Order), false),
-        HeldHitCheck::Fetched
+        hit(Some((h, 1))).check_load(ordered, false),
+        HeldHitCheck::Fetched(ordered)
     );
     let refused = HitLoad::Refused(ThrowRefusal::Mixed);
-    assert_eq!(hit(None).check_load(refused, false), HeldHitCheck::Fetched);
-    // The subject itself, where the call wrote the holder's record; or as the call wrote it.
+    assert_eq!(
+        hit(None).check_load(refused, false),
+        HeldHitCheck::Fetched(refused)
+    );
+    // The subject itself, where the call wrote the holder's record: refused as a load of that
+    // holder (a sequence that also holds its id), never written apart unseen; or as the call
+    // wrote it.
     assert_eq!(
         hit(Some((h, 1))).check_load(HitLoad::Loaded, false),
-        HeldHitCheck::Written(h)
+        HeldHitCheck::Fetched(shown(Some(0), ShownBy::Holder))
     );
     assert_eq!(
         hit(None).check_load(HitLoad::Loaded, false),
         HeldHitCheck::Nothing
+    );
+    // Where the subject's own lookup gives another sequence first, the subject's own load:
+    // refused as its lookup refuses it, the words of the same search with one round.
+    let x_found = x.clone().resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+        ..ScopeResolution::default()
+    });
+    let found = HeldHit {
+        subject: Some(std::sync::Arc::new(x_found)),
+        ..hit(Some((h, 1)))
+    };
+    assert_eq!(
+        found.check_load(HitLoad::Loaded, false),
+        HeldHitCheck::Fetched(HitLoad::Loaded)
     );
     // A later `Hit` of the report throws: no record is written; another sequence's blob is
     // checked for its texts.

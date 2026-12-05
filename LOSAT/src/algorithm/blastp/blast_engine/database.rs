@@ -275,7 +275,8 @@ impl BlastpDatabase {
     /// that call checked the holder's record, `ListedTitles::check_parsed_reports`), else it is
     /// refused as a call's own `Hit`s are (`ParsedSubject::fetched`; the XML2 and JSON `Hit`s
     /// show the taxonomy); one that finds the subject (checked in the call of its report) where
-    /// that call wrote a holder's record is refused (`ParsedSubject::held_written_reason`). Where
+    /// that call wrote a holder's record is refused as the subject's own load where its lookup
+    /// refuses it, else as a load of that holder (`HeldHitCheck::Fetched`). Where
     /// a later `Hit` of the report throws, the report fails and no record of it is written. In
     /// both, the load of another sequence is its blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a
@@ -311,12 +312,9 @@ impl BlastpDatabase {
                         false,
                         self.program,
                     )?,
-                    HeldHitCheck::Fetched => subject
+                    HeldHitCheck::Fetched(load) => subject
                         .fetched(true, load)
                         .map_err(|reason| refused(&reason))?,
-                    HeldHitCheck::Written(holder) => {
-                        return Err(refused(&subject.held_written_reason(holder)));
-                    }
                 }
             }
         }

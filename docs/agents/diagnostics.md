@@ -2599,15 +2599,15 @@ Rebuilding less:
   x1.0000; `=0` runs dev's instructions (x1.0000, cycles x0.992-1.031 of dev's in the same rounds). With two or
   more threads the pool builds the table, by the bucket fill in parts (`x_bp_buckets_in_pool`, line RG item
   X-bxmem-r; `=0`: the count-and-fill builder in parts, `tblastx/lookup/x_clut_par.rs`). In the block search of
-  `LOSAT_X_BPQBLOCK` (any thread count; line RG item X-bxmem-r case 3a) it also chooses how the
-  compressed table's blocks close: on, each block's build records its entries, 4 bytes each, and closes the
-  block at a query batch boundary where its words pass the bound of the count it replaces, four entries per
-  backbone cell plus the largest batch (`tblastx/lookup/x_clut_block.rs`; with word sizes 6 and 7 the words of
-  the letters past the first wave are counted, not written, in every window of two or more batches), and with
-  `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases; `=0` closes the blocks before their build by a count of
-  their words (`blast_engine.rs` `x_word_blocks`), each block builds its own table with the count-and-fill
-  builder, and nothing is built ahead. In the strict set from its first pull request (no measured case slower;
-  AGENTS.md "Speed-up switches").
+  `LOSAT_X_BPQBLOCK` (any thread count; line RG item X-bxmem-r case 3a) it also chooses how the compressed
+  table's blocks close: on, each block's build records its entries, 4 bytes each, and closes the block at a
+  query batch boundary where its words pass the bound of the count it replaces, four entries per backbone cell
+  plus the largest batch (`tblastx/lookup/x_clut_block.rs`; with word sizes 6 and 7 the words of the letters
+  past the first wave are counted, not written, in every window of two or more batches), and with
+  `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases; `=0` closes
+  the blocks before their build by a count of their words (`blastp/blast_engine.rs` `x_word_blocks`), each
+  block builds its own table with the count-and-fill builder, and nothing is built ahead. In the strict set
+  from its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in

@@ -99,11 +99,11 @@
 //!
 //! Waves (item SC9i of line NP): the backbone's cells are cut by their last letter (the index's
 //! most significant digit, weight `A^(word_length - 1)`) into waves of `x_wave_letters` letters
-//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's cells,
-//! sorts them by stripe (the wave's stripes, 2^shift cells each from its first cell) and runs the
-//! wave's stripes before it makes the next wave's appends, so that the packed appends held at once are one wave's instead
-//! of the table's (4 bytes per hit; for `-word_size 7` they were twice the table's hits, 182 MB of a
-//! 50-cDNA query batch at its end). The table is the same:
+//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's
+//! cells, sorts them by stripe (the wave's stripes, 2^shift cells each from its first cell) and
+//! runs the wave's stripes before it makes the next wave's appends, so that the packed appends held
+//! at once are one wave's instead of the table's (4 bytes per hit; for `-word_size 7` they were
+//! twice the table's hits, 182 MB of a 50-cDNA query batch at its end). The table is the same:
 //! - a wave's appends are the chunks' appends to its cells, in order (`XWords::for_each_word_in`
 //!   gives the cells of `for_each_word` whose last letter is in a range, each once, less the wave's
 //!   first cell; the offsets of a chunk in order). The first of more than one wave keeps what it

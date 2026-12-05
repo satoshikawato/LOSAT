@@ -110,10 +110,13 @@
 //!
 //! With `LOSAT_X_STATS`, `main` prints `[X_STATS] BPLKPAHEAD blocks= prebuilt= dropped=` at exit
 //! when a counter is not zero (`blocks`: blocks searched where the switch acts; `prebuilt`: blocks
-//! that took values built ahead; `dropped`: builds ahead that gave no values). The unit test
-//! `values_built_ahead_are_the_values_the_block_builds_itself` builds a block's values ahead and
-//! inline, for blastp-fast and exact blastp, and compares the query
-//! frames, the table and the contexts (the Karlin blocks bit for bit).
+//! that took values built ahead; `dropped`: builds ahead that gave no values). The unit tests
+//! `values_built_ahead_are_the_values_the_block_builds_itself` (exact blastp: a block's values
+//! built ahead and inline), `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`
+//! (blastp-fast: the blocks of `run_compressed_blocks`) and
+//! `values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itself` (blastp-fast:
+//! the block's table back after Phase 1 ended, while it runs and before it starts) compare the
+//! query frames, the table and the contexts (the Karlin blocks bit for bit).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
@@ -354,8 +357,7 @@ impl<'a> XAheadBlock<'a> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
 /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the lookup table and contexts of the lookup region from values
 /// built ahead (`prebuilt`, whose query frames the search took with `take_query_frames`). They are
-/// the values the block's own build gives (module header; the unit test
-/// `values_built_ahead_are_the_values_the_block_builds_itself` compares them).
+/// the values the block's own build gives (module header; its unit tests compare them).
 pub(super) fn x_use_prebuilt(prebuilt: XAheadLookup) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
     let XAheadLookup {
         table, contexts, ..

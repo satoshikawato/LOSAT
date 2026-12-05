@@ -65,20 +65,18 @@ pub(crate) struct BlastpXml<'a> {
     pub program_type: Option<crate::report::record::ProgramType>,
     /// The document holds its database reports (psiblast's iterative search, XML2 and JSON with
     /// `-db`): NCBI makes a held report, and its `Hit`s' loads and lookups, at the arrival of the
-    /// next report that does not join it, or at the epilog, so a `Hit` posts nothing where the
-    /// report is made here; its lookups' messages go with the report (`StructuredXml::hold_hits`)
-    /// and are posted at that arrival (`StructuredXml::arrive`), after the model's texts of the
-    /// loads (`QueryWarnings::held_arrival`).
+    /// next report that does not join it, or at the epilog: the document keeps the report's
+    /// results and writes it there (`make_kept`), its lookups' messages go with it
+    /// (`StructuredXml::hold_hits`) and are posted at that arrival (`StructuredXml::arrive`), after
+    /// the model's texts of the loads (`QueryWarnings::held_arrival`).
     pub held_hits: bool,
     /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
     /// what each `Hit`'s load gave there (every call's, `BlastpReports::held_of`'s walk): the
     /// document keeps the results of a held report and writes it where NCBI makes it
     /// (`make_kept`), or hands them on (`hand_on_kept`); a report whose `Hit` that the calls
     /// before handed on threw there fails with its exception after its make
-    /// (`HeldMade::failure`, `StructuredXml::fail_held`). `None` would write the call's results
-    /// into the document's held report (`StructuredXml::hold_hits`), a path that no call takes
-    /// now and that goes with the held texts' bytes.
-    pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
+    /// (`HeldMade::failure`, `StructuredXml::fail_held`).
+    pub made: &'a [crate::report::db_subject::HeldMade],
     /// The database whose walk loads the call's `Hit`s of its held reports ([`HeldOf`]): `-db`'s,
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
     /// `Hit`s' and those of the kept `Search`es of that database.
@@ -344,7 +342,8 @@ fn write_documents<W: StructuredXml>(
     // results: the epilog), applied after its make (`HeldMade::failure`).
     let held_failure = |at: usize| {
         xml.made
-            .and_then(|made| made.iter().find(|made| made.at == at))
+            .iter()
+            .find(|made| made.at == at)
             .and_then(HeldMade::failure)
     };
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
@@ -405,7 +404,7 @@ fn write_documents<W: StructuredXml>(
                     .as_deref()
                     .and_then(|warnings| warnings.held_arrival(q_idx)),
             );
-            if q_idx < reports && xml.made.is_some() {
+            if q_idx < reports {
                 made_written = document.write_made(&mut buf);
             }
         }
@@ -474,7 +473,7 @@ fn write_documents<W: StructuredXml>(
                 .as_deref()
                 .is_some_and(|warnings| warnings.reads_with_texts(query_of(q_idx))),
         );
-        let written = if xml.held_hits && xml.made.is_some() {
+        let written = if xml.held_hits {
             // NCBI makes the held report later (`make_kept`); what this arrival made was written.
             kept.push(KeptSearch { q_idx, query });
             made_written
@@ -485,13 +484,11 @@ fn write_documents<W: StructuredXml>(
             };
             let mut next_row = 0usize;
             let posting = warnings.is_some();
-            // A held database report's `Hit`s post where NCBI makes the report (`held_hits`).
-            let mut held_texts = Vec::new();
             // NCBI's posts of the formatter's read of each `Hit`'s definition line.
             let titles = warnings
                 .as_deref()
                 .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
-            let written = document.query(&xml.run, &query, &mut buf, |sink| {
+            document.query(&xml.run, &query, &mut buf, |sink| {
                 let Some(hit_list) = hit_list else {
                     return Ok(());
                 };
@@ -509,20 +506,13 @@ fn write_documents<W: StructuredXml>(
                     let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
                     // NCBI's messages about the taxonomy database: opening and the volume's lookup
                     // at the first `Hit` that needs them, the lookup of the `Hit` every time.
-                    if !xml.held_hits {
-                        posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
-                            if posting {
-                                taxdb_printer.at_names(subject, texts)
-                            } else {
-                                Ok(())
-                            }
-                        })?;
-                    } else if posting && hit.lookup_throws.is_none() {
-                        // A held report's reads of the definition lines post nothing: psiblast
-                        // and deltablast refuse a database whose titles post
-                        // (`TitleReads::of_outfmts`).
-                        held_texts.push(taxdb_printer.held_hit(subject)?);
-                    }
+                    posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
+                        if posting {
+                            taxdb_printer.at_names(subject, texts)
+                        } else {
+                            Ok(())
+                        }
+                    })?;
                     sink.hit(&hit, |hsps| {
                         for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
                             let row = hit_rows.get(next_row);
@@ -533,11 +523,7 @@ fn write_documents<W: StructuredXml>(
                     })?;
                 }
                 Ok(())
-            });
-            // The report just made is held with them (an error that the report function does
-            // not catch fails the call).
-            document.hold_hits(held_texts);
-            written
+            })
         };
         // A query whose report raised an exception that NCBI's report function catches
         // (`CaughtException`: the `Hit` of a subject whose lookup throws, `HitNames`): the XML2 and
@@ -851,8 +837,7 @@ fn call_hits<'c>(
 /// (asked of `rows` now, in order; those of a result that a later one joins are copied before the
 /// later one's are made), and hands the document the texts of its `Hit`s' lookups
 /// (`StructuredXml::hold_hits`: those that the keeping calls made, `HeldSearchHit::text`, and by
-/// `taxdb_printer` where the call posts for the call's own). Nothing where the call does not make
-/// its held reports itself or nothing is kept.
+/// `taxdb_printer` where the call posts for the call's own). Nothing where nothing is kept.
 fn make_kept<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     (document, buf): (&mut W, &mut Vec<u8>),
@@ -868,9 +853,7 @@ fn make_kept<W: StructuredXml>(
         bool,
     ),
 ) -> Result<()> {
-    let Some(made) = xml.made else {
-        return Ok(());
-    };
+    let made = xml.made;
     let carried = carried.map(std::mem::take).unwrap_or_default();
     let kept = std::mem::take(kept);
     if carried.is_empty() && kept.is_empty() {

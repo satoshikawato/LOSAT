@@ -775,7 +775,7 @@ fn write_xml_of<const PHI: bool>(
                     .is_some_and(crate::report::record::ProgramType::is_iterative),
             ),
         // Every call makes its held reports where NCBI makes them, with its walk's answers.
-        made: Some(hit_loads.made()),
+        made: hit_loads.made(),
         held_of: reports.held_of(),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,

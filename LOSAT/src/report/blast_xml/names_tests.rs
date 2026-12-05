@@ -30,6 +30,26 @@ fn messages_of_the_probes() {
 }
 
 #[test]
+fn a_warning_is_in_losats_words_and_the_id_stays_as_it_is() {
+    // RG-KB 7d: the past-first warning of a repeated query id is NCBI's text
+    // (`CSeqVector_CI: cannot locate segment at 30`) in the message of BLAST XML, XML2 and JSON,
+    // in LOSAT's words as the post on standard error is (`wording::internal_names_bytes`); a
+    // query id that holds NCBI's text is the input's, kept.
+    let warning = "CSeqVector_CI: cannot locate segment at 30".to_string();
+    let message = xml_message(b"q1 CSeqVector_CI: a", &[warning.clone()], true).unwrap();
+    assert_eq!(
+        String::from_utf8(message).unwrap(),
+        "q1 CSeqVector_CI: a:  q1 CSeqVector_CI: a: Sequence letters: cannot locate segment at 30 "
+    );
+    // sorted by NCBI's text, then mapped; the no-hit suffix follows
+    let message = xml_message(b"Q", &[warning, "A".into()], false).unwrap();
+    assert_eq!(
+        String::from_utf8(message).unwrap(),
+        "Q:  Q: A Sequence letters: cannot locate segment at 30  No hits found"
+    );
+}
+
+#[test]
 fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
     // K4h review 3 H1 (E2): q1's two-byte UTF-8 title cuts its Iteration at the query-def,
     // before any Hit; an ASCII title cuts nothing.

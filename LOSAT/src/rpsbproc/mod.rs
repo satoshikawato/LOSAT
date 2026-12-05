@@ -123,8 +123,8 @@ fn format_g(value: f64) -> String {
 /// with its own exit status, as LOSAT's stream does (NCBI rpsbproc 0.5.1, both builds, line RG
 /// item T8b, `T/t8b/out`). A write that meets a pipe whose reader has closed ends NCBI's process by
 /// SIGPIPE outside Windows; LOSAT's stream returns that error from NCBI's write that meets it, and
-/// the run ends there at once with exit status 0 and no text (`closed_end`;
-/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+/// the run ends there at once with LOSAT's text of a failed write and exit status 6
+/// (`closed_end`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A).
 struct Report {
     stream: crate::report::ostream::ReportStream,
     quiet: bool,
@@ -261,12 +261,19 @@ static WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 // `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
 /// The end of the run at NCBI's write that meets a pipe whose reader has closed (the report's,
 /// or one to standard error), where NCBI's process is ended by SIGPIPE (exit status 141 from the
-/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once with exit
-/// status 0 and no text; nothing more is read, written or reported, and what NCBI's buffers
-/// still hold is not written, as in NCBI's ended process (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10).
+/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once; nothing
+/// more of NCBI's is read, written or reported, and what NCBI's buffers still hold is not
+/// written, as in NCBI's ended process. The end is that of a failed write (`written_end`):
+/// LOSAT's text of it, "BLAST failed to write output", on standard error itself (none where
+/// `cerr` failed before, `CERR_BAD`, nor where standard error is the closed pipe) and exit status
+/// 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Owner 2026-12-04 Q-RGT-PIPE=A).
 fn closed_end() -> ! {
-    std::process::exit(E_OK)
+    let failure = crate::cli::NativeError::write_failure();
+    if !CERR_BAD.load(std::sync::atomic::Ordering::Relaxed) {
+        let _ = std::io::stderr().lock().write_all(&failure.text());
+    }
+    std::process::exit(failure.exit)
 }
 
 /// A line that rpsbproc writes to `cerr` (`text` streamed to `cerr`, then `endl`): standard error,

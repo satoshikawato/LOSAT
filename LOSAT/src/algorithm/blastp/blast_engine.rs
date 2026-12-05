@@ -448,29 +448,29 @@ fn blastp_timing_env_enabled() -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1705
 fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_query_encoding_seg: {:.3}s",
         BlastpTiming::seconds(&timing.query_encoding_ns)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_subject_encoding: {:.3}s",
         BlastpTiming::seconds(&timing.subject_encoding_ns)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_build_lookup: {:.3}s",
         BlastpTiming::seconds(&timing.lookup_ns)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_scan_ungapped: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.scan_ungapped_ns),
         BlastpTiming::calls(&timing.scan_ungapped_calls)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_prelim_gapped: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.preliminary_gapped_ns),
         BlastpTiming::calls(&timing.preliminary_gapped_calls)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_prelim_exact_retries: {} (removed_hsps={}, interval_tree_rebuilds={}, rebuild_nodes={}, endpoint_duplicates_purged={})",
         BlastpTiming::calls(&timing.preliminary_exact_retry_count),
         BlastpTiming::calls(&timing.preliminary_retry_removed_hsps),
@@ -478,22 +478,22 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
         BlastpTiming::calls(&timing.preliminary_interval_tree_rebuild_nodes),
         BlastpTiming::calls(&timing.preliminary_endpoint_duplicates_purged)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_prelim_merge_sort: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.prelim_merge_sort_ns),
         BlastpTiming::calls(&timing.prelim_merge_sort_calls)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_redo: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.kappa_redo_ns),
         BlastpTiming::calls(&timing.kappa_redo_calls)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_final_traceback_stats: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.final_traceback_ns),
         BlastpTiming::calls(&timing.final_traceback_calls)
     );
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[TIMING] blastp_output_format: {:.3}s (calls={})",
         BlastpTiming::seconds(&timing.output_format_ns),
         BlastpTiming::calls(&timing.output_format_calls)
@@ -501,7 +501,7 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
     // EXPERIMENT (LOSAT_X_BPDIAG): the cells the fused loop tested in batches (`x_seed_fused.rs`).
     super::x_seed_fused::x_bp_diag_print_timing();
     if let Some(total_start) = total_start {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] blastp_total: {:.3}s",
             total_start.elapsed().as_secs_f64()
         );
@@ -5092,7 +5092,7 @@ pub fn run(
                 {
                     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:573-576
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`:
-                    // psiblast's `-in_pssm` reader, NCBI's object manager): the archive of the
+                    // psiblast's `-in_pssm` reader, a database header record): the archive of the
                     // messages saved before it, with no text before it, as tblastn's end writes.
                     let _ =
                         crate::report::archive::write_error_archive(handle, &lines, &mut stream);
@@ -11684,12 +11684,12 @@ fn search_call<'a>(
     )?;
 
     if timing_enabled {
-        eprintln!("[TIMING] x_bppfree: freed_lists={x_prelim_freed}");
-        eprintln!(
+        crate::report::ostream::diag_line!("[TIMING] x_bppfree: freed_lists={x_prelim_freed}");
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bppcompact: expanded_lists={}",
             x_expanded_lists() - x_expanded_at_start
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bpihpool: pooled={}",
             x_ih_pool::x_pooled() - x_pooled_at_start
         );

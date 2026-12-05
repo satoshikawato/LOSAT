@@ -57,16 +57,21 @@ fn run_main_entry() -> Result<()> {
         std::env::set_current_dir(&cwd)?;
     }
     // No NCBI counterpart: one stderr line per diagnostic variable that a build without the
-    // diagnostics feature ignores (utils/xdiag.rs).
+    // diagnostics feature ignores (utils/xdiag.rs), a line of LOSAT's own (`diag_line!`: a line
+    // that cannot be written is dropped and the run goes on; NCBI's `cerr` is not marked bad, so
+    // the run's own posts are written, or fail, as they would without the variable; line RG-T
+    // item W2h).
     for line in crate::utils::xdiag::ignored_notices() {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     let startup_trace = crate::utils::xdiag::var("LOSAT_STARTUP_TRACE")
         .ok()
         .as_deref()
         == Some("1");
+    // Diagnostic (LOSAT_STARTUP_TRACE): its lines are LOSAT's diagnostics (`diag_line!`: a line
+    // that cannot be written is dropped, and the report and NCBI's posts are not touched).
     if startup_trace {
-        eprintln!("[startup] enter main");
+        crate::report::ostream::diag_line!("[startup] enter main");
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
     // `losat blastdbcmd` reads its command line with NCBI's argument reader
@@ -163,8 +168,12 @@ fn run_main_entry() -> Result<()> {
         let option = argv
             .get(2)
             .is_some_and(|word| word.to_string_lossy().starts_with('-'));
+        // Its usage and error lines are LOSAT's own (`diag_line!`: a failed write on a full
+        // device or into a pipe whose reader has gone is dropped, where `eprintln!` panicked);
+        // the run ends with exit status 1 either way (line RG's RGCUT-1, Owner 2026-12-04
+        // Q-RGCUT=A; line RG-T item W2h).
         if argv.len() > 3 || option {
-            eprintln!("usage: losat --install-shims [DIR]");
+            crate::report::ostream::diag_line!("usage: losat --install-shims [DIR]");
             std::process::exit(1);
         }
         match crate::cli::install_shims(argv.get(2).map(std::ffi::OsString::as_os_str)) {
@@ -177,7 +186,7 @@ fn run_main_entry() -> Result<()> {
                 return Ok(());
             }
             Err(message) => {
-                eprintln!("losat --install-shims: {message}");
+                crate::report::ostream::diag_line!("losat --install-shims: {message}");
                 std::process::exit(1);
             }
         }
@@ -226,10 +235,11 @@ fn run_main_entry() -> Result<()> {
     // included.
     // A program of exception 10 on the reader (makeblastdb, `Tool::closed_pipe_ends_run`) posts
     // them as its reader's posts (`ncbi_app::Diag::write_text`): the first that meets a closed
-    // pipe ends the run there with exit status 0, as SIGPIPE ends NCBI's process (NCBI BLAST+
-    // 2.17.0 makeblastdb with a malformed `.ncbirc`, a missing or malformed `-conffile`, its
-    // standard error or `-logfile /dev/stdout` a pipe whose reader has closed; line RG item T8c
-    // round 4).
+    // pipe ends the run there, as SIGPIPE ends NCBI's process (NCBI BLAST+ 2.17.0 makeblastdb with
+    // a malformed `.ncbirc`, a missing or malformed `-conffile`, its standard error or `-logfile
+    // /dev/stdout` a pipe whose reader has closed; line RG item T8c round 4), with LOSAT's text of
+    // a failed write and exit status 6 (`Diag::write_failure`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+    // exception 10, Owner 2026-12-04 Q-RGT-PIPE=A).
     if let Some(start) = &start {
         let ends_at_closed_pipe =
             crate::cli::reader::tool(start.program()).filter(|tool| tool.closed_pipe_ends_run);
@@ -239,7 +249,7 @@ fn run_main_entry() -> Result<()> {
                 let mut diag = crate::ncbi_app::Diag::new(&target, &mut stderr, tool);
                 let loaded = start.config_load(&mut |text, _| diag.write_text(text));
                 if diag.closed() {
-                    std::process::exit(0);
+                    std::process::exit(diag.write_failure());
                 }
                 loaded
             }
@@ -292,8 +302,9 @@ fn run_main_entry() -> Result<()> {
         &crate::report::run_files::OpenFiles::disk(),
     );
     let args = match read {
-        // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb).
-        Ok(_) if diag.closed() => std::process::exit(0),
+        // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb),
+        // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
+        Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
         Err(
             crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
@@ -357,7 +368,7 @@ fn run_main_entry() -> Result<()> {
         _ => drop(target),
     }
     if startup_trace {
-        eprintln!("[startup] after the options are read");
+        crate::report::ostream::diag_line!("[startup] after the options are read");
     }
     // The search programs write an error's text before its error archive, where NCBI's
     // `CATCH_ALL` posts it (`cli::post_native_error`).

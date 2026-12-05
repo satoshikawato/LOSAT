@@ -1576,7 +1576,7 @@ pub fn x_adjmemo_print_stats() {
     }
     let guard = X_ADJMEMO.lock().expect("adjmemo lock");
     if let Some((calls, set)) = guard.as_ref() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] ADJMEMO matrix_adjust_calls={} distinct_inputs={}",
             calls,
             set.len()

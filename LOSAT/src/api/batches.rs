@@ -20,7 +20,7 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, run_local, searched_queries, CountingWriter, HspRecord,
+    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, HspRecord,
     QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
@@ -232,7 +232,10 @@ pub struct Batches<'a> {
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
 /// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. A batch in which the run ends with exit status 0 and no message (a database header
+/// then do. Where a PSSM save of psiblast's run failed after the batch that made it (a file
+/// whose write fails only at the run's end, `-out_ascii_pssm` on a full device), the last batch is
+/// followed by that error (`Error::Search`, `BLAST failed to write output`), as the command line
+/// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
@@ -582,6 +585,20 @@ impl Batches<'_> {
     }
 }
 
+impl Batches<'_> {
+    /// The end of the run after its last batch, as a call's (`run::run_end`): NCBI's application
+    /// object deletes the run's PSSM streams, which the batches share (`pssm_versions`), and a
+    /// save of the run that failed is the run's error, `BLAST failed to write output` (exit status
+    /// 6 on the command line; `PssmVersions::end`), after its batches. A run that a batch ended
+    /// (its error, or NCBI's end without a word) deletes them without a word, as the command
+    /// line's does.
+    fn end_run(&mut self) -> Result<(), Error> {
+        let _run = self.start.enter();
+        let ended = run_end(self.pssm_versions.end());
+        ended.map(drop).map_err(|error| self.log.failed(&error))
+    }
+}
+
 impl Iterator for Batches<'_> {
     type Item = Result<Batch, Error>;
 
@@ -604,6 +621,12 @@ impl Iterator for Batches<'_> {
         // that the last batch did not meet (it reached its size) is a batch of its own.
         let done = self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending;
         if self.finished || done {
+            // After the last batch, the run ends (`end_run`) once.
+            if !std::mem::replace(&mut self.finished, true) {
+                if let Err(error) = self.end_run() {
+                    return Some(Err(error));
+                }
+            }
             return None;
         }
         let (range, reached) = self.next_range();

@@ -1655,6 +1655,96 @@ fn the_pssm_files_are_the_command_lines() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+// Line WQA D48 (I-D48b's finding, 2026-12-05): an `-out_ascii_pssm` text that its stream's buffer
+// holds to the run's end (6,005 bytes, `psiblast_pssm_files.rs`
+// `the_ascii_pssm_comes_after_the_runs_error_post`) fails only at the stream's deletion, on
+// `/dev/full`: the command line's run ends after its report with `BLAST failed to write output`,
+// exit status 6 (NCBI's ends with status 0; Owner decisions RGCUT-1, 2026-12-04, and 「失敗時は
+// exit 6 に直す」, 2026-12-05, Q-WQA3=A). A library call ends with that error after the same
+// report: `run`, `run_to_file`, `run_collect`, and the batches after their last (`run_batches`).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ascii_pssm_file_that_fails_at_the_runs_end_fails_the_call() {
+    let directory = temp_path("pssm_end");
+    std::fs::create_dir_all(&directory).unwrap();
+    let (query, subject) = (
+        fixture("psiblast/q1b_gi.faa"),
+        fixture("psiblast/q1_subj_ids.faa"),
+    );
+    let read = |role: Role, path: &Path| {
+        read_fasta(Program::Psiblast, role, &std::fs::read(path).unwrap()).unwrap()
+    };
+    let (queries, subjects) = (read(Role::Query, &query), read(Role::Subject, &subject));
+    let inputs =
+        Inputs::new(&queries, &subjects).named(query.to_str().unwrap(), subject.to_str().unwrap());
+    let options = [
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-query")
+        .arg(&query)
+        .arg("-subject")
+        .arg(&subject)
+        .args(options)
+        .args(["-num_threads", "1", "-outfmt", "6"])
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    assert_eq!(cli.stderr, b"BLAST failed to write output\n");
+    assert!(!cli.stdout.is_empty());
+    let failed = |result: Result<(), Error>, call: &str| {
+        let error = result.expect_err(call);
+        assert!(matches!(error, Error::Search(_)), "{call}: {error}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            "BLAST failed to write output\n",
+            "{call}"
+        );
+    };
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let mut written = Vec::new();
+    let result = run(
+        &search,
+        inputs,
+        &mut [("6", &mut written)],
+        &mut std::io::sink(),
+    );
+    failed(result, "run");
+    assert_eq!(written, cli.stdout, "run");
+    let out = directory.join("report.out");
+    failed(
+        run_to_file(&search, inputs, "6", &out, &mut std::io::sink()),
+        "run_to_file",
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), cli.stdout, "run_to_file");
+    failed(
+        run_collect(&search, inputs, &["6"]).map(drop),
+        "run_collect",
+    );
+    let mut batches = run_batches(&search, inputs).unwrap();
+    assert!(batches.next().unwrap().is_ok(), "the one batch");
+    failed(batches.next().unwrap().map(drop), "the batches' end");
+    assert!(batches.next().is_none(), "the batches' end comes once");
+    // A file that takes the text: every call ends well.
+    let file = directory.join("p.txt");
+    let search = validate(
+        Program::Psiblast,
+        &[
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            file.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run_collect(&search, inputs, &["6"]).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 6005);
+    assert_eq!(run_batches(&search, inputs).unwrap().count(), 1);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[test]
 fn the_writers_of_a_run_receive_the_reports_of_the_collected_run() {
     for case in [&CASES[0], &CASES[1], &CASES[WARNINGS_CASE]] {

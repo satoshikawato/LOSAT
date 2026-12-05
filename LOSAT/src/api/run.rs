@@ -692,10 +692,10 @@ pub(super) enum RunEnd {
 }
 
 /// One `run_local` call: the program's entry for the parsed arguments and `inputs`
-/// (`run_local_entry`), whose end is the command line's run's: a run that NCBI ends with exit
-/// status 0 and no word ends the call without an error (`RunEnd::WithoutPost`), and an NCBI error
-/// after NCBI's main-thread diagnostic stream failed is the text that the command line writes for
-/// it.
+/// (`run_local_entry`), whose end is the command line's run's (`run_end`): a run that NCBI ends
+/// with exit status 0 and no word ends the call without an error (`RunEnd::WithoutPost`), and an
+/// NCBI error after NCBI's main-thread diagnostic stream failed is the text that the command line
+/// writes for it.
 pub(super) fn run_local(
     command: Commands,
     inputs: Inputs<'_>,
@@ -706,10 +706,34 @@ pub(super) fn run_local(
     // `run_batches` after another's of another call, too), and its searches' workers with it
     // (`utils::threading::with_search_pool`).
     let _run = start.enter();
+    let pssm_streams = own_pssm_streams(&command);
     let result = run_local_entry(command, inputs, outputs, start);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
     // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
-    let Err(error) = outputs.end_out(result) else {
+    // Then a call that is a run of its own ends its PSSM streams, as the command line's
+    // application object deletes them after a run that ended without an error
+    // (`PssmVersions::end`: `BLAST failed to write output`, exit status 6, where a save failed).
+    let result = outputs.end_out(result);
+    run_end(result.and_then(|()| pssm_streams.map_or(Ok(()), |streams| streams.end())))
+}
+
+/// The PSSM streams of psiblast's `command` where its call is a run of its own
+/// (`PssmCheckScope::Call`); the batches of `run_batches` share the run's, which the batches end
+/// after the last (`batches::Batches`).
+fn own_pssm_streams(command: &Commands) -> Option<crate::algorithm::psiblast::pssm::PssmVersions> {
+    use crate::algorithm::psiblast::pssm::PssmCheckScope;
+    match command {
+        Commands::Psiblast(args) if args.pssm_check == PssmCheckScope::Call => {
+            Some(args.pssm_versions.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The end of a call whose run ended with `result` (`run_local`), or of the batches' run
+/// (`batches::Batches`), as the command line's run's ends.
+pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
+    let Err(error) = result else {
         return Ok(RunEnd::Searched);
     };
     let Some(native) = error.downcast_ref::<crate::cli::NativeError>() else {

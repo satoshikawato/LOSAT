@@ -1023,7 +1023,9 @@ fn the_commit_makes_or_truncates_the_file_as_ncbi() {
 // query's report (`PssmFiles::add`); `-out_pssm /dev/full`: one that cannot be written (the review
 // probe of PS3).
 // A file that cannot be opened for writing: version 0 removes it when its directory allows
-// (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails.
+// (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails: NCBI's post of the
+// object stream's first write, then `BLAST failed to write output`, exit status 6 (Owner
+// decision 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A); the file is left as it was.
 #[cfg(unix)]
 #[test]
 fn a_read_only_file_is_replaced_only_with_version_0() {
@@ -1036,10 +1038,13 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     }
     // Root opens any file for writing.
     if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
-        assert!(write_files(&asn_request(&file, true), &[b"pssm\n"], &[])
-            .unwrap_err()
-            .to_string()
-            .starts_with("a -out_pssm file that cannot be written ("));
+        let error = write_files(&asn_request(&file, true), &[b"pssm\n"], &[]).unwrap_err();
+        let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
+        assert_eq!(native.exit, 6);
+        assert_eq!(
+            String::from_utf8_lossy(&native.text()),
+            "Error: (802.5) [psiblast] CObjectOStream: error at byte 5: stack is empty: write fault\nBLAST failed to write output\n"
+        );
         assert_eq!(
             std::fs::read(dir.join("p.asn.1")).unwrap(),
             b"previous file\n"
@@ -1169,13 +1174,15 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
     assert_eq!(file_posts("psiblast", &replaced).text(), want);
 }
 
-/// A `-out_pssm` name that LOSAT Web cannot open is refused with the system's reason for the name
-/// (`No such file or directory (os error 2)`), in the save of a search's
-/// PSSM after its report and in the rounds' files: one text (`rounds::unwritable`).
-/// The native CLI's run ends there with NCBI's serial-stream post (`pssm_save`), a stream that
-/// LOSAT Web's run files do not have.
+/// A `-out_pssm` name that LOSAT Web cannot open ends the run as the command line's does
+/// (`report::ostream::write_object_file`): NCBI's post of the object stream's first write of its
+/// buffer (`error at byte N`; the command line's open error has no word of its own), then `BLAST
+/// failed to write output`, exit status 6 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A, and
+/// 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), in the save of a search's PSSM after its
+/// report and in the rounds' files alike. `/dev/full` opens and fails at `Close`: NCBI's chain of
+/// posts, then the write failure. A deltablast run's posts name deltablast.
 #[test]
-fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
+fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure() {
     use crate::algorithm::psiblast::rounds::RoundFiles;
     use crate::report::run_files::{FileReceiver, RunFiles};
     use std::sync::Arc;
@@ -1201,48 +1208,62 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    let cannot = |name: &str, reason: &str| {
+    // The text of three bytes is one write of the object stream's buffer.
+    let fault = |program: &str| {
         format!(
-            "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST"
+            "Error: (802.5) [{program}] CObjectOStream: error at byte 3: stack is empty: write fault\nBLAST failed to write output\n"
         )
+        .into_bytes()
+    };
+    let close = || {
+        let mut text = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
+        text.extend_from_slice(b"BLAST failed to write output\n");
+        text
+    };
+    let write_failure = |error: anyhow::Error, want: &[u8], name: &str| {
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap_or_else(|| panic!("{name}: {error}"));
+        assert_eq!(native.exit, 6, "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&native.text()),
+            String::from_utf8_lossy(want),
+            "{name}"
+        );
     };
     let asn = || {
         Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
             b"asn", None,
         ))
     };
-    for (name, reason) in [
-        ("sub/x.asn", "No such file or directory (os error 2)"),
-        (
-            "nodir/deeper/x.asn",
-            "No such file or directory (os error 2)",
-        ),
-        ("<b>bold</b>.asn", "No such file or directory (os error 2)"),
-        ("in.fa/x.asn", "Not a directory (os error 20)"),
-        ("sub/", "Is a directory (os error 21)"),
-        ("..", "Is a directory (os error 21)"),
-        ("/root/../x.asn", "Permission denied (os error 13)"),
-        ("/dev/full", "No space left on device (os error 28)"),
+    for name in [
+        "sub/x.asn",
+        "nodir/deeper/x.asn",
+        "<b>bold</b>.asn",
+        "in.fa/x.asn",
+        "sub/",
+        "..",
+        "/root/../x.asn",
+        "/dev/full",
         // Line WQA D34 review r1: L1, L2, L3.
-        ("/home/x.asn", "Permission denied (os error 13)"),
-        ("/root/x/", "Permission denied (os error 13)"),
-        ("/dev/fd/3", "No such file or directory (os error 2)"),
-        ("/proc/x.asn", "No such file or directory (os error 2)"),
+        "/home/x.asn",
+        "/root/x/",
+        "/dev/fd/3",
+        "/proc/x.asn",
     ] {
+        let want = match name {
+            "/dev/full" => close(),
+            _ => fault("psiblast"),
+        };
         let mut files = PssmFiles::new(&request(name), "psiblast");
         files.add(0, Some(b"asn".to_vec()), None, None);
-        let error = save_all(&mut files).unwrap_err();
-        assert_eq!(error.to_string(), cannot(name, reason), "{name}");
+        write_failure(save_all(&mut files).unwrap_err(), &want, name);
         let mut rounds = RoundFiles::new(&request(name), "psiblast");
-        let error = rounds.write(asn(), None).unwrap_err();
-        assert_eq!(error.to_string(), cannot(name, reason), "{name}");
+        write_failure(rounds.write(asn(), None).unwrap_err(), &want, name);
     }
-    // A deltablast run's rounds name deltablast (`rounds::unwritable`, one text for both).
     let mut rounds = RoundFiles::new(&request("sub/x.asn"), "deltablast");
-    assert_eq!(
-        rounds.write(asn(), None).unwrap_err().to_string(),
-        "a -out_pssm file that cannot be written (sub/x.asn: No such file or directory (os error 2)) is not supported by LOSAT's DELTABLAST"
-    );
+    let error = rounds.write(asn(), None).unwrap_err();
+    write_failure(error, &fault("deltablast"), "deltablast");
 }
 
 /// An `-out_ascii_pssm` name that LOSAT Web cannot write (`/dev/full`, or one that the command

@@ -214,8 +214,31 @@ fn ascii_saves_of_one_name_overlay_or_replace_the_file_as_ncbi() {
     assert_eq!(std::fs::read(&replaced.path).unwrap(), b"BBBB");
 }
 
+/// The text of `error`, a write failure: NCBI's posts, then `BLAST failed to write output`, exit
+/// status 6 (`NativeError::write_failure_after`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A,
+/// and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A).
+fn write_failure_text(error: anyhow::Error) -> String {
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .unwrap_or_else(|| panic!("{error}"));
+    assert_eq!(native.exit, 6, "{error}");
+    String::from_utf8_lossy(&native.text()).into_owned()
+}
+
+/// NCBI's post of the object stream's first write of its buffer, of `bytes` bytes of text written
+/// at once, into a file that did not open.
+fn first_write_fault(bytes: usize) -> String {
+    format!(
+        "Error: (802.5) [psiblast] CObjectOStream: error at byte {bytes}: stack is empty: write fault\nBLAST failed to write output\n"
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-402 (cited at
+// `report::ostream::write_object_file`)
+/// An ASN.1 file that does not open ends a library call's run as the command line's: NCBI's post
+/// of the object stream's first write, then the write failure; nothing is made.
 #[test]
-fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
+fn asn_save_outside_the_command_line_ends_an_unopenable_file_with_the_write_failure() {
     let dir = scratch("asn");
     let file = PssmFile {
         path: dir.join("no-such-dir").join("p.asn"),
@@ -227,12 +250,9 @@ fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
         AsnText::of(b"PssmWithParameters ::= {}\n", None),
         "psiblast",
     )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains("is not supported by LOSAT's PSIBLAST"),
-        "{error}"
-    );
+    .unwrap_err();
+    assert_eq!(write_failure_text(error), first_write_fault(26));
+    assert!(!dir.join("no-such-dir").exists());
     let written = PssmFile {
         path: dir.join("p.asn"),
         replaced: true,
@@ -248,28 +268,19 @@ fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
 }
 
 // A name that ends in a directory by its
-// form (`sub/`, `sub/.`, `nodir/..`) is opened as NCBI opens it, which fails with the system's
-// reason, as the standard library's `Path` (that reads `sub/` as `sub`) does not foresee; nothing
-// is made.
+// form (`sub/`, `sub/.`, `nodir/..`) is opened as NCBI opens it, which fails (the system's reason
+// is no word of NCBI's), as the standard library's `Path` (that reads `sub/` as `sub`) does not
+// foresee; nothing is made, and the run ends with NCBI's post and the write failure.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_name_that_ends_in_a_directory_is_refused_with_its_open_error() {
+fn a_name_that_ends_in_a_directory_ends_the_run_at_its_open() {
     let dir = scratch("dirname");
     std::fs::write(dir.join("in.fa"), b">q\nM\n").unwrap();
-    for (name, reason) in [
-        ("nosuch/", "Is a directory (os error 21)"),
-        ("nosuch//", "Is a directory (os error 21)"),
-        ("in.fa/", "Is a directory (os error 21)"),
-        ("nodir/.", "No such file or directory (os error 2)"),
-        ("nodir/..", "No such file or directory (os error 2)"),
-        ("nodir/x/", "No such file or directory (os error 2)"),
-        ("in.fa/..", "Not a directory (os error 20)"),
-        (".", "Is a directory (os error 21)"),
-        ("..", "Is a directory (os error 21)"),
+    for name in [
+        "nosuch/", "nosuch//", "in.fa/", "nodir/.", "nodir/..", "nodir/x/", "in.fa/..", ".", "..",
     ] {
-        let path = dir.join(name);
         let file = PssmFile {
-            path: path.clone(),
+            path: dir.join(name),
             replaced: true,
         };
         let error = save_asn(
@@ -278,16 +289,8 @@ fn a_name_that_ends_in_a_directory_is_refused_with_its_open_error() {
             AsnText::of(b"pssm\n", None),
             "psiblast",
         )
-        .unwrap_err()
-        .to_string();
-        assert_eq!(
-            error,
-            format!(
-                "a -out_pssm file that cannot be written ({}: {reason}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                path.display()
-            ),
-            "{name}"
-        );
+        .unwrap_err();
+        assert_eq!(write_failure_text(error), first_write_fault(5), "{name}");
         let mut names: Vec<_> = std::fs::read_dir(&*dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())

@@ -1,7 +1,9 @@
 //! psiblast's and deltablast's PSSM files. NCBI
 //! writes a query's `-out_pssm` file after its report (`SavePssmToFile`), so a run that fails before its
 //! reports are out leaves every PSSM file as it was, and a file that cannot be written ends the run
-//! after that query's report with NCBI's serial-stream post and status 0. LOSAT saves each file at
+//! after that query's report with NCBI's serial-stream post and status 0, LOSAT's then with `BLAST
+//! failed to write output`, status 6 (Owner decisions RGCUT-1, 2026-12-04, Q-RGCUT=A, and
+//! 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A). LOSAT saves each file at
 //! the same point among the report's writes (`algorithm::psiblast::pssm_save`), so a PSSM file that is
 //! also a report stream gets NCBI's bytes. The runs need Linux's `/dev/full` (every write fails with
 //! ENOSPC) and `/dev/stdout`.
@@ -155,9 +157,21 @@ fn write_fault(program: &str, bytes: usize) -> Vec<u8> {
     .into_owned()
 }
 
+/// LOSAT's standard error where NCBI's run ends at the post of a PSSM file's failed write
+/// (`write_fault`) with status 0: the post, then `BLAST failed to write output` (status 6).
+#[cfg(target_os = "linux")]
+fn write_failure(program: &str, bytes: usize) -> Vec<u8> {
+    [
+        write_fault(program, bytes).as_slice(),
+        b"BLAST failed to write output\n",
+    ]
+    .concat()
+}
+
 // NCBI 2.17.0 (row db.ps.asn.nodir.7 has the same
 // stdout): an -out_pssm file that cannot be written ends the run after the first query's report,
-// without the epilog, with NCBI's serial-stream post and status 0.
+// without the epilog, with NCBI's serial-stream post and status 0; LOSAT's then with `BLAST failed
+// to write output`, status 6.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_stops_after_the_querys_report() {
@@ -175,9 +189,9 @@ fn an_unwritable_pssm_file_stops_after_the_querys_report() {
         .unwrap(),
     )
     .into_owned();
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(output.stdout, ncbi);
-    assert_eq!(output.stderr, write_fault("psiblast", 12105));
+    assert_eq!(output.stderr, write_failure("psiblast", 12105));
     assert!(names(&dir).is_empty());
 }
 
@@ -569,9 +583,9 @@ fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
     let one_round = run("1", &[]);
     assert_eq!(one_round.status.code(), Some(0));
     let stopped = rounds(&["-out_pssm", "/dev/full"]);
-    assert_eq!(stopped.status.code(), Some(0));
+    assert_eq!(stopped.status.code(), Some(6));
     assert_eq!(stopped.stdout, one_round.stdout);
-    assert_eq!(stopped.stderr, write_fault("psiblast", 12105));
+    assert_eq!(stopped.stderr, write_failure("psiblast", 12105));
     let missing = dir.join("nodir").join("f.txt");
     let failed = rounds(&["-out_ascii_pssm", path(&missing)]);
     assert_eq!(failed.status.code(), Some(6));
@@ -612,7 +626,7 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
     let full = run("0", &[]);
     assert_eq!(full.status.code(), Some(0));
     let stopped = run("0", &["-out_pssm", "/dev/full"]);
-    assert_eq!(stopped.status.code(), Some(0));
+    assert_eq!(stopped.status.code(), Some(6));
     let prolog_end = full
         .stdout
         .windows(6)
@@ -624,11 +638,11 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
         .map(|line| line.len() + 1)
         .sum::<usize>();
     assert_eq!(stopped.stdout, full.stdout[..prolog]);
-    assert_eq!(stopped.stderr, write_fault("psiblast", 12125));
+    assert_eq!(stopped.stderr, write_failure("psiblast", 12125));
     let tabular = run("6", &["-out_pssm", "/dev/full"]);
-    assert_eq!(tabular.status.code(), Some(0));
+    assert_eq!(tabular.status.code(), Some(6));
     assert!(tabular.stdout.is_empty());
-    assert_eq!(tabular.stderr, write_fault("psiblast", 12125));
+    assert_eq!(tabular.stderr, write_failure("psiblast", 12125));
     let missing = dir.join("nodir").join("f.txt");
     let failed = run("6", &["-out_ascii_pssm", path(&missing)]);
     assert_eq!(failed.status.code(), Some(6));
@@ -649,10 +663,11 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
     assert!(names(&dir).is_empty());
 }
 
-// A PSSM that stops the run (`algorithm::psiblast::pssm::PssmStop`; here an `-out_pssm` file of the
-// second query that cannot be opened, a folder) ends it with its own error and status, after the
-// files of the queries before it, also where one of their `-out_ascii_pssm` files cannot be
-// written: the run's own error is kept, as a stop error comes first in the rounds.
+// A PSSM that stops the run (here an `-out_pssm` file of the second query that cannot be opened, a
+// folder: NCBI's post of the object stream's first write, then `BLAST failed to write output`,
+// status 6) ends it with its own error, after the files of the queries before it, also where one
+// of their `-out_ascii_pssm` files cannot be written: the run's own error is kept and written
+// once, as a stop error comes first in the rounds.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
@@ -670,14 +685,17 @@ fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
         psiblast("two.faa", &[&common[..], args].concat(), &home)
     };
     let stopped = run(&[]);
-    assert_eq!(stopped.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&stopped.stderr).contains(&format!(
-        "a -out_pssm file that cannot be written ({}: ",
-        path(&dir.join("p.2"))
-    )));
+    assert_eq!(stopped.status.code(), Some(6));
+    let stderr = String::from_utf8_lossy(&stopped.stderr);
+    assert!(
+        stderr.starts_with("Error: (802.5) [psiblast] CObjectOStream: error at byte ")
+            && stderr.ends_with(": stack is empty: write fault\nBLAST failed to write output\n")
+            && stderr.lines().count() == 2,
+        "{stderr}"
+    );
     let missing = dir.join("nodir").join("a");
     let failed = run(&["-out_ascii_pssm", path(&missing)]);
-    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(failed.status.code(), Some(6));
     assert_eq!(failed.stdout, stopped.stdout);
     assert_eq!(failed.stderr, stopped.stderr);
     assert_eq!(names(&dir), ["p.1", "p.2"]);
@@ -689,7 +707,7 @@ fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
 // 0 (NCBI 2.17.0, `-num_iterations 2 -out_ascii_pssm /dev/full`). LOSAT writes the same reports,
 // then ends with its write failure (`BLAST failed to write output`, status 6), with the rounds'
 // files (`rounds::RoundFiles`) and with the file of one round (`-save_pssm_after_last_round`,
-// `pssm::PssmFiles::commit`).
+// `pssm::PssmFiles::end`).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_the_ascii_pssm_file_ends_with_the_write_failure() {

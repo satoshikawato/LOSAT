@@ -3548,10 +3548,17 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   (`gb||LOCN part A`, then `gb|AAA00001.1|LOCN part B`: one name alone and with an accession); `v_nq.fa`, `v_ns1.fa`,
   `v_nsn3.fa` are their nucleotide forms (`nqry` 870 letters, `gb|AB000001|`, `gb|AB000001.1|`, `gb||LOCN`,
   `gb|AB000001.1|LOCN`; line DBID item s7v, rows `db.x7.s7.v.*`): NCBI writes each record's own rows in the tables
-  (outfmt 6, 7, 10) and shows them as one hit in the pairwise report (refused by name, `db.x7.s7.v.bp.f0.reject`);
+  (outfmt 6, 7, 10) and shows them as one hit in the pairwise report and BLAST XML (`db.x7.s7.v.bp.f0`, `.bp.f5`)
+  and one Seq-align per record with its own id in the ASN.1 Seq-align set (`db.x7.s7.v.bp.f8`);
   psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`; `s_u.fa`: `db.x7.s7.v.ps.u.mts1`).
 - `v_t2.fa` (`gb|AAA00001|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001.1|` = the last 75 letters of part A and the
   first 60 of part B), `v_t3.fa` (`gb|AAA00001.1|LOCN` part A, `gb||LOCN` part B, `gb|AAA00001|` the same 135 letters),
   `v_nt2.fa`, `v_nt3.fa` their nucleotide forms (line DBID item s7v, review 1 B1; rows `db.x7.s7.v.bp.t2.cov`,
   `.bp.t3.cov`, `.bn.t2.cov`, `.bn.t3.cov`): the third record matches the first but not the second, and NCBI's `qcovs`
   and `qcovus` group follows the hit's first id, so the three records are one group and the later rows show `N/A`.
+- `v_t1.fa` (`gb|AAA00001.1|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001|` the 135 letters of `v_t2.fa`'s third),
+  `v_t4.fa` (`gb|AAA00001|` part A, `lcl|rnd` part B, `gb|AAA00001.1|` the same 135; line DBID item s7v,
+  fix round 1 after review 1, S1): `db.x7.s7.v.dl.t1.it2.f0`, deltablast `-num_iterations 2`, whose round-2 table
+  shows `gb|AAA00001|` on a line of its own in the new part though its HSP joins part A's hit in the alignments
+  (NCBI's description table groups each part by its own Seq-aligns); `db.x7.s7.v.bp.t4.f0`, the pairwise report of
+  two family records that are not adjacent in the hit list (three hits, each record as itself).

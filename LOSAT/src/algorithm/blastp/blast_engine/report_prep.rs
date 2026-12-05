@@ -683,7 +683,8 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         held,
-        // Other formats of the call read a held report's subjects at its batch's prefetch too.
+        // Other formats of the call read a held report's subjects at the report too: its batch's
+        // prefetch, or each row's load where the batch reads one by one.
         mixed: mixes_held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; psiblast's round hands it on

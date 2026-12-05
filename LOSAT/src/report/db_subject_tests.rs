@@ -1615,6 +1615,149 @@ fn a_held_report_writes_the_holder_its_load_gives_where_it_is_made() {
     assert_eq!(loads.written_holder(2), None);
 }
 
+// Line PS, PS15b-5 (review r3, B5): the same call where both batches read one by one
+// (`ReportRead::one_by_one`: prefetch off or failed). The held report's `Hit` of X loads where it is
+// made, at query 1's arrival; the other formats of a library call load X at its report
+// (`HitLoads::note_row_answer`). Both give Y, X's lookup's holder, which both write. Where the PSSM of
+// query 0 reads H after its report (`CallReads::after`), H's second line registers X's id, and the
+// held report's load gives H: the other formats' load at the report gave Y, so no holder is written
+// (refused), never the making point's H.
+#[test]
+fn a_mixed_held_call_reading_one_by_one_notes_each_rows_load_at_the_report() {
+    let y = DbSequence::of_unrestricted(0);
+    let h = DbSequence::of_unrestricted(1);
+    let y_record = lines(vec![vec![gb("YA000001", 1)], vec![gb("XX000001", 1)]]).in_database(y);
+    let h_record = lines(vec![vec![gb("HB000001", 1)], vec![gb("XX000001", 1)]]).in_database(h);
+    let x = sequence(vec![gb("XX000001", 1)], 2);
+    let x_keys = x.shown_keys(&y_record.set, y);
+    let parsed: Vec<ParsedSubject> = vec![
+        y_record,
+        h_record,
+        x.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(y)),
+            gives: Some(y),
+            gives_keys: Some(x_keys),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        }),
+    ];
+    let report = |batch: usize, key: usize| {
+        (
+            ReportRead {
+                one_by_one: true,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(key)]),
+        )
+    };
+    let walk = |call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            vec![report(0, 2), report(1, 1)],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        ..CallReads::default()
+    };
+    let mixed = |call: &CallReads| CallReads {
+        mixed: true,
+        ..call.clone()
+    };
+    for call in [held.clone(), mixed(&held)] {
+        let loads = walk(&call);
+        assert_eq!(loads.load(2), shown_at(0, ShownBy::Holder, 1), "{call:?}");
+        assert_eq!(loads.written_holder(2), Some((y, 1)), "{call:?}");
+    }
+    let read_h = CallReads {
+        after: vec![vec![1], Vec::new()],
+        ..held
+    };
+    let loads = walk(&read_h);
+    assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(2), Some((h, 1)));
+    let loads = walk(&mixed(&read_h));
+    assert!(matches!(loads.load(2), HitLoad::Shown(_)));
+    assert_eq!(loads.written_holder(2), None);
+}
+
+// Line PS, PS15b-5 (review r3, B5; the reviews' "V before T"): one report read one by one shows V,
+// whose lookup gives T's record (its second line holds V's id), then T, whose lookup gives H (its
+// second line holds T's id). The other formats' row of V loads T's record at the report, so their row
+// of T finds T's own Bioseq; the walk does not load there, and its places give H for T
+// (`ScopeWalk::peek_with`). After the report the PSSM reads Z, whose second line holds V's id, so the
+// held report's `Hit`s, made at the next query's arrival, give Z for V and H for T: the held report
+// alone writes H's record for T, a mixed call refuses T (`RowBlobs::reorders`, `ShownBy::Order`).
+#[test]
+fn a_mixed_held_call_refuses_a_row_that_an_earlier_rows_blob_answers() {
+    let t = DbSequence::of_unrestricted(0);
+    let h = DbSequence::of_unrestricted(1);
+    let z = DbSequence::of_unrestricted(2);
+    let h_record = lines(vec![vec![gb("HH000001", 1)], vec![gb("TT000001", 1)]]).in_database(h);
+    let t_record = lines(vec![vec![gb("TT000001", 1)], vec![gb("VV000001", 1)]]).in_database(t);
+    let t_keys = t_record.shown_keys(&h_record.set, h);
+    let z_record = lines(vec![vec![gb("ZZ000001", 1)], vec![gb("VV000001", 1)]]).in_database(z);
+    let v = sequence(vec![gb("VV000001", 1)], 3);
+    let v_keys = v.shown_keys(&t_record.set, t);
+    let holder = |sequence: DbSequence, keys| ScopeResolution {
+        found: Some(FoundInstead::Sequence(sequence)),
+        gives: Some(sequence),
+        gives_keys: Some(keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    };
+    let parsed: Vec<ParsedSubject> = vec![
+        t_record.resolved(holder(h, t_keys)),
+        h_record,
+        z_record,
+        v.resolved(holder(t, v_keys)),
+    ];
+    let report = |batch: usize, keys: Vec<Option<usize>>| {
+        (
+            ReportRead {
+                one_by_one: true,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(keys),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        after: vec![vec![2], Vec::new()],
+        ..CallReads::default()
+    };
+    let walk = |call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            vec![report(0, vec![Some(3), Some(0)]), report(1, vec![Some(1)])],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let loads = walk(&held);
+    assert_eq!(loads.load(3), shown_at(2, ShownBy::Holder, 1));
+    assert_eq!(loads.load(0), shown_at(1, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(0), Some((h, 1)));
+    let mixed = CallReads {
+        mixed: true,
+        ..held
+    };
+    let loads = walk(&mixed);
+    assert!(matches!(loads.load(0), HitLoad::Shown(_)));
+    assert_eq!(loads.written_holder(0), None);
+    assert_eq!(loads.written_holder(3), None);
+}
+
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
 // to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
 // them then: where neither the scope's cache nor the loader's registrant gives anything for T's

@@ -3956,6 +3956,16 @@ impl ScopeWalk {
         subject.loaded_blob_ref()
     }
 
+    /// Whether a blob of another sequence than `sequence` whose keys the walk or its record holds
+    /// ([`ScopeWalk::blob_of`]) holds `handle`: a place that may have registered it
+    /// ([`RowBlobs::reorders`]).
+    fn holds_elsewhere(&self, handle: HandleKey, sequence: DbSequence) -> bool {
+        self.blobs
+            .iter()
+            .chain(self.before.loader_blobs.iter())
+            .any(|(&ordinal, keys)| ordinal != sequence.ordinal() && keys.line_of(handle).is_some())
+    }
+
     /// The keys of the sequence `sequence` where LOSAT holds them (the walk's blobs, or the
     /// record's snapshot `loader_blobs`, in O(1) without locking or scanning).
     fn blob_of(&self, sequence: DbSequence) -> Option<std::sync::Arc<BlobKeys>> {
@@ -8772,6 +8782,101 @@ impl LightReads {
     }
 }
 
+/// The blobs that rows of the other formats of a held call (`CallReads::mixed`) loaded at its
+/// reports that read one by one ([`HitLoads::note_row_answer`]), which the walk does not load
+/// there: by each handle that one holds, the handle of the Seq-align id of the row whose load gave
+/// it (`None`: rows of several ids, or of an id without a handle) and the blob's sequence; the id
+/// of the rows whose blobs' keys LOSAT does not hold (`unknown`, `None` for several: such a blob
+/// may hold any id); whether a row loaded a blob (`any`).
+#[derive(Default)]
+struct RowBlobs {
+    holds: rustc_hash::FxHashMap<HandleKey, (Option<HandleKey>, Option<DbSequence>)>,
+    unknown: Option<Option<HandleKey>>,
+    any: bool,
+}
+
+impl RowBlobs {
+    /// Where a row of another Seq-align id loaded a blob that holds the id of `subject`, which the
+    /// walk did not load there: NCBI's row of `subject` finds that blob in the scope or by the
+    /// loader's registration (the reviews' shape "V before T"), unless a place registered the id
+    /// again between, in an order that the walk does not keep. The walk's answer `answer`
+    /// ([`ScopeWalk::peek_with`]) is the row's where it gives that blob and the walk holds no other
+    /// blob with the id ([`ScopeWalk::holds_elsewhere`]); else LOSAT does not know the order:
+    /// `Some`, with that blob's sequence where it is another than `subject`'s own (`ShownBy::Order`,
+    /// refused).
+    fn reorders(
+        &self,
+        subject: &ParsedSubject,
+        answer: HitLoad,
+        walk: &ScopeWalk,
+    ) -> Option<Option<DbSequence>> {
+        let Some(handle) = subject.id_handle() else {
+            // Any blob may register an id without a handle (`ParsedSubject::registered_by`).
+            return self.any.then_some(None);
+        };
+        if self.unknown.is_some_and(|row| row != Some(handle)) {
+            return Some(None);
+        }
+        let &(row, sequence) = self.holds.get(&handle)?;
+        if row == Some(handle) {
+            return None;
+        }
+        let Some(sequence) = sequence else {
+            return Some(None);
+        };
+        let gives = match answer {
+            HitLoad::Loaded => subject.own(sequence),
+            HitLoad::Shown(shown) => {
+                shown.by() != ShownBy::Order && shown.holder() == Some(sequence)
+            }
+            _ => false,
+        };
+        if gives && !walk.holds_elsewhere(handle, sequence) {
+            return None;
+        }
+        Some((!subject.own(sequence)).then_some(sequence))
+    }
+
+    /// Notes the blob that the row of `subject` loaded, whose answer is `answer` ([`HitLoad`]:
+    /// its own record, else another sequence's blob, whose keys the walk holds where it loaded
+    /// it, [`ScopeWalk::holder_keys`]; a throw loads none).
+    fn note(&mut self, subject: &ParsedSubject, answer: HitLoad, walk: &ScopeWalk) {
+        let row = subject.id_handle();
+        let (sequence, keys) = match answer {
+            HitLoad::Loaded => (subject.sequence, None),
+            HitLoad::Shown(shown) => {
+                let holder = shown.holder();
+                let Some(keys) = holder.and_then(|holder| walk.holder_keys(subject, holder)) else {
+                    self.any = true;
+                    self.unknown = Some(match self.unknown {
+                        Some(held) if held != row => None,
+                        Some(held) => held,
+                        None => row,
+                    });
+                    return;
+                };
+                (holder, Some(keys))
+            }
+            _ => return,
+        };
+        self.any = true;
+        let mut add = |handle: HandleKey| {
+            self.holds
+                .entry(handle)
+                .and_modify(|held| {
+                    if held.0 != row {
+                        held.0 = None;
+                    }
+                })
+                .or_insert((row, sequence));
+        };
+        match keys {
+            Some(keys) => keys.handles.iter().copied().for_each(add),
+            None => subject.line_handles().for_each(add),
+        }
+    }
+}
+
 /// The query batch of the scope in which the epilog makes the held report (`CallReads::epilog`): no
 /// batch of the run's, whose scope the formatter emptied after the last query.
 const EPILOG_SCOPE: usize = usize::MAX;
@@ -9015,6 +9120,9 @@ impl HitLoads {
         let mut failed_prefetches: std::collections::HashMap<Option<usize>, Vec<usize>> =
             Default::default();
         let mut failed_prefetched = std::collections::HashSet::new();
+        // The blobs that the rows of the other formats of a held call loaded at reports that read
+        // one by one, which the walk does not load there (`HitLoads::note_row_answer`).
+        let mut rows = RowBlobs::default();
         // The records of the call's subjects by sequence, made at the first description of a
         // subject whose load gives another sequence (`ScopeWalk::display_held`); a holder that
         // these reports do not name (reported in a batch before, where each batch's reports
@@ -9162,36 +9270,45 @@ impl HitLoads {
                         );
                     }
                 }
-                if !ended.get() {
-                    // A found subject is neither loaded nor noted (`CallReads::found`): an
-                    // earlier batch's answer for it is not this batch's, and a later batch's
-                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
-                    // read each other subject with parsed Seq-ids.
-                    let batch = prefetched.map(|first| reports[first].0.batch);
-                    // No writer reads a held report's `Hit`s in its batch's cache, unless other
-                    // formats of the call read them here (`CallReads::mixed`): they read them
-                    // where it is made (`make_held`, `hand_held_on`).
-                    let cached = !call.held || call.mixed;
-                    reserve_keys(
-                        if cached { &mut loaded } else { &mut counted },
-                        keys.len_hint(),
-                    );
-                    for key in keys.keys() {
-                        if call.found(report, key) {
-                            found_keys.insert(key);
-                        } else if !cached {
-                            counted.insert(key);
-                        } else {
-                            if let (Some(batch), Some(_)) = (batch, parsed(key)) {
+            }
+            // The reads at the report: the cache of the batch's prefetch, and, where the batch
+            // reads one by one, each row's load of its subject by the other formats of a held call
+            // (`CallReads::mixed`; the held report reads it where it is made).
+            if !ended.get() && (!read.one_by_one || (call.held && call.mixed)) {
+                // A found subject is neither loaded nor noted (`CallReads::found`): an
+                // earlier batch's answer for it is not this batch's, and a later batch's
+                // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
+                // read each other subject with parsed Seq-ids.
+                let batch = prefetched.map(|first| reports[first].0.batch);
+                // No writer reads a held report's `Hit`s in its batch's cache, unless other
+                // formats of the call read them here (`CallReads::mixed`): they read them
+                // where it is made (`make_held`, `hand_held_on`).
+                let cached = !call.held || call.mixed;
+                reserve_keys(
+                    if cached { &mut loaded } else { &mut counted },
+                    keys.len_hint(),
+                );
+                for key in keys.keys() {
+                    if call.found(report, key) {
+                        found_keys.insert(key);
+                    } else if !cached {
+                        counted.insert(key);
+                    } else {
+                        match (parsed(key), batch) {
+                            (Some(subject), _) if read.one_by_one => {
+                                loads.note_row_answer((key, subject), walk, &mut rows, &loaded);
+                            }
+                            (Some(_), Some(batch)) => {
                                 loads.note_batch_answer((batch, key), &loaded);
                             }
-                            loaded.insert(key);
+                            _ => {}
                         }
+                        loaded.insert(key);
                     }
                 }
-                if !call.held {
-                    continue;
-                }
+            }
+            if !read.one_by_one && !call.held {
+                continue;
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
@@ -9478,6 +9595,36 @@ impl HitLoads {
         }
     }
 
+    /// The answer of the load of the subject `key` that a row of the other formats of a held call
+    /// (`CallReads::mixed`) makes at a report whose batch reads one by one
+    /// (`ReportRead::one_by_one`), after the loads `loaded`, noted as a batch's prefetch answer is
+    /// ([`HitLoads::note_batch_answer`]). The held report does not load there (`make_held`), so the
+    /// walk's places give that answer without loading anything ([`ScopeWalk::peek_with`], the
+    /// lookup included); another sequence is also the subject's load (`shown`), so that a held
+    /// report's load that gives the subject itself or throws leaves it refused. The walk lacks the
+    /// rows' loads (`rows`): where one of another Seq-align id loaded a blob that holds this id,
+    /// the places' order is one that LOSAT does not follow (`RowBlobs::reorders`): refused.
+    fn note_row_answer(
+        &mut self,
+        (key, subject): (usize, &ParsedSubject),
+        walk: &ScopeWalk,
+        rows: &mut RowBlobs,
+        loaded: &std::collections::HashSet<usize>,
+    ) {
+        let answer = walk.peek_with(subject, true);
+        if let Some(holder) = rows.reorders(subject, answer, walk) {
+            self.shown
+                .insert(key, ShownInstead::unlined(holder, ShownBy::Order));
+            self.written.insert(key, None);
+        } else if let HitLoad::Shown(shown) = answer {
+            self.shown.insert(key, shown);
+            self.note_shown(key, shown, loaded);
+        } else {
+            self.note_own(key);
+        }
+        rows.note(subject, answer, walk);
+    }
+
     /// A load's answer `shown` for the subject `key` ([`HitLoads::written`]), after the loads
     /// `loaded`: where an earlier one read the subject while no load gave another sequence for
     /// it, it read the subject itself, and no holder is written.
@@ -9621,6 +9768,9 @@ impl HitLoads {
             };
             match hit {
                 HeldKey::Key(key) => {
+                    // No holder is written where the `Hit`'s load throws (a row's load at the
+                    // report gave one, `note_row_answer`: refused).
+                    self.note_own(key);
                     self.throws.insert(key, exception);
                     passed.extend(keys.into_iter().filter(|&other| other != key));
                 }

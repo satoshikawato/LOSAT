@@ -97,8 +97,6 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     module: &'static str,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
-    /// The deepest `indent` so far (`Encoder::ncbi_buffer_capacity`).
-    deepest: usize,
     /// `CObjectOStreamXml::m_EndTag`: the last thing written was a closing tag.
     end_tag: bool,
     /// `CObjectOStreamXml::m_SkipIndent`: the next opening tag is not preceded by an end of line.
@@ -313,7 +311,6 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             piece,
             module,
             indent: 0,
-            deepest: 0,
             end_tag: false,
             skip_indent: piece == Piece::Fragment,
             std_xml: matches!(piece, Piece::Xml2Document | Piece::Xml2Report),
@@ -654,7 +651,6 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         }
         self.out.push(b'>');
         self.indent += 2;
-        self.deepest = self.deepest.max(self.indent);
         self.end_tag = false;
     }
 
@@ -1170,10 +1166,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         } else {
             0
         }
-    }
-
-    fn ncbi_buffer_capacity(&self) -> usize {
-        super::encoder::Stream::Xml.capacity_bound(self.deepest)
     }
 
     /// The object mode keeps the last byte until the document is complete: it may be the `>` of

@@ -5467,7 +5467,11 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
     assert_eq!(made.at, 1);
     assert_eq!(
         made.hits,
-        [HeldKey::Carried(0), HeldKey::Carried(1), HeldKey::Carried(2)]
+        [
+            HeldKey::Carried(0),
+            HeldKey::Carried(1),
+            HeldKey::Carried(2)
+        ]
     );
     assert!(matches!(
         made.answers[..],

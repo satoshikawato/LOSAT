@@ -387,3 +387,25 @@ on the compare rows below (2026-11-26), run as above:
   and `na` taking `Gene-ref.desc`, and `not-set`/`other` printing `Nucleotide` while taking `Prot-ref.name`.
 - `refuse_annot_null.asn` (`refuse_annot_null.doms`) and `refuse_ftable_null.asn` (`refuse_ftable_null.doms`) are
   title-less queries whose `annot` or `ftable` reaches `NULL` before a matching feature (refused).
+
+## Type prefixes and `NULL` pointers in the archive's grammar
+
+NCBI's text ASN.1 reader takes, where the grammar holds a pointer, `NULL` or a value with a `:Type` prefix. The prefix
+may name the declared type or another one: a value of another type is read as that type, its posts (803.7 for a bad
+byte) are made, and the value is then dropped. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1 binary
+and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as above:
+
+- `first_level_type_prefixes.asn`: `:Type` prefixes with the declared types (`:Seq-entry`, `:Seq-id`, `:Seqdesc`,
+  `:User-field`, ...).
+- `first_level_optional_nulls.asn`: `NULL` for optional members (`descr NULL`, `format-options NULL`, `id NULL`).
+- `first_level_ignored_list_nulls.asn`: `NULL` elements in lists the reader skips (`descr { NULL }`, `data { NULL }`,
+  `program-options { NULL }`, a `NULL` archive element).
+- `first_level_bad_type_stop.asn`: a second archive whose `seq-set` element is `:Bioseq seq { ... }`; NCBI's reading
+  ends there without a message, after the first archive's query.
+- `first_level_type_bad_char.asn`: a `:Seqdesc` title with a 0x01 byte (803.7).
+- `first_level_other_type_seq_id.asn` and `first_level_other_type_seq_descr.asn`: a `descr` element given as
+  `:Seq-id local str` and as `:Seq-descr { title ... }`, each string with a 0x01 byte. NCBI posts 803.7 with the path of
+  the value read as that type and drops the element (no queries processed).
+- `refuse_entry_null.asn` and `refuse_field_null.asn` (`refused/`): a `NULL` `Seq-entry` in `seq-set` and a `NULL`
+  `User-field` in the defline `data`, which NCBI keeps and later stops on with a NULL pointer stack trace (refused by
+  LOSAT).

@@ -455,5 +455,7 @@ first_level_optional_nulls.doms	compare	-	-	-i arch/first_level_optional_nulls.a
 first_level_ignored_list_nulls.doms	compare	-	-	-i arch/first_level_ignored_list_nulls.asn -d data -t doms
 first_level_bad_type_stop.doms	compare	-	-	-i arch/first_level_bad_type_stop.asn -d data -t doms
 first_level_type_bad_char.doms	compare	-	-	-i arch/first_level_type_bad_char.asn -d data -t doms
+first_level_other_type_seq_id.doms	compare	-	-	-i arch/first_level_other_type_seq_id.asn -d data -t doms
+first_level_other_type_seq_descr.doms	compare	-	-	-i arch/first_level_other_type_seq_descr.asn -d data -t doms
 refuse_entry_null.doms	refuse	-	-	-i arch/refuse_entry_null.asn -d data -t doms
 refuse_field_null.doms	refuse	-	-	-i arch/refuse_field_null.asn -d data -t doms

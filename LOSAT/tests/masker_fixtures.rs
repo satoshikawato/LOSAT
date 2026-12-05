@@ -1833,7 +1833,7 @@ fn blast_formatter_standard_output_failure_aborts() {
                 .unwrap();
             assert_eq!(
                 (output.status.signal(), output.stderr.as_slice()),
-                (Some(6), want),
+                (Some(6), losat::wording::losat_bytes(want).as_ref()),
                 "{words} on {what}: {:?}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -2313,8 +2313,12 @@ fn the_rows_that_read_a_directory_are_the_ones_ncbi_read_as_one() {
     ] {
         for case in cases(program) {
             let (out, err, _) = expected_row(program, &case.name);
-            let read_a_directory = String::from_utf8_lossy(&err)
-                .contains("basic_filebuf::xsgetn error reading the file: Is a directory");
+            let read_a_directory = String::from_utf8_lossy(&err).contains(
+                losat::wording::losat_text(
+                    "basic_filebuf::xsgetn error reading the file: Is a directory",
+                )
+                .as_ref(),
+            );
             assert_eq!(
                 input_directory(program, &case).is_some(),
                 read_a_directory,

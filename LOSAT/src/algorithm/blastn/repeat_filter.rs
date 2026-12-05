@@ -332,7 +332,7 @@ pub(crate) fn rejection(filter: &RepeatFilter, error: RepeatError, program: &str
         RepeatError::Posted(text) => anyhow::anyhow!(
             "the repeat search of -filtering_db {} stops with an error ({}) where NCBI BLAST+ reports it otherwise; this is not supported by LOSAT's {program}",
             filter.database.to_string_lossy(),
-            String::from_utf8_lossy(&text)
+            crate::wording::quoted_ncbi_message(&text)
         ),
     }
 }

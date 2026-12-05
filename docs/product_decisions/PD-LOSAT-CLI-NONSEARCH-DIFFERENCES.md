@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.53 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.54 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -180,6 +180,14 @@
   to its failed diagnostic stream, which NCBI BLAST+ 2.17.0 ends with exit code 0 (by the signal at
   a closed pipe), ends LOSAT's run with exit code 6; exception 17 also says that a closed pipe ends
   NCBI's run by the signal; the same decision RGCUT-1; line RG-T item W2c; numbered after 1.52)
+  1.54 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
+  eFrameClassMember, Member name= taxid` reads `In member taxid`), the texts of the C++ library
+  (`basic_ios::clear: iostream error` reads `output stream error`) and `Self-reference in
+  CSeqMap` read in LOSAT's words, in the same table, also where a refusal of LOSAT's quotes NCBI's
+  message, and the test of the table holds no list of texts still in NCBI's words and also reads
+  the frozen files without an extension; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
+  TAG-D; numbered after line RG-T items W2b and W2e's 1.52 (pull request #1934) and line RG-T item W2c's
+  1.53 (pull request #1931))
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -924,15 +932,30 @@ BLAST+.
    `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
-   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
-   other families (the object frames such as ` Frame type= eFrameClass, ` and the texts of the
-   C++ library such as `basic_ios::clear: iostream error`) join the table in the pull requests
-   that follow within the same release; until then a test of
-   `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in the frozen files it reads: every line of a standard
+   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. Since version 1.54
+   the object frames of NCBI's serial errors and the texts of the C++ library read in LOSAT's
+   words too: a frame says what the error was in, with the frame's type or member
+   (` Frame type= eFrameClassMember, Member name= taxid` reads ` In member taxid`,
+   ` Frame type= eFrameNamed, Object type= BlastOutput2` reads ` In type BlastOutput2`, and a
+   frame without one, ` Frame type= eFrameArrayElement`, reads ` In an element`);
+   `basic_ios::clear: iostream error` reads `output stream error`, and the C++ runtime's report
+   of such an error that nothing caught, `terminate called after throwing an instance of
+   'std::__ios_failure'` with `  what():  basic_ios::clear: iostream error` on the next line,
+   reads `Stopped on an error that was not caught: output stream error` on one line;
+   `basic_filebuf::xsgetn error reading the file: Is a directory` reads `error reading the file:
+   Is a directory`; `std::bad_alloc` reads `Memory allocation failed`; a string's or a list's
+   length past the library's maximum (`basic_string::_M_create`, `vector::reserve`) reads
+   `String allocation: length above the maximum` or `List allocation: length above the maximum`;
+   a position past a string's end, `basic_string::substr: __pos (which is 4) > this->size()
+   (which is 2)`, reads `Substring: position (which is 4) > the string's length (which is 2)`;
+   and `Self-reference in CSeqMap` reads `Self-reference in the sequence's segments`. A test of
+   `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) fails on
+   any such name in the frozen files it reads: every line of a standard
    error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
-   `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
-   `*.merged`), in LOSAT's words as the comparisons map them, that name an error or a warning
+   `*.exception`, `*.log`, and a file without an extension whose first line is a post); the
+   lines of a standard output or a merged stream (`*.stdout`, `*.merged`, and any other file
+   without an extension, such as the bytes of NCBI's runs that a manifest names by hash), in
+   LOSAT's words as the comparisons map them, that name an error or a warning
    (`Error: `, `error: `, `Warning: `, `warning: `), that start as a post without a severity
    does, with a name and `: ` or `::` (a FASTA reader's warning `FASTA-Reader: ...`,
    `Critical: ...`), or that start with LOSAT's text for an NCBI text of the table (a FASTA
@@ -947,7 +970,10 @@ BLAST+.
    `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for
    NCBI's error message) where its first row names such columns, and otherwise each field that
    holds an escaped line end (`\n`), as a stream of NCBI's messages ends. It does not read a
-   line that holds a zero byte (binary data, such as a binary archive's), the other fields of
+   line that holds a zero byte (binary data, such as a binary archive's), the lines that only
+   NCBI's programs write, where LOSAT refuses the run or reads no network (NCBI's stack trace of
+   an abort, its abort on an NCBI exception that nothing caught, its fatal post, its network
+   reader's posts), the other fields of
    those files (names, command lines, counts, definition lines), the other text of a `*.txt`
    file (inputs, reports written with `-out`), and the table's own samples
    (`LOSAT/tests/fixtures/wording/samples.tsv` and `output_samples.tsv`), which are no run of
@@ -956,14 +982,19 @@ BLAST+.
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
-   `NCBI BLAST+` speak of NCBI's program and stay. One producer: `LOSAT/src/wording.rs`
+   `NCBI BLAST+` speak of NCBI's program and stay; where a refusal of LOSAT's quotes NCBI's message (an exception's
+   message, a database error), the quote reads in LOSAT's words (`wording::quoted_ncbi_message`) and the refusal's other
+   words and the path, id or value it names stay as they are; a test of LOSAT's source fails on a new call that takes
+   NCBI's message as text without it (`from_utf8_lossy` of an exception's `get_msg()` or of a database error's text)
+   outside its list of messages that no refusal quotes unmapped. One producer: `LOSAT/src/wording.rs`
    (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
    C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
    names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
-   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`); the
+   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`,
+   `basic_ios::clear: iostream error` reads `output stream error`); the
    `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,

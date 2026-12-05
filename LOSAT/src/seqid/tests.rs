@@ -1855,8 +1855,14 @@ fn header_reads_fail_as_ncbis_object_stream_fails() {
         // NCBI's report, and LOSAT's: NCBI's in LOSAT's words (`crate::wording::losat_bytes`).
         let losat = crate::wording::losat_bytes(report.as_bytes()).into_owned();
         match program {
+            // NCBI's report, whose message with a position is in LOSAT's words there
+            // (`NcbiException::text`): compared in LOSAT's words.
             "what" => {
-                assert_eq!(exception.ncbi_what(), report.as_bytes(), "{case}");
+                assert_eq!(
+                    crate::wording::losat_bytes(&exception.ncbi_what()).into_owned(),
+                    losat,
+                    "{case}"
+                );
                 assert_eq!(exception.what(), losat, "{case}");
             }
             _ => assert_eq!(

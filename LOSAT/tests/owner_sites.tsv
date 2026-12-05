@@ -359,7 +359,6 @@ os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2
 os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
 os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	1	1	
-os-text	LOSAT/src/algorithm/psiblast/rounds.rs	display	2	2	
 os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	to_string_lossy	1	1	

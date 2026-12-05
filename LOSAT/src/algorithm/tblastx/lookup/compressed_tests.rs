@@ -487,7 +487,9 @@ fn cells_that_cannot_grow_end_the_build_out_of_memory() {
     assert_eq!(table.overflow_cells.len(), words);
     assert!(!table.x_cells_out_of_memory);
 
-    // One backbone cell: its offsets stop at the last cell the limit gives, in NCBI's order.
+    // One backbone cell: its offsets stop at the last cell the limit gives, in NCBI's order (the
+    // backbone's three, then the newest cell first; see
+    // `compressed_word_hit_overflow_matches_ncbi_scan_order`).
     let _limit = Limit::set(COMPRESSED_OVERFLOW_CELLS_IN_BANK);
     let mut lookup = BlastCompressedAaLookupTable::new(5, 19.3).expect("compressed lookup");
     let kept = 4 * COMPRESSED_OVERFLOW_CELLS_IN_BANK + 3;
@@ -501,7 +503,8 @@ fn cells_that_cannot_grow_end_the_build_out_of_memory() {
         COMPRESSED_OVERFLOW_CELLS_IN_BANK
     );
     let mut offsets = lookup.query_offsets_in_scan_order(42);
-    assert_eq!(offsets[..5], [0, 1, 2, 3, 4]);
+    let last = kept as i32 - 1;
+    assert_eq!(offsets[..7], [0, 1, 2, last - 3, last - 2, last - 1, last]);
     offsets.sort_unstable();
     assert!(offsets.into_iter().eq(0..kept as i32));
     // A backbone cell of at most 5 offsets takes no overflow cell.

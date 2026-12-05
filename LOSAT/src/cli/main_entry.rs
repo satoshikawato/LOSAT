@@ -169,11 +169,10 @@ fn run_main_entry() -> Result<()> {
         }
         match crate::cli::install_shims(argv.get(2).map(std::ffi::OsString::as_os_str)) {
             Ok(paths) => {
-                // The names made, a line each, as the help text goes out (a failed write drops
-                // the line; the shims are made).
-                let mut out = crate::cli::standard_output();
+                // The names made, a line each, as the help text goes out (a failed write ends the
+                // run as one, `print`; the shims are made).
                 for path in paths {
-                    write_dropping_errors(&mut out, &format!("{}\n", path.display()));
+                    print(&format!("{}\n", path.display()));
                 }
                 return Ok(());
             }
@@ -217,7 +216,7 @@ fn run_main_entry() -> Result<()> {
     // versions are read before the program's arguments and before the configuration load,
     // `cli::ncbi_version_request`).
     if let Some(text) = crate::cli::ncbi_version_request(argv.iter().cloned()) {
-        write_dropping_errors(&mut crate::cli::standard_output(), &text);
+        print(&text);
         return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit`: the
@@ -258,8 +257,13 @@ fn run_main_entry() -> Result<()> {
     let Some(start) = start else {
         let top_level = crate::cli::top_level(&argv);
         match top_level.error {
-            true => write_dropping_errors(&mut std::io::stderr(), &top_level.text),
-            false => write_dropping_errors(&mut crate::cli::standard_output(), &top_level.text),
+            // An error's text, whose failed write is dropped: the exit status says the error.
+            true => {
+                let mut stderr = std::io::stderr();
+                let _ = stderr.write_all(top_level.text.as_bytes());
+                let _ = stderr.flush();
+            }
+            false => print(&top_level.text),
         }
         std::process::exit(top_level.status);
     };
@@ -293,7 +297,9 @@ fn run_main_entry() -> Result<()> {
         // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
         Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
-        Err(crate::ncbi_app::ReadEnd::Exit(status)) => std::process::exit(status),
+        Err(
+            crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
+        ) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296
@@ -570,13 +576,15 @@ fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at
 // `ncbi_version::print`: the version is written to `cout`, whose failure NCBI never checks)
-/// Writes `text` (a version, the top level's help or error) to `stream` as
-/// NCBI writes its version, help and usage to `cout` and `cerr`: a write that fails is dropped
-/// and the program ends with its exit status (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`,
-/// `-version-full`, `-h`, `-help`: exit status 0 and no message, line RG item E3), where `print!`
-/// panics (exit status 134). A pipe whose reader has closed ends NCBI's programs by SIGPIPE, which
-/// LOSAT's runtime ignores (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exceptions 5 and 10).
-fn write_dropping_errors(stream: &mut dyn std::io::Write, text: &str) {
-    let _ = stream.write_all(text.as_bytes());
-    let _ = stream.flush();
+/// Prints `text` (a version, the top level's help, the names that `--install-shims` made) on the
+/// standard output (`cli::print`). A write that fails ends the run as a failed write of the
+/// search's output ends it (`exit_on_native_error` of `NativeError::write_failure`: "BLAST failed
+/// to write output", exit status 6), where NCBI's programs end with exit status 0 and no message
+/// (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`, line RG item E3) or by SIGPIPE at a pipe
+/// whose reader has closed: LOSAT's end differs on purpose (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Q-RGT-PIPE=A).
+fn print(text: &str) {
+    if let Err(failure) = crate::cli::print(&mut crate::cli::standard_output(), text.as_bytes()) {
+        crate::cli::exit_on_native_error(&failure.into());
+    }
 }

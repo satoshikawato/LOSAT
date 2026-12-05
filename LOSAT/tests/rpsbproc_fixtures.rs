@@ -981,10 +981,11 @@ fn rpsbproc_refuses_reader_variables() {
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
 // before it and ends there with its text of a failed write on a standard error that is open and
 // exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
-// 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before), also where the write is a post
-// to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file
-// `out.txt` and the `-logfile` file `log.txt` are compared as in `compare_rows` (a run that ends
-// before `Init` opens them leaves none).
+// 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before; `-help`, `-xmlhelp` and
+// `-version` end so too, as on a full standard output, line RG-T item W2f), also where the write
+// is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o`
+// file `out.txt` and the `-logfile` file `log.txt` are compared as in `compare_rows` (a run that
+// ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]
 fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
@@ -1050,10 +1051,9 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         // failed write of the report (standard output on `/dev/full`) and where a write met a
         // closed pipe (NCBI's SIGPIPE): its text after NCBI's on standard error, which is taken
         // off, but where standard error is the closed pipe; `-help`, `-xmlhelp` and `-version`
-        // there end as NCBI's (line RG-T item W2f).
-        let info = matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"]);
+        // end so too, on a full standard output and on a closed pipe (line RG-T item W2f).
         let frozen = frozen_status(&oracle, &case);
-        let failed_end = !info && ((case.starts_with("full.") && frozen == 0) || frozen == -13);
+        let failed_end = (case.starts_with("full.") && frozen == 0) || frozen == -13;
         let err = match failed_end && !case.starts_with("errclosed.") {
             true => err
                 .strip_suffix(b"BLAST failed to write output\n".as_slice())

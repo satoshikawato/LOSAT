@@ -661,10 +661,11 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
     }
 
     /// Writes the diagnostic line of `header` and `message` (the header alone after the main
-    /// thread's diagnostic stream failed, `ncbi_exception::post_text`), in LOSAT's words when
-    /// `words` (`crate::wording::losat_text`: without the exception's class and code,
-    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12). Nothing after a write found a closed
-    /// pipe: SIGPIPE has ended NCBI's process there (`StreamBuf::closed_pipe`).
+    /// thread's diagnostic stream failed, `ncbi_exception::post_text`) in LOSAT's words
+    /// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12): NCBI's texts that name NCBI's C++
+    /// Toolkit (`crate::wording::internal_names_text`), and with `words` also without the
+    /// exception's class and code (`crate::wording::losat_text`). Nothing after a write found a
+    /// closed pipe: SIGPIPE has ended NCBI's process there (`StreamBuf::closed_pipe`).
     fn post(&mut self, err: &mut dyn Write, header: &str, message: &str, words: bool) {
         if self.output.output().rdbuf().closed_pipe() {
             return;
@@ -674,7 +675,7 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
         let line = if words {
             crate::wording::losat_text(&line).into_owned()
         } else {
-            line
+            crate::wording::internal_names_text(&line).into_owned()
         };
         let _ = err.write_all(format!("{line}\n").as_bytes());
     }

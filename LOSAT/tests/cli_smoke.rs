@@ -428,9 +428,10 @@ fn malformed_fasta_reports_parse_error() {
     let _ = fs::remove_file(&subject);
 
     assert_eq!(output.status.code(), Some(1), "malformed FASTA should fail");
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n"
+        losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n")
     );
 }
 
@@ -615,9 +616,10 @@ fn concatenated_parts_are_read_whole_with_the_plain_line_numbers() {
             "{format}: {rows}"
         );
         assert_eq!(bad.status.code(), Some(1), "{format}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&bad.stderr),
-            "LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n",
+            losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n"),
             "{format}"
         );
     }
@@ -825,7 +827,8 @@ fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
     let first = run(None);
     let _ = fs::remove_file(&query);
     let _ = fs::remove_file(&subject);
-    let error = "LOSAT query error: CFastaReader: Near line 8, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let error = losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 8, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n");
     for output in [&later, &first] {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(String::from_utf8_lossy(&output.stderr), error);
@@ -1167,6 +1170,47 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
             .output()
             .expect("run blastdb_aliastool");
         assert_failed_write_ends_with_6(&output, case);
+    }
+    // The standard output as the list's or the info's place (`-seqid_file_info`, and
+    // `-seqid_file_out /dev/stdout`): a write that fails on `/dev/full` and a pipe the reader closed
+    // first end the run the same way (Q-RGT-PIPE=A, 2026-12-04 16:38); to a writable standard
+    // output each ends 0.
+    let on_stdout: [(&str, Vec<String>, Vec<FailingDevice>); 2] = [
+        (
+            "-seqid_file_info",
+            vec!["-seqid_file_info".into(), path("ids.bsl")],
+            vec![FailingDevice::StdoutFull, FailingDevice::StdoutClosed],
+        ),
+        (
+            "-seqid_file_out /dev/stdout",
+            vec![
+                "-seqid_file_in".into(),
+                path("ids.txt"),
+                "-seqid_file_out".into(),
+                "/dev/stdout".into(),
+            ],
+            vec![FailingDevice::StdoutClosed],
+        ),
+    ];
+    for (case, words, devices) in &on_stdout {
+        let control = clean_losat_command()
+            .arg("blastdb_aliastool")
+            .args(words)
+            .output()
+            .expect("run blastdb_aliastool");
+        assert_eq!(
+            control.status.code(),
+            Some(0),
+            "{case} control: {}",
+            String::from_utf8_lossy(&control.stderr)
+        );
+        for device in devices {
+            let mut command = clean_losat_command();
+            command.arg("blastdb_aliastool").args(words);
+            on_failing_device(&mut command, *device);
+            let output = command.output().expect("run blastdb_aliastool");
+            assert_failed_write_ends_with_6(&output, &format!("{case}, {device:?}"));
+        }
     }
 }
 

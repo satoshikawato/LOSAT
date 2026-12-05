@@ -274,7 +274,7 @@ fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
 /// with exit status 0, read as NCBI's: LOSAT's run ends with "BLAST failed to write output" on
 /// standard error, exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends
 /// with an exit status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version
-/// 1.48), which is taken off, the rest compared with NCBI's.
+/// 1.50), which is taken off, the rest compared with NCBI's.
 fn without_failed_write_end<'a>(case: &str, err: &'a [u8], status: i32) -> (&'a [u8], i32) {
     assert_eq!(status, 6, "{case}: exit status of a failed write");
     let rest = err

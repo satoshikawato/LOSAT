@@ -422,8 +422,9 @@ struct Core {
     /// NCBI's posts go to the file of `-logfile`, not to `cerr` (`ReportStream::formatter_output`):
     /// no post flushes standard output (`tied_posts`).
     untied_posts: bool,
-    /// The write of an outfmt 13 or 14 side file of the run failed where NCBI's run went on
-    /// (`Close`'s failed flush, `side_file_failure`): the run ends as a failed write (`end`).
+    /// The write of an outfmt 13 or 14 side file of the run failed (`note_side_failure`: its
+    /// write fault, or `Close`'s failed flush, after which NCBI's run goes on): a run that ends
+    /// well or silently ends as a failed write (`end`).
     side_failed: bool,
 }
 
@@ -1650,7 +1651,8 @@ impl Core {
     /// 11's error archive): a run that ends well writes what the stream holds, and where a write
     /// of the device failed (`bad`, including one NCBI does not report: `Site::Silent`, a write
     /// after `~CBlastFormat`, a failure whose post the run went on after) or the write of an
-    /// outfmt 13 or 14 side file failed after the run's posts (`side_failed`), it ends with
+    /// outfmt 13 or 14 side file failed (`side_failed`; a run whose error is the side file's write
+    /// fault ends with that error, which holds the text once), it ends with
     /// "BLAST failed to write output", exit status 6 (`NativeError::write_failure`), where NCBI's
     /// exit status is 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always
     /// ends non-zero). A failed run (`result` is an error other than `NativeError::silent_end`)
@@ -3433,19 +3435,22 @@ pub fn write_side_file(
         pieces,
         crate::cli::is_command_line_run(),
         program,
+        tied_report,
     )
 }
 
 /// `write_side_file`'s writes of `document` to `file`: the command line's process
 /// (`command_line`, `cli::is_command_line_run`) writes NCBI's pieces (`write_file_pieces`), for
 /// the run's search (`program`, `ReportStream::of_cli`) and for blast_formatter's report alike;
-/// a library call writes the document in one write.
+/// a library call writes the document in one write. A failed file of the search is noted on the
+/// run's report stream (`report`, `tied_report`, read only then; `note_side_failure`).
 fn write_side_document(
     file: &mut dyn std::io::Write,
     document: &[u8],
     pieces: impl FnOnce() -> Vec<BufferPiece>,
     command_line: bool,
     program: Option<&str>,
+    report: impl FnOnce() -> Option<std::sync::Arc<std::sync::Mutex<Core>>>,
 ) -> anyhow::Result<()> {
     if !command_line {
         return file
@@ -3463,7 +3468,10 @@ fn write_side_document(
         return Ok(());
     }
     match program {
-        Some(program) => side_file_failure(program, landed, &pieces),
+        Some(program) => {
+            note_side_failure(report());
+            side_file_failure(program, landed, &pieces)
+        }
         // blast_formatter's stream (`formatter_output`) is not the search's: its failed side file
         // keeps the old error.
         None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
@@ -3536,9 +3544,8 @@ fn side_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyh
     // NCBI's chain, written in LOSAT's words (`crate::wording::losat_bytes`: without the
     // exceptions' classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) by the
     // run's standard error (`CliStderr`, tied to the report). NCBI's run goes on after it with
-    // exit status 0; LOSAT's ends as a failed write (`Core::end`, Owner decision RGCUT-1,
-    // 2026-12-04, Q-RGCUT=A).
-    note_side_failure();
+    // exit status 0; LOSAT's ends as a failed write (`note_side_failure`, `Core::end`, Owner
+    // decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     let mut stderr = CliStderr::process();
     let chain: Vec<u8> = close_failure_posts(program, end)
         .into_iter()
@@ -4090,11 +4097,14 @@ fn tied_report() -> Option<std::sync::Arc<std::sync::Mutex<Core>>> {
         .and_then(std::sync::Weak::upgrade)
 }
 
-/// The write of an outfmt 13 or 14 side file failed where NCBI's run goes on
-/// (`side_file_failure`): the run's report stream (`TIED_REPORT`) ends the run as a failed write
-/// (`Core::end`).
-fn note_side_failure() {
-    if let Some(report) = tied_report() {
+/// The write of an outfmt 13 or 14 side file of the search failed (`write_side_document`): the
+/// run's report stream (`report`, `TIED_REPORT`) ends the run as a failed write (`Core::end`),
+/// where NCBI's run goes on after the failure (`Close`'s failed flush) and where the run's error,
+/// the write fault's, is dropped (`blastx::blast_xml::SideState`'s drop, at the end of a run that
+/// ends with an error, which may be a silent one). A run whose error is the write fault's ends
+/// with it: `Core::end` adds no second text.
+fn note_side_failure(report: Option<std::sync::Arc<std::sync::Mutex<Core>>>) {
+    if let Some(report) = report {
         lock(&report).side_failed = true;
     }
 }

@@ -1344,7 +1344,7 @@ pub fn failed_database_subject(
             } else {
                 "lookup"
             },
-            String::from_utf8_lossy(exception.get_msg())
+            crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
         (None, Some(subject)) if subject.scope_finds_none() => format!(
             "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",

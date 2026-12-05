@@ -684,6 +684,14 @@ pub fn internal_names_text(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// An NCBI message (an exception's `GetMsg()`, a post, an error's report) that LOSAT's own
+/// refusal quotes, in LOSAT's words ([`internal_names_bytes`]), as text (`from_utf8_lossy`): the
+/// writer of the refusal maps the quote where it takes it, so the quote is mapped once, and the
+/// refusal's other pieces (LOSAT's words, the path, id or value it names) stay as they are.
+pub(crate) fn quoted_ncbi_message(message: &[u8]) -> String {
+    String::from_utf8_lossy(&internal_names_bytes(message)).into_owned()
+}
+
 /// [`internal_names_text`] of bytes.
 pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
     let starts = |at: usize| {

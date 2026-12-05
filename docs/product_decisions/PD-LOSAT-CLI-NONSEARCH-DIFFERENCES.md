@@ -168,8 +168,9 @@
   1.54 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
   eFrameClassMember, Member name= taxid` reads `In member taxid`), the texts of the C++ library
   (`basic_ios::clear: iostream error` reads `output stream error`) and `Self-reference in
-  CSeqMap` read in LOSAT's words, in the same table, and the test of the table holds no list of
-  texts still in NCBI's words; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
+  CSeqMap` read in LOSAT's words, in the same table, also where a refusal of LOSAT's quotes NCBI's
+  message, and the test of the table holds no list of texts still in NCBI's words and also reads
+  the frozen files without an extension; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
   TAG-D; numbered after line RG-T item W2f's 1.51 (pull request #1925) and the 1.52 and 1.53 of line RG-T's
   open pull requests #1934 and #1931)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
@@ -915,8 +916,10 @@ BLAST+.
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) fails on
    any such name in the frozen files it reads: every line of a standard
    error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
-   `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
-   `*.merged`), in LOSAT's words as the comparisons map them, that name an error or a warning
+   `*.exception`, `*.log`, and a file without an extension whose first line is a post); the
+   lines of a standard output or a merged stream (`*.stdout`, `*.merged`, and any other file
+   without an extension, such as the bytes of NCBI's runs that a manifest names by hash), in
+   LOSAT's words as the comparisons map them, that name an error or a warning
    (`Error: `, `error: `, `Warning: `, `warning: `), that start as a post without a severity
    does, with a name and `: ` or `::` (a FASTA reader's warning `FASTA-Reader: ...`,
    `Critical: ...`), or that start with LOSAT's text for an NCBI text of the table (a FASTA
@@ -943,7 +946,9 @@ BLAST+.
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
-   `NCBI BLAST+` speak of NCBI's program and stay. One producer: `LOSAT/src/wording.rs`
+   `NCBI BLAST+` speak of NCBI's program and stay; where a refusal of LOSAT's quotes NCBI's message (an exception's
+   message, a database error), the quote reads in LOSAT's words (`wording::quoted_ncbi_message`) and the refusal's other
+   words and the path, id or value it names stay as they are. One producer: `LOSAT/src/wording.rs`
    (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).

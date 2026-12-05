@@ -1329,3 +1329,34 @@ fn a_failed_read_of_a_delay_buffer_ends_the_pssm_file_with_ncbis_exception() {
         );
     }
 }
+
+/// The rule that `LOSAT/tests/losat_wording.py` `_error_archive_fault` follows (review R-TAGD-1
+/// L1): an ASN.1 text error archive whose document (the archive without its separator) fits the
+/// buffer's first 4096 bytes faults at the document's end, its buffer's first write; a larger
+/// one's first write ends before it (`wording::error_archive_fault` takes that write; the Python
+/// module places no fault there).
+#[test]
+fn an_error_archive_that_fits_the_buffer_faults_at_its_document() {
+    let (mut fitting, mut near, mut larger) = (0, 0, 0);
+    for length in 1500..4300 {
+        // One long message (a string of 1024 bytes or more goes through the buffer's `Write`),
+        // and messages of 40 bytes (each piece a call of its own).
+        let long: Vec<Message> = vec![(ERROR, vec![b'x'; length])];
+        let short: Vec<Message> = (0..length / 40).map(|_| (ERROR, vec![b'y'; 40])).collect();
+        for messages in [long, short] {
+            let (pieces, object) = writer::error_archive_pieces(ArchiveEncoding::Text, &messages);
+            assert!(object.ends_with(b"}\n"));
+            let document = object.len() - 1;
+            let first = pieces[0].size + pieces[0].leave;
+            if document <= 4096 {
+                assert_eq!(first, document, "{length}");
+                fitting += 1;
+                near += usize::from(document > 4000);
+            } else {
+                assert!(first < document, "{length}: {first} of {document}");
+                larger += 1;
+            }
+        }
+    }
+    assert!(near > 0 && larger > 0, "{fitting} {near} {larger}");
+}

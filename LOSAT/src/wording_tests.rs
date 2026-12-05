@@ -675,6 +675,31 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
 // an NCBI text or another LOSAT text, so `ncbi_hash_form` reads LOSAT's back; each NCBI text
 // maps to LOSAT's, and LOSAT's to itself.
 #[test]
+fn a_refusal_quotes_ncbis_message_in_losats_words_once() {
+    // NCBI's message that a refusal quotes (an exception's `GetMsg()`, a posted error): its
+    // internal names in LOSAT's words, its other bytes as they are (review R-TAGD-1 M1).
+    assert_eq!(
+        quoted_ncbi_message(
+            b"Frame type= eFrameClass, Object type= PssmWithParameters; basic_ios::clear: iostream error"
+        ),
+        "In object PssmWithParameters; output stream error"
+    );
+    assert_eq!(
+        quoted_ncbi_message(b"basic_filebuf::xsgetn error reading the file: in/x\xff.smp"),
+        "error reading the file: in/x\u{fffd}.smp"
+    );
+    // A quote already in LOSAT's words, and a quoted input byte, stay as they are: the quote is
+    // mapped once, where the refusal takes it.
+    for losat in [
+        "In object PssmWithParameters; output stream error",
+        "Bad char [0x7F] in string at line 3 \u{7f}basic_ios::clear: iostream error",
+        "Database name is required.",
+    ] {
+        assert_eq!(quoted_ncbi_message(losat.as_bytes()), losat);
+    }
+}
+
+#[test]
 fn internal_names_are_one_to_one_and_losats_words() {
     let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
     assert!(pairs.len() >= 17, "{} entries", pairs.len());
@@ -744,6 +769,18 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
             out.push((path, Freeze::Archive));
         } else if name.ends_with(".tsv") || name.ends_with(".txt") {
             out.push((path, Freeze::Manifest));
+        } else if !name.contains('.') {
+            // A file without an extension (the bytes of NCBI's runs that a manifest names by
+            // their hash, `strategy/import/bytes/`): judged by its shape, a standard error where
+            // its first line is a post, else a standard output (review R-TAGD-1 L3).
+            let frozen = std::fs::read(&path).unwrap();
+            let first = frozen.split(|&b| b == b'\n').next().unwrap_or_default();
+            let kind = if message_line(&losat_output_bytes(first)) {
+                Freeze::Stream
+            } else {
+                Freeze::Output
+            };
+            out.push((path, kind));
         }
     }
 }

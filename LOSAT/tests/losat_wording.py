@@ -582,16 +582,27 @@ def _saved_posts(text: bytes) -> list[tuple[int, bytes]]:
     return [(code, _sanitize(bytes(post))) for code, post in posts]
 
 
-def _error_archive_fault(messages: list[tuple[int, bytes]]) -> int:
+# The size of the output buffer of NCBI's object streams at first (`report::serial::out_buffer`, `COStreamBuffer`).
+_OUT_BUFFER_SIZE = 4096
+
+
+def _error_archive_fault(messages: list[tuple[int, bytes]]) -> int | None:
     """The fault of the ASN.1 text error archive of `messages` (`report::archive::writer::write_error_document`,
-    `error_archive_pieces`) that its buffer writes whole: the archive without its separator."""
+    `error_archive_pieces`): the bytes of its buffer's first write, as `wording::error_archive_fault` takes them
+    (`first.size + first.leave`). An archive whose document (the archive without its separator) fits the buffer is
+    written whole by that write, so the fault is the document's length (the Rust test
+    `an_error_archive_that_fits_the_buffer_faults_at_its_document` holds the two to it). A larger one's first write
+    ends where a call of the buffer does not fit, which this module does not follow (`out_buffer`'s model has one
+    owner, in Rust): None, no fault is placed, so the number stays as it is and the comparison shows it (no frozen
+    file holds such an archive)."""
     out = (b'Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id "Error"\n    }\n'
            b"  },\n  results {\n  }")
     if messages:
         out += b",\n  messages {\n" + b",\n".join(
             b"    {\n      code %d,\n" % code + visible_string_line(b"      message ", text) + b"\n    }"
             for code, text in messages) + b"\n  }"
-    return len(out) + len(b"\n}")
+    document = len(out) + len(b"\n}")
+    return document if document <= _OUT_BUFFER_SIZE else None
 
 
 def _error_archive_faults(text: bytes, words, moved_words) -> bytes:
@@ -607,10 +618,11 @@ def _error_archive_faults(text: bytes, words, moved_words) -> bytes:
         for count in range(1, len(posts) + 1):
             run = posts[-count:]
             at = _error_archive_fault([(code, words(post)) for code, post in run])
-            if at > n:
+            if at is None or at > n:
                 break
             if at == n:
-                return m.group(1) + str(_error_archive_fault([(code, moved_words(post)) for code, post in run])).encode()
+                to = _error_archive_fault([(code, moved_words(post)) for code, post in run])
+                return m.group(0) if to is None else m.group(1) + str(to).encode()
         return m.group(0)
     return _EMPTY_STACK_FAULT.sub(moved, text)
 

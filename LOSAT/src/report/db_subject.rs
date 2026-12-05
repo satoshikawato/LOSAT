@@ -2847,7 +2847,7 @@ struct AloneResult {
 /// [`ScopeWalk::load`] (a report that reads one by one) or [`ScopeWalk::bulk`] (a batch's
 /// prefetch). Where LOSAT does not know whether the run keeps one scope (`None`), it walks both
 /// ways (`other`) and answers `ShownBy::Order` where they differ.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ScopeWalk {
     before: LoadsBefore,
     /// The loader's `m_Ids`: the record's as it was, then the walk's own uses.
@@ -2964,22 +2964,13 @@ impl ScopeWalk {
         if self.batch != Some(batch) {
             self.batch_start = self.ids.clock;
         }
-        if self.batch.is_some_and(|current| current != batch) {
-            self.empty_scope();
+        if self.batch.is_some_and(|current| current != batch) && !self.keeps_scope {
+            self.scope = ScopePlaces::default();
+            self.scope_handles.clear();
+            self.in_record = false;
+            self.prune_blobs(false);
         }
         self.batch = Some(batch);
-    }
-
-    /// The formatter's `ResetScopeHistory` after a query batch: the scope's places are emptied,
-    /// but where the run keeps one scope; the loader's `m_Ids` stay.
-    fn empty_scope(&mut self) {
-        if self.keeps_scope {
-            return;
-        }
-        self.scope = ScopePlaces::default();
-        self.scope_handles.clear();
-        self.in_record = false;
-        self.prune_blobs(false);
     }
 
     /// Whether a load of the subject `ordinal` gave another sequence's blob that the loader loaded
@@ -3467,7 +3458,7 @@ impl ScopeWalk {
                     (Some((one, _)), Some((other, _))) if one == other => Some((one, NO_LINE)),
                     _ => None,
                 };
-                (answer.either(other), place)
+                (Self::either(answer, other), place)
             }
             None => (answer, place),
         }
@@ -3502,7 +3493,7 @@ impl ScopeWalk {
             (answer, _) => answer,
         };
         match &mut self.other {
-            Some(other) => answer.either(other.read(subject)),
+            Some(other) => Self::either(answer, other.read(subject)),
             None => answer,
         }
     }
@@ -3591,32 +3582,32 @@ impl ScopeWalk {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
-    /// NCBI's run of the other formats of a held call (`CallReads::mixed`), as a walk of its own
-    /// made from this one at the start of a call that no call before left that run's walk
-    /// ([`TableCarry`]: the run's first such call; the later calls go on with the one that the
-    /// call before left). That run holds no report: it loads each row's subject at a report that
-    /// reads one by one ([`HitLoads::note_row_answer`]), and follows this walk's scopes,
-    /// prefetches and reads after the reports, not its loads of the held report
-    /// ([`HitLoads::make_held`]). It loaded the `Hit`s that the calls before hand on (`carried`)
-    /// at their rows, in the scope of the call before, which the formatter empties after each
-    /// query (`ResetScopeHistory`; the loader's `m_Ids` keeps them), so where this call is of
-    /// another query, its scope does not hold them; with no walk of that run left, LOSAT puts
-    /// those rows' loads after the call before's reads after its report (in the record).
-    fn table_run<'p>(&self, carried: impl IntoIterator<Item = &'p ParsedSubject>) -> ScopeWalk {
-        let mut table = self.clone();
-        for subject in carried {
-            table.load(subject);
+    /// Whether the answers `one` and `other` give the same sequence the same way, whatever the
+    /// line of a holder's Bioseq ([`ScopeWalk::bulk_ties`]).
+    fn same_sequence(one: HitLoad, other: HitLoad) -> bool {
+        match (one, other) {
+            (HitLoad::Shown(one), HitLoad::Shown(other)) => {
+                (one.holder(), one.by()) == (other.holder(), other.by())
+            }
+            (one, other) => one == other,
         }
-        // The call before was of another query where the record's last scope is not this call's
-        // (`LoadsBefore::batch_scope`, psiblast's rounds before of the query).
-        if self.before.batch_scope.is_none() {
-            table.empty_scope();
+    }
+
+    /// The answer of two walks that differ in whether the run keeps one scope.
+    fn either(one: HitLoad, other: HitLoad) -> HitLoad {
+        if one == other {
+            return one;
         }
-        // The run's record takes this walk's loads alone.
-        table.take_held();
-        table
+        let shown = |part: fn(ShownInstead) -> Option<DbSequence>| {
+            [one, other].into_iter().find_map(|load| match load {
+                HitLoad::Shown(shown) => part(shown),
+                _ => None,
+            })
+        };
+        HitLoad::Shown(
+            ShownInstead::unlined(shown(ShownInstead::holder), ShownBy::Order)
+                .naming(shown(ShownInstead::named)),
+        )
     }
 
     /// [`ScopeWalk::load`]'s resolution; `scope`: whether the scope's index answers (a report's
@@ -3819,7 +3810,7 @@ impl ScopeWalk {
             let others = other.bulk_sorted(keyed);
             for (key, answer) in &mut answers {
                 if let Some(&other) = others.get(key) {
-                    *answer = answer.either(other);
+                    *answer = Self::either(*answer, other);
                 }
             }
         }
@@ -3907,7 +3898,7 @@ impl ScopeWalk {
         }
         let answer = Self::answer(subject, resolved);
         match &self.other {
-            Some(other) => answer.either(other.peek_with(subject, lookup)),
+            Some(other) => Self::either(answer, other.peek_with(subject, lookup)),
             None => answer,
         }
     }
@@ -4333,8 +4324,8 @@ impl ScopeWalk {
                                 subject,
                                 Some(Resolved::Blob(seq, ShownBy::Holder, NO_LINE)),
                             );
-                            if !later.same_sequence(answer) {
-                                answer = answer.either(later);
+                            if !Self::same_sequence(later, answer) {
+                                answer = Self::either(answer, later);
                                 moved[index] = true;
                             }
                         }
@@ -8257,56 +8248,6 @@ pub enum HitLoad {
     Shown(ShownInstead),
 }
 
-impl HitLoad {
-    /// Whether this answer and `other` give the same sequence the same way, whatever the line of a
-    /// holder's Bioseq ([`ScopeWalk::bulk_ties`]).
-    fn same_sequence(self, other: HitLoad) -> bool {
-        match (self, other) {
-            (HitLoad::Shown(one), HitLoad::Shown(other)) => {
-                (one.holder(), one.by()) == (other.holder(), other.by())
-            }
-            (one, other) => one == other,
-        }
-    }
-
-    /// The answer of a read that takes the letters of the sequence it gives ([`ScopeWalk::read`],
-    /// psiblast's PSSM) in two runs, this one and `other` ([`ScopeWalk::table_run`]): this one
-    /// where both take the same letters (where neither gives another sequence, the subject's own,
-    /// which its lookup gives; else the same holder's, `ShownBy::Holder` or `ShownBy::Weak`, by
-    /// whatever line); else one LOSAT search cannot read as both (`ShownBy::Order`,
-    /// [`HitLoad::either`]).
-    fn read_by_both(self, other: HitLoad) -> HitLoad {
-        let letters = |read: HitLoad| match read {
-            HitLoad::Shown(shown) => match shown.by() {
-                ShownBy::Holder | ShownBy::Weak => shown.holder().map(Some),
-                _ => None,
-            },
-            _ => Some(None),
-        };
-        match (letters(self), letters(other)) {
-            (Some(own), Some(others)) if own == others => self,
-            _ => self.either(other),
-        }
-    }
-
-    /// The answer of two walks that differ in whether the run keeps one scope.
-    fn either(self, other: HitLoad) -> HitLoad {
-        if self == other {
-            return self;
-        }
-        let shown = |part: fn(ShownInstead) -> Option<DbSequence>| {
-            [self, other].into_iter().find_map(|load| match load {
-                HitLoad::Shown(shown) => part(shown),
-                _ => None,
-            })
-        };
-        HitLoad::Shown(
-            ShownInstead::unlined(shown(ShownInstead::holder), ShownBy::Order)
-                .naming(shown(ShownInstead::named)),
-        )
-    }
-}
-
 /// How one query's report reads its subjects in [`HitLoads::of_call`]: whether its batch's prefetch is
 /// off or fails, so that the report loads each subject where it reaches it (`one_by_one`,
 /// `common::database::BatchPrefetch::loads_one_by_one`), the query batch whose scope it reads in
@@ -8655,10 +8596,7 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// the held report that the calls before handed on (psiblast's rounds and queries, each a call of
 /// its own), loaded at this call's first arrival or its epilog. A held report's `Hit`s give the
 /// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
-/// not as the cache of their batch's prefetch does, which no writer reads; `mixed`: other formats
-/// of the call (a library call that mixes those documents with others, `report_prep`'s
-/// `mixes_held`) read the subjects at the report, so both reads count ([`HitLoads::written`]);
-/// `table`: the walk of NCBI's run of those formats that the calls before left ([`TableCarry`]).
+/// not as the cache of their batch's prefetch does, which no writer reads.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8667,12 +8605,10 @@ pub struct CallReads {
     pub found: std::collections::HashSet<(usize, usize)>,
     pub domain: std::collections::HashSet<usize>,
     pub held: bool,
-    pub mixed: bool,
     pub held_in: Vec<HeldHit>,
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
-    pub table: TableCarry,
 }
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
@@ -8743,40 +8679,11 @@ impl HeldHit {
 /// What a call of a run whose reports are written by several calls (psiblast's rounds and
 /// queries) hands to the next call's walk, or to the rounds' epilog: the `Hit`s of the report
 /// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s), the run's answer for a subject
-/// whose lookup throws ([`FormatThrow`], the same for every call of the run), and the walk of
-/// NCBI's run of the other formats after the call ([`TableCarry`]).
+/// whose lookup throws ([`FormatThrow`], the same for every call of the run).
 #[derive(Clone, Debug, Default)]
 pub struct HeldCarry {
     pub hits: Vec<HeldHit>,
     pub run: FormatThrow,
-    pub table: Option<Box<ScopeWalk>>,
-}
-
-/// The walk of NCBI's run of the other formats of a held call ([`CallReads::mixed`],
-/// [`ScopeWalk::table_run`]) that the calls before left ([`HeldCarry::table`]): that run is one
-/// process across psiblast's rounds and queries, so its loader's `m_Ids`, its blobs and its
-/// query's scope go on from call to call, its loads in its own order (each round's rows, then
-/// that round's PSSM reads), as the run's record ([`LoadsBefore`]) carries the held run's. The
-/// call's walk takes it (or makes it where it is empty: the run's first such call) and leaves it
-/// after its loads for the next call; a call that walks nothing leaves it as it was.
-#[derive(Clone, Debug, Default)]
-pub struct TableCarry(std::cell::RefCell<Option<Box<ScopeWalk>>>);
-
-impl TableCarry {
-    /// The walk that the calls before left.
-    pub fn new(table: Option<Box<ScopeWalk>>) -> Self {
-        TableCarry(std::cell::RefCell::new(table))
-    }
-
-    /// The walk that the calls before left, or the one that this call's walk left, taken.
-    pub fn take(&self) -> Option<Box<ScopeWalk>> {
-        self.0.take()
-    }
-
-    /// Leaves `table` for the next call.
-    fn leave(&self, table: Box<ScopeWalk>) {
-        self.0.replace(Some(table));
-    }
 }
 
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
@@ -9115,16 +9022,6 @@ impl HitLoads {
         let mut failed_prefetches: std::collections::HashMap<Option<usize>, Vec<usize>> =
             Default::default();
         let mut failed_prefetched = std::collections::HashSet::new();
-        // NCBI's run of the other formats of a held call (`CallReads::mixed`), which loads each
-        // row's subject at a report that reads one by one, where the walk does not
-        // (`HitLoads::note_row_answer`), and makes no held report: as the calls before left it
-        // (`TableCarry`), or made from this walk (`ScopeWalk::table_run`).
-        let mut table = (call.held && call.mixed).then(|| {
-            call.table.take().unwrap_or_else(|| {
-                let carried = call.held_in.iter().filter_map(|hit| hit.subject.as_deref());
-                Box::new(walk.table_run(carried))
-            })
-        });
         // The records of the call's subjects by sequence, made at the first description of a
         // subject whose load gives another sequence (`ScopeWalk::display_held`); a holder that
         // these reports do not name (reported in a batch before, where each batch's reports
@@ -9184,12 +9081,7 @@ impl HitLoads {
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
-                loads.load_after(
-                    before,
-                    call,
-                    (ended, &mut *walk, table.as_deref_mut()),
-                    &parsed,
-                );
+                loads.load_after(before, call, (ended, &mut *walk), &parsed);
                 loads.keep_held(before, walk);
             }
             if ended.get() {
@@ -9197,20 +9089,13 @@ impl HitLoads {
             }
             given = report + 1;
             walk.enter(read.batch);
-            if let Some(table) = &mut table {
-                table.enter(read.batch);
-            }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
             if let Some(keys) = failed_prefetches
                 .remove(&read.batch)
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
-                let keys = loads.failed_prefetch(walk, (read.batch, keys), &parsed);
-                if let Some(table) = &mut table {
-                    table.failed_prefetch(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
-                }
-                failed_prefetched.extend(keys);
+                failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));
             }
             if !read.one_by_one {
                 // A batch's prefetch loads every subject of its reports before them, and the
@@ -9227,9 +9112,6 @@ impl HitLoads {
                         .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                         .collect();
                     let answers = walk.bulk(subjects.iter().copied());
-                    if let Some(table) = &mut table {
-                        table.bulk(subjects.iter().copied());
-                    }
                     for (&key, &answer) in &answers {
                         loads.note_prefetched(read.batch, key, answer);
                         // A held report reads its `Hit`s when it is made, in a later scope
@@ -9287,45 +9169,35 @@ impl HitLoads {
                         );
                     }
                 }
-            }
-            // The reads at the report: the cache of the batch's prefetch, and, where the batch
-            // reads one by one, each row's load of its subject by the other formats of a held call
-            // (`CallReads::mixed`; the held report reads it where it is made).
-            if !ended.get() && (!read.one_by_one || (call.held && call.mixed)) {
-                // A found subject is neither loaded nor noted (`CallReads::found`): an
-                // earlier batch's answer for it is not this batch's, and a later batch's
-                // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
-                // read each other subject with parsed Seq-ids.
-                let batch = prefetched.map(|first| reports[first].0.batch);
-                // No writer reads a held report's `Hit`s in its batch's cache, unless other
-                // formats of the call read them here (`CallReads::mixed`): they read them
-                // where it is made (`make_held`, `hand_held_on`).
-                let cached = !call.held || call.mixed;
-                reserve_keys(
-                    if cached { &mut loaded } else { &mut counted },
-                    keys.len_hint(),
-                );
-                for key in keys.keys() {
-                    if call.found(report, key) {
-                        found_keys.insert(key);
-                    } else if !cached {
-                        counted.insert(key);
-                    } else {
-                        match (parsed(key), batch, table.as_deref_mut()) {
-                            (Some(subject), _, Some(table)) if read.one_by_one => {
-                                loads.note_row_answer((key, subject), (walk, table), &loaded);
-                            }
-                            (Some(_), Some(batch), _) => {
+                if !ended.get() {
+                    // A found subject is neither loaded nor noted (`CallReads::found`): an
+                    // earlier batch's answer for it is not this batch's, and a later batch's
+                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
+                    // read each other subject with parsed Seq-ids. No writer reads a held
+                    // report's `Hit`s in its batch's cache: they are read where it is made
+                    // (`make_held`, `hand_held_on`).
+                    let batch = prefetched.map(|first| reports[first].0.batch);
+                    let cached = !call.held;
+                    reserve_keys(
+                        if cached { &mut loaded } else { &mut counted },
+                        keys.len_hint(),
+                    );
+                    for key in keys.keys() {
+                        if call.found(report, key) {
+                            found_keys.insert(key);
+                        } else if !cached {
+                            counted.insert(key);
+                        } else {
+                            if let (Some(batch), Some(_)) = (batch, parsed(key)) {
                                 loads.note_batch_answer((batch, key), &loaded);
                             }
-                            _ => {}
+                            loaded.insert(key);
                         }
-                        loaded.insert(key);
                     }
                 }
-            }
-            if !read.one_by_one && !call.held {
-                continue;
+                if !call.held {
+                    continue;
+                }
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
@@ -9480,19 +9352,8 @@ impl HitLoads {
             }
         }
         if let Some(last) = given.checked_sub(1) {
-            loads.load_after(
-                last,
-                call,
-                (ended, &mut *walk, table.as_deref_mut()),
-                &parsed,
-            );
+            loads.load_after(last, call, (ended, &mut *walk), &parsed);
             loads.keep_held(last, walk);
-        }
-        // The next call's run of the other formats goes on from here (`TableCarry`), without the
-        // loads that only the run's record takes (`HitLoads::keep_held`).
-        if let Some(mut table) = table {
-            table.take_held();
-            call.table.leave(table);
         }
         if ended.get() {
             loads.reached.get_or_insert(given);
@@ -9620,39 +9481,6 @@ impl HitLoads {
         match self.prefetched((batch, key)) {
             Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
             _ => self.note_own(key),
-        }
-    }
-
-    /// The answer of the load of the subject `key` that a row of the other formats of a held call
-    /// (`CallReads::mixed`) makes at a report whose batch reads one by one
-    /// (`ReportRead::one_by_one`), after the loads `loaded`, noted as a batch's prefetch answer is
-    /// ([`HitLoads::note_batch_answer`]). The held report does not load there (`make_held`), so the
-    /// walk's places give that answer without loading anything ([`ScopeWalk::peek_with`], the
-    /// lookup included); another sequence is also the subject's load (`shown`), so that a held
-    /// report's load that gives the subject itself or throws leaves it refused. The row loads in
-    /// NCBI's run of the other formats (`table`, [`ScopeWalk::table_run`]), whose loads before it
-    /// the walk lacks: where that run's load gives another answer, LOSAT does not write both
-    /// (`ShownBy::Order`, refused).
-    fn note_row_answer(
-        &mut self,
-        (key, subject): (usize, &ParsedSubject),
-        (walk, table): (&ScopeWalk, &mut ScopeWalk),
-        loaded: &std::collections::HashSet<usize>,
-    ) {
-        let answer = walk.peek_with(subject, true);
-        let row = table.load(subject);
-        if answer != row {
-            let holder = match answer.either(row) {
-                HitLoad::Shown(shown) => shown,
-                _ => ShownInstead::unlined(None, ShownBy::Order),
-            };
-            self.shown.insert(key, holder);
-            self.written.insert(key, None);
-        } else if let HitLoad::Shown(shown) = answer {
-            self.shown.insert(key, shown);
-            self.note_shown(key, shown, loaded);
-        } else {
-            self.note_own(key);
         }
     }
 
@@ -9799,8 +9627,8 @@ impl HitLoads {
             };
             match hit {
                 HeldKey::Key(key) => {
-                    // No holder is written where the `Hit`'s load throws (a row's load at the
-                    // report gave one, `note_row_answer`: refused).
+                    // No holder is written where the `Hit`'s load throws (`note_own`, as
+                    // `hand_held_on`'s).
                     self.note_own(key);
                     self.throws.insert(key, exception);
                     passed.extend(keys.into_iter().filter(|&other| other != key));
@@ -9875,22 +9703,12 @@ impl HitLoads {
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
     /// after its loads, unless the run ended (`ended`): each a load by the subject's Seq-align id
-    /// ([`ScopeWalk::read`]), where its batch's prefetch ran found in the scope's cache. In a held
-    /// call whose other formats read the subjects too (`CallReads::mixed`), each read is also
-    /// NCBI's run of those formats' (`table`, [`ScopeWalk::table_run`]: its rows' loads and not
-    /// the held report's); where the two runs read other letters, one LOSAT search cannot make
-    /// both PSSMs: refused (`ShownBy::Order`, [`HitLoad::read_by_both`],
-    /// `ParsedSubject::pssm_held_reason`), also for a subject that no row of the call shows (the
-    /// PSSM reads beyond `-max_target_seqs`).
+    /// ([`ScopeWalk::read`]), where its batch's prefetch ran found in the scope's cache.
     fn load_after<'p>(
         &mut self,
         report: usize,
         call: &CallReads,
-        (ended, walk, mut table): (
-            &std::cell::Cell<bool>,
-            &mut ScopeWalk,
-            Option<&mut ScopeWalk>,
-        ),
+        (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) {
         if ended.get() {
@@ -9902,18 +9720,10 @@ impl HitLoads {
                 continue;
             }
             if let Some(subject) = parsed(key) {
-                let mut answer = walk.read(subject);
-                if let Some(table) = table.as_deref_mut() {
-                    answer = answer.read_by_both(table.read(subject));
-                }
-                if let HitLoad::Shown(shown) = answer {
+                if let HitLoad::Shown(shown) = walk.read(subject) {
                     self.after_shown.insert((report, key), shown);
                 }
             }
-        }
-        if let Some(table) = table {
-            // The run's record takes the walk's loads alone (`HitLoads::keep_held`).
-            table.take_held();
         }
     }
 

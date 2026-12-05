@@ -1551,9 +1551,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
 // `-num_iterations 1` searches every query in one call, so query 0's held report is made in the
 // call's walk at query 1's arrival, after query 1's prefetch loaded H, whose second line holds
 // X's id: its `Hit` loads H there, and the writers write H's record, not the holder Y that query
-// 0's own prefetch gave (`CallReads::held`: no writer reads that cache). A call of the library
-// whose other formats read the subjects at the report (`CallReads::mixed`) reads both: no holder
-// is written.
+// 0's own prefetch gave (`CallReads::held`: no writer reads that cache).
 #[test]
 fn a_held_report_writes_the_holder_its_load_gives_where_it_is_made() {
     let y = DbSequence::of_unrestricted(0);
@@ -1606,24 +1604,15 @@ fn a_held_report_writes_the_holder_its_load_gives_where_it_is_made() {
     );
     assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
     assert_eq!(loads.written_holder(2), Some((h, 1)));
-    let mixed = CallReads {
-        mixed: true,
-        ..held.clone()
-    };
-    let loads = walk(&mixed);
-    assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
-    assert_eq!(loads.written_holder(2), None);
 }
 
 // Line PS, PS15b-5 (review r3, B5): the same call where both batches read one by one
 // (`ReportRead::one_by_one`: prefetch off or failed). The held report's `Hit` of X loads where it
-// is made, at query 1's arrival; the other formats of a library call load X at its report
-// (`HitLoads::note_row_answer`). Both give Y, X's lookup's holder, which both write. Where the PSSM
-// of query 0 reads H after its report (`CallReads::after`), H's second line registers X's id, and
-// the held report's load gives H: the other formats' load at the report gave Y, so no holder is
-// written (refused), never the making point's H.
+// is made, at query 1's arrival: Y, X's lookup's holder, which the writers write. Where the PSSM of
+// query 0 reads H after its report (`CallReads::after`), H's second line registers X's id, and the
+// held report's load gives H, whose record is written.
 #[test]
-fn a_mixed_held_call_reading_one_by_one_notes_each_rows_load_at_the_report() {
+fn a_held_call_reading_one_by_one_loads_each_hit_where_the_report_is_made() {
     let y = DbSequence::of_unrestricted(0);
     let h = DbSequence::of_unrestricted(1);
     let y_record = lines(vec![vec![gb("YA000001", 1)], vec![gb("XX000001", 1)]]).in_database(y);
@@ -1666,15 +1655,9 @@ fn a_mixed_held_call_reading_one_by_one_notes_each_rows_load_at_the_report() {
         epilog: true,
         ..CallReads::default()
     };
-    let mixed = |call: &CallReads| CallReads {
-        mixed: true,
-        ..call.clone()
-    };
-    for call in [held.clone(), mixed(&held)] {
-        let loads = walk(&call);
-        assert_eq!(loads.load(2), shown_at(0, ShownBy::Holder, 1), "{call:?}");
-        assert_eq!(loads.written_holder(2), Some((y, 1)), "{call:?}");
-    }
+    let loads = walk(&held);
+    assert_eq!(loads.load(2), shown_at(0, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(2), Some((y, 1)));
     let read_h = CallReads {
         after: vec![vec![1], Vec::new()],
         ..held
@@ -1682,21 +1665,15 @@ fn a_mixed_held_call_reading_one_by_one_notes_each_rows_load_at_the_report() {
     let loads = walk(&read_h);
     assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
     assert_eq!(loads.written_holder(2), Some((h, 1)));
-    let loads = walk(&mixed(&read_h));
-    assert!(matches!(loads.load(2), HitLoad::Shown(_)));
-    assert_eq!(loads.written_holder(2), None);
 }
 
 // Line PS, PS15b-5 (review r3, B5; the reviews' "V before T"): one report read one by one shows V,
 // whose lookup gives T's record (its second line holds V's id), then T, whose lookup gives H (its
-// second line holds T's id). The other formats' row of V loads T's record at the report, so their
-// row of T finds T's own Bioseq; the walk does not load there, and its places give H for T
-// (`ScopeWalk::peek_with`). After the report the PSSM reads Z, whose second line holds V's id, so
-// the held report's `Hit`s, made at the next query's arrival, give Z for V and H for T: the held
-// report alone writes H's record for T, a mixed call refuses T: the other formats' run loads its
-// rows (`ScopeWalk::table_run`) and gives T itself, the walk's places H (`ShownBy::Order`).
+// second line holds T's id). The held report does not load at its rows: after the report the PSSM
+// reads Z, whose second line holds V's id, so the held report's `Hit`s, made at the next query's
+// arrival, give Z for V and H for T, whose record is written for T.
 #[test]
-fn a_mixed_held_call_refuses_a_row_that_an_earlier_rows_blob_answers() {
+fn a_held_report_read_one_by_one_loads_its_hits_after_the_pssms_reads() {
     let t = DbSequence::of_unrestricted(0);
     let h = DbSequence::of_unrestricted(1);
     let z = DbSequence::of_unrestricted(2);
@@ -1749,24 +1726,13 @@ fn a_mixed_held_call_refuses_a_row_that_an_earlier_rows_blob_answers() {
     assert_eq!(loads.load(3), shown_at(2, ShownBy::Holder, 1));
     assert_eq!(loads.load(0), shown_at(1, ShownBy::Holder, 1));
     assert_eq!(loads.written_holder(0), Some((h, 1)));
-    let mixed = CallReads {
-        mixed: true,
-        ..held
-    };
-    let loads = walk(&mixed);
-    assert!(matches!(loads.load(0), HitLoad::Shown(_)));
-    assert_eq!(loads.written_holder(0), None);
-    assert_eq!(loads.written_holder(3), None);
 }
 
 // Line PS, PS15b-5 (review r4, B6): one report read one by one shows V, whose own record's second
 // line holds U's id; after it the PSSM reads U, which no row shows (beyond `-max_target_seqs`). The
 // held report loads V where it is made, at the epilog, after the PSSM's read, which gives U itself.
-// The other formats of a library call load V's record at the report, so their run's read of U
-// finds V's record and reads its letters: the mixed call refuses that read
-// (`HitLoad::read_by_both`, `ShownBy::Order`), which the held report alone reads as U.
 #[test]
-fn a_mixed_held_call_refuses_a_pssm_read_that_a_rows_blob_holds() {
+fn a_pssm_read_before_the_held_report_is_made_gives_the_subject_itself() {
     let v = DbSequence::of_unrestricted(0);
     let parsed: Vec<ParsedSubject> = vec![
         lines(vec![vec![gb("VV000001", 1)], vec![gb("UU000001", 1)]]).in_database(v),
@@ -1798,12 +1764,6 @@ fn a_mixed_held_call_refuses_a_pssm_read_that_a_rows_blob_holds() {
     let loads = walk(&held);
     assert_eq!(loads.load(0), HitLoad::Loaded);
     assert_eq!(loads.read_after(0, 1), None);
-    let loads = walk(&CallReads {
-        mixed: true,
-        ..held
-    });
-    let read = loads.read_after(0, 1).expect("the read is refused");
-    assert_eq!((read.holder(), read.by()), (Some(v), ShownBy::Order));
 }
 
 /// The `Hit` of `subject` that the call before handed on (`CallReads::held_in`).
@@ -1822,7 +1782,6 @@ fn held_call_loads(
     parsed: &[ParsedSubject],
     reports: &[(usize, Vec<usize>)],
     (after, held_in): (Vec<Vec<usize>>, Vec<crate::report::db_subject::HeldHit>),
-    mixed: bool,
 ) -> HitLoads {
     let reports = reports.iter().map(|(batch, keys)| {
         (
@@ -1844,7 +1803,6 @@ fn held_call_loads(
             &CallReads {
                 held: true,
                 epilog: true,
-                mixed,
                 after,
                 held_in,
                 ..CallReads::default()
@@ -1856,14 +1814,12 @@ fn held_call_loads(
 
 // Line PS, PS15b-5 (review r5-2, F2): X (`gb|UU000001.1|`) was a `Hit` of the query before, handed
 // on; this query's report shows U (`gb|UU000001|`, which matches X's id weakly), then the PSSM
-// reads U. NCBI's XML2/JSON run makes the held report at this query's arrival and loads X in this
-// query's scope, so its read of U finds X (a weak match); its run of the other formats loaded X at
-// its row in the query before, whose scope the formatter emptied (`ResetScopeHistory`; the loader's
-// `m_Ids` give no weak match), and its row of U loaded U: it reads U's letters. One LOSAT search
-// cannot make both PSSMs: refused, with U's row or without it (U beyond `-max_target_seqs`). Where
-// U's id is X's own, the loader's `m_Ids` give X to both runs.
+// reads U. NCBI makes the held report at this query's arrival and loads X in this query's scope,
+// so the PSSM's read of U finds X (a weak match). Where U's id is X's own, the read finds X by it.
+// (A library call that writes other formats too does not hold the report: it refuses this shape,
+// `FormatThrow::Refused`, as `tests/library_api.rs` shows through its real entry.)
 #[test]
-fn a_mixed_held_call_refuses_a_pssm_read_that_a_handed_on_hit_answers_only_in_the_held_run() {
+fn a_pssm_read_finds_a_hit_handed_on_where_the_held_report_is_made() {
     let x = DbSequence::of_unrestricted(0);
     let record = sequence(vec![gb("UU000001", 1)], 0);
     let held_in = || vec![handed_on(&record, 0)];
@@ -1871,41 +1827,25 @@ fn a_mixed_held_call_refuses_a_pssm_read_that_a_handed_on_hit_answers_only_in_th
         record.clone(),
         sequence(vec![gb_unversioned("UU000001")], 1),
     ];
-    let held = held_call_loads(&weak, &[(0, vec![1])], (vec![vec![1]], held_in()), false);
+    let held = held_call_loads(&weak, &[(0, vec![1])], (vec![vec![1]], held_in()));
     assert_eq!(
         held.read_after(0, 1),
         Some(ShownInstead::new(Some(x), ShownBy::Weak, 0))
     );
-    for keys in [vec![1], Vec::new()] {
-        let mixed = held_call_loads(&weak, &[(0, keys)], (vec![vec![1]], held_in()), true);
-        let read = mixed.read_after(0, 1).expect("the read is refused");
-        assert_eq!((read.holder(), read.by()), (Some(x), ShownBy::Order));
-    }
     let exact = vec![record.clone(), sequence(vec![gb("UU000001", 1)], 1)];
-    let both = |mixed| {
-        let loads = held_call_loads(
-            &exact,
-            &[(0, Vec::new())],
-            (vec![vec![1]], held_in()),
-            mixed,
-        );
-        loads
-            .read_after(0, 1)
-            .map(|read| (read.holder(), read.by()))
-    };
-    assert_eq!(both(false), Some((Some(x), ShownBy::Holder)));
-    assert_eq!(both(true), both(false));
+    let read = held_call_loads(&exact, &[(0, Vec::new())], (vec![vec![1]], held_in()))
+        .read_after(0, 1)
+        .map(|read| (read.holder(), read.by()));
+    assert_eq!(read, Some((Some(x), ShownBy::Holder)));
 }
 
 // Line PS, PS15b-5 (review r5-2, F2's question): NCBI's formatter empties the scope after each
-// query batch (`ResetScopeHistory`); the loader's `m_Ids` stay. A call of two batches, each read
+// query batch (`ResetScopeHistory`); the loader's `m_Ids` stay. A call of two reports, each read
 // one by one: the first shows V (`gb|UU000001.1|`); after the second, the PSSM reads U
-// (`gb|UU000001|`). The held run makes V's `Hit` at the second batch's arrival, in its scope, and
-// finds V for U (a weak match); the other formats' run loaded V at its row in the first batch's
-// scope, emptied since: U's letters. Refused. Where the second report is of the same batch, both
-// runs hold V in the scope and read V's letters.
+// (`gb|UU000001|`). NCBI makes V's `Hit` at the second report's arrival, in its batch's scope, and
+// finds V for U (a weak match), whether the second report is of another batch or of the same.
 #[test]
-fn a_mixed_held_call_empties_the_rows_loads_at_each_query_batch() {
+fn a_held_report_loads_its_hits_in_the_scope_of_the_arrival_that_makes_it() {
     let v = DbSequence::of_unrestricted(0);
     let parsed = vec![
         sequence(vec![gb("UU000001", 1)], 0),
@@ -1913,26 +1853,17 @@ fn a_mixed_held_call_empties_the_rows_loads_at_each_query_batch() {
     ];
     let after = || (vec![Vec::new(), vec![1]], Vec::new());
     let weak_v = Some(ShownInstead::new(Some(v), ShownBy::Weak, 0));
-    let other_batch = [(0, vec![0]), (1, Vec::new())];
-    let held = held_call_loads(&parsed, &other_batch, after(), false);
-    assert_eq!(held.read_after(1, 1), weak_v);
-    let read = held_call_loads(&parsed, &other_batch, after(), true)
-        .read_after(1, 1)
-        .expect("the read is refused");
-    assert_eq!((read.holder(), read.by()), (Some(v), ShownBy::Order));
-    let same_batch = [(0, vec![0]), (0, Vec::new())];
-    for mixed in [false, true] {
-        let loads = held_call_loads(&parsed, &same_batch, after(), mixed);
-        assert_eq!(loads.read_after(1, 1), weak_v, "mixed {mixed}");
+    for second in [1, 0] {
+        let loads = held_call_loads(&parsed, &[(0, vec![0]), (second, Vec::new())], after());
+        assert_eq!(loads.read_after(1, 1), weak_v, "second batch {second}");
     }
 }
 
 // Line PS, PS15b-5 (review r5-2, F1): H's report shows H, whose second line holds U's id, and U's
-// lookup gives H's record. After the report the PSSM reads U: the other formats' run finds H's
-// Bioseq in the scope, the held run's lookup gives it; both read H's letters through U's lookup
-// (`HitLoad::Loaded`): answered, not refused.
+// lookup gives H's record. After the report the PSSM reads U: its lookup gives H's Bioseq, whose
+// letters it reads through U's lookup (`HitLoad::Loaded`): answered, not refused.
 #[test]
-fn a_mixed_held_call_answers_a_pssm_read_that_both_runs_read_from_the_lookups_holder() {
+fn a_held_call_answers_a_pssm_read_from_the_lookups_holder() {
     let h = DbSequence::of_unrestricted(0);
     let record = lines(vec![vec![gb("HH000001", 1)], vec![gb("UU000001", 1)]]).in_database(h);
     let u = sequence(vec![gb("UU000001", 1)], 1);
@@ -1945,23 +1876,18 @@ fn a_mixed_held_call_answers_a_pssm_read_that_both_runs_read_from_the_lookups_ho
         ..ScopeResolution::default()
     });
     let parsed = vec![record, u];
-    for mixed in [false, true] {
-        let loads = held_call_loads(&parsed, &[(0, vec![0])], (vec![vec![1]], Vec::new()), mixed);
-        assert_eq!(loads.load(0), HitLoad::Loaded, "mixed {mixed}");
-        assert_eq!(loads.read_after(0, 1), None, "mixed {mixed}");
-    }
+    let loads = held_call_loads(&parsed, &[(0, vec![0])], (vec![vec![1]], Vec::new()));
+    assert_eq!(loads.load(0), HitLoad::Loaded);
+    assert_eq!(loads.read_after(0, 1), None);
 }
 
-// Line PS, PS15b-5 (fixer 10, a query's rounds): NCBI's run of the other formats of a held call is
-// one process across psiblast's rounds (`TableCarry`). Round 1 shows H (`gb|UU000001.1|`), a `Hit`
-// of the held report, which the round hands on; then its PSSM reads P (`gb|UU000001.2|`). Round 2's
-// PSSM reads X (`gb|UU000001|`, which H's and P's ids both match weakly) in the query's scope. The
-// held run loaded P alone (its record): its read of X finds P. The other formats' run loaded H at
-// its row before P: its read finds H. One LOSAT search cannot make both PSSMs: refused. Without
-// the walk that round 1 left, round 2's walk of that run would load H after P (the record's) and
-// find P: answered as the held run alone.
+// Line PS, PS15b-5 (fixer 10, a query's rounds): round 1 shows H (`gb|UU000001.1|`), a `Hit` of
+// the held report, which the round hands on; then its PSSM reads P (`gb|UU000001.2|`). Round 2's
+// PSSM reads X (`gb|UU000001|`, which H's and P's ids both match weakly) in the query's scope
+// before round 2 makes the held report: the run's record holds P alone (round 1's read), so the
+// read finds P.
 #[test]
-fn a_mixed_held_round_goes_on_with_the_walk_that_the_round_before_left() {
+fn a_held_rounds_pssm_read_finds_the_record_that_the_round_before_left() {
     let p = DbSequence::of_unrestricted(1);
     let parsed = [
         sequence(vec![gb("UU000001", 1)], 0),
@@ -1986,49 +1912,29 @@ fn a_mixed_held_round_goes_on_with_the_walk_that_the_round_before_left() {
             (call, NO_HOLDER_LINES),
         )
     };
-    let round =
-        |after: usize, held_in: Vec<HeldHit>, (mixed, table): (bool, Option<_>)| CallReads {
-            held: true,
-            mixed,
-            later: true,
-            joins: vec![!held_in.is_empty()],
-            after: vec![vec![after]],
-            held_in,
-            table: TableCarry::new(table),
-            ..CallReads::default()
-        };
-    let first = round(1, Vec::new(), (true, None));
-    let loads = walk(LoadsBefore::none(), vec![0], &first);
+    let round = |after: usize, held_in: Vec<HeldHit>| CallReads {
+        held: true,
+        later: true,
+        joins: vec![!held_in.is_empty()],
+        after: vec![vec![after]],
+        held_in,
+        ..CallReads::default()
+    };
+    let loads = walk(LoadsBefore::none(), vec![0], &round(1, Vec::new()));
     assert_eq!(loads.held_out(), [HeldKey::Key(0)]);
-    let table = first.table.take();
-    assert!(
-        table.is_some(),
-        "round 1 leaves its walk of the other formats' run"
-    );
-    // The held run's record after round 1: its PSSM's read of P.
-    let before = || recorded(0, &[&parsed[1]], Some(0), false);
-    let second = |mixed, table| round(2, vec![handed_on(&parsed[0], 0)], (mixed, table));
-    let weak_p = Some(ShownInstead::new(Some(p), ShownBy::Weak, 0));
+    // The run's record after round 1: its PSSM's read of P.
+    let before = recorded(0, &[&parsed[1]], Some(0), false);
+    let second = round(2, vec![handed_on(&parsed[0], 0)]);
     assert_eq!(
-        walk(before(), Vec::new(), &second(false, None)).read_after(0, 2),
-        weak_p
-    );
-    let call = second(true, table);
-    let read = walk(before(), Vec::new(), &call)
-        .read_after(0, 2)
-        .expect("the read is refused");
-    assert_eq!((read.holder(), read.by()), (Some(p), ShownBy::Order));
-    assert!(call.table.take().is_some(), "round 2 leaves its walk too");
-    assert_eq!(
-        walk(before(), Vec::new(), &second(true, None)).read_after(0, 2),
-        weak_p
+        walk(before, Vec::new(), &second).read_after(0, 2),
+        Some(ShownInstead::new(Some(p), ShownBy::Weak, 0))
     );
 }
 
 // Line PS, PS15b-5 (review r4, N-c): a held report's `Hit` whose load throws writes no holder for
 // its subject (`HitLoads::note_own`), where the call makes the report (`make_held`) and where it
-// hands the report on and makes its bytes as that load would give them (`hand_held_on`): another
-// load's holder for the subject (a row's at the report of a mixed call) is no longer written.
+// hands the report on and makes its bytes as that load would give them (`hand_held_on`): a holder
+// that an earlier load noted for the subject is no longer written.
 #[test]
 fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let h = DbSequence::of_unrestricted(1);

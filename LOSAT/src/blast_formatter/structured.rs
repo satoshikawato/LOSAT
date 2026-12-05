@@ -747,12 +747,13 @@ impl Document {
                 let same = prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes);
                 if same {
                     if let Some((subject, list, own)) = groups.last_mut() {
-                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
-                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
+                        // A Seq-align of another Bioseq than the hit's first Seq-align's (their
+                        // ids match): the hit is that one's, the HSP its own Bioseq's (its
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                        // BLAST+ 2.17.0, line DBID s7wk S1), a database's records alike (review 4
+                        // S1 of line DBID s7wk-a11, `gb||LOCN` in the hit of `gb|AB000001.1|LOCN`).
                         if let HitSubject::Source(first) = *subject {
-                            if inputs.database.is_none() && !unheld(sid) {
+                            if !unheld(sid) {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
                                 if source != first {
                                     own.push((list.len(), source));

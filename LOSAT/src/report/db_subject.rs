@@ -7177,6 +7177,20 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
         .is_some_and(|subject| subject.record)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1099-1101
+/// Whether subject `index` of `parsed`, shown in another subject's hit, names that hit where a
+/// sort puts its HSP first (`x_pairwise_par::HitJoins::names_hit`; NCBI's hit shows its first
+/// Seq-align's subject): blast_formatter's subjects ([`ParsedSubject::in_hit`]), whose hits show
+/// other Bioseqs' Seq-aligns each as its own Bioseq (NCBI BLAST+ 2.17.0 names the hit of
+/// `gb|AB000001.1|LOCN` that shows `gb||LOCN` of the same database `LOCN` under `-sorthsps 4`, line
+/// DBID item bfmix). The search programs' subjects shown in another's hit keep that hit's name.
+pub fn rank_names_hit(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
+    parsed
+        .get(index)
+        .and_then(Option::as_deref)
+        .is_some_and(|subject| subject.hit.is_some())
+}
+
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which
 /// `refuse_weak_records` refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

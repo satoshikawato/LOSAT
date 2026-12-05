@@ -147,10 +147,16 @@ impl<'h> QueryGroup<'h> {
         let mut subject_hits: HashMap<u32, Vec<&PairwiseHit>> = HashMap::new();
         let mut subject_hit_indices: HashMap<u32, Vec<HspIndex>> = HashMap::new();
         let mut subject_order: Vec<u32> = Vec::new();
+        // The other subjects shown in the hits, which name a hit where a sort puts their HSP
+        // first (`sort`): their titles too.
+        let mut shown_in_hits: Vec<u32> = Vec::new();
         let shown = shown_subjects(query_hits.iter().map(|(_, hit)| hit.hit.s_idx), joins);
         for (&(hsp_index, hit), shown) in query_hits.iter().zip(shown) {
             if !subject_hits.contains_key(&shown) {
                 subject_order.push(shown);
+            }
+            if hit.hit.s_idx != shown && shown_in_hits.last() != Some(&hit.hit.s_idx) {
+                shown_in_hits.push(hit.hit.s_idx);
             }
             subject_hits.entry(shown).or_default().push(hit);
             subject_hit_indices
@@ -160,6 +166,7 @@ impl<'h> QueryGroup<'h> {
         }
         let subject_titles: HashMap<u32, Vec<u8>> = subject_order
             .iter()
+            .chain(&shown_in_hits)
             .map(|&s_idx| {
                 let title = subject_titles
                     .get(s_idx as usize)
@@ -228,7 +235,7 @@ impl<'h> QueryGroup<'h> {
         Self::sorted(
             query_hits,
             subject_titles,
-            |previous, s_idx| sections.joins(previous, s_idx),
+            SectionsJoins(sections),
             sort,
             tblastx,
         )
@@ -242,11 +249,13 @@ impl<'h> QueryGroup<'h> {
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
-        joins: impl Fn(u32, u32) -> bool,
+        joins: impl HitJoins,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
     ) -> Option<Self> {
-        let mut group = Self::new(query_hits, subject_titles, &joins)?;
+        let mut group = Self::new(query_hits, subject_titles, |previous, s_idx| {
+            joins.joins(previous, s_idx)
+        })?;
         group.sort(sort, tblastx, joins);
         Some(group)
     }
@@ -262,7 +271,7 @@ impl<'h> QueryGroup<'h> {
         &mut self,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
-        joins: impl Fn(u32, u32) -> bool,
+        joins: impl HitJoins,
     ) {
         if !sort.sorts() {
             return;
@@ -271,7 +280,7 @@ impl<'h> QueryGroup<'h> {
             &self.subject_order,
             &self.subject_hits,
             |hit| super::hit_sort::HspScores::of(hit),
-            |earlier, later| joins(earlier.hit.s_idx, later.hit.s_idx),
+            |earlier, later| joins.joins(earlier.hit.s_idx, later.hit.s_idx),
             sort,
             tblastx,
         ) else {
@@ -281,8 +290,22 @@ impl<'h> QueryGroup<'h> {
         let mut subject_hits = HashMap::with_capacity(sorted.hits.len());
         let mut subject_hit_indices = HashMap::with_capacity(sorted.hits.len());
         for shown_hit in &sorted.hits {
-            // The hit shows the subject of its first group (NCBI: its first Seq-align's).
-            let shown = order[shown_hit[0].0];
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1099-1101
+            // The hit shows the subject of its first Seq-align: its first group's, or another
+            // Bioseq's shown in that group's hit whose HSP the sort puts first, where that one
+            // names the hit (`HitJoins::names_hit`: blast_formatter's database records joined in
+            // one hit, line DBID item bfmix).
+            let (group, k) = shown_hit[0];
+            let first = self.subject_hits[&order[group]][k].hit.s_idx;
+            let shown = if joins.names_hit(first) {
+                first
+            } else {
+                order[group]
+            };
+            debug_assert!(
+                shown == order[group] || !self.subject_hits.contains_key(&shown),
+                "a subject shown in another's hit has no hit of its own"
+            );
             self.subject_order.push(shown);
             let (hits, indices): (Vec<_>, Vec<_>) = shown_hit
                 .iter()
@@ -714,6 +737,38 @@ struct SortedGroups {
     unconverted_read: Option<(usize, usize, super::hit_sort::FailedRead)>,
 }
 
+/// How a query's subjects share hits, for the writer's group and order of them
+/// (`QueryGroup::sorted`): `joins` as `QueryGroup::new` reads it, and `names_hit`, whether a
+/// subject shown in another subject's hit is the Bioseq that names the hit where a sort puts its
+/// HSP first (NCBI's hit shows its first Seq-align's subject). A closure gives `joins` and no
+/// subject that names a hit.
+pub(crate) trait HitJoins {
+    fn joins(&self, previous: u32, s_idx: u32) -> bool;
+
+    fn names_hit(&self, _s_idx: u32) -> bool {
+        false
+    }
+}
+
+impl<F: Fn(u32, u32) -> bool> HitJoins for F {
+    fn joins(&self, previous: u32, s_idx: u32) -> bool {
+        self(previous, s_idx)
+    }
+}
+
+/// The `HitJoins` of a report's sections (`QuerySections::joins`, `QuerySections::names_hit`).
+struct SectionsJoins<'s, S>(&'s S);
+
+impl<S: QuerySections> HitJoins for SectionsJoins<'_, S> {
+    fn joins(&self, previous: u32, s_idx: u32) -> bool {
+        self.0.joins(previous, s_idx)
+    }
+
+    fn names_hit(&self, s_idx: u32) -> bool {
+        self.0.names_hit(s_idx)
+    }
+}
+
 /// The parts of one program's per-query report (`write`).
 pub(crate) trait QuerySections: Sync {
     /// The subjects with alignments per query (`QueryGroup::aligned`).
@@ -726,6 +781,12 @@ pub(crate) trait QuerySections: Sync {
     /// Whether the hits of subject `s_idx` that follow those of subject `previous` are shown in
     /// `previous`'s hit (`report::db_subject::joins_as_copy`; `QueryGroup::new`).
     fn joins(&self, _previous: u32, _s_idx: u32) -> bool {
+        false
+    }
+
+    /// Whether subject `s_idx`, shown in another subject's hit, names that hit where a sort puts
+    /// its HSP first (`HitJoins::names_hit`).
+    fn names_hit(&self, _s_idx: u32) -> bool {
         false
     }
 

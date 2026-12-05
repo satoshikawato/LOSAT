@@ -2619,8 +2619,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     /// The source of subject `s_idx` (`q_runs`): the hits of one Bioseq under ids that do not
     /// match (`PlannedQuery::hits_by_runs`) share its row.
-    fn subject_bioseq(&self, s_idx: u32) -> u32 {
-        self.q_runs[s_idx as usize]
+    fn subject_bioseq(&self, s_idx: u32) -> Option<u32> {
+        Some(self.q_runs[s_idx as usize])
     }
 }
 
@@ -2666,7 +2666,7 @@ fn refuse_anchored_aborts(
             |group| {
                 let mut hsps = blastn_section_hsps(num_alignments, group, (parsed, None), is_query);
                 // As the writer keys them (`QueryArchiveSequences::subject_bioseq`).
-                hsps.key_by_bioseq(|s_idx| q_runs[s_idx as usize]);
+                hsps.key_by_bioseq(|s_idx| Some(q_runs[s_idx as usize]));
                 hsps
             },
         )
@@ -2680,7 +2680,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             parsed,
-            (is_query, |s_idx: u32| q_runs[s_idx as usize]),
+            (is_query, |s_idx: u32| Some(q_runs[s_idx as usize])),
         )
         .map_err(io_error)?
     };

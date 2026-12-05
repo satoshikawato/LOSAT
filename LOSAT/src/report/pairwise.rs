@@ -3860,6 +3860,11 @@ fn section_hsps(
                 row
             };
             hsps.push_dense_seg(row, segments.starts(), segments.lens(), 0, 0, strands);
+            // Another subject shown in this hit, in its row: its own where the report's
+            // sequences give each subject its Bioseq (`Hsps::key_by_bioseq`).
+            if own != s_idx && own != row {
+                hsps.set_last_owner(own);
+            }
         }
     }
     hsps
@@ -4157,7 +4162,7 @@ pub(crate) fn blastp_section_aborts(
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (is_query, bioseq): (impl Fn(u32) -> bool, impl Fn(u32) -> u32),
+    (is_query, bioseq): (impl Fn(u32) -> bool, impl Fn(u32) -> Option<u32>),
 ) -> io::Result<bool> {
     section_aborts(
         view,
@@ -4217,12 +4222,24 @@ pub(crate) fn blastp_section_frees(
 /// subject index: the report's own (`QuerySections::joins` of the writers,
 /// `db_subject::rank_joins_in_hit`), so that a `-num_alignments` cut falls where the report's does
 /// (`QueryGroup::aligned`): copies of one database record and `-subject` records whose Seq-align
-/// ids match each show in the first one's hit.
+/// ids match each show in the first one's hit; the subject that names a hit after a sort as the
+/// report's (`db_subject::rank_names_hit`).
 fn section_joins(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-) -> impl Fn(u32, u32) -> bool + '_ {
-    |previous, s_idx| {
-        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
+) -> SectionJoins<'_> {
+    SectionJoins(parsed)
+}
+
+/// `section_joins`: the `HitJoins` of the subjects with parsed Seq-ids by subject index.
+struct SectionJoins<'p>(&'p [Option<Arc<crate::report::db_subject::ParsedSubject>>]);
+
+impl super::x_pairwise_par::HitJoins for SectionJoins<'_> {
+    fn joins(&self, previous: u32, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_joins_in_hit(self.0, previous as usize, s_idx as usize)
+    }
+
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(self.0, s_idx as usize)
     }
 }
 
@@ -4280,7 +4297,7 @@ fn blastp_report_group<'h>(
     q_idx: usize,
     rows: &'h [PairwiseHit],
     subject_titles: &[Arc<[u8]>],
-    joins: impl Fn(u32, u32) -> bool,
+    joins: impl super::x_pairwise_par::HitJoins,
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows
         .iter()
@@ -4356,6 +4373,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             previous as usize,
             s_idx as usize,
         )
+    }
+
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(self.parsed_subjects, s_idx as usize)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -5637,6 +5658,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         )
     }
 
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(&self.report.parsed_subjects, s_idx as usize)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -6418,6 +6443,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         )
     }
 
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(&self.report.parsed_subjects, s_idx as usize)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -6767,6 +6796,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             previous as usize,
             s_idx as usize,
         )
+    }
+
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(self.parsed_subjects, s_idx as usize)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(

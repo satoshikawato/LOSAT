@@ -1525,7 +1525,7 @@ pub(super) fn refuse_unreportable(
                             crate::report::query_anchored::subject_is_query_record(record, subject)
                         })
                     },
-                    |s_idx| s_idx,
+                    |_| None,
                 ),
             )?;
             if aborts {

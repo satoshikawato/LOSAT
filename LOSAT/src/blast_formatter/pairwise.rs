@@ -2510,7 +2510,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     /// a database sequence's, a `-subject` Bioseq's or a query Bioseq's, whose vector the
     /// subject's rows read): a row past its end reads what `GetSeqString` reads of it, nothing
     /// on the minus strand, as outfmt 0's rows do (`RowSequence::size`).
-    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, _q_idx: usize, s_idx: u32) -> Option<u32> {
         let at = self.q_runs[s_idx as usize] as usize;
         Some(u32::try_from(self.shown[at].length).unwrap_or(u32::MAX))
     }

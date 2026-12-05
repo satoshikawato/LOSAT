@@ -6,8 +6,16 @@ name: Auto-merge
 # (the integration branch every work pull request targets) `rust`, `fast output regressions` and
 # `web result`; for main (the promotion pull request of dev) also `platform checks result`. The
 # rulesets are set by the repository owner. Draft pull requests are skipped until they are marked
-# ready; pull requests from forks are never touched. "Disable auto-merge" on a pull request's
-# page turns it off again.
+# ready; pull requests from forks are never touched. Nor are Dependabot's pull requests into main
+# (its security updates; Owner 2026-12-05, Q-DEPMAIN=A): from the promotion's merge until the
+# release's tag nothing may merge into main but the release documents (RELEASE.md, "Publish"), and
+# main receives dev's dependency updates with each promotion, so the maintainer merges or closes
+# each one. Dependabot's pull requests into dev (its version updates, .github/dependabot.yml) are armed
+# as any other. "Disable auto-merge" on a pull request's page turns it off again.
+#
+# pull_request_target runs this file as it is on the pull request's base branch: a change here
+# reaches pull requests into main when it reaches main with the promotion of dev. A pull request
+# whose auto-merge was armed before then keeps it.
 #
 # The job runs on pull_request_target and does not check out pull-request code.
 #
@@ -26,7 +34,10 @@ permissions:
 jobs:
   auto-merge:
     name: enable auto-merge
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !(github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     steps:
       - name: Enable auto-merge (merge commit)

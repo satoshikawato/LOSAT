@@ -47,3 +47,54 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
     assert!(included(-3.5, 0.002));
     assert!(!included(f64::NAN, 0.002));
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381 (cited at
+// `BlastpReports::makes_held_reports`).
+// A deltablast `-show_domain_hits` domain section's XML2 and JSON report is joined by its query's
+// round 1, a later call's result: the section's call holds the report in the documents that the
+// run's calls continue, as a round's call does, and does not make it itself (that call failed with
+// LOSAT's internal error that its held report is never made). The call of the run's whole
+// documents makes its held reports itself.
+#[test]
+fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
+    let carries = crate::report::blast_xml2::Xml2Carries::default();
+    let record_hits = std::sync::Mutex::new(crate::report::db_subject::RecordHits::default());
+    let section = DomainCall {
+        query: 0,
+        ordinal: 0,
+        formatted: 0,
+        query_input: seq_range::QueryInput::default(),
+        subject_placements: seq_range::Placements::default(),
+        lists: &[],
+        gapped_k: None,
+        xml2_carries: &carries,
+        record_hits: &record_hits,
+        followed: false,
+    };
+    let batches = QueryBatches {
+        warnings: Vec::new(),
+        input_done: 1,
+        searched_done: 1,
+        starts: vec![(0, 0)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let scope_records = super::super::ScopeRecords {
+        records: &[],
+        start: 0,
+        end: 1,
+        in_pssm: None,
+        dropped: None,
+    };
+    let reports = section.reports(&batches, &[], scope_records);
+    assert!(reports.psi_round.is_none());
+    assert!(!reports.makes_held_reports());
+    let whole = BlastpReports {
+        xml2_carries: None,
+        ..reports
+    };
+    assert!(whole.makes_held_reports());
+}

@@ -9840,6 +9840,21 @@ impl<'a> BlastpReports<'a> {
             record_hits: None,
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381,407-418
+    /// Whether the call makes the held reports of its XML2 and JSON documents itself
+    /// (`blast_xml::BlastpXml::made`): where it writes the run's whole documents (no
+    /// `xml2_carries`), each held report is made in the call, at the arrival of a later query's
+    /// report or at the epilog, or never (the run stops after the call). A call whose documents
+    /// the run's other calls continue holds its reports in them, which hand them on: NCBI makes a
+    /// report at the arrival of another query's result, and a result of the same query joins it,
+    /// as psiblast's and deltablast's rounds join their query's report and its round 1 joins
+    /// deltablast's domain section (`-show_domain_hits`, a call before the round's).
+    fn makes_held_reports(&self) -> bool {
+        self.xml2_carries.is_none()
+    }
 }
 
 /// The environment that NCBI's blastp reads around its search that LOSAT rejects:

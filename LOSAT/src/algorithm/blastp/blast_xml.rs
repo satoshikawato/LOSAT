@@ -64,10 +64,11 @@ pub(crate) struct BlastpXml<'a> {
     /// loads (`QueryWarnings::held_arrival`).
     pub held_hits: bool,
     /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
-    /// what each `Hit`'s load gave there, where the call makes them all (a search without
-    /// psiblast's rounds, one call): the document keeps the results of a held report and writes it
-    /// where NCBI makes it (`make_kept`). `None`: each round's call writes its results into the
-    /// document's held report (`StructuredXml::hold_hits`).
+    /// what each `Hit`'s load gave there, where the call makes them all (a call that writes the
+    /// run's whole documents, `BlastpReports::makes_held_reports`): the document keeps the results
+    /// of a held report and writes it where NCBI makes it (`make_kept`). `None`: the call writes
+    /// its results into the document's held report (`StructuredXml::hold_hits`), which the run's
+    /// other calls continue (psiblast's and deltablast's rounds, deltablast's domain sections).
     pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
     /// Whether the document ends with this call.
     pub epilog: bool,
@@ -540,11 +541,13 @@ fn write_documents<W: StructuredXml>(
         warnings.after_last_query(queries, &mut *writer)?;
     }
     // A held report that the call keeps is made at a later arrival, the stop or the epilog; one
-    // that a run which stops after the call holds is never made (`written_queries`).
+    // that a run which stops after the call holds is never made (`written_queries`). The call
+    // that keeps its held reports writes the run's whole documents, so it ends them or stops the
+    // run.
     if !(xml.epilog || xml.stops || kept.is_empty()) {
         bail!(
-            "LOSAT internal error: the held report of a call without psiblast's rounds is never \
-             made"
+            "LOSAT internal error: the held report of a call that writes the run's whole document \
+             is never made"
         );
     }
     if xml.epilog {

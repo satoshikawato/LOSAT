@@ -2289,12 +2289,15 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
         "          dim 3,\n",
     );
     let error = what(&d3, "D3");
+    // NCBI's report in LOSAT's words: the frames read `In member starts` and `In object
+    // Dense-seg` (`crate::wording`).
     for part in [
         "number overflow in line 178",
         "Frame type= eFrameClassMember, Member name= starts",
         "Frame type= eFrameClass, Object type= Dense-seg",
     ] {
-        assert!(error.contains(part), "D3: {part}: {error}");
+        let part = crate::wording::losat_text(part);
+        assert!(error.contains(&*part), "D3: {part}: {error}");
     }
     let (read, error) = archives(dim(&multi, "          dim 3,\n").as_bytes());
     assert_eq!((read.len(), error), (1, None), "D3 with its start 50");

@@ -1481,6 +1481,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             None,
             None,
             &crate::report::db_subject::HitLoads::default(),
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
     };
@@ -1532,6 +1533,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                     found_before,
                 },
                 None,
+                crate::report::pairwise::FoundRecords::default(),
             )
             .unwrap();
         };
@@ -1656,6 +1658,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
                 found_before: None,
             },
             None,
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
         String::from_utf8(out).unwrap()
@@ -1813,6 +1816,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
             found_before: Some(&[true, false, false]),
         },
         None,
+        crate::report::pairwise::FoundRecords::default(),
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -1976,6 +1980,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
                 found_before: Some(found_before),
             },
             None,
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
         drop(warnings);

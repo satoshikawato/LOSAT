@@ -1501,6 +1501,7 @@ fn write_query_range(
                 anchored,
                 row_masks,
                 loads,
+                crate::report::pairwise::FoundRecords::default(),
             );
         }
     }
@@ -1649,6 +1650,7 @@ fn write_query_range(
                 found_before: None,
             },
             anchored,
+            crate::report::pairwise::FoundRecords::default(),
         )?;
         if epilog {
             write_psiblast_epilog(out, blastp_report, database, config.html.is_some())?;
@@ -1675,6 +1677,7 @@ fn write_query_range(
         anchored,
         row_masks,
         loads,
+        crate::report::pairwise::FoundRecords::default(),
     )?;
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
@@ -1792,6 +1795,7 @@ fn write_blastn_epilog(
         anchored,
         row_masks,
         loads,
+        crate::report::pairwise::FoundRecords::default(),
     )
 }
 

@@ -1353,8 +1353,9 @@
   weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title
   (also with `-query_loc`; psiblast's and deltablast's rounds that make a PSSM keep the refusal of that title);
   RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
-  as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
-  TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
+  as 1.153 writes BLASTP's; the query-anchored formats and BLASTX, TBLASTN and
+  TBLASTX keep the refusal (BLAST XML, XML2 and JSON write the found query since 1.157, for RPSBLAST's profile and
+  the domain section's too, as 1.157 says); inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
   1.157 2026-12-04 (rule 2's refusal of a sequence that NCBI's scope finds as a query in BLAST XML, XML2 and JSON,
   line RG-XT item X7-2c: BLASTP, BLASTN, TBLASTX, RPSBLAST, psiblast and deltablast write the found query in BLAST XML
@@ -1362,9 +1363,12 @@
   1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
   query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
   holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-14, Owner-delegated,
+  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-15, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
-  past the 1.156 of line RG item X7-3 PR-B (PR #1942), which the merge of dev a36922eba1 brought)
+  past the 1.156 of line RG item X7-3 PR-B (PR #1942), which the merge of dev a36922eba1 brought; at that merge, decision
+  XT-X7-2c-15, RPSBLAST's profile and deltablast's domain-section profile that NCBI's scope finds as a query by its own id are
+  written in BLAST XML, XML2 and JSON as well, and the test whether a database sequence holds a dropped query's id is
+  #1943's scope lookup)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6586,7 +6590,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   XML, XML2 and JSON write the found query since version 1.157, below).
   Since version 1.157 (line RG-XT item X7-2c), these programs write NCBI's bytes for such a sequence in BLAST XML
   (outfmt 5), XML2 and JSON (13 to 16, with the side files of 13 and 14) too, for the ids and rounds in which version
-  1.153 writes the tables (the generated id alone in RPSBLAST, psiblast's `-in_pssm` and rounds after the first): the
+  1.153 writes the tables (the generated id alone in psiblast's `-in_pssm` and rounds after the first), and for the profile
+  that NCBI's scope finds as a query by its own id in RPSBLAST (outfmt 5 and 13 to 16, with `-parse_deflines`) and in
+  deltablast's `-show_domain_hits` domain sections (outfmt 5, and the XML2 and JSON domain reports that NCBI makes before it
+  drops the query), which version 1.156 writes in the other formats (decision XT-X7-2c-15, rows `db.x72c.rps.own_gnl.pd.f5`,
+  `.f15`, `.f16` and `.f13`, `db.x72c.dl.sh_qpd.pd.f5`, `db.x72c.dl.dom_first.own.f15` and `db.x72c.dl.dom_it0.own.f15`): the
   Hit of the sequence shows the found query's ids and title, its length and the rows of its letters (in TBLASTX their
   translation), rows `db.x7.*` and `db.x72c.*`. Outfmt 5 keeps NCBI's scope for the whole run, so a later batch's hit on
   an earlier batch's query shows that query (BLASTN's batches read one by one keep the earlier records whose ids the
@@ -6608,7 +6616,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   later one does, so nothing is served, and `db.x72c.ps.m1_s2_gb.f15`, where the first one holds it), and it holds the id where one of the ids of that sequence is the id and the
   definition line that NCBI builds the sequence's Bioseq from (the first one that holds the id or its local form) holds it
   too (not `gi|888` of `lcl|888 ^A gi|888`, for which NCBI's scope finds no Bioseq in that sequence: the report names the
-  query by its id, as NCBI writes it); the sequence is read at its ordinal in a database that an alias restricts (rows
+  query by its id, as NCBI writes it); the test whether the sequence holds the id is NCBI's scope lookup (`scope_finds`),
+  not an exact compare of ids, so a dropped query `pdb|1ABC|` (blank chain) whose lookup first gives `pdb|1ABC|AB` is named by
+  its id, as NCBI names it (rows `db.x72c.ps.pdb_blank.pd.f15` and `db.x72c.dl.pdb_blank.pd.f15`; decision XT-X7-2c-15);
+  the sequence is read at its ordinal in a database that an alias restricts (rows
   `db.ps15b4.r.x72c.nodefl.15` and `db.dl15b6.r.x72c.nodefl.15`). A sequence that the lookup gives first but that does not hold
   the id (`lcl|AB000001` for `gb|AB000001|`) is not served, the next database is asked (deltablast's domain database before
   `-db`, row `db.x72c.dl.ab_lcl.pd.f15`), and where none serves the id the report names the query by its id, as NCBI writes it

@@ -11,7 +11,8 @@
   `16` of a FASTA query that the database holds now write that database sequence for the query
   (a sequence that the lookup of the id gives first but that does not hold it, such as `lcl|AB000001` for
   `gb|AB000001|`, is not taken: the query is then written as one that no database holds, as NCBI
-  BLAST+ does; the loader takes the first sequence that the lookup gives for the id, also where the database holds the id
+  BLAST+ does, also where the lookup of a dropped query `pdb|1ABC|` (blank chain) first gives `pdb|1ABC|AB`, which NCBI's scope
+  does not find the query in, so that the query is named by its id; the loader takes the first sequence that the lookup gives for the id, also where the database holds the id
   in several sequences, and that sequence holds the id where one of its ids is the id and the definition line that
   NCBI BLAST+ builds its Bioseq from holds it too),
   where NCBI BLAST+ writes the query's report after it has moved on to the next query (in `psiblast`
@@ -38,3 +39,6 @@
   that has the query's id (or its form without the version) in the report that ends a query batch
   (its last query's; with `-num_iterations 0` and several queries read together, the first query's
   later rounds where its round 1 has alignments), as NCBI BLAST+ does, where it was refused.
+  `rpsblast` with `-outfmt 5` and `13` to `16`, and `deltablast -show_domain_hits` with `-outfmt 5` and with `-outfmt 13` to `16`
+  in a domain report that NCBI BLAST+ makes before it drops the query, now write a profile that NCBI BLAST+'s scope finds as the
+  query by its own id (read with `-parse_deflines`) with the query's ids and title, as NCBI BLAST+ does, where both refused.

@@ -61,7 +61,7 @@ impl Sequences for Probe {
         super::tests::labels_match(self, a, b)
     }
 
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
@@ -135,8 +135,8 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
             .iter()
             .take_while(|&&column| column == kind)
             .count() as u32;
-        starts.push(if kind.0 { q as i32 } else { -1 });
-        starts.push(if kind.1 { s as i32 } else { -1 });
+        starts.push(if kind.0 { i64::from(q as i32) } else { -1 });
+        starts.push(if kind.1 { i64::from(s as i32) } else { -1 });
         lens.push(run as i32);
         if kind.0 {
             q += run;
@@ -1098,6 +1098,288 @@ fn html_spans_cover_a_query_mask_and_its_gaps() {
     assert_eq!(got.matches(OPEN).count(), 1);
 }
 
+// A row's starts stay 64-bit through the merge (`aln_mix::merge`; `CAlnMix` keeps a row's
+// positions in `TSeqPos`, line RG-D2 item ls widens them for subjects of 2^31 letters or more,
+// Owner Q-D2T-LONGSEQ=A, 2026-11-30): a subject start of 2^33+5 in the Dense-seg, and one of 7
+// moved by a remap offset of 2^32 (`push_dense_seg`), are the merged Dense-seg's starts, and a
+// gap of the second subject stays -1.
+#[test]
+fn subject_starts_past_int4_merge_as_their_values() {
+    let far: SubjectPos = (1 << 33) + 5;
+    let mut hsps = Hsps::default();
+    hsps.push_dense_seg(0, &[0, far], &[5], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        1,
+        &[0, 7, 3, -1, 4, 10],
+        &[3, 1, 1],
+        0,
+        1 << 32,
+        HspStrands::default(),
+    );
+    let denseg = super::aln_mix::merge(&hsps, &[0, 1])
+        .expect("a merge")
+        .expect("a Dense-seg");
+    let near: SubjectPos = 1 << 32;
+    assert_eq!(denseg.lens, [3, 1, 1]);
+    assert_eq!(
+        denseg.full_starts(),
+        [0, far, near + 7, 3, far + 3, -1, 4, far + 4, near + 10]
+    );
+}
+
+/// `Probe`'s sequences with its subjects' letters moved to start at `base` (a subject of more
+/// than `base` letters whose records the probe holds from there on).
+struct FarProbe<'p> {
+    probe: &'p Probe,
+    base: u64,
+}
+
+impl Sequences for FarProbe<'_> {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        self.probe.rows_match(a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        let base = if seq == SeqKey::Query { 0 } else { self.base };
+        self.probe.letters(seq, from - base, to - base, out);
+    }
+
+    fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        self.probe.label(seq, out);
+    }
+
+    fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
+        self.probe.masks(seq, out);
+    }
+}
+
+// The subject's coordinates of a section (outfmt 1-4) are their values past 2^31 (`TSeqPos` in
+// NCBI's `CDisplaySeqalign`; line RG-D2 item ls widens a subject's positions for subjects of
+// 2^31 letters or more, Owner 2026-11-30 Q-LS-OUT=A): an ungapped HSP of 12 letters whose subject
+// row starts at 2^31, 2^32 - 1, 2^32 and 2^33 + 5 (1-based), written as the digits of those
+// starts and of their ends, 11 letters on, in the columns of a 10-digit position.
+#[test]
+fn subject_coordinates_past_int4_are_their_values() {
+    let probe = probe("q100", 1, &["s100"]);
+    for first in [1u64 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        let base = first - 1;
+        let mut hsps = Hsps::default();
+        hsps.push_dense_seg(0, &[0, 0], &[12], 0, base, HspStrands::default());
+        let far = FarProbe {
+            probe: &probe,
+            base,
+        };
+        for format in 1..=4u8 {
+            let view = View {
+                identity: matches!(format, 1 | 3),
+                anchored: matches!(format, 1 | 2),
+                html: false,
+            };
+            let mut out = Vec::new();
+            write_section(&mut out, view, 60, &hsps, &far).expect("the section");
+            let row = if view.identity {
+                "............"
+            } else {
+                "MFPCDVENWCTH"
+            };
+            assert_eq!(
+                String::from_utf8(out).expect("ASCII"),
+                format!(
+                    "\nQuery_1    1           MFPCDVENWCTH  12\nSubject_1  {first}  {row}  {}\n\n",
+                    first + 11
+                ),
+                "format {format}, first {first}"
+            );
+        }
+    }
+}
+
+// A subject row whose segments start both below and at or past `NARROW_ESCAPE` (2^32 - 2): an HSP
+// of 6 aligned letters, 3 subject letters the query lacks and 6 aligned letters, whose subject row
+// starts at 2^32 - 8 (0-based), so its segments start at 2^32 - 8 (stored as its value), 2^32 - 2
+// and 2^32 + 1 (both escaped, in `Hsps::wide_subjects`, the merge's `wide_match_starts`, the
+// Dense-seg's `wide` and the rows' `WideRows`). Each format at line lengths 6 and 12 writes the
+// section that the same HSP gives at 10^9 (every start stored as its value), each subject position
+// 10^9 + n written as 2^32 - 8 + n in the same 10 columns.
+#[test]
+fn a_subject_row_below_and_past_the_escape_writes_its_values() {
+    const NEAR: u64 = 1_000_000_000;
+    const FAR: u64 = (1 << 32) - 8;
+    let probe = probe("q100", 1, &["s100"]);
+    let section = |base: u64, format: u8, line_length: usize| {
+        let mut hsps = Hsps::default();
+        hsps.push_dense_seg(
+            0,
+            &[0, 0, -1, 6, 6, 9],
+            &[6, 3, 6],
+            0,
+            base,
+            HspStrands::default(),
+        );
+        let far = FarProbe {
+            probe: &probe,
+            base,
+        };
+        let view = View {
+            identity: matches!(format, 1 | 3),
+            anchored: matches!(format, 1 | 2),
+            html: false,
+        };
+        let mut out = Vec::new();
+        write_section(&mut out, view, line_length, &hsps, &far).expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    for format in 1..=4u8 {
+        for line_length in [6, 12] {
+            let near = section(NEAR, format, line_length);
+            let mut expected = String::with_capacity(near.len());
+            let mut escaped = 0;
+            let mut rest = near.as_str();
+            while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+                expected.push_str(&rest[..at]);
+                let len = rest[at..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(rest.len() - at);
+                let number: u64 = rest[at..at + len].parse().expect("a number");
+                if number > NEAR {
+                    let far = number - NEAR + FAR;
+                    // A 1-based position of 2^32 - 1 or more: a start of 2^32 - 2 or more, escaped.
+                    escaped += usize::from(far >= (1 << 32) - 1);
+                    expected.push_str(&far.to_string());
+                } else {
+                    expected.push_str(&rest[at..at + len]);
+                }
+                rest = &rest[at + len..];
+            }
+            expected.push_str(rest);
+            let context = format!("format {format}, line length {line_length}");
+            assert!(escaped > 0, "{context}:\n{expected}");
+            assert_eq!(section(FAR, format, line_length), expected, "{context}");
+        }
+    }
+}
+
+/// A query of 9 letters and a subject of 18 letters, each subject letter its own, whose first
+/// is at `.0`; read as protein letters (a minus-strand row's reversed, not complemented).
+struct ShiftedLetters(u64);
+
+impl Sequences for ShiftedLetters {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        let (letters, base): (&[u8], u64) = match seq {
+            SeqKey::Query => (b"STUVWXYZS", 0),
+            SeqKey::Subject(_) => (b"ABCDEFGHIJKLMNOPQR", self.0),
+        };
+        out.extend_from_slice(&letters[(from - base) as usize..=(to - base) as usize]);
+    }
+
+    fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        true
+    }
+}
+
+// Two insertions in a row of a minus-strand subject row (adjacent segments of the subject alone,
+// which `AlnMap::aln_seq_string` merges into one insertion from the second's start) keep the
+// row's escaped insertion starts in order (review R3-3 L1, line RG-D2 item ls): the merged
+// insertion's escaped start replaces the first's, the last one held, so the next insertion reads
+// its own. A Dense-seg of the query (the anchor) and a minus-strand subject, 6 segments of 3
+// letters: query starts 0, -, -, 3, -, 6; subject starts S+15, S+12, S+9, S+6, S+3, S. The
+// subject's insertions: segments 1-2 (at alignment position 3, 6 letters from S+9) and segment 4
+// (at 6, 3 letters from S+3). S = 10^9 (every start stored as its value), 2^32-14 (S+15 and
+// S+12 = 2^32-2 escaped, the merged start S+9 stored as its value), 2^32 and 2^33 (every start
+// escaped). Without the merge's `pop_back`, at S = 2^32 the merged insertion would read S+12 and
+// the next one S+9 (other letters).
+#[test]
+fn merged_minus_strand_insertions_keep_their_escaped_starts() {
+    let run = |s: u64| {
+        let mut wide = WidePositions::default();
+        let mut starts = Vec::new();
+        for (seg, query) in [Some(0), None, None, Some(3), None, Some(6)]
+            .into_iter()
+            .enumerate()
+        {
+            starts.push(query.unwrap_or(DENSEG_GAP));
+            starts.push(wide.encode(seg * 2 + 1, s + 15 - 3 * seg as u64));
+        }
+        let escaped = (0..6)
+            .filter(|seg| starts[seg * 2 + 1] == crate::core::subject_pos::NARROW_ESCAPE)
+            .count();
+        let ds = Denseg {
+            ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+            lens: vec![3; 6],
+            starts,
+            wide,
+            plus: vec![true, false],
+            widths: Vec::new(),
+        };
+        let sequences = ShiftedLetters(s);
+        let mut buffers = aln_vec::MapBuffers::default();
+        let mut map = AlnMap::new_in(&ds, &mut buffers).expect("a map");
+        map.set_anchor(0).expect("the anchor");
+        let mut wide_rows = aln_vec::WideRows::default();
+        let mut row = map
+            .whole_aln_seq_string(1, 60, &sequences, &mut wide_rows)
+            .expect("the row");
+        let line = (
+            row.front_left(1, &wide_rows).map(|left| left - s),
+            row.front_right(1, &wide_rows).map(|right| right - s),
+        );
+        let (mut inserts, mut letters) = (Vec::new(), Vec::new());
+        while let Some((aln, start, len)) = row.pop_insert_before(1, i64::MAX, &mut wide_rows) {
+            inserts.push((aln, start - s, len));
+            let end = start + u64::from(len) - 1;
+            map.seq_string(1, start, end, &sequences, &mut letters)
+                .expect("the insertion's letters");
+            letters.push(b' ');
+        }
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).expect("ASCII");
+        (escaped, text(&row.buffer), line, inserts, text(&letters))
+    };
+    let near = run(1_000_000_000);
+    assert_eq!(
+        near,
+        (
+            0,
+            "RQPIHGCBA".to_string(),
+            (Some(17), Some(0)),
+            vec![(3, 9, 6), (6, 3, 3)],
+            "ONMLKJ FED ".to_string()
+        )
+    );
+    for (s, escaped) in [((1 << 32) - 14, 2), (1 << 32, 6), (1 << 33, 6)] {
+        let mut expected = near.clone();
+        expected.0 = escaped;
+        assert_eq!(run(s), expected, "S = {s}");
+    }
+}
+
+// The per-HSP header of a section (`HspMeta`) and a row's letters and coordinates (`RowString`)
+// keep dev 8f1b8386be's sizes: a subject position is stored as dev's `u32` or escaped
+// (core/subject_pos_tests.rs).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn per_hsp_and_per_row_entries_keep_dev_sizes() {
+    assert_eq!(std::mem::size_of::<super::HspMeta>(), 16);
+    assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
+}
+
+// The size of one match of a section's merge (`aln_mix::MixMatch`, one per segment of the
+// section's HSPs), storing subject starts as `subject_pos::narrow` does (escaped ones in
+// `Mix::wide_match_starts`; line RG-D2 item ls; the table of the types:
+// core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e, 36 here.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn widened_mix_match_has_the_measured_size() {
+    assert_eq!(std::mem::size_of::<super::aln_mix::MixMatch>(), 36);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
 // `x_FillLocList`'s row for a mask (`HspMasks::set_row`): the first row, 0 then 1, whose id
 // matches the mask's (the other row is given where the two rows' ids match) and whose range meets
@@ -1198,6 +1480,7 @@ fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it
         ids: vec![SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1)],
         lens: vec![30],
         starts: vec![0, 40, 55],
+        wide: WidePositions::default(),
         plus: vec![true; 3],
         widths: Vec::new(),
     };
@@ -1271,4 +1554,210 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
     // The next row starts with no met masks.
     masks.set_row_met(0, 1, query, Some(subject));
     assert_eq!(masks.row(0), None);
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):
+// `Denseg::set_pair`, `Denseg::reverse`, `HspAlnVec`, `Hsps::push_dense_seg`, `aln_mix::merge`,
+// and `RowString` keep exact 64-bit subject coordinates without u32 truncation or sentinel
+// collision when a single HSP jumps by >= 2^32 (or hits offset 2^32 - 1 / 2^32 - 2) and when
+// two HSPs of one subject span >= 2^32 in either score/input order.
+#[test]
+fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
+    use crate::report::serial::seqalign::Strand;
+
+    // 1. Single Dense-seg with a subject jump > 2^32 (0 -> 5_000_000_000) and boundary offsets
+    //    2^32 - 2 (`NARROW_ESCAPE`) and 2^32 - 1 (`DENSEG_GAP`): `set_pair` (plus & reversed) and
+    //    `HspAlnVec` preserve the exact starts and per-line screen coordinates.
+    let jump_starts: [i64; 8] = [
+        0,
+        0,
+        60,
+        (u32::MAX - 1) as i64,
+        120,
+        u32::MAX as i64,
+        180,
+        5_000_000_000,
+    ];
+    let jump_lens = [60i32, 60, 60, 60];
+    let jump_strands = [Strand::Plus; 8];
+    let mut vec = HspAlnVec::default();
+    vec.set(&jump_starts, &jump_lens, &jump_strands, [1, 1], 60)
+        .unwrap();
+    assert_eq!(vec.ds.full_starts(), jump_starts);
+    assert_eq!(vec.line(1, 0, 0, 59).unwrap(), Some((0, 59)));
+    assert_eq!(
+        vec.line(1, 1, 60, 119).unwrap(),
+        Some(((u32::MAX - 1) as u64, (u32::MAX - 1) as u64 + 59))
+    );
+    assert_eq!(
+        vec.line(1, 2, 120, 179).unwrap(),
+        Some((u32::MAX as u64, u32::MAX as u64 + 59))
+    );
+    assert_eq!(
+        vec.line(1, 3, 180, 239).unwrap(),
+        Some((5_000_000_000, 5_000_000_059))
+    );
+
+    // Reversed pair (`reverse = true`): wide starts remap to the reversed segment slots.
+    let reversed = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        &jump_starts,
+        &[60, 60, 60, 60],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+        true,
+    );
+    assert_eq!(
+        reversed.full_starts(),
+        vec![
+            180,
+            5_000_000_000,
+            120,
+            u32::MAX as i64,
+            60,
+            (u32::MAX - 1) as i64,
+            0,
+            0,
+        ]
+    );
+
+    // 2. Two non-overlapping Dense-segs on the same subject spanning >= 2^32 in both orders
+    //    (low then high, and high then low): merged rows keep exact 64-bit starts and line
+    //    coordinates in `RowString`.
+    struct StubSeqs;
+    impl Sequences for StubSeqs {
+        fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+            let n = (to - from + 1) as usize;
+            out.extend(std::iter::repeat_n(b'A', n));
+        }
+        fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+            match seq {
+                SeqKey::Query => out.extend_from_slice(b"Query_1"),
+                SeqKey::Subject(i) => out.extend_from_slice(format!("Subject_{i}").as_bytes()),
+            }
+        }
+        fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+        fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+            a == b
+        }
+    }
+    for reversed_order in [false, true] {
+        let mut hsps = Hsps::default();
+        let low = ([0i64, 50], [60i32]);
+        let high = ([200i64, 5_000_000_050], [60i32]);
+        let pair = if reversed_order {
+            [high, low]
+        } else {
+            [low, high]
+        };
+        for (starts, lens) in pair {
+            hsps.push_dense_seg(0, &starts, &lens, 0, 0, HspStrands::default());
+        }
+        let mut out = Vec::new();
+        write_section(
+            &mut out,
+            View {
+                anchored: false,
+                identity: true,
+                html: false,
+            },
+            60,
+            &hsps,
+            &StubSeqs,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("51") && text.contains("110"),
+            "missing low subject coords (reversed={reversed_order}):\n{text}"
+        );
+        assert!(
+            text.contains("5000000051") && text.contains("5000000110"),
+            "missing high subject coords (reversed={reversed_order}):\n{text}"
+        );
+    }
+
+    // 3. Single translated-subject HSP (width 3) whose two segments jump by 4_500_000_000 nt
+    //    (> u32::MAX, but gap / 3 < 2^32 so `fill_unaligned_regions` succeeds): `Hsps`,
+    //    `aln_mix::merge`, `Denseg`, and `RowString` preserve the exact 64-bit positions.
+    let mut hsps = Hsps::of_translated_subjects();
+    hsps.push_dense_seg(
+        0,
+        &[0, 0, 20, 4_500_000_000],
+        &[10, 10],
+        0,
+        0,
+        HspStrands::default(),
+    );
+    let ds = aln_mix::merge(&hsps, &[0]).unwrap().unwrap();
+    let full = ds.full_starts();
+    assert!(
+        full.contains(&0) && full.contains(&4_500_000_000),
+        "wide width-3 Denseg starts lost: {full:?}"
+    );
+    let mut buffers = aln_vec::MapBuffers::default();
+    let map = aln_vec::AlnMap::new_in(&ds, &mut buffers).unwrap();
+    assert_eq!(map.seq_start(1), 0);
+    assert_eq!(map.seq_stop(1), 4_500_000_029);
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): a
+// Dense-seg that a report keeps from row to row (`Denseg::new_pair` filled by `set_pair`: the
+// tabular formats' `RowBuffers`, blast_formatter's HSPs) holds each row's own starts (escaped
+// ones included) after a row with a subject start of 2^32 - 2 or more and before one, plus and
+// reversed, and `AlnMap::whole_aln_letters` gives `whole_aln_seq_string`'s letters into a
+// buffer that held another row's.
+#[test]
+fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
+    use crate::report::serial::seqalign::Strand;
+
+    struct PosSeqs;
+    impl Sequences for PosSeqs {
+        fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+            out.extend((from..=to).map(|pos| b'A' + (pos % 26) as u8));
+        }
+        fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
+        fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+        fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+            a == b
+        }
+    }
+    let keys = [SeqKey::Query, SeqKey::Subject(0)];
+    let wide: [SubjectPos; 6] = [0, (u32::MAX - 1) as i64, 10, -1, 20, 5_000_000_000];
+    let narrow: [SubjectPos; 6] = [3, -1, 7, 40, 12, 45];
+    let rows: [(&[SubjectPos], [u32; 3]); 3] = [
+        (&wide, [10, 10, 10]),
+        (&narrow, [4, 5, 6]),
+        (&wide, [10, 10, 10]),
+    ];
+    for reverse in [false, true] {
+        let strands = if reverse {
+            [Strand::Minus, Strand::Plus]
+        } else {
+            [Strand::Plus, Strand::Plus]
+        };
+        let mut reused = Denseg::new_pair(keys);
+        let mut buffers = aln_vec::MapBuffers::default();
+        let mut out = b"letters of another row".to_vec();
+        for (starts, lens) in rows {
+            reused.set_pair(starts, lens, strands, [1, 1], reverse);
+            let fresh = Denseg::pair(keys, starts, &lens, strands, [1, 1], reverse);
+            assert_eq!(reused.full_starts(), fresh.full_starts(), "{starts:?}");
+            if !reverse {
+                assert_eq!(reused.full_starts(), starts);
+            }
+            let mut fresh_buffers = aln_vec::MapBuffers::default();
+            let fresh_map = aln_vec::AlnMap::new_in(&fresh, &mut fresh_buffers).unwrap();
+            let map = aln_vec::AlnMap::new_in(&reused, &mut buffers).unwrap();
+            for row in 0..2 {
+                assert_eq!(map.seq_start(row), fresh_map.seq_start(row));
+                assert_eq!(map.seq_stop(row), fresh_map.seq_stop(row));
+                map.whole_aln_letters(row, &PosSeqs, &mut out).unwrap();
+                let string = fresh_map
+                    .whole_aln_seq_string(row, 0, &PosSeqs, &mut aln_vec::WideRows::default())
+                    .unwrap();
+                assert_eq!(out, string.buffer, "row {row} of {starts:?}");
+            }
+        }
+    }
 }

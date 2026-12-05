@@ -303,10 +303,10 @@ impl MappedRows {
         // The query row's start in the record: `RemapToQueryLoc` moves the row first.
         let start = usize::try_from(
             crate::report::serial::seqalign::ungapped_interval(
-                hsp.q_start,
-                hsp.q_end,
+                hsp.q_start.into(),
+                hsp.q_end.into(),
                 hsp.frame,
-                searched as i32,
+                searched as i64,
             )
             .0,
         )

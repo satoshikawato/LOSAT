@@ -4146,8 +4146,8 @@ impl<'m, 'r> RowVectors<'m, 'r> {
         scope: &ScopeBioseqs<'_, 'r>,
         row: usize,
         plus: bool,
-        from: u32,
-        to: u32,
+        from: u64,
+        to: u64,
     ) -> std::result::Result<(), Box<(RenderError, BioseqKey)>> {
         let Some(key) = self.keys[row] else {
             return Ok(());
@@ -4159,8 +4159,11 @@ impl<'m, 'r> RowVectors<'m, 'r> {
                 None => return Err(Box::new((self.maps.error(row, scope), key))),
             },
         };
+        // `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
+        // (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and
+        // the -1 sentinel narrows to NCBI's 4294967295.
         vector
-            .read(from, to)
+            .read(from as u32, to as u32)
             .map_err(|error| Box::new((error, key)))
     }
 
@@ -4374,7 +4377,7 @@ fn prefetch_maps<'db, 'r>(
     let read_stop = |stop: ReadStop| prefetch_read_stop(stop, formats);
     // By Seq-align: its subject id, the subject's index (`None`: an id that no Bioseq holds),
     // the range, and whether the range is taken back from the subject's length.
-    let mut entries: Vec<(&ParsedSeqId, Option<usize>, u32, u32, bool)> = Vec::new();
+    let mut entries: Vec<(&ParsedSeqId, Option<usize>, u64, u64, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
@@ -4417,7 +4420,7 @@ fn prefetch_maps<'db, 'r>(
         // `prefetch_object`.)
         let Some(s_idx) = s_idx else {
             resolved.get_or_insert(intervals.len());
-            total += u64::from(to - from) + 1;
+            total += to - from + 1;
             continue;
         };
         let key = BioseqKey::of_subject(&subjects.sources[s_idx]);
@@ -4432,6 +4435,7 @@ fn prefetch_maps<'db, 'r>(
                     Some(length) => length.ok(),
                 };
                 length
+                    .map(u64::from)
                     .and_then(|length| {
                         Some((
                             length.checked_sub(to.checked_add(1)?)?,
@@ -4448,8 +4452,16 @@ fn prefetch_maps<'db, 'r>(
                 ))
             }
         };
-        total += u64::from(to - from) + 1;
-        intervals.push((key, from, to));
+        total += to - from + 1;
+        // A database sequence's interval makes no map (`resolve_maps` passes it); a Bioseq's
+        // positions are `TSeqPos` (its length is).
+        if key.is_some() {
+            let narrow = |position: u64| {
+                u32::try_from(position)
+                    .map_err(|_| unread("a Seq-align past position 2^32 - 1 of a Bioseq subject"))
+            };
+            intervals.push((key, narrow(from)?, narrow(to)?));
+        }
     }
     if total >= u64::from(u32::MAX) {
         return Err(unread("subject ranges of 2^32 - 1 letters or more"));
@@ -4504,8 +4516,9 @@ fn resolve_maps<'r>(
 /// `GetSeqRange` of the subject's row of `align` (Dense-seg `ds`) as `(from, to)`: a Dense-seg's
 /// `GetSeqStart` to `GetSeqStop` (on a minus row from the last segment with letters back to the
 /// first), the union of the Dense-diags' ranges. `None` where NCBI's range is no such interval: a
-/// first start past the last stop, a Dense-diag start of -1, no letters.
-fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
+/// first start past the last stop, a Dense-diag start of -1, no letters. The positions are 64-bit
+/// (a long database subject's, Owner 2026-11-30 Q-LS-OUT=A: they never wrap).
+fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u64, u64)> {
     let segs = || {
         ds.lens
             .iter()
@@ -4513,11 +4526,11 @@ fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
             .map(|(seg, &len)| (ds.starts[2 * seg + 1], len))
     };
     let (from, to) = if align.variant() == "dendiag" {
-        let mut range: Option<(u32, u32)> = None;
+        let mut range: Option<(u64, u64)> = None;
         for (start, len) in segs() {
-            let start = u32::try_from(start).ok()?;
+            let start = u64::try_from(start).ok()?;
             if len > 0 {
-                let stop = start.checked_add(len - 1)?;
+                let stop = start.checked_add(u64::from(len - 1))?;
                 range = Some(range.map_or((start, stop), |(a, b)| (a.min(start), b.max(stop))));
             }
         }
@@ -4530,10 +4543,10 @@ fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
         } else {
             (first, last)
         };
-        let from = u32::try_from(at_start.0).ok()?;
-        let to = u32::try_from(at_stop.0)
+        let from = u64::try_from(at_start.0).ok()?;
+        let to = u64::try_from(at_stop.0)
             .ok()?
-            .checked_add(at_stop.1)?
+            .checked_add(u64::from(at_stop.1))?
             .checked_sub(1)?;
         (from, to)
     };
@@ -4628,7 +4641,7 @@ pub(super) struct LetterCache<'r> {
     protein: Option<(u32, Vec<u8>)>,
     ambiguity: Option<(u32, NucleotideAmbiguity)>,
     /// A database nucleotide's letters of the row's range, and where they start.
-    range: (Vec<u8>, u32),
+    range: (Vec<u8>, u64),
 }
 
 impl<'r> LetterCache<'r> {
@@ -4706,7 +4719,7 @@ impl<'r> LetterCache<'r> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn letters<'c>(
         &'c mut self,
-        range: Option<(u32, u32)>,
+        range: Option<(u64, u64)>,
         plus: Option<[bool; 2]>,
         codes: RowCodes,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -4754,15 +4767,16 @@ impl<'r> LetterCache<'r> {
                     // The letters of the range that the subject holds (`RowLetters` reads none
                     // past its end).
                     let length = ambiguity.length();
-                    let from = (from as usize).min(length);
-                    let end = (to as usize).saturating_add(1).min(length);
+                    let from = usize::try_from(from).map_or(length, |from| from.min(length));
+                    let end =
+                        usize::try_from(to).map_or(length, |to| to.saturating_add(1).min(length));
                     let letters = if from < end {
                         db.loader_iupac_range_with(ordinal, from, end, ambiguity)
                             .map_err(db_failed)?
                     } else {
                         Vec::new()
                     };
-                    self.range = (letters, from as u32);
+                    self.range = (letters, from as u64);
                     Some((&self.range.0[..], self.range.1, length, false))
                 }
             }
@@ -4771,7 +4785,7 @@ impl<'r> LetterCache<'r> {
         let subject = match held {
             Some((letters, offset, length, protein)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
-                size: u32::try_from(length).unwrap_or(u32::MAX),
+                size: length as u64,
                 protein,
             },
             None => map_sequence(self.maps.map(1)),
@@ -4779,7 +4793,7 @@ impl<'r> LetterCache<'r> {
         let query = match &self.located {
             Some((at, letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
-                size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
+                size: letters.len() as u64,
                 protein: !query.nucleotide,
             },
             _ => map_sequence(self.maps.map(0)),
@@ -4813,7 +4827,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
     match map {
         Some(map) => RowSequence {
             letters: RowSource::Map(map),
-            size: map.length().unwrap_or(0),
+            size: u64::from(map.length().unwrap_or(0)),
             protein: map.is_protein(),
         },
         None => RowSequence::NONE,

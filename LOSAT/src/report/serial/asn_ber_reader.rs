@@ -581,12 +581,30 @@ impl<S: AsnSource> BerReader<S> {
     /// is the value of `T` widened to `i64`.
     pub(crate) fn read_std_signed(&mut self, size: usize) -> R<i64> {
         let length = self.read_short_length()?;
-        let result = read_std_signed(length, size, || self.byte());
+        self.read_std_signed_content(length, size, false)
+    }
+
+    /// [`read_std_signed`](Self::read_std_signed) after the length: `length` content bytes read
+    /// into a signed type of `width` bytes. `sign_at_493`: a value's sign that differs from the
+    /// bytes before it (objistrasnb.cpp:499) is thrown as a later byte that differs from the
+    /// first (:493), as the narrower `Int4` that the caller widens throws at that byte.
+    fn read_std_signed_content(
+        &mut self,
+        length: usize,
+        width: usize,
+        sign_at_493: bool,
+    ) -> R<i64> {
+        let result = read_std_signed(length, width, || self.byte());
         result.map_err(|error| match error {
             StdSignedError::ZeroLength => {
                 self.throw(asnb_site(480, FORMAT_ERROR, None), "zero length of number")
             }
             StdSignedError::Overflow { line } => {
+                let line = if sign_at_493 && line == 499 {
+                    493
+                } else {
+                    line
+                };
                 self.throw(asnb_site(line, OVERFLOW, None), "overflow error")
             }
             StdSignedError::Read(fail) => fail,
@@ -768,6 +786,74 @@ impl<S: AsnSource> BerReader<S> {
         self.expect_integer_tag()?;
         self.read_std_unsigned32()
     }
+
+    /// `read_unsigned_position`: `read_std_unsigned32` (`ReadStdUnsigned` of a `Uint4`) widened
+    /// to the eight bytes of an `Int8`. Bytes before the last eight must be zero (:527, as
+    /// `Uint4`'s); the first byte of the last eight, or of four to eight content bytes, with its
+    /// high bit set is the overflow that `Uint4`'s throws at that byte: :537 when it is the first
+    /// of exactly four, else :527 (it lies in the zero bytes that `Uint4` skips). Every other
+    /// number is its value: one of four or fewer bytes is `Uint4`'s.
+    #[inline(never)]
+    fn read_unsigned_position_bytes(&mut self) -> R<i64> {
+        self.expect_integer_tag()?;
+        let length = self.read_short_length()?;
+        if length == 0 {
+            return Err(self.throw(asnb_site(519, FORMAT_ERROR, None), "zero length of number"));
+        }
+        let mut rest = length;
+        while rest > 8 {
+            rest -= 1;
+            if self.byte()? != 0 {
+                return Err(self.throw(asnb_site(527, OVERFLOW, None), "overflow error"));
+            }
+        }
+        let mut n = 0u64;
+        if rest >= 4 {
+            rest -= 1;
+            n = u64::from(self.byte()?);
+            if n & 0x80 != 0 {
+                let line = if length == 4 { 537 } else { 527 };
+                return Err(self.throw(asnb_site(line, OVERFLOW, None), "overflow error"));
+            }
+        }
+        while rest > 0 {
+            rest -= 1;
+            n = (n << 8) | u64::from(self.byte()?);
+        }
+        Ok(n as i64)
+    }
+
+    /// The INTEGER whose tag is at `at`, read again as NCBI's `Int4` (`signed`, `read_i32`) or
+    /// `Uint4` (`read_u32`) reads it: a position past NCBI's storage that is not a subject row's
+    /// (`Input::read_signed_position`), whose bytes the reader still holds. NCBI's reading throws
+    /// its overflow there, at its byte.
+    #[cold]
+    #[inline(never)]
+    fn read_again(&mut self, at: usize, signed: bool) -> R<i64> {
+        self.at = at;
+        self.tag_len = 0;
+        if signed {
+            self.read_signed_bytes(4)
+        } else {
+            self.read_u32_bytes().map(i64::from)
+        }
+    }
+
+    /// `read_signed_position`: `ReadStdSigned` of an `Int4` (four or fewer content bytes, or a
+    /// first byte with its high bit set: a negative number or `Int4`'s overflow, exactly) or of
+    /// an `Int8` (more than four content bytes with a first byte below 0x80). For more than four
+    /// bytes `Int4`'s reading throws wherever the `Int8`'s does, at the same byte: :488 and :493
+    /// at the same bytes, and the `Int8`'s :499 at the first of the last eight is :493 of `Int4`
+    /// there (inside the bytes that it takes as sign bytes, and not zero).
+    #[inline(never)]
+    fn read_signed_position_bytes(&mut self) -> R<i64> {
+        self.expect_integer_tag()?;
+        let length = self.read_short_length()?;
+        // (A zero length reads no byte: `ReadStdSigned`'s :480.)
+        let wide = length > 4 && self.peek(0)? < 0x80;
+        let width = if wide { 8 } else { 4 };
+        self.read_std_signed_content(length, width, wide)
+    }
 }
 
 impl<S: AsnSource> Input for BerReader<S> {
@@ -906,6 +992,42 @@ impl<S: AsnSource> Input for BerReader<S> {
             Some((n, _)) => Ok(n as u32),
             None => self.read_u32_bytes(),
         }
+    }
+
+    /// A number past 2^32 - 1 that `wide` does not take is read again from its tag as `read_u32`
+    /// reads it (the bytes of an INTEGER are released only before the next member or element,
+    /// `have_more_elements`): `ReadUint4`'s exception at its byte.
+    #[inline]
+    fn read_unsigned_position(&mut self, wide: impl FnOnce() -> bool) -> R<i64> {
+        let at = self.at;
+        // (A first byte of four to eight with its high bit set is an overflow, as in `Uint4`.)
+        let n = match self.kept_integer(8, |n, length| length < 4 || n >> (8 * length - 1) == 0) {
+            Some((n, _)) => n as i64,
+            None => self.read_unsigned_position_bytes()?,
+        };
+        if n > i64::from(u32::MAX) && !wide() {
+            return self.read_again(at, false);
+        }
+        Ok(n)
+    }
+
+    /// A number past 2^31 - 1 that `wide` does not take is read again as `read_i32` reads it
+    /// (`read_unsigned_position`): `ReadInt4`'s exception at its byte.
+    #[inline]
+    fn read_signed_position(&mut self, wide: impl FnOnce() -> bool) -> R<i64> {
+        let at = self.at;
+        // (`Int4`'s for four bytes or fewer; a non-negative `Int8` for five to eight.)
+        let n = match self.kept_integer(8, |n, length| length <= 4 || n >> (8 * length - 1) == 0) {
+            Some((n, length)) => {
+                let shift = 64 - 8 * length as u32;
+                ((n << shift) as i64) >> shift
+            }
+            None => self.read_signed_position_bytes()?,
+        };
+        if n > i64::from(i32::MAX) && !wide() {
+            return self.read_again(at, true);
+        }
+        Ok(n)
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:2077-2087

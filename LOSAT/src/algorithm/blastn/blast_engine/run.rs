@@ -3334,11 +3334,11 @@ impl crate::core::blast_hits::ChunkMergeHsp for PrelimHit {
     fn merge_q_end(&self) -> i32 {
         self.prelim_qe
     }
-    fn merge_s_start(&self) -> i32 {
-        self.prelim_ss as i32
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        self.prelim_ss as crate::core::subject_pos::SubjectPos
     }
-    fn merge_s_end(&self) -> i32 {
-        self.prelim_se as i32
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        self.prelim_se as crate::core::subject_pos::SubjectPos
     }
     fn merge_score(&self) -> i32 {
         self.prelim_score
@@ -3346,16 +3346,26 @@ impl crate::core::blast_hits::ChunkMergeHsp for PrelimHit {
     fn merge_q_gapped_start(&self) -> i32 {
         self.seed_qs
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.seed_ss as i32
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        self.seed_ss as crate::core::subject_pos::SubjectPos
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.prelim_qs = q_start;
         self.prelim_qe = q_end;
         self.prelim_ss = s_start as usize;
         self.prelim_se = s_end as usize;
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.seed_qs = q_gapped_start;
         self.seed_ss = s_gapped_start as usize;
     }

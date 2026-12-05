@@ -8,6 +8,7 @@
 //! (a query without alignments writes nothing: no unmapped record). The Seq-aligns are those of
 //! `BlastHitList2SeqAlign_OMF`, without `PruneSeqalign` (`algorithm::blastn::seqalign`).
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
@@ -105,13 +106,13 @@ pub(crate) fn add_blastn_sam<'s>(
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id,
-                    searched_length: searched_length as i32,
-                    offset,
+                    searched_length: searched_length as SubjectPos,
+                    offset: SubjectPos::from(offset),
                     use_this_seqid: &[],
                 }),
                 key,
                 index: s_idx,
-                length: length as u32,
+                length: length as SubjectPos,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -120,8 +121,8 @@ pub(crate) fn add_blastn_sam<'s>(
                     q_offset: hsp.internal_q_offset_0,
                     q_end: hsp.internal_q_end_0,
                     q_left_out: 0,
-                    s_offset: hsp.internal_s_offset_0 as i32,
-                    s_end: hsp.internal_s_end_0 as i32,
+                    s_offset: hsp.internal_s_offset_0 as SubjectPos,
+                    s_end: hsp.internal_s_end_0 as SubjectPos,
                     q_frame: if hsp.query_frame < 0 { -1 } else { 1 },
                     s_frame: 1,
                     score: hsp.raw_score,
@@ -146,7 +147,8 @@ pub(crate) fn add_blastn_sam<'s>(
             index: q_idx,
             length: queries
                 .placements
-                .length(q_idx, query_record.searched_length as usize) as u32,
+                .length(q_idx, query_record.searched_length as usize)
+                as SubjectPos,
         };
         if found_subjects.is_empty() {
             document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;

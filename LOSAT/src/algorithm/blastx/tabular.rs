@@ -648,12 +648,12 @@ pub(super) fn write_blastx_tabular(
                                     if rows_empty(hsp) {
                                         let at = mapped_empty_query_nucleotide(
                                             ungapped_interval(
-                                                raw.q_start,
-                                                raw.q_end,
+                                                raw.q_start.into(),
+                                                raw.q_end.into(),
                                                 raw.frame,
-                                                searched_length as i32,
+                                                searched_length as i64,
                                             )
-                                            .0,
+                                            .0 as i32,
                                             raw.frame,
                                         ) as u64;
                                         return (at, at);

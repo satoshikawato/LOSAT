@@ -39,6 +39,7 @@ use crate::algorithm::common::database::{
 use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
+use crate::core::subject_pos::AlignRow;
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
@@ -1957,7 +1958,7 @@ fn validate_object_hits<'r>(
     };
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
-    let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
+    let mut checked_nucl: Vec<Option<(u64, u64)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
@@ -2017,8 +2018,10 @@ fn validate_object_hits<'r>(
                                     .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                                     .map_err(db_err)?;
                                 let length = ambiguity.length();
-                                let lo = (from as usize).min(length);
-                                let hi = (to as usize).saturating_add(1).min(length);
+                                let lo =
+                                    usize::try_from(from).map_or(length, |from| from.min(length));
+                                let hi = usize::try_from(to)
+                                    .map_or(length, |to| to.saturating_add(1).min(length));
                                 if lo < hi {
                                     db.loader_iupac_range_with(ordinal, lo, hi, &ambiguity)
                                         .map_err(db_err)?;
@@ -2351,12 +2354,17 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
 /// go.
-fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+fn push_letters(letters: &[u8], start: u64, from: u64, to: u64, out: &mut Vec<u8>) {
     let (Some(from), Some(to)) = (from.checked_sub(start), to.checked_sub(start)) else {
         return;
     };
-    let end = (to as usize + 1).min(letters.len());
-    if let Some(range) = letters.get(from as usize..end) {
+    let Ok(from) = usize::try_from(from) else {
+        return;
+    };
+    let end = usize::try_from(to)
+        .map_or(usize::MAX, |to| to.saturating_add(1))
+        .min(letters.len());
+    if let Some(range) = letters.get(from..end) {
         out.extend_from_slice(range);
     }
 }
@@ -2377,12 +2385,12 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         })
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         self.check_query(q_idx);
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache
@@ -2415,8 +2423,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     }
                     let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
                     let length = ambiguity.length();
-                    let lo = (from as usize).min(length);
-                    let hi = (to as usize).saturating_add(1).min(length);
+                    let lo = usize::try_from(from).unwrap_or(usize::MAX).min(length);
+                    let hi = usize::try_from(to)
+                        .unwrap_or(usize::MAX)
+                        .saturating_add(1)
+                        .min(length);
                     if lo < hi {
                         let letters = db
                             .loader_iupac_range_with(ordinal, lo, hi, ambiguity)
@@ -2905,14 +2916,7 @@ struct HspScratch {
 impl HspScratch {
     fn new() -> Self {
         Self {
-            denseg: Denseg::pair(
-                [SeqKey::Query, SeqKey::Subject(0)],
-                &[],
-                &[],
-                [Strand::Plus, Strand::Plus],
-                [1, 1],
-                false,
-            ),
+            denseg: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map: MapBuffers::default(),
             ops: Vec::new(),
             segments: Segments::default(),
@@ -2947,8 +2951,9 @@ fn read_aln_row(
     row: usize,
     letters: &RowLetters<'_>,
 ) -> std::result::Result<Vec<u8>, ReadStop> {
-    aln.whole_aln_seq_string(row, 0, letters)
-        .map(|string| string.buffer)
+    let mut buffer = Vec::new();
+    aln.whole_aln_letters(row, letters, &mut buffer)
+        .map(|()| buffer)
         .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
 }
 
@@ -3052,6 +3057,7 @@ fn hsp_core<'s>(
                     start.0 as i64 - 1,
                     ds.strands[row],
                     lengths[row] as i64,
+                    AlignRow::of(row),
                 );
                 frames[row] = Some(frame as i8);
                 rows[row] = start;
@@ -3546,6 +3552,7 @@ fn empty_rows_hit(
         q_start as i64 - 1,
         ds.strands[0],
         context.query_length as i64,
+        AlignRow::Query,
     ) as i8;
     let hit = Hit {
         identity: 0.0,

@@ -112,8 +112,8 @@ fn hsp(q: (i32, i32), s: (i32, i32), frame: i8, ident: i32, ops: &[GapEditOp]) -
         q_offset: q.0,
         q_end: q.1,
         q_left_out: 0,
-        s_offset: s.0,
-        s_end: s.1,
+        s_offset: i64::from(s.0),
+        s_end: i64::from(s.1),
         q_frame: frame,
         s_frame: 1,
         score: 40,
@@ -628,8 +628,8 @@ fn tbx_hsp(
         q_offset: q.0,
         q_end: q.1,
         q_left_out: 0,
-        s_offset: s.0,
-        s_end: s.1,
+        s_offset: i64::from(s.0),
+        s_end: i64::from(s.1),
         q_frame: frames.0,
         s_frame: frames.1,
         score: 40,
@@ -791,6 +791,82 @@ fn a_translated_sort_ties_by_the_first_hsps_evalue() {
     assert_eq!(subjects, ["Subject_2", "Subject_1"]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:193-196 (quoted at the
+// writer's POS): a subject of 2^31 letters or more (line RG-D2 item ls, Owner Q-LS-OUT=A,
+// 2026-11-30) has its start plus 1 as POS when it is the reference (`SR`), its length as LN and
+// its clips as their values when it is the target, at starts 2^31-1 (where `TSignedSeqPos`
+// would wrap), 2^31, 2^32-1, 2^32 and 2^33+5; only an empty reference range keeps NCBI's wrap.
+#[test]
+fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
+    let ops = [GapEditOp::Sub(12)];
+    for start in [
+        (1i64 << 31) - 1,
+        1 << 31,
+        (1 << 32) - 1,
+        1 << 32,
+        (1 << 33) + 5,
+    ] {
+        let length = start + 100;
+        let text = |spec| {
+            let run = RunRecord {
+                program: crate::blastinput::app::Program::Blastn,
+                db_title: None,
+                gapped: true,
+                program_type: None,
+            };
+            let query = SamSequence {
+                record: SamId::Query(QueryRecord {
+                    id: SeqId::Local("Query_1"),
+                    searched_length: 60,
+                    offset: 0,
+                }),
+                key: SamKey::Own(0),
+                index: 0,
+                length: 60,
+            };
+            let subject = SamSequence {
+                record: SamId::Subject(SubjectRecord {
+                    id: SeqId::Local("Subject_1"),
+                    searched_length: length,
+                    offset: 0,
+                    use_this_seqid: &[],
+                }),
+                key: SamKey::Own(0),
+                index: 0,
+                length,
+            };
+            let hsp = HspRecord {
+                s_offset: start,
+                s_end: start + 12,
+                ..hsp((8, 20), (0, 12), 1, 12, &ops)
+            };
+            let mut document = SamDocument::new(spec, "2.17.0+", None);
+            document
+                .query(&run, &query, &[subject], &[hsp], &mut NoLetters)
+                .unwrap();
+            let mut out = Vec::new();
+            document.finish(&mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        // The subject as the reference: its length and POS.
+        let text_sr = text(SamSpec::parse("SR"));
+        let lines: Vec<&str> = text_sr.lines().collect();
+        assert_eq!(
+            lines[1],
+            format!("@SQ\tSN:Subject_1\tLN:{length}"),
+            "{start}"
+        );
+        let fields: Vec<&str> = lines[3].split('\t').collect();
+        let pos = (start + 1).to_string();
+        assert_eq!(fields[2..6], ["Subject_1", pos.as_str(), "255", "8H12M40H"]);
+        // The subject as the target: its clips.
+        let text_default = text(SamSpec::default());
+        let fields: Vec<&str> = text_default.lines().nth(3).unwrap().split('\t').collect();
+        assert_eq!(fields[3], "9", "{start}");
+        assert_eq!(fields[5], format!("{start}H12M88H"), "{start}");
+    }
+}
+
 /// A subject whose Bioseq the scope finds as a query reads that query's letters for SEQ; the
 /// other subjects and the query row read the run's own letters (`FoundLetters`, one adapter of
 /// BLASTN's and TBLASTX's SAM, review 1 of X7-2b, B2-B2).
@@ -858,7 +934,7 @@ fn db_id(text: &str) -> ParsedSeqId {
 }
 
 /// An `SR` reference named by `id`, told apart in `@SQ` by its length `length`.
-fn reference<'a>(length: i32, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
+fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
     SamSequence {
         record: SamId::Subject(SubjectRecord {
             id,
@@ -868,7 +944,7 @@ fn reference<'a>(length: i32, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
         }),
         key,
         index: 0,
-        length: length as u32,
+        length,
     }
 }
 

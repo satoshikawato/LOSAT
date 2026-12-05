@@ -1209,6 +1209,43 @@ impl<S: AsnSource> Input for XmlInput<S> {
         )
     }
 
+    /// `ReadUint4` of a position (`Input::read_unsigned_position`): a number past 2^32 - 1 that
+    /// `wide` does not take is `ReadUint4`'s overflow, whose report names only the line.
+    fn read_unsigned_position(&mut self, wide: impl FnOnce() -> bool) -> R<i64> {
+        step!(self, {
+            let read = self.number(i64::MAX as u64, false);
+            match read {
+                Ok(n) if n > i64::from(u32::MAX) => {
+                    if wide() {
+                        read
+                    } else {
+                        Err(self.number_error(NumberStop::Overflow))
+                    }
+                }
+                read => read,
+            }
+        })
+    }
+
+    /// `ReadInt4` of a Dense-seg start (`Input::read_signed_position`): below `Int4`'s, or past
+    /// 2^31 - 1 where `wide` does not take it, `ReadInt4`'s overflow.
+    fn read_signed_position(&mut self, wide: impl FnOnce() -> bool) -> R<i64> {
+        step!(self, {
+            let read = self.number(i64::MAX as u64, true);
+            match read {
+                Ok(n) if n < i64::from(i32::MIN) => Err(self.number_error(NumberStop::Overflow)),
+                Ok(n) if n > i64::from(i32::MAX) => {
+                    if wide() {
+                        read
+                    } else {
+                        Err(self.number_error(NumberStop::Overflow))
+                    }
+                }
+                read => read,
+            }
+        })
+    }
+
     fn skip_number(&mut self, signed: bool) -> R<()> {
         step!(self, self.skip_digits(signed))
     }

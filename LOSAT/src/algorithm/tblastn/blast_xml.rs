@@ -36,6 +36,7 @@ use super::stage_e_report::{
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ProteinScoringSpec;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names::{self, QueryText};
@@ -106,7 +107,7 @@ pub(super) struct PreparedXml {
     /// By subject index: the names of the subjects with hits.
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
-    subject_lengths: Vec<i32>,
+    subject_lengths: Vec<SubjectPos>,
     /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
     /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
     /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
@@ -279,7 +280,7 @@ pub(super) fn prepare(
         ShownSubjects::Database { reported, .. } => reported.records.len(),
     };
     subject_names.resize_with(count, || None);
-    let mut subject_lengths = vec![0i32; count];
+    let mut subject_lengths: Vec<SubjectPos> = vec![0; count];
     // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
     // answer; a subject set's records are always loaded).
     let every_loaded = crate::report::db_subject::HitLoads::default();
@@ -332,7 +333,7 @@ pub(super) fn prepare(
         )?);
         // The whole record (`-subject_loc` searches part of it).
         subject_lengths[s_idx] =
-            i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
+            SubjectPos::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
     }
     let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
         ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
@@ -736,7 +737,7 @@ impl PreparedXml {
                                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                                 // translated coordinates use three nucleotide letters per
                                 // residue and reverse strand endpoints run in descending order.
-                                let subject_len = i32::try_from(subject_seq.len())?;
+                                let subject_len = SubjectPos::try_from(subject_seq.len())?;
                                 let (s_start, s_end) =
                                     super::stage_e_report::subject_endpoints(hsp, subject_len);
                                 // The rows, without the lower case of the masks (a PSSM query's

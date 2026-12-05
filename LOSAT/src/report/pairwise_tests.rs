@@ -880,6 +880,307 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
     assert!(blastp_text(1431655766).starts_with("Query  1   MRKVL  5\n"));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1597-1626 (quoted at
+// `write_sequence_row`): a row's first and last positions on a line are printed in decimal and
+// the start column is as wide as the HSP's largest zero-based end. The Sbjct positions of a
+// subject of 2^31 letters or more (Owner Q-D2T-LONGSEQ=A, 2026-11-30; Q-LS-OUT=A) are their
+// values, not the Int4 or TSeqPos wraps: at 2^31, 2^32-1, 2^32 and 2^33+5, on a BLASTN row of
+// letters (both strands) and a TBLASTN row of codons (a plus frame and frame -1).
+#[test]
+fn sbjct_positions_past_int4_are_their_values() {
+    let text = |write: &dyn Fn(&mut Vec<u8>) -> io::Result<()>| {
+        let mut output = Vec::new();
+        write(&mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    // The three rows of one line: the query's from 1 to 5, the middle line, the subject's from
+    // `from` to `to`, in a start column of `width` digits.
+    let rows = |letters: &str, middle: &str, from: usize, to: usize, width: usize| {
+        format!(
+            "Query  {:<width$}  {letters}  5\n{:pad$}{middle}\nSbjct  {from:<width$}  {letters}  {to}\n\n",
+            1,
+            "",
+            pad = 7 + width + 2
+        )
+    };
+    let blastn_config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    let starts: &[usize] = {
+        #[cfg(target_pointer_width = "64")]
+        {
+            &[1usize << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5]
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            &[1usize << 31, usize::MAX - 14]
+        }
+    };
+    for &start in starts {
+        let width = digit_count(start + 14 - 1);
+        assert_eq!(width, 10, "{start}");
+        for minus in [false, true] {
+            let (s_start, s_end) = if minus {
+                (start + 4, start)
+            } else {
+                (start, start + 4)
+            };
+            let hit = Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                query_frame: if minus { -1 } else { 1 },
+                gap_info: None,
+                ..make_hit()
+            };
+            assert_eq!(
+                text(&|out| write_alignment_with_sequences(
+                    out,
+                    &hit,
+                    "ACGTA",
+                    "ACGTA",
+                    Default::default(),
+                    None,
+                    &blastn_config,
+                    &PlainRows,
+                )),
+                rows("ACGTA", "|||||", s_start, s_end, digit_count(start + 4 - 1)),
+                "blastn subject {s_start}..{s_end}"
+            );
+        }
+        // The plus frame whose codons start at `start` (+1 at 3k+1, +2 at 3k+2, +3 at 3k+3), and
+        // frame -1 of a record that ends at `start + 14`.
+        let plus_frame = ((start - 1) % 3 + 1) as i8;
+        for frame in [plus_frame, -1] {
+            let (s_start, s_end) = if frame < 0 {
+                (start + 14, start)
+            } else {
+                (start, start + 14)
+            };
+            let mut hit = PairwiseHit::from(Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                gap_info: None,
+                ..make_hit()
+            });
+            hit.query_seq = Some("MRKVL".to_string());
+            hit.subject_seq = Some("MRKVL".to_string());
+            hit.query_frame = None;
+            hit.subject_frame = Some(frame);
+            // The frame's record ends at the HSP's last nucleotide on its strand.
+            hit.subject_length = Some(start + 14);
+            assert_eq!(
+                text(&|out| write_tblastn_alignment(out, &hit, None, &PairwiseConfig::default())),
+                rows("MRKVL", "MRKVL", s_start, s_end, width),
+                "tblastn subject {s_start}..{s_end}"
+            );
+        }
+    }
+}
+
+// The Sbjct rows of NCBI's outfmt 0 of the probes N5 and N6 (ls/probe_rvD/out/
+// ncbi.N5.f0.out, ncbi.N6.f0.out; the same in both): subject s8's letters 51..=650.
+const S8_SBJCT: [&str; 10] = [
+    "Sbjct  51          TAGCATATCCGGATTTAATCAATGTATATCCTACCCTCGCCGTAGGTAATCTAGCGTTTA  110",
+    "Sbjct  111         AGAGAAGTCCCAAGCTCATAAAAACAGGAAGATGCCGAGTTACTATAACAGAAGACATTA  170",
+    "Sbjct  171         TCTTAACCTGTGAGTCGGAGTAGGCGACAGATTTCCAAAAATTGGAATATGGAAAACAAT  230",
+    "Sbjct  231         GAGGCCTCTATATTCAATTATTACGCGAGCTGGCCTCGACACGCGTCATCAGCGCGCCCA  290",
+    "Sbjct  291         CTCAGATACTAAACAAGGGCTATCAGCATAACCTACCTAGGAATCACGTTCACGTGTGCG  350",
+    "Sbjct  351         ACGCGCTCTCTCGACAATTAGGTTTGGCTGGCTGTCTTCCTACCTGCGAGGGCTGTAAAA  410",
+    "Sbjct  411         TCCCTGATACGCCTTATGCCAGTTACATCTGGCTTCTATCGAGACCTTCCTCGCTTTATC  470",
+    "Sbjct  471         CAACGTCGCCGGCAAGGATCGAGCTAACGTCCTGACTTCATGCCGAATCTCTGGTCCTCG  530",
+    "Sbjct  531         GCGGTCGATATGACTTCCAGCCTACCAACAAAGCTCGGGCCCCGTTGAGTCAATAATGAT  590",
+    "Sbjct  591         GCCTACTGTCCAGGGATTTAAGTTGCCATCAACTGTCTCTAGGATCGTCGTTTTGCACAA  650",
+];
+// The Sbjct rows of NCBI's outfmt 0 of the minus-strand probes N5m and N6m (ls/probe_13f/out/
+// ncbi.N5m.f0.out, ncbi.N6m.f0.out; the same in both): subject s8's reverse complement 650..=51.
+const S8_MINUS_SBJCT: [&str; 10] = [
+    "Sbjct  650         TTGTGCAAAACGACGATCCTAGAGACAGTTGATGGCAACTTAAATCCCTGGACAGTAGGC  591",
+    "Sbjct  590         ATCATTATTGACTCAACGGGGCCCGAGCTTTGTTGGTAGGCTGGAAGTCATATCGACCGC  531",
+    "Sbjct  530         CGAGGACCAGAGATTCGGCATGAAGTCAGGACGTTAGCTCGATCCTTGCCGGCGACGTTG  471",
+    "Sbjct  470         GATAAAGCGAGGAAGGTCTCGATAGAAGCCAGATGTAACTGGCATAAGGCGTATCAGGGA  411",
+    "Sbjct  410         TTTTACAGCCCTCGCAGGTAGGAAGACAGCCAGCCAAACCTAATTGTCGAGAGAGCGCGT  351",
+    "Sbjct  350         CGCACACGTGAACGTGATTCCTAGGTAGGTTATGCTGATAGCCCTTGTTTAGTATCTGAG  291",
+    "Sbjct  290         TGGGCGCGCTGATGACGCGTGTCGAGGCCAGCTCGCGTAATAATTGAATATAGAGGCCTC  231",
+    "Sbjct  230         ATTGTTTTCCATATTCCAATTTTTGGAAATCTGTCGCCTACTCCGACTCACAGGTTAAGA  171",
+    "Sbjct  170         TAATGTCTTCTGTTATAGTAACTCGGCATCTTCCTGTTTTTATGAGCTTGGGACTTCTCT  111",
+    "Sbjct  110         TAAACGCTAGATTACCTACGGCGAGGGTAGGATATACATTGATTAAATCCGGATATGCTA  51",
+];
+// The Query rows of N5: 600 columns from 2147483601, past the query (`-`).
+const N5_QUERY: [&str; 10] = [
+    "Query  2147483601  ------------------------------------------------------------  -2147483636",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+];
+// The Query rows of N6: 600 columns from 2147483049, past the query (`-`).
+const N6_QUERY: [&str; 10] = [
+    "Query  2147483049  ------------------------------------------------------------  2147483108",
+    "Query  2147483109  ------------------------------------------------------------  2147483168",
+    "Query  2147483169  ------------------------------------------------------------  2147483228",
+    "Query  2147483229  ------------------------------------------------------------  2147483288",
+    "Query  2147483289  ------------------------------------------------------------  2147483348",
+    "Query  2147483349  ------------------------------------------------------------  2147483408",
+    "Query  2147483409  ------------------------------------------------------------  2147483468",
+    "Query  2147483469  ------------------------------------------------------------  2147483528",
+    "Query  2147483529  ------------------------------------------------------------  2147483588",
+    "Query  2147483589  ------------------------------------------------------------  -2147483648",
+];
+// The Query rows of N1 and N2 (ncbi.N1.f0.out, ncbi.N2.f0.out): mq1's letters 1..=600.
+const MQ1_QUERY: [&str; 10] = [
+    "Query  1           TTCCCCCAGTATCTCGTCCTCGAATGTAGATCGATCTAGCCCTCCAAACTTATACGATGC  60",
+    "Query  61          TCACTGTCGTACCTAAACGCCTCCGTCGAGCAGAAGCTTGTTTGACAGTTCGCGAGCCTG  120",
+    "Query  121         TATTGAGGTCGTGTCGTTCTGCGAGGCCGTCTGTAACAGCTCGTTGCAAGAAATGGGCAT  180",
+    "Query  181         TCGTGCCTTTCGGCGTTCTTCACTAAGTAGAGAGTGCCATAAGCGCTATCCATCGGGACC  240",
+    "Query  241         GAACCCAATCGCCGAGTCGCACTACTACTACCTGGGATAGCCAGGGATTAAGCGGGATGC  300",
+    "Query  301         CAGTTCCTACCGCATAACCCGAGCTCAATTACCGTCTAGCCTCATCCCTCCGCACCCTTA  360",
+    "Query  361         CGGGTCAAATAGCAGCGGAGCGACGTCGGCTAAGCCATAGGTCCAAACCCGGAATATAGT  420",
+    "Query  421         TTGGGAGCAACGGAGGCCTTAGATAAGTTTGCAGTCAGTTGAAAACTCTAAAGCCAATGC  480",
+    "Query  481         CGCTAGCTTAAGGGCGAAAGTTCGTCGTGGCTGCCGCCGACTCAGTAATATTAAACACGC  540",
+    "Query  541         ACGGCCAAGACGTGATGTGCGCAGCCTTCGCGAAGCCTAAGGGCGAGAGTCCACATTTTG  600",
+];
+
+/// The rows of an HSP of 600 columns at line length 60: each line's Query row, a middle line of
+/// 79 spaces (no column matches) and its Sbjct row, then a blank line.
+fn rows_of_600(query: &[&str], sbjct: &[impl AsRef<str>]) -> String {
+    query
+        .iter()
+        .zip(sbjct)
+        .map(|(query, sbjct)| format!("{query}\n{:79}\n{}\n\n", "", sbjct.as_ref()))
+        .collect()
+}
+
+/// The letters of the rows `rows` (their columns 20 to 79).
+fn row_letters(rows: &[&str]) -> String {
+    rows.iter().map(|row| &row[19..79]).collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1595-1627 (quoted at
+// `write_sequence_row`) and c++/src/objtools/alnmgr/alnvec.cpp:199-405 (`AlnMap::aln_seq_string`):
+// a query row that ends at 2^31 or past it keeps NCBI's `int` (Owner Q-LS-OUT=A, 2026-11-30;
+// `AlignRow`). N5's first right edge 2147483600 - 1 + 60 wraps to -2147483637 (printed
+// -2147483636) and every later line's wraps to it again, so it ends where the line before did and
+// its start and end are blank; N6's last end 2147483647 prints -2147483648. A subject row past
+// 2^31 (N1 and N2: query 1..=600) prints its values, where NCBI wraps them as N5's and N6's query.
+// The HSPs come as `blast_formatter` gives an archive's (`Hit` of the rows' true positions).
+#[test]
+fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    let text = |q_start: usize, s_start: usize, query: &str, subject: &str| {
+        let hit = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start,
+            s_end: s_start + 599,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut output = Vec::new();
+        let decoration = &PlainRows;
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            query,
+            subject,
+            Default::default(),
+            None,
+            &config,
+            decoration,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let (gaps, s8) = ("-".repeat(600), row_letters(&S8_SBJCT));
+    let n5 = text(2_147_483_601, 51, &gaps, &s8);
+    assert_eq!(n5, rows_of_600(&N5_QUERY, &S8_SBJCT), "N5");
+    let n6 = text(2_147_483_049, 51, &gaps, &s8);
+    assert_eq!(n6, rows_of_600(&N6_QUERY, &S8_SBJCT), "N6");
+    let mq1 = row_letters(&MQ1_QUERY);
+    for (s_start, last) in [
+        (2_147_483_601, 2_147_484_200usize),
+        (2_147_483_049, 2_147_483_648),
+    ] {
+        let sbjct: Vec<String> = (0..10)
+            .map(|line| {
+                let from = s_start + 60 * line;
+                format!(
+                    "Sbjct  {from:<10}  {gaps60}  {}",
+                    from + 59,
+                    gaps60 = &gaps[..60]
+                )
+            })
+            .collect();
+        assert!(sbjct[9].ends_with(&format!("  {last}")));
+        let rows = text(1, s_start, &mq1, &gaps);
+        assert_eq!(
+            rows,
+            rows_of_600(&MQ1_QUERY, &sbjct),
+            "subject from {s_start}"
+        );
+    }
+    // An archive's HSP on the minus strand (`blast_formatter`: query frame -1) whose query row
+    // ends past 2^31 (probes N5m and N6m, ls/probe_13f/out/ncbi.N5m.f0.out and ncbi.N6m.f0.out):
+    // the Dense-seg made again has the archive's starts (the query's counted from its 64-bit end,
+    // not from its wrapped `int`), and `write_alignment_with_sequences` matches NCBI's rows.
+    let s8_minus = row_letters(&S8_MINUS_SBJCT);
+    for (q_start, expected_query, label) in [
+        (2_147_483_601usize, &N5_QUERY, "N5m"),
+        (2_147_483_049, &N6_QUERY, "N6m"),
+    ] {
+        let minus = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start: 650,
+            s_end: 51,
+            query_frame: -1,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut segments = crate::report::serial::seqalign::Segments::default();
+        crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
+        assert_eq!(
+            segments.starts(),
+            [(q_start - 1) as crate::core::subject_pos::SubjectPos, 50],
+            "{label} starts"
+        );
+        assert_eq!(segments.lens(), [600], "{label} lens");
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &minus,
+            &gaps,
+            &s8_minus,
+            Default::default(),
+            None,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            rows_of_600(expected_query, &S8_MINUS_SBJCT),
+            "{label}"
+        );
+    }
+}
+
 // `write_buffered` writes every letter once and in order across its buffer's ends, `char`s of
 // two to four bytes included.
 #[test]
@@ -1087,7 +1388,7 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
         let (mut starts, mut lens, mut strands) = (Vec::new(), Vec::new(), Vec::new());
         let mut query = 0;
         for &(subject, len) in &segments {
-            starts.extend([query, subject as i32]);
+            starts.extend([i64::from(query), i64::from(subject as i32)]);
             lens.push(len as i32);
             strands.extend([
                 Strand::Plus,
@@ -1101,7 +1402,7 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
         let (_, right) = rows.line(1, 0, 0, last).unwrap().unwrap();
         let scrn_width = (line_length as u32).wrapping_mul(letters);
         assert_eq!(
-            i64::from(right) + 1,
+            right as i64 + 1,
             ncbi_first_screen_right(&segments, plus, letters, scrn_width) + 1,
             "plus={plus} letters={letters} L={line_length} segments={segments:?}"
         );

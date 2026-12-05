@@ -60,6 +60,7 @@ use super::runtime::BatchResults;
 use crate::algorithm::common::database::TaxdbNotes;
 use crate::algorithm::common::database::TaxonomyRefusal;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names::{self, QueryText};
@@ -1782,7 +1783,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         .get(&first)
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, i32::try_from(subjects[first].placement().length)?);
+                    let hit = XmlHit::of(
+                        names,
+                        i64::from(i32::try_from(subjects[first].placement().length)?),
+                    );
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time.
@@ -1852,13 +1856,13 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                     evalue: seqalign_evalue(hsp.evalue),
                                     query_from,
                                     query_to,
-                                    hit_from: hsp.hsp.s_start + 1 + subject_offset,
-                                    hit_to: hsp.seqalign_ends().1 + subject_offset,
+                                    hit_from: i64::from(hsp.hsp.s_start + 1 + subject_offset),
+                                    hit_to: i64::from(hsp.seqalign_ends().1 + subject_offset),
                                     query_frame: translation_frame(
                                         plus,
-                                        query_from,
-                                        query_to,
-                                        place.length as i32,
+                                        query_from.into(),
+                                        query_to.into(),
+                                        place.length as SubjectPos,
                                     ),
                                     hit_frame: 0,
                                     framed: [true, false],

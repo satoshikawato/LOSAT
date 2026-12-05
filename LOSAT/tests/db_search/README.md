@@ -3558,7 +3558,9 @@ domain hit in batch 1 (`db.dlz.xb.ba.f6.reject`: NCBI writes `dm2`'s sequence fo
 name. `db.dlz.px.dm7.f6c`: the main report's prefetch of one round asks for `px`'s `pdb|2xyz|B` before the domain section
 loads `dm7`'s Bioseq that also holds `pdb|2XYZ|B`, so each shows its own. `db.dlz.xh.ba.f6.reject`: `dm7`'s Bioseq loaded
 in batch 1 answers batch 2's ask of `pc`'s `pdb|2xyz|B` through the domain data source, whose load then throws (NCBI exits
-2); refused by name.
+2); refused by name. The three refusals come at batch 2, after batch 1's report, which NCBI writes too: their
+stdout cells are NCBI's first bytes of the row's own command (`ncbi-first`; for outfmt 5 the XML's head and batch 1's
+iteration).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

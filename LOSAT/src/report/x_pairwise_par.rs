@@ -453,7 +453,7 @@ impl<'h> QueryGroup<'h> {
             .map(|(hit, &shown)| (shown, hit))
             .collect();
         super::db_subject::PairwiseReads {
-            described: described_hits(&described, |own| position[&shown_in[&own]]),
+            described: described_hits(&described, order.len(), |own| position[&shown_in[&own]]),
             aligned: first(&order, reading.shown.alignments).len(),
             hits: order
                 .iter()
@@ -508,6 +508,7 @@ pub(crate) fn writer_reads(
             .collect(),
         described: described_hits(
             &group.described_subjects(reading.shown.descriptions, found_before, joins),
+            group.subject_order.len(),
             |own| position(&shown_in[&own]),
         ),
         aligned: group.aligned(reading.shown.alignments).len(),
@@ -516,17 +517,19 @@ pub(crate) fn writer_reads(
 
 /// The hits of the description lines whose subjects are `described` (`described_subjects`; a
 /// line of psiblast's two-part table may show a subject shown in another subject's hit), `hit_of`
-/// the index of the hit that shows each subject: each hit once, in the order of its first line
-/// (`db_subject::PairwiseReads::described`).
-fn described_hits(described: &[u32], hit_of: impl Fn(u32) -> usize) -> Vec<usize> {
-    let mut hits: Vec<usize> = Vec::new();
-    for &own in described {
-        let hit = hit_of(own);
-        if !hits.contains(&hit) {
-            hits.push(hit);
-        }
-    }
-    hits
+/// the index of the hit that shows each subject, of the group's `hit_count` hits: each hit once,
+/// in the order of its first line (`db_subject::PairwiseReads::described`).
+fn described_hits(
+    described: &[u32],
+    hit_count: usize,
+    hit_of: impl Fn(u32) -> usize,
+) -> Vec<usize> {
+    let mut listed = vec![false; hit_count];
+    described
+        .iter()
+        .map(|&own| hit_of(own))
+        .filter(|&hit| !std::mem::replace(&mut listed[hit], true))
+        .collect()
 }
 
 /// The first `count` subjects of `order` (`-num_descriptions`, `-num_alignments`).

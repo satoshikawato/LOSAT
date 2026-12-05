@@ -1758,6 +1758,84 @@ fn a_mixed_held_call_refuses_a_row_that_an_earlier_rows_blob_answers() {
     assert_eq!(loads.written_holder(3), None);
 }
 
+// Line PS, PS15b-5 (review r4, B6): one report read one by one shows V, whose own record's second
+// line holds U's id; after it the PSSM reads U, which no row shows (beyond `-max_target_seqs`). The
+// held report loads V where it is made, at the epilog, after the PSSM's read, which gives U itself.
+// The other formats of a library call load V's record at the report, so their run's read of U
+// finds V's record and reads its letters: the mixed call refuses that read (`RowBlobs::reorders`,
+// `ShownBy::Order`), which the held report alone reads as U.
+#[test]
+fn a_mixed_held_call_refuses_a_pssm_read_that_a_rows_blob_holds() {
+    let v = DbSequence::of_unrestricted(0);
+    let parsed: Vec<ParsedSubject> = vec![
+        lines(vec![vec![gb("VV000001", 1)], vec![gb("UU000001", 1)]]).in_database(v),
+        sequence(vec![gb("UU000001", 1)], 1),
+    ];
+    let walk = |call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            vec![(
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(0),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(vec![Some(0)]),
+            )],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        after: vec![vec![1]],
+        ..CallReads::default()
+    };
+    let loads = walk(&held);
+    assert_eq!(loads.load(0), HitLoad::Loaded);
+    assert_eq!(loads.read_after(0, 1), None);
+    let loads = walk(&CallReads {
+        mixed: true,
+        ..held
+    });
+    let read = loads.read_after(0, 1).expect("the read is refused");
+    assert_eq!((read.holder(), read.by()), (Some(v), ShownBy::Order));
+}
+
+// Line PS, PS15b-5 (review r4, N-c): a held report's `Hit` whose load throws writes no holder for
+// its subject (`HitLoads::note_own`), where the call makes the report (`make_held`) and where it hands
+// the report on and makes its bytes as that load would give them (`hand_held_on`): another load's
+// holder for the subject (a row's at the report of a mixed call) is no longer written.
+#[test]
+fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
+    let h = DbSequence::of_unrestricted(1);
+    let parsed = [ParsedSubject::new(one_defline(vec![gb("XX000001", 1)]))
+        .unwrap()
+        .found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        ))))];
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.peek_with(&parsed[0], true), HitLoad::Throws);
+    let mut loads = HitLoads::default();
+    let none = std::collections::HashSet::new();
+    loads.note_shown(0, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
+    assert_eq!(loads.written.get(&0), Some(&Some((h, 1))));
+    let mut pending = vec![(HeldKey::Key(0), vec![0])];
+    let mut passed = std::collections::HashSet::new();
+    loads.hand_held_on(
+        &mut pending,
+        Some(RunThrow::every_row(AfterThrow::EndsRun)),
+        &walk,
+        &|key: usize| parsed.get(key),
+        (&none, &mut passed),
+    );
+    assert!(loads.throws.contains_key(&0));
+    assert_eq!(loads.written.get(&0), Some(&None));
+}
+
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
 // to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
 // them then: where neither the scope's cache nor the loader's registrant gives anything for T's

@@ -9192,7 +9192,12 @@ impl HitLoads {
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
-                loads.load_after(before, call, (ended, &mut *walk), &parsed);
+                loads.load_after(
+                    (before, reports[before].0.one_by_one),
+                    (call, &rows),
+                    (ended, &mut *walk),
+                    &parsed,
+                );
                 loads.keep_held(before, walk);
             }
             if ended.get() {
@@ -9473,7 +9478,12 @@ impl HitLoads {
             }
         }
         if let Some(last) = given.checked_sub(1) {
-            loads.load_after(last, call, (ended, &mut *walk), &parsed);
+            loads.load_after(
+                (last, reports[last].0.one_by_one),
+                (call, &rows),
+                (ended, &mut *walk),
+                &parsed,
+            );
             loads.keep_held(last, walk);
         }
         if ended.get() {
@@ -9805,8 +9815,8 @@ impl HitLoads {
     /// loads would give them now, without loading anything: the scope's cache, the loader's
     /// registrant, else the `Hit`'s own lookup ([`ScopeWalk::peek_with`]): another sequence
     /// (`HitLoad::Shown`, refused; its holder is the written one, after the loads `loaded`, as
-    /// `HitLoads::make_held` notes a load's), or the exception of a lookup that throws, after which
-    /// the report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it
+    /// `HitLoads::make_held` notes a load's), or the exception of a lookup that throws (no holder
+    /// written, as `make_held`'s), after which the report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it
     /// gives another sequence and fails the report at the first that throws there.
     fn hand_held_on<'p>(
         &mut self,
@@ -9837,12 +9847,13 @@ impl HitLoads {
                     self.note_shown(key, shown, loaded);
                 }
                 _ => {
+                    // A load that throws writes no holder, as where the call makes the report
+                    // (`make_held`).
+                    self.note_own(key);
                     if let Some(exception) = subject.lookup_throws() {
                         self.throws.insert(key, exception);
                         passed.extend(keys.iter().copied().filter(|&other| other != key));
                         thrown = true;
-                    } else {
-                        self.note_own(key);
                     }
                 }
             }
@@ -9852,24 +9863,35 @@ impl HitLoads {
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
     /// after its loads, unless the run ended (`ended`): each a load by the subject's Seq-align id
-    /// ([`ScopeWalk::load`]), where its batch's prefetch ran found in the scope's cache.
+    /// ([`ScopeWalk::load`]), where its batch's prefetch ran found in the scope's cache. Where the
+    /// report's batch reads one by one (`one_by_one`) in a held call whose other formats load the
+    /// rows' blobs at the report (`CallReads::mixed`, `rows`), which the walk does not load there,
+    /// a read whose Seq-align id such a blob holds finds that blob in their run and not in the held
+    /// report's, unless the walk's read gives it ([`RowBlobs::reorders`]): the two runs read other
+    /// letters, refused (`ShownBy::Order`, `ParsedSubject::pssm_held_reason`), also for a subject
+    /// that no row of the call shows (the PSSM reads beyond `-max_target_seqs`).
     fn load_after<'p>(
         &mut self,
-        report: usize,
-        call: &CallReads,
+        (report, one_by_one): (usize, bool),
+        (call, rows): (&CallReads, &RowBlobs),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) {
         if ended.get() {
             return;
         }
+        let rows = (one_by_one && call.held && call.mixed).then_some(rows);
         for &key in call.after(report) {
             // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
             if call.domain.contains(&key) {
                 continue;
             }
             if let Some(subject) = parsed(key) {
-                if let HitLoad::Shown(shown) = walk.read(subject) {
+                let answer = walk.read(subject);
+                if let Some(holder) = rows.and_then(|rows| rows.reorders(subject, answer, walk)) {
+                    self.after_shown
+                        .insert((report, key), ShownInstead::unlined(holder, ShownBy::Order));
+                } else if let HitLoad::Shown(shown) = answer {
                     self.after_shown.insert((report, key), shown);
                 }
             }

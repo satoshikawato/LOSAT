@@ -932,6 +932,36 @@ pub(crate) fn x_archive_dust() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_ARCHDUST"))
 }
 
+// No NCBI counterpart: counters (with the `xstats` feature) of the queries whose archive masks the
+// reports took from the search (`x_archive_dust_count`), and of the DUST masks among them that the
+// batches kept apart (`DustApart`), for the line at exit; they change no value.
+static X_ARCHDUST_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_ARCHDUST_APART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// EXPERIMENT (LOSAT_X_ARCHDUST): counts (with the `xstats` feature) a report call whose BLAST
+/// archive reads the masks of its `queries` queries that the search made, `apart` of them DUST
+/// masks that the batches kept apart (`DustApart`).
+// No NCBI counterpart: adds to counters; it does not change any value NCBI computes.
+pub(crate) fn x_archive_dust_count(queries: usize, apart: usize) {
+    crate::utils::xstats::add(&X_ARCHDUST_QUERIES, queries as u64);
+    crate::utils::xstats::add(&X_ARCHDUST_APART, apart as u64);
+}
+
+/// LOSAT_X_ARCHDUST: with LOSAT_X_STATS, the `[X_STATS] ARCHDUST queries=N apart=M` line at exit
+/// (only when N is not zero): the queries whose archive masks the search made, and the DUST masks
+/// among them that the batches kept apart; none with `LOSAT_X_ARCHDUST=0`.
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
+pub(crate) fn x_archive_dust_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let queries = X_ARCHDUST_QUERIES.load(std::sync::atomic::Ordering::Relaxed);
+    let apart = X_ARCHDUST_APART.load(std::sync::atomic::Ordering::Relaxed);
+    if queries > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] ARCHDUST queries={queries} apart={apart}");
+    }
+}
+
 /// EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks of a batch's queries that the batch's masks
 /// do not hold as they are, because the lower case (`-lcase_masking`) or the repeat search's
 /// hits (`-filtering_db`) joined them: the query's index in the batch and its DUST masks, by

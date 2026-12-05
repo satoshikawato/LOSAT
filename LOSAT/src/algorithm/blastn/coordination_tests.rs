@@ -379,7 +379,17 @@ fn the_kept_dust_masks_are_the_dust_masks_made_again() {
         &["-dust", "no", "-lcase_masking"][..],
         &["-dust", "10 32 1", "-lcase_masking"][..],
     ] {
-        let args = blastn_args(words);
+        let mut args = blastn_args(words);
+        // The run reads `-dust` where NCBI's filtering handler reads it (`resolve_dust`, run.rs),
+        // after the parser; without it `args.dust` keeps its default (20 64 1).
+        args.resolve_dust().unwrap();
+        let given = words.iter().skip_while(|word| **word != "-dust").nth(1);
+        let expected = match given {
+            Some(&"no") => None,
+            Some(_) => Some((10, 32, 1)),
+            None => Some((20, 64, 1)),
+        };
+        assert_eq!(args.dust.params(), expected, "{words:?}");
         for threads in [1, 2] {
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
                 let (masks, hits, apart) = query_masks(&args, &letters[..], &mut [], pool, true)

@@ -3366,6 +3366,8 @@ Rebuilding less:
   without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads;
   `tests/archive_dust.rs` compares the archives with `=0`'s: `-query_loc`, several batches, a batch with no valid
   context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
+  With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N apart=M` at exit: the queries whose
+  archive masks the search made, and the DUST masks kept apart among them; no line with `=0`.
   Evidence (callgrind Ir, 1 thread, release build of dev 87a4172fe1 with and without the change, line WUX-3a):
   BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects, outfmt 11 <Ir> -> <Ir> (x<Ir>); outfmt 6
   <Ir>; `=0` <Ir>. Max RSS of the outfmt 11 run <RSS> -> <RSS> KiB (max of 3).

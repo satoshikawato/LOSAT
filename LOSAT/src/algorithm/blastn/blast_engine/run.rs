@@ -10599,6 +10599,12 @@ fn write_reports_untimed(
     // of each query, or where the lower case or the repeat hits joined them its DUST masks,
     // `BatchResults::dust_apart`); with `=0` they are made again here, for every query.
     let x_kept = x_archive_dust();
+    if x_kept && output_formats.contains(&BlastnOutputFormat::Archive) {
+        super::super::coordination::x_archive_dust_count(
+            query_records.len(),
+            results.dust_apart.len(),
+        );
+    }
     let archive_dust = if output_formats.contains(&BlastnOutputFormat::Archive) && !x_kept {
         match &args.window_masker {
             Some(window_masker) => {

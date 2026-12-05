@@ -19,7 +19,10 @@
 //! the reports do not stream: the batches' kept masks are joined run-wide). That the kept masks
 //! are the DUST masks made again, query by query, is the unit test
 //! `the_kept_dust_masks_are_the_dust_masks_made_again` (`coordination_tests.rs`); that the
-//! archive's bytes equal NCBI's is the business of the outfmt 11 fixtures.
+//! archive's bytes equal NCBI's is the business of the outfmt 11 fixtures. With the `xstats`
+//! feature (`cargo test --all-features`) the `[X_STATS] ARCHDUST queries=N apart=M` line shows
+//! that the default took the search's masks (N > 0, and M > 0 where the lower case or the repeat
+//! hits joined them) and that `=0` did not (no line).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -29,6 +32,7 @@ mod temp_support;
 use temp_support::worker_log_if_unset;
 
 const OFF: (&str, &str) = ("LOSAT_X_ARCHDUST", "0");
+const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
 /// Variables of a run (name, value).
 type Env = [(&'static str, &'static str)];
@@ -120,6 +124,16 @@ fn blastn(args: &[&str], env: &[(&str, &str)], out: Option<&Path>) -> Run {
         archive,
         stderr: output.stderr,
     }
+}
+
+/// The counts of the `[X_STATS] ARCHDUST queries=N apart=M` line of `stderr`; `None` when it has
+/// none.
+fn archdust_counts(stderr: &[u8]) -> Option<(u64, u64)> {
+    String::from_utf8_lossy(stderr).lines().find_map(|line| {
+        let counts = line.strip_prefix("[X_STATS] ARCHDUST queries=")?;
+        let (queries, apart) = counts.split_once(" apart=")?;
+        Some((queries.parse().ok()?, apart.parse().ok()?))
+    })
 }
 
 #[test]
@@ -291,6 +305,10 @@ fn the_archive_does_not_depend_on_the_switch() {
     ];
     let out = dir.join("archive.asn");
     for (label, query, options, env) in cases {
+        // The batches keep DUST masks apart where the lower case or the repeat hits join them;
+        // WindowMasker's masks are the batch's masks as they are.
+        let joined = !options.contains(&"-window_masker_db")
+            && (options.contains(&lcase) || options.contains(&"-filtering_db"));
         let mut args = vec!["-query", query, "-subject", subject];
         args.extend(options);
         let mut sinks = vec![None];
@@ -311,6 +329,19 @@ fn the_archive_does_not_depend_on_the_switch() {
             let archive = String::from_utf8_lossy(&on.archive);
             assert!(archive.contains("LCaseMask"), "{what}: no masks");
             assert!(on == off, "{what}: the archive differs from =0's");
+            if cfg!(feature = "xstats") {
+                let stats_on: Vec<(&str, &str)> = env.iter().copied().chain([STATS]).collect();
+                let stats_off: Vec<(&str, &str)> = off_env.iter().copied().chain([STATS]).collect();
+                let (queries, apart) = archdust_counts(&blastn(&args, &stats_on, sink).stderr)
+                    .unwrap_or_else(|| panic!("{what}: no [X_STATS] ARCHDUST line"));
+                assert!(queries > 0, "{what}: queries={queries}");
+                assert_eq!(apart > 0, joined, "{what}: apart={apart}");
+                assert_eq!(
+                    archdust_counts(&blastn(&args, &stats_off, sink).stderr),
+                    None,
+                    "{what}: =0 took the search's masks"
+                );
+            }
         }
     }
 }

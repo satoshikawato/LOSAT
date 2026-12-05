@@ -8,23 +8,30 @@ name: Auto-merge
 # rulesets are set by the repository owner. Draft pull requests are skipped until they are marked
 # ready; pull requests from forks are never touched. Nor are Dependabot's pull requests into main
 # (its security updates; Owner 2026-12-05, Q-DEPMAIN=A): from the promotion's merge until the
-# release's tag nothing may merge into main but the release documents (RELEASE.md, "Publish"), and
-# main receives dev's dependency updates with each promotion, so the maintainer merges or closes
-# each one. Dependabot's pull requests into dev (its version updates, .github/dependabot.yml) are armed
-# as any other. "Disable auto-merge" on a pull request's page turns it off again.
+# release's tag nothing may merge into main but the release documents (RELEASE.md, "Publish"), so
+# the maintainer merges or closes each one (closes it once dev has the update, which then reaches
+# main with the next promotion). Dependabot's pull requests into dev (its version updates,
+# .github/dependabot.yml) are armed as any other. "Disable auto-merge" on a pull request's page
+# turns it off again.
 #
-# pull_request_target runs this file as it is on the pull request's base branch: a change here
-# reaches pull requests into main when it reaches main with the promotion of dev. A pull request
-# whose auto-merge was armed before then keeps it.
-#
-# The job runs on pull_request_target and does not check out pull-request code.
+# The job runs on pull_request and does not check out pull-request code. It ran on
+# pull_request_target until 2026-12-05: GitHub blocks that event by default in public repositories
+# from 2026-12-02 (changelog of 2026-11-02), and from 2026-12-03 every run of this file on it ended
+# in startup_failure. A pull_request run takes this file from the pull request's merge commit, so a
+# branch made before this change runs the old file, and a Dependabot pull request into main runs
+# main's copy: the Dependabot rule reaches main with the promotion of dev, and a pull request armed
+# before then keeps its auto-merge. GitHub starts no pull_request run while a pull request has a
+# merge conflict: one opened or marked ready with a conflict is armed by hand once the conflict is
+# resolved (`gh pr merge --auto --merge <number>`). The token of a run that Dependabot started is
+# read-only unless the workflow asks for more, as `permissions` below does; its secrets are
+# Dependabot's.
 #
 # With the default github.token the merge is made by github-actions[bot], and GitHub starts no
 # workflow for a push made with that token, so the `push` runs of ci.yml and web.yml on main would
 # not happen. A secret AUTO_MERGE_TOKEN (a token of the repository owner with contents and
 # pull-requests write access to this repository) avoids that: it is used when it exists.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review]
 
 permissions:
@@ -37,7 +44,8 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !(github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main')
+      !(github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     steps:
       - name: Enable auto-merge (merge commit)

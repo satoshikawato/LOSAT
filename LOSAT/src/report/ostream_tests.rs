@@ -1900,6 +1900,24 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
             "{split:?}"
         );
     }
+    // That `Close` ends the run's report stream as a failed write (`note_side_failure`): the run
+    // goes on after NCBI's chain and ends with exit status 6.
+    let mut report = ReportStream::file(
+        Box::new(Writes2(Default::default())),
+        "blastn",
+        Site::Report,
+    );
+    let device = Limited {
+        took: Default::default(),
+        limit: 26_000,
+    };
+    let mut writer = SideFileWriter::new(device, true, Some("BLASTN")).noting(&report);
+    writer.part(&document, &pieces).expect("every piece lands");
+    assert!(writer.finish().expect("Close's chain").is_some());
+    assert_eq!(
+        native(report.end(Ok(()))),
+        (6, "BLAST failed to write output\n".to_string())
+    );
 }
 
 /// A side file of the search whose write fails (`SideFileWriter`) ends the run with "BLAST

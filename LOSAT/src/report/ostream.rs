@@ -3634,10 +3634,14 @@ impl SideFileWriter<std::fs::File> {
     /// The writer of the side file `file`, just opened: NCBI's writes of the report before the side
     /// file are made first.
     pub fn open(file: std::fs::File) -> anyhow::Result<Self> {
-        sync_report()?;
+        // One read of the run's report stream: `sync_report`'s, kept for a failed write.
+        let report = lock(&TIED_REPORT).clone();
+        if let Some(stream) = report.as_ref().and_then(std::sync::Weak::upgrade) {
+            lock(&stream).sync()?;
+        }
         let program = *lock(&RUN_PROGRAM);
         let mut writer = Self::new(file, crate::cli::is_command_line_run(), program);
-        writer.report = lock(&TIED_REPORT).clone();
+        writer.report = report;
         Ok(writer)
     }
 }

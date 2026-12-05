@@ -8367,6 +8367,9 @@ struct LoopBatch<'a> {
     end: usize,
     records: x_query_stream::BatchRecords<'a>,
     input_lengths: std::borrow::Cow<'a, [usize]>,
+    /// Whether the `-query_loc` range skips each of the batch's input records
+    /// (`QueryInput::skipped`): the reader's flags with `Mode::Live`, else `query_input`'s.
+    skipped: std::borrow::Cow<'a, [bool]>,
     searched_lengths: std::borrow::Cow<'a, [usize]>,
     offsets: std::borrow::Cow<'a, [usize]>,
     ordinals: std::borrow::Cow<'a, [usize]>,
@@ -8407,6 +8410,7 @@ fn next_loop_batch<'a>(
                 cut: live.cut,
             },
             input_lengths: std::borrow::Cow::Owned(live.input_lengths),
+            skipped: std::borrow::Cow::Owned(live.skipped),
             searched_lengths: std::borrow::Cow::Owned(live.searched_lengths),
             offsets: std::borrow::Cow::Owned(offsets),
             ordinals: std::borrow::Cow::Owned(live.ordinals),
@@ -8451,6 +8455,7 @@ fn next_loop_batch<'a>(
         input_lengths: std::borrow::Cow::Borrowed(
             &query_input.input_lengths[input_start..input_end],
         ),
+        skipped: std::borrow::Cow::Borrowed(&query_input.skipped[input_start..input_end]),
         searched_lengths: std::borrow::Cow::Borrowed(&lengths[start..end]),
         offsets: std::borrow::Cow::Borrowed(&query_offsets[start..end]),
         ordinals: if query_input.ordinals.len() >= end {
@@ -9015,6 +9020,7 @@ fn run_in_pool(
             end,
             records: mut batch_records,
             input_lengths: batch_input_lengths,
+            skipped: batch_skipped,
             searched_lengths: batch_lengths,
             offsets: batch_offsets,
             ordinals: batch_ordinals,
@@ -9144,7 +9150,7 @@ fn run_in_pool(
         if let Some(scopes) = query_scopes.as_mut() {
             if let Err(refusal) = scopes.add_batch_with_prior(
                 batch_records.input(),
-                &query_input.skipped[input_start..input_end],
+                &batch_skipped,
                 queries.input_before(input_start),
                 start,
             ) {
@@ -9629,11 +9635,7 @@ fn run_in_pool(
                 parsed_shown,
                 &queries,
                 &batch_records,
-                (
-                    &batch_lengths,
-                    &batch_input_lengths,
-                    &query_input.skipped[input_start..input_end],
-                ),
+                (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
                 query_scopes.as_ref(),
                 &batch_scope,

@@ -4915,7 +4915,7 @@ where
 /// `write_pairwise`, TBLASTN `stage_e_report`, TBLASTX `anchored`) read the run's queries, and
 /// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
 /// which none of them reaches (line RG item X7-3 b-6, review B6b L1).
-pub(crate) fn display_id_scope_of<'s>(
+fn display_id_scope_of<'s>(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
     shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
     query: usize,
@@ -4924,6 +4924,37 @@ pub(crate) fn display_id_scope_of<'s>(
         Some(scopes) => scopes.of_query(query),
         None => crate::seqid::relation::QueryFinds::Index(shown.of_query(query)),
     }
+}
+
+/// `refuse_display_ids_of_queries` of BLASTN, BLASTX, TBLASTN and TBLASTX, the one place that
+/// pairs the scope of each query's batch (`display_id_scope_of`: the run's `scopes`, else the
+/// generated ids of `shown`) with the kind of its ids: generated (`Query_N`, only a local display
+/// id can be one) exactly where the run has no scopes. With `-parse_deflines` the run's scopes
+/// hold the queries' own Seq-ids, which any display id can be (rows `db.hr2.dl.*.qz.f0.reject`:
+/// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
+/// the written ones (`parsed`), with no holders placed after them.
+pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
+    queries: std::ops::Range<usize>,
+    reported: impl FnMut(usize) -> Vec<u32>,
+    described: impl FnMut(usize) -> Result<Vec<u32>>,
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
+    (scopes, shown): (
+        Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
+        &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    ),
+    program: &str,
+) -> Result<()> {
+    refuse_display_ids_of_queries(
+        queries,
+        reported,
+        described,
+        (parsed, &[]),
+        oid_of,
+        |query| display_id_scope_of(scopes, shown, query),
+        scopes.is_none(),
+        program,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498

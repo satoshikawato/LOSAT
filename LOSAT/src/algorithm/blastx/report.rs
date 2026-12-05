@@ -1072,20 +1072,13 @@ fn write_pairwise(
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_display_ids_of_queries(
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
             0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            (parsed, &[]),
+            parsed,
             |rank| reported.oid(rank as usize),
-            |q_idx| {
-                crate::algorithm::common::database::display_id_scope_of(
-                    query_scopes,
-                    &scopes,
-                    q_idx,
-                )
-            },
-            true,
+            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }

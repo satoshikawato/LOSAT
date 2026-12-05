@@ -101,7 +101,7 @@ pub(super) fn refuse_anchored_reports(
                         },
                     )
                 });
-                crate::algorithm::common::database::refuse_display_ids_of_queries(
+                crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
                     0..hit_lists.len(),
                     reported_ranks,
                     |q_idx| {
@@ -121,16 +121,9 @@ pub(super) fn refuse_anchored_reports(
                             report.app.name(),
                         )
                     },
-                    (report.database_parsed, &[]),
+                    report.database_parsed,
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| {
-                        crate::algorithm::common::database::display_id_scope_of(
-                            report.query_scopes,
-                            batches,
-                            q_idx,
-                        )
-                    },
-                    true,
+                    (report.query_scopes, &*batches),
                     report.app.name(),
                 )?;
             }

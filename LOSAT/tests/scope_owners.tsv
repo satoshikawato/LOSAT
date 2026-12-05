@@ -104,3 +104,4 @@ not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
+not-a-site	batch_prefetch.prefetches	the batch prefetch's own `prefetches` (common::database::BatchPrefetch: whether PRE_FETCH_SEQS_LIMIT lets a query's batch prefetch run; database.rs's prefetch_runs for LoaderAsk::batch_load); asks nothing	feature/dbid-dlzpdb

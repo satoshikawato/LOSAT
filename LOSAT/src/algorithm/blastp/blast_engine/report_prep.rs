@@ -1903,6 +1903,7 @@ pub(super) fn refuse_unreportable(
                 subject_titles,
                 parsed,
                 is_query,
+                |_| crate::report::query_anchored::SeqKey::Query,
             )?;
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(

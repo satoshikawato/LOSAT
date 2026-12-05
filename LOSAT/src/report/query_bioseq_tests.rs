@@ -809,12 +809,16 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
 }
 
 /// A dropped query's Seq-id that more than one sequence of the database holds, or holds in another
-/// letter case, is refused (`sole_holder`): NCBI's data loader may give another of them
-/// (`tests/db_search/ids/pshare_v5`: `lcl|555` on OIDs 0 and 1, `lcl|abc` on 4 and `lcl|ABC` on
-/// 5); its one holder is given. `DroppedFind::read` takes the ids and title of the definition line
-/// that holds the id and the sequence's letters.
+/// letter case (`tests/db_search/ids/pshare_v5`: `lcl|555` on OIDs 0 and 1, `lcl|abc` on 4 and
+/// `lcl|ABC` on 5): in a run of one query batch, the find is the lookup's first OID, which
+/// `x_GetOid` keeps (`common::database::loader_oid`; the loader compares local string ids in any
+/// letter case; review 36 of line RG item X7-2c, m1); in a run of several, it is refused
+/// (`ScopeDatabase::other_holder`): once another batch's search has loaded the other holder,
+/// NCBI's scope can take it for the id. A sequence that holds the id alone is the find either way.
+/// `DroppedFind::read` takes the ids and title of the definition line that holds the id and the
+/// sequence's letters.
 #[test]
-fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
+fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line() {
     use crate::seqdb::{SeqDb, SeqType};
     let db = SeqDb::open(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -825,7 +829,7 @@ fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
     )
     .unwrap();
     let lookup = db.seqid_lookup().unwrap();
-    let found = |text: &str| {
+    let found = |text: &str, batches: usize| {
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
             seqdb: &db,
@@ -833,20 +837,25 @@ fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
             indexed: None,
             other_database: None,
         }];
-        found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
+        found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
     };
-    assert_eq!(found("gb|FFF00032.1|"), Ok(Some((0, 3))));
-    assert_eq!(found("lcl|zzz"), Ok(None));
-    for text in ["lcl|555", "lcl|abc", "lcl|ABC"] {
-        let refusal = found(text).expect_err(text);
+    for batches in [1, 2] {
+        assert_eq!(found("gb|FFF00032.1|", batches), Ok(Some((0, 3))));
+        assert_eq!(found("lcl|zzz", batches), Ok(None));
+    }
+    for (text, first) in [("lcl|555", 0), ("lcl|abc", 4), ("lcl|ABC", 4)] {
+        assert_eq!(found(text, 1), Ok(Some((0, first))), "{text}");
+    }
+    for (text, other) in [("lcl|555", 1), ("lcl|abc", 5), ("lcl|ABC", 5)] {
+        let refusal = found(text, 2).expect_err(text);
         assert!(
             refusal.starts_with(&format!(
-                "the query {text} has the Seq-id of the database sequence "
-            )) && refusal.contains(
-                ", and another sequence of its database holds the id or one that differs from it \
-                 in letter case alone"
-            ),
+                "the query {text} has the Seq-id of the database sequence {other}, which holds \
+                 the id or one that differs from it in letter case alone, in a run of 2 query \
+                 batches (NCBI BLAST+ can take that sequence for the id once another batch's \
+                 search has found it)"
+            )),
             "{refusal}"
         );
     }
@@ -2969,12 +2978,15 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
 /// `Hit`, `DroppedReport::hit`); with several NCBI's scope can take the two ids for one once
 /// another batch has loaded that sequence (and then shows it for the query; where only the
 /// query's own batch loads it, as in row `q2_mut_then_c`, NCBI shows the caught form), and LOSAT
-/// refuses it in either case. `tests/db_search/ids/pshare_v5` holds `lcl|abc`
+/// refuses it in either case (`Unsure::OtherBatch`). `tests/db_search/ids/pshare_v5` holds `lcl|abc`
 /// (OID 4) and `lcl|ABC` (OID 5); the same with `multidb/pU` (no accession table) in a list
 /// asks the files with the table (`ScopeDatabase::indexed`).
 #[test]
 fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batches() {
-    let refusal_words = ["in another letter case", "query batches"];
+    let refusal_words = [
+        ", which holds the id or one that differs from it in letter case alone",
+        "query batches",
+    ];
     let shared = open_protein_db("ids/pshare_v5");
     let lookup = shared.seqid_lookup().unwrap();
     let found = |text: &str, batches: usize| {
@@ -3056,17 +3068,20 @@ fn db_database(db: &crate::seqdb::SeqDb) -> ScopeDatabase<'_, '_> {
     }
 }
 
-/// `ScopeDatabase::serves` where LOSAT cannot decide (line RG item X7-2c, round fixF12:
-/// deltablast's `-show_domain_hits` asks the domain database for the Seq-align id of each reported
-/// sequence): an id that another sequence holds too, exactly or in another letter case
-/// (`lcl|abc`, `lcl|555` of `ids/pshare_v5`); one that differs in letter case from the id of a
-/// sequence (`lcl|Abc`, asked with `case`; an accession such as `gb|fff00032.1|`, which the
-/// database holds as `gb|FFF00032.1|`, is found by the lookup itself and kept, as the loader
-/// compares accessions in any letter case); one that no sequence holds; a lookup that throws for
-/// the lack of the accession table answers from its files with the table (`indexed`), and is
-/// unsure where there is none, as where the lookup fails or the lookup files do not open.
+/// `ScopeDatabase::serves` of ids that several sequences hold, and where LOSAT cannot decide (line
+/// RG item X7-2c, round fixF12: deltablast's `-show_domain_hits` asks the domain database for the
+/// Seq-align id of each reported sequence). An id that another sequence holds too, exactly or in
+/// another letter case (`lcl|555`, `lcl|abc`, `lcl|ABC` of `ids/pshare_v5`), is the lookup's
+/// first OID, which `x_GetOid` keeps (review 36 of line RG item X7-2c, m1); in a run of several
+/// query batches (`several_batches`) LOSAT is unsure of it (`Unsure::OtherBatch` of the other
+/// holder), as of an id that differs in letter case alone from the id of a sequence (`lcl|Abc`).
+/// An accession such as `gb|fff00032.1|`, which the database holds as `gb|FFF00032.1|`, is found
+/// by the lookup itself and kept, as the loader compares accessions in any letter case; one that
+/// no sequence holds is served by none. A lookup that throws for the lack of the accession table
+/// answers from its files with the table (`indexed`), and is unsure where there is none, as where
+/// the lookup fails or the lookup files do not open.
 #[test]
-fn a_scope_database_serves_one_holder_and_is_unsure_of_shared_ids() {
+fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holders() {
     let shared = open_protein_db("ids/pshare_v5");
     let lookup = shared.seqid_lookup().unwrap();
     let database = ScopeDatabase {
@@ -3076,29 +3091,40 @@ fn a_scope_database_serves_one_holder_and_is_unsure_of_shared_ids() {
         indexed: None,
         other_database: None,
     };
-    let serves = |database: &ScopeDatabase<'_, '_>, text: &str, case: bool| {
-        database.serves(&id(text), case).unwrap()
+    let serves = |database: &ScopeDatabase<'_, '_>, text: &str, several_batches: bool| {
+        database.serves(&id(text), several_batches).unwrap()
     };
-    for case in [false, true] {
-        for text in ["lcl|abc", "lcl|ABC", "lcl|555"] {
-            assert!(
-                matches!(
-                    serves(&database, text, case),
-                    Served::Unsure(Unsure::Shared(_))
-                ),
+    for (text, first, other) in [("lcl|555", 0, 1), ("lcl|abc", 4, 5), ("lcl|ABC", 4, 5)] {
+        assert_eq!(
+            serves(&database, text, false),
+            Served::Kept(first),
+            "{text}"
+        );
+        assert_eq!(
+            serves(&database, text, true),
+            Served::Unsure(Unsure::OtherBatch(other)),
+            "{text}"
+        );
+    }
+    for several_batches in [false, true] {
+        for text in ["gb|FFF00032.1|", "gb|fff00032.1|"] {
+            assert_eq!(
+                serves(&database, text, several_batches),
+                Served::Kept(3),
                 "{text}"
             );
         }
-        for text in ["gb|FFF00032.1|", "gb|fff00032.1|"] {
-            assert_eq!(serves(&database, text, case), Served::Kept(3), "{text}");
-        }
         for text in ["lcl|zzz", "lcl|5555", "gb|FFF00099.1|"] {
-            assert_eq!(serves(&database, text, case), Served::Nothing, "{text}");
+            assert_eq!(
+                serves(&database, text, several_batches),
+                Served::Nothing,
+                "{text}"
+            );
         }
     }
     assert!(matches!(
         serves(&database, "lcl|Abc", true),
-        Served::Unsure(Unsure::CaseVariant(4 | 5))
+        Served::Unsure(Unsure::OtherBatch(4 | 5))
     ));
     assert_eq!(serves(&database, "lcl|Abc", false), Served::Nothing);
     // A list whose lookup throws (`pU` has no accession table): `pP`'s files answer.
@@ -3183,9 +3209,9 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
         indexed: None,
         other_database: None,
     };
-    for case in [false, true] {
+    for several_batches in [false, true] {
         let serves = |database: &ScopeDatabase<'_, '_>, text: &str| {
-            database.serves(&id(text), case).unwrap()
+            database.serves(&id(text), several_batches).unwrap()
         };
         assert_eq!(serves(&main, "lcl|AB000001"), Served::Kept(1));
         assert_eq!(serves(&main, "gb|AB000001|"), Served::Nothing);
@@ -3229,7 +3255,7 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
 }
 
 /// `ScopeDatabase::serves` where the loader's read of the header that its lookup gives posts
-/// NCBI's warning of a UTF8String (`Unsure::Utf8`, the rule of `ListedTitles::loader_shown`;
+/// NCBI's warning of a UTF8String (`Unsure::Utf8`, `common::database::LoaderOid::HeaderUtf8`;
 /// review 36 of line RG item X7-2c, B1, cells `u1.gb.f15` and `u2.lcl.f15`): `dlz/u8dom` is
 /// `x7r/domqid` whose first header (OID 0, `lcl|Query_1`) holds its title as a UTF8String. The
 /// lookup of `lcl|Query_1` (which `x_GetOid` keeps) and of `gb|Query_1|` (which it does not keep:
@@ -3255,20 +3281,29 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         lookup: Some(&utf8_lookup),
         ..plain
     };
-    let serves = |database: &ScopeDatabase<'_, '_>, text: &str, case: bool| {
-        database.serves(&id(text), case).unwrap()
+    let serves = |database: &ScopeDatabase<'_, '_>, text: &str, several_batches: bool| {
+        database.serves(&id(text), several_batches).unwrap()
     };
-    for case in [false, true] {
-        assert_eq!(serves(&plain, "lcl|Query_1", case), Served::Kept(0));
-        assert_eq!(serves(&plain, "gb|Query_1|", case), Served::Nothing);
+    for several_batches in [false, true] {
+        assert_eq!(
+            serves(&plain, "lcl|Query_1", several_batches),
+            Served::Kept(0)
+        );
+        assert_eq!(
+            serves(&plain, "gb|Query_1|", several_batches),
+            Served::Nothing
+        );
         for text in ["lcl|Query_1", "gb|Query_1|"] {
             assert_eq!(
-                serves(&utf8, text, case),
-                Served::Unsure(Unsure::Utf8(0)),
+                serves(&utf8, text, several_batches),
+                Served::Unsure(Unsure::Utf8(crate::seqdb::VolumeRecord::of_one_volume(0))),
                 "{text}"
             );
         }
-        assert_eq!(serves(&utf8, "lcl|myprof", case), Served::Kept(1));
+        assert_eq!(
+            serves(&utf8, "lcl|myprof", several_batches),
+            Served::Kept(1)
+        );
     }
     // The run has posted the warning by the scope's other database, or by this one.
     let posted_db = open_protein_db("x7r/domqid");
@@ -3296,7 +3331,7 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     };
     assert_eq!(
         serves(&other_unposted, "lcl|Query_1", true),
-        Served::Unsure(Unsure::Utf8(0))
+        Served::Unsure(Unsure::Utf8(crate::seqdb::VolumeRecord::of_one_volume(0)))
     );
     let refusal = found_dropped_query(
         &id("gb|Query_1|"),
@@ -3308,10 +3343,10 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     .unwrap_err()
     .to_string();
     for words in [
-        "the query gb|Query_1| has a Seq-id whose lookup gives the domain database (-rpsdb) \
-         sequence 0, whose header holds a UTF8String:",
-        "its data loader reads that header for the id, where NCBI BLAST+ posts its warning of \
-         the UTF8String unless the run has posted it before",
+        "the query gb|Query_1| has a Seq-id for which NCBI BLAST+'s data loader reads the \
+         header of the domain database (-rpsdb) sequence 0, which holds a UTF8String:",
+        "and posts its warning of the UTF8String at that read unless the run has posted it \
+         before",
         "this is not supported by LOSAT's DELTABLAST",
     ] {
         assert!(refusal.contains(words), "{words}: {refusal}");
@@ -3322,7 +3357,7 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     };
     let held = subject("lcl|Query_1");
     let hit = report.hit(&held);
-    assert_eq!(hit, DroppedHit::DomainUtf8(0));
+    assert_eq!(hit, DroppedHit::DomainUtf8(Some(0)));
     assert_eq!(report.hit(&subject("lcl|myprof")), DroppedHit::Domain);
     let refusal = hit
         .refuse(
@@ -3334,8 +3369,9 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         .to_string();
     for words in [
         "database sequence 7 has the Seq-align id of a query of its query batch",
-        "whose lookup in the domain database (-rpsdb) gives its sequence 0, whose header holds a \
-         UTF8String",
+        "for which NCBI BLAST+'s data loader of the domain database (-rpsdb) reads the header \
+         of its sequence 0, which holds a UTF8String",
+        "and posts its warning of the UTF8String there unless the run has posted it before",
         "this is not supported by LOSAT's DELTABLAST",
     ] {
         assert!(refusal.contains(words), "{words}: {refusal}");

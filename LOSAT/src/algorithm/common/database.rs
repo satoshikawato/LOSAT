@@ -13976,6 +13976,127 @@ pub(crate) fn loader_posts_utf8(db: &SeqDb, ordinal: u32, utf8_posted: bool) -> 
     !utf8_posted && db.utf8_string_path(ordinal).is_some()
 }
 
+/// What `CBlastDbDataLoader::x_GetOid` answers for a Seq-id that the scope asks a BLAST database
+/// data loader for ([`loader_oid`]), with the reads on its way that post NCBI's warning of a
+/// UTF8String read for a VisibleString.
+#[derive(Debug)]
+pub(crate) enum LoaderOid {
+    /// The lookup (`CSeqDB::SeqidToOid`) throws: its error.
+    LookupFails(SeqDbError),
+    /// A read of the lookup itself, the version check of an accession in a version 4 database
+    /// (`SeqidLookup::take_utf8`), took a UTF8String in the header of this record while the run
+    /// has not posted the warning: NCBI posts it there, whether the lookup then gives a sequence
+    /// or not (review 36b of line RG item X7-2c, F1). The record need not be a sequence of an
+    /// OID of the database (`SeqDb::record_oid`).
+    LookupUtf8(crate::seqdb::VolumeRecord),
+    /// The lookup gives no sequence: `x_GetOid` returns -1, and the scope asks its next loader.
+    NotFound,
+    /// The header of the lookup's first OID, this record, holds a UTF8String while the run has
+    /// not posted the warning ([`loader_posts_utf8`]): `GetSeqIDs` posts it before the test of
+    /// the ids, whether `x_GetOid` then keeps the sequence or not.
+    HeaderUtf8(crate::seqdb::VolumeRecord),
+    /// `x_GetOid` does not keep the lookup's first OID, this one ([`loader_keeps_header`]): it
+    /// returns -1 and tries no other sequence that the lookup gives (review 36 of line RG item
+    /// X7-2c, m1: cell `s1.lcl.f15`).
+    NotKept(u32),
+    /// `x_GetOid` keeps the lookup's first OID.
+    Kept(KeptOid),
+}
+
+/// The sequence whose OID `x_GetOid` returns ([`LoaderOid::Kept`]): its OID, its place in the
+/// database (`SeqDb::ordinal_of`) and its header.
+#[derive(Debug)]
+pub(crate) struct KeptOid {
+    pub(crate) oid: u32,
+    pub(crate) ordinal: u32,
+    pub(crate) header: KeptHeader,
+}
+
+/// The header of the sequence that `x_GetOid` keeps ([`KeptOid`]).
+#[derive(Debug)]
+pub(crate) enum KeptHeader {
+    /// Parsed Seq-ids: its definition lines, and what the scope gets of its load for the handle's
+    /// Seq-id ([`kept_bioseq`]).
+    Parsed(crate::seqid::DeflineSet, ScopeBioseq),
+    /// No parsed Seq-ids (`gnl|BL_ORD_ID|n`): its definition lines.
+    Ordinal(Vec<crate::seqdb::OrdinalDefline>),
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1462
+/// `CBlastDbDataLoader::x_GetOid` of a fresh loader of `db` (its lookup `lookup`) for the Seq-id
+/// `id` of a handle, whose Seq-id `loader_id` (`report::db_subject::loader_seq_id`,
+/// `ParsedSubject::loader_id`) the test compares: `SeqidToOid` gives the lookup's first OID
+/// alone (`SeqidLookup::seqid_to_oid`: version 5 the first of the key's OIDs in the LMDB files'
+/// order, version 4 the first that the volumes' ISAMs give in order, the search's list's OIDs
+/// only), `GetSeqIDs` reads its header, and the loader keeps that OID where one of its ids
+/// compares equal to `loader_id` ([`loader_keeps_header`]); for parsed Seq-ids, what the scope
+/// then gets of its load ([`kept_bioseq`]). `utf8_posted`: whether the run has posted NCBI's
+/// warning of a UTF8String read (`SeqDb::utf8_posted` of the scope's databases), which the
+/// lookup's own reads ([`LoaderOid::LookupUtf8`]) and the header read
+/// ([`LoaderOid::HeaderUtf8`]) post. The one front end of the loader's rule for the dropped
+/// query's find (`report::query_bioseq::ScopeDatabase::serves`). The ids that the loader's
+/// earlier loads registered (`m_Ids`, which `x_GetOid` answers first) are the caller's. `Err`:
+/// the read of the header fails.
+pub(crate) fn loader_oid(
+    db: &SeqDb,
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    id: &crate::seqid::ParsedSeqId,
+    loader_id: &crate::seqid::ParsedSeqId,
+    utf8_posted: bool,
+) -> Result<LoaderOid, SeqDbError> {
+    // A note of an earlier lookup (LOSAT's own lookups of the same files) is not this ask's.
+    let _ = lookup.take_utf8();
+    let found = lookup.seqid_to_oid(id);
+    if let Some(note) = lookup.take_utf8().filter(|_| !utf8_posted) {
+        return Ok(LoaderOid::LookupUtf8(note.at.record()));
+    }
+    let oid = match found {
+        Ok(Some(oid)) => oid,
+        Ok(None) => return Ok(LoaderOid::NotFound),
+        Err(error) => return Ok(LoaderOid::LookupFails(error)),
+    };
+    let ordinal = db.ordinal_of(oid);
+    if let Some(at) = db
+        .location_of(ordinal)
+        .filter(|_| loader_posts_utf8(db, ordinal, utf8_posted))
+    {
+        return Ok(LoaderOid::HeaderUtf8(at.record()));
+    }
+    let header = db.read_header(ordinal)?;
+    if !loader_keeps_header(&header, loader_id) {
+        return Ok(LoaderOid::NotKept(oid));
+    }
+    let header = match header {
+        crate::seqdb::SequenceHeader::Parsed(set) => {
+            let read = kept_bioseq(&set, ordinal, loader_id);
+            KeptHeader::Parsed(set, read)
+        }
+        crate::seqdb::SequenceHeader::Ordinal(lines) => KeptHeader::Ordinal(lines),
+    };
+    Ok(LoaderOid::Kept(KeptOid {
+        oid,
+        ordinal,
+        header,
+    }))
+}
+
+/// Whether one of the ids of `header` (`GetSeqIDs`, as [`loader_keeps_header`] reads them) is of
+/// the Seq-id handle whose key is `key` (`seqid::mask_handle::mask_handle_key`): a load of that
+/// sequence registers the handle for it (`CCachedSequence::RegisterIds`).
+pub(crate) fn header_holds_handle(header: &crate::seqdb::SequenceHeader, key: &[u8]) -> bool {
+    let of = |id: &crate::seqid::ParsedSeqId| {
+        crate::seqid::mask_handle::with_handle_key(id, |held| held == key).unwrap_or(false)
+    };
+    match header {
+        crate::seqdb::SequenceHeader::Parsed(set) => set.ids().any(of),
+        crate::seqdb::SequenceHeader::Ordinal(lines) => {
+            lines.iter().any(|line| of(&bl_ord_id(line.bl_ord_id)))
+        }
+    }
+}
+
 /// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).
 fn holds_loader_id<'a>(
     mut ids: impl Iterator<Item = &'a crate::seqid::ParsedSeqId>,

@@ -1558,19 +1558,21 @@ pub(crate) fn check(
 /// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
 /// LOSAT refuses a query that the scope finds (`Err` with the refusal). The database sequence that
 /// a loader serves is the query's Bioseq in its report (`DroppedFind`): LOSAT gives it
-/// (`Ok(Some)`: the index of its database in `databases` and its OID) where no other sequence of
-/// that database holds the id (`sole_holder`), and refuses it otherwise; a query that no loader
-/// serves is `Ok(None)`. With several searched batches (`batches`), LOSAT also refuses a query
-/// whose id a sequence of a database holds in another letter case alone (`case_holders`), which
-/// the lookup does not find: NCBI's scope can take the two ids for one once another batch's
-/// prefetch has loaded that sequence, and its report then shows that sequence for the query (probes
-/// `qc_then_other.f15` and `unrel_then_other.f15` of line RG item X7-2c, round fixF12, NCBI
-/// BLAST+ 2.17.0: the query `lcl|myprot` of a run of two psiblast queries shown as the database's
-/// `lcl|MyProt`, whether or not its own report holds that sequence); where no other batch has
-/// loaded it, NCBI writes the report as in one batch (row `db.x72c.ps.q2_mut_then_c.f15`, review
-/// 30 E2-1), and the refusal is an over-refusal (item X7-2g). In a run of one batch the report
-/// shows the query by its Seq-loc id, and the `Hit` of such a sequence is the catch's
-/// (`DroppedReport::hit`).
+/// (`Ok(Some)`: the index of its database in `databases` and its OID), the first OID of the
+/// lookup that `x_GetOid` keeps (`common::database::loader_oid`; where several sequences hold the
+/// id, NCBI tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of review 36 of line RG item
+/// X7-2c, m1); a query that no loader serves is `Ok(None)`. With several searched batches
+/// (`batches`), LOSAT also refuses a query whose id another sequence of a database holds, or holds
+/// in another letter case alone, that the loader does not give for it
+/// (`ScopeDatabase::other_holder`): NCBI's scope can take the two ids for one once another
+/// batch's prefetch has loaded that sequence, and its report then shows that sequence for the
+/// query (probes `qc_then_other.f15` and `unrel_then_other.f15` of line RG item X7-2c, round
+/// fixF12, NCBI BLAST+ 2.17.0: the query `lcl|myprot` of a run of two psiblast queries shown as
+/// the database's `lcl|MyProt`, whether or not its own report holds that sequence); where no
+/// other batch has loaded it, NCBI writes the report as in one batch (row
+/// `db.x72c.ps.q2_mut_then_c.f15`, review 30 E2-1), and the refusal is an over-refusal (item
+/// X7-2g). In a run of one batch the report shows the query by its Seq-loc id, and the `Hit` of
+/// such a sequence is the catch's (`DroppedReport::hit`).
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1588,9 +1590,10 @@ pub(crate) fn check(
 /// manager catches only `CBlobStateException` there, scope_impl.cpp:2160-2173, the BLAST database
 /// loader catches nothing, bdbloader.cpp:230-330) and the formatter's catch writes the query as
 /// one not found (blastxml2_format.cpp:586-594); no row reaches that state. LOSAT also refuses a
-/// query whose lookup gives a sequence whose header holds a UTF8String while the run has not
-/// posted NCBI's warning of it (`Unsure::Utf8`): the loader's read of that header posts it,
-/// whether it keeps the sequence or not. The callers ask for every searched FASTA query of a run
+/// query whose lookup reads a header that holds a UTF8String while the run has not posted NCBI's
+/// warning of it (`Unsure::Utf8`: the version check of the lookup itself, or the read of the
+/// sequence that it gives): the loader's read of that header posts it, whether it keeps the
+/// sequence or not. The callers ask for every searched FASTA query of a run
 /// that writes those reports (`blast_xml2::queries_dropped`) before its search, so a warning that
 /// NCBI posts during the search makes that refusal an over-refusal.
 pub(crate) fn found_dropped_query(
@@ -1623,26 +1626,22 @@ pub(crate) fn found_dropped_query(
         let found = match database.serves(query_id, batches >= 2)? {
             Served::Nothing => continue,
             Served::Kept(oid) => return Ok(Some((index, oid))),
-            Served::Unsure(Unsure::Utf8(oid)) => anyhow::bail!(
-                "the query {id} has a Seq-id whose lookup gives the {sequence} {oid}, whose header \
-                 holds a UTF8String: NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) \
-                 of psiblast's and deltablast's FASTA queries against a database after it drops \
-                 the query from its scope, and its data loader reads that header for the id, \
-                 where NCBI BLAST+ posts its warning of the UTF8String unless the run has posted \
-                 it before; this is not supported by LOSAT's {program}"
+            Served::Unsure(Unsure::Utf8(record)) => anyhow::bail!(
+                "the query {id} has a Seq-id for which NCBI BLAST+'s data loader reads the header \
+                 of {name}, which holds a UTF8String: NCBI BLAST+ makes the XML2 and JSON reports \
+                 (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database \
+                 after it drops the query from its scope, and posts its warning of the UTF8String \
+                 at that read unless the run has posted it before; this is not supported by \
+                 LOSAT's {program}",
+                name = database.record_words(record)
             ),
             Served::Unsure(Unsure::LookupFails) => {
                 format!("a {sequence} (the lookup of the id fails)")
             }
-            Served::Unsure(Unsure::Shared(oid)) => format!(
-                "the {sequence} {oid}, and another sequence of its database holds the id or one \
-                 that differs from it in letter case alone (NCBI BLAST+'s data loader may give \
-                 that sequence)"
-            ),
-            Served::Unsure(Unsure::CaseVariant(oid)) => format!(
-                "the {sequence} {oid} in another letter case, in a run of {batches} query batches \
-                 (NCBI BLAST+ can take the two ids for one once another batch's search has found \
-                 that sequence)"
+            Served::Unsure(Unsure::OtherBatch(oid)) => format!(
+                "the {sequence} {oid}, which holds the id or one that differs from it in letter \
+                 case alone, in a run of {batches} query batches (NCBI BLAST+ can take that \
+                 sequence for the id once another batch's search has found it)"
             ),
             Served::Unsure(Unsure::Unindexed(oid)) => format!(
                 "the {sequence} {oid} (NCBI BLAST+'s lookup of the id fails on a database without \
@@ -1659,31 +1658,11 @@ pub(crate) fn found_dropped_query(
     Ok(None)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
-/// Whether the database sequence `oid` that the lookup of `query_id` gives
-/// (`SeqidLookup::seqid_to_oid`) is the one sequence that the data loader can serve for it: the
-/// lookup of every holder gives it alone (`seqid_to_oids` with `multi`), and no other sequence
-/// holds the id under a key in another letter case (`case_folded_oids`, `case_variant_oids`),
-/// whose Bioseq NCBI's scope may take for the id (`CSeq_id_Mapper` handles, review 2 of line DBID
-/// N2b). `ScopeDatabase::serves` is unsure otherwise (`Unsure::Shared`).
-fn sole_holder(
-    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
-    query_id: &crate::seqid::ParsedSeqId,
-    oid: u32,
-) -> Result<bool, crate::seqdb::SeqDbError> {
-    if lookup.seqid_to_oids(query_id, true)? != [oid] {
-        return Ok(false);
-    }
-    Ok(case_holders(lookup, query_id)?
-        .iter()
-        .all(|&other| other == oid))
-}
-
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
 /// The database sequences that hold `query_id` or an id that differs from it in letter case alone
-/// (`case_folded_oids`, `case_variant_oids`), which NCBI's scope takes for one Seq-id where its
-/// lookup finds the exact id alone (`sole_holder`, `found_dropped_query`).
+/// (`case_folded_oids`, `case_variant_oids`), which NCBI's scope can take for one Seq-id
+/// (`ScopeDatabase::other_holder`, `found_dropped_query`).
 fn case_holders(
     lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
     query_id: &crate::seqid::ParsedSeqId,
@@ -1835,10 +1814,11 @@ pub(crate) enum DroppedHit {
     /// serve a sequence for the id (`ScopeDatabase::serves`), which NCBI's scope shows in its place
     /// once it has dropped the query.
     Domain,
-    /// Refused: as `Domain`, but the domain database's lookup of the Seq-align id gives its
-    /// sequence of this OID, whose header holds a UTF8String while the run has not posted NCBI's
-    /// warning of it (`Unsure::Utf8`): the domain loader's read of that header posts it.
-    DomainUtf8(u32),
+    /// Refused: as `Domain`, but the domain database's lookup of the Seq-align id reads a header
+    /// that holds a UTF8String while the run has not posted NCBI's warning of it (`Unsure::Utf8`):
+    /// the domain loader's read of that header posts it. The OID of that sequence; `None` for a
+    /// record of the lookup's version check that no OID of the database names.
+    DomainUtf8(Option<u32>),
 }
 
 impl DroppedHit {
@@ -1868,16 +1848,19 @@ impl DroppedHit {
                 program,
             )),
             DroppedHit::DomainUtf8(domain) => {
+                let read = domain.map_or_else(
+                    || "a sequence of it that no OID names".to_owned(),
+                    |domain| format!("its sequence {domain}"),
+                );
                 Err(crate::algorithm::common::database::parsed_refusal(
                     oid(),
                     &format!(
                         "has the Seq-align id of a query of its query batch (read with \
-                         -parse_deflines, or generated), whose lookup in the domain database \
-                         (-rpsdb) gives its sequence {domain}, whose header holds a UTF8String: \
-                         with -show_domain_hits, NCBI BLAST+'s data loader of that database reads \
-                         the header for the id once its scope has dropped the query (the XML2 and \
-                         JSON report), where NCBI BLAST+ posts its warning of the UTF8String \
-                         unless the run has posted it before"
+                         -parse_deflines, or generated), for which NCBI BLAST+'s data loader of \
+                         the domain database (-rpsdb) reads the header of {read}, which holds a \
+                         UTF8String: with -show_domain_hits, NCBI BLAST+ makes that read once its \
+                         scope has dropped the query (the XML2 and JSON report), and posts its \
+                         warning of the UTF8String there unless the run has posted it before"
                     ),
                     program,
                 ))
@@ -1998,9 +1981,8 @@ impl DroppedReport<'_> {
     ///   (probes `pz.f15`, `dlb_b_show.pd.f15` of round r35 of X7-2c). Where the domain loader
     ///   serves nothing for the id (`lcl|AB000001` where the domain database's lookup gives its
     ///   `gb|AB000001.1|`, cell `ab2.pd.f15` of review 35 of X7-2c), the scope asks `-db`'s.
-    ///   [`DroppedHit::DomainUtf8`] where the loader's read of the header that its lookup gives
-    ///   posts NCBI's warning of a UTF8String (`Unsure::Utf8`), whether it serves that sequence
-    ///   or not.
+    ///   [`DroppedHit::DomainUtf8`] where the loader's lookup reads a header that posts NCBI's
+    ///   warning of a UTF8String (`Unsure::Utf8`), whether it serves a sequence or not.
     /// - The catch's names ([`DroppedHit::Caught`]) where no lookup found the query (`find` none)
     ///   and the sequence's Seq-align id has an own key of the query's Seq-loc id (an id that
     ///   differs from it in letter case alone, `lcl|MyProt` for the query `lcl|myprot`: the
@@ -2023,7 +2005,9 @@ impl DroppedReport<'_> {
         if let Some(domain) = self.domain {
             match domain.serves(subject.alignment_id(), true) {
                 Ok(Served::Nothing) => {}
-                Ok(Served::Unsure(Unsure::Utf8(oid))) => return DroppedHit::DomainUtf8(oid),
+                Ok(Served::Unsure(Unsure::Utf8(record))) => {
+                    return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
+                }
                 _ => return DroppedHit::Domain,
             }
         }
@@ -2101,113 +2085,168 @@ pub(crate) enum Served {
 }
 
 /// Why [`ScopeDatabase::serves`] cannot decide what the data loader serves ([`Served::Unsure`]),
-/// with the OID of the sequence that NCBI's loader may serve.
+/// with the sequence that NCBI's loader may serve or whose header it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unsure {
     /// The lookup of the id fails, other than for the lack of the accession table, or the
     /// database's lookup files do not open.
     LookupFails,
-    /// The lookup gives this sequence, and another sequence of the database holds the id or one
-    /// that differs from it in letter case alone (`sole_holder`): the loader may give either.
-    Shared(u32),
-    /// No sequence holds the id, but this one holds it in another letter case
-    /// (`case_holders`, asked with `case`), which NCBI's scope can take for one id.
-    CaseVariant(u32),
+    /// In a run of several query batches, this sequence holds an id of the Seq-id's handle (the
+    /// id, or one that differs from it in letter case alone where the handle takes the two for
+    /// one), and the loader does not give it for the Seq-id (`ScopeDatabase::other_holder`): once
+    /// another batch's search has loaded it, NCBI's scope can take it for the id.
+    OtherBatch(u32),
     /// The lookup throws for the lack of the accession table, and this sequence of the files with
     /// the table holds the id, which NCBI's loader gives once the run has loaded it.
     Unindexed(u32),
-    /// The lookup gives this sequence, whose header holds a UTF8String where a VisibleString is
-    /// expected, and the run has not posted NCBI's warning of it
-    /// (`common::database::loader_posts_utf8`, the rule of `ListedTitles::loader_shown`): NCBI's
-    /// loader reads that header before `x_GetOid`'s test of the ids and posts the warning there,
-    /// whether it then keeps the sequence or not (cells `u1.gb.f15`, `u2.lcl.f15` of review 36 of
-    /// line RG item X7-2c). LOSAT does not post it there.
-    Utf8(u32),
+    /// The loader's lookup of the id reads this header record, which holds a UTF8String where a
+    /// VisibleString is expected, while the run has not posted NCBI's warning of it: the version
+    /// check of the lookup itself, or the read of the sequence that it gives before `x_GetOid`'s
+    /// test of the ids (`common::database::LoaderOid::LookupUtf8`, `HeaderUtf8`). NCBI posts the
+    /// warning there, whether the loader then serves a sequence or not (review 36 of line RG item
+    /// X7-2c, B1, cells `u1.gb.f15`, `u2.lcl.f15`; review 36b, F1). LOSAT does not post it there.
+    Utf8(crate::seqdb::VolumeRecord),
 }
 
 impl ScopeDatabase<'_, '_> {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
-    /// What this database's data loader serves NCBI's scope for the Seq-id `id`, by the rule of
-    /// the domain loader's answers for reported sequences (`ListedTitles::loader_shown`): the
-    /// lookup of `id` gives a sequence (`SeqidLookup::seqid_to_oid`), at its place in the database
-    /// (`SeqDb::ordinal_of`), which `x_GetOid` keeps where one of its ids compares equal to the
-    /// handle's Seq-id (`db_subject::loader_seq_id`, `common::database::loader_keeps_header`), and
-    /// whose Bioseq the scope takes where the definition line that the load builds it of holds
-    /// that id (`common::database::kept_bioseq`). Where no sequence holds the id, `case` asks for
-    /// a sequence that holds it in another letter case alone (`case_holders`). Where the lookup
-    /// throws for the lack of the accession table, its files with the table answer whether a
-    /// sequence holds the id (`indexed`; NCBI's lookup gives such a sequence once the run has
-    /// loaded it). LOSAT is unsure (`Served::Unsure`) where another sequence holds the id
-    /// (`sole_holder`), and where the loader's read of the sequence's header, before its test,
-    /// posts NCBI's warning of a UTF8String (`Unsure::Utf8`). `Err`: the read of the sequence's
-    /// header fails.
+    /// What this database's data loader serves NCBI's scope for the Seq-id `id`: `x_GetOid` of
+    /// the loader (`common::database::loader_oid`: the lookup's first OID, which it keeps where
+    /// one of its ids compares equal to the handle's Seq-id, `db_subject::loader_seq_id`), and
+    /// the scope takes the Bioseq of the kept sequence where the definition line that the load
+    /// builds it of holds that id (`common::database::kept_bioseq`). Where the lookup throws for
+    /// the lack of the accession table, its files with the table answer whether a sequence holds
+    /// the id (`indexed`; NCBI's lookup gives such a sequence once the run has loaded it). In a
+    /// run of several query batches (`several_batches`), LOSAT is unsure where another sequence
+    /// holds an id of the id's handle (`other_holder`). LOSAT is unsure too where the lookup
+    /// fails, and where the loader's lookup reads a header that posts NCBI's warning of a
+    /// UTF8String (`Unsure::Utf8`). `Err`: the read of a sequence's header fails.
     pub(crate) fn serves(
         &self,
         id: &crate::seqid::ParsedSeqId,
-        case: bool,
+        several_batches: bool,
     ) -> Result<Served, crate::seqdb::SeqDbError> {
-        let case_variant = |lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>| {
-            if !case {
-                return Served::Nothing;
-            }
-            match lookup.map(|lookup| case_holders(lookup, id)) {
-                Some(Ok(oids)) => oids.first().map_or(Served::Nothing, |&oid| {
-                    Served::Unsure(Unsure::CaseVariant(oid))
-                }),
-                Some(Err(_)) | None => Served::Unsure(Unsure::LookupFails),
-            }
+        let served = self.served(id, several_batches);
+        // LOSAT's own lookups (`other_holder`, `indexed`) read what NCBI's loader does not: their
+        // notes of a UTF8String read are no post of NCBI's (as at `database_may_hold`).
+        for lookup in [self.lookup, self.indexed].into_iter().flatten() {
+            let _ = lookup.take_utf8();
+        }
+        served
+    }
+
+    /// [`Self::serves`] before LOSAT's own lookups drop their notes.
+    fn served(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        several_batches: bool,
+    ) -> Result<Served, crate::seqdb::SeqDbError> {
+        use crate::algorithm::common::database::{KeptHeader, LoaderOid};
+        let Some(lookup) = self.lookup else {
+            return Ok(Served::Unsure(Unsure::LookupFails));
         };
-        let oid = match self.lookup.map(|lookup| lookup.seqid_to_oid(id)) {
-            Some(Ok(None)) => return Ok(case_variant(self.lookup)),
-            Some(Ok(Some(oid))) => oid,
-            Some(Err(error))
+        // NCBI posts its warning of a UTF8String once per process: by either database of the
+        // scope.
+        let utf8_posted = self.seqdb.utf8_posted()
+            || self.other_database.is_some_and(|other| other.utf8_posted());
+        let loader_id = crate::report::db_subject::loader_seq_id(id);
+        let answer = crate::algorithm::common::database::loader_oid(
+            self.seqdb,
+            lookup,
+            id,
+            &loader_id,
+            utf8_posted,
+        )?;
+        let (holders, served) = match answer {
+            LoaderOid::LookupUtf8(record) | LoaderOid::HeaderUtf8(record) => {
+                return Ok(Served::Unsure(Unsure::Utf8(record)));
+            }
+            LoaderOid::LookupFails(error)
                 if error.ncbi_message().as_deref()
                     == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
             {
-                return Ok(
-                    match self.indexed.map(|indexed| indexed.seqid_to_oids(id, true)) {
-                        Some(Ok(oids)) => match oids.first() {
-                            None => case_variant(self.indexed),
-                            Some(&oid) => Served::Unsure(Unsure::Unindexed(oid)),
-                        },
-                        Some(Err(_)) | None => Served::Unsure(Unsure::LookupFails),
+                let Some(indexed) = self.indexed else {
+                    return Ok(Served::Unsure(Unsure::LookupFails));
+                };
+                match indexed.seqid_to_oids(id, true) {
+                    Ok(oids) => match oids.first() {
+                        None => (indexed, None),
+                        Some(&oid) => return Ok(Served::Unsure(Unsure::Unindexed(oid))),
                     },
-                );
-            }
-            Some(Err(_)) | None => return Ok(Served::Unsure(Unsure::LookupFails)),
-        };
-        match self.lookup.map(|lookup| sole_holder(lookup, id, oid)) {
-            Some(Ok(true)) => {}
-            Some(Ok(false)) => return Ok(Served::Unsure(Unsure::Shared(oid))),
-            Some(Err(_)) | None => return Ok(Served::Unsure(Unsure::LookupFails)),
-        }
-        let ordinal = self.seqdb.ordinal_of(oid);
-        // NCBI's loader reads the header (`GetSeqIDs`) before its test of the ids, and posts its
-        // warning of a UTF8String there where the run has not posted it, by either database of
-        // the scope.
-        let utf8_posted = self.seqdb.utf8_posted()
-            || self.other_database.is_some_and(|other| other.utf8_posted());
-        if crate::algorithm::common::database::loader_posts_utf8(self.seqdb, ordinal, utf8_posted) {
-            return Ok(Served::Unsure(Unsure::Utf8(oid)));
-        }
-        let header = self.seqdb.read_header(ordinal)?;
-        let loader_id = crate::report::db_subject::loader_seq_id(id);
-        if !crate::algorithm::common::database::loader_keeps_header(&header, &loader_id) {
-            return Ok(Served::Nothing);
-        }
-        Ok(match header {
-            crate::seqdb::SequenceHeader::Parsed(set) => {
-                let read =
-                    crate::algorithm::common::database::kept_bioseq(&set, ordinal, &loader_id);
-                if read.bioseq || read.throws {
-                    Served::Kept(oid)
-                } else {
-                    Served::Nothing
+                    Err(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
                 }
             }
-            crate::seqdb::SequenceHeader::Ordinal(_) => Served::Kept(oid),
-        })
+            LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
+            LoaderOid::NotFound | LoaderOid::NotKept(_) => (lookup, None),
+            LoaderOid::Kept(kept) => (
+                lookup,
+                match kept.header {
+                    KeptHeader::Parsed(_, read) => (read.bioseq || read.throws).then_some(kept.oid),
+                    KeptHeader::Ordinal(_) => Some(kept.oid),
+                },
+            ),
+        };
+        if several_batches {
+            if let Some(unsure) = self.other_holder(holders, id, served)? {
+                return Ok(Served::Unsure(unsure));
+            }
+        }
+        Ok(served.map_or(Served::Nothing, Served::Kept))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:382-388
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+    /// The first sequence other than `served` (the one the loader gives for `id`, if any) that
+    /// holds an id of the handle of `id` (`common::database::header_holds_handle`: the id itself,
+    /// or one that differs from it in letter case alone where the handle takes the two for one,
+    /// `seqid::mask_handle::mask_handle_key`), of those that `lookup` gives for `id` and for its
+    /// keys in another letter case (`case_holders`). A load of that sequence registers the id for
+    /// it (`RegisterIds`), which `x_GetOid` answers before its lookup, and NCBI's scope can take
+    /// it for `id` once another batch's search has loaded it (probes `qc_then_other.f15` and
+    /// `unrel_then_other.f15` of line RG item X7-2c, round fixF12). A Seq-id that no pure key
+    /// names (a `giim` id) counts every sequence the lookups give. `Unsure::OtherBatch` of that
+    /// sequence, `Unsure::LookupFails` where those lookups fail; `Err`: the read of a header
+    /// fails.
+    fn other_holder(
+        &self,
+        lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+        id: &crate::seqid::ParsedSeqId,
+        served: Option<u32>,
+    ) -> Result<Option<Unsure>, crate::seqdb::SeqDbError> {
+        let key = crate::seqid::mask_handle::mask_handle_key(id);
+        if matches!(key, Ok(None)) {
+            return Ok(None);
+        }
+        let Ok(oids) = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
+            oids.extend(case_holders(lookup, id)?);
+            Ok(oids)
+        }) else {
+            return Ok(Some(Unsure::LookupFails));
+        };
+        for oid in oids.into_iter().filter(|&oid| Some(oid) != served) {
+            let holds = match &key {
+                Ok(Some(key)) => crate::algorithm::common::database::header_holds_handle(
+                    &self.seqdb.read_header(self.seqdb.ordinal_of(oid))?,
+                    key,
+                ),
+                _ => true,
+            };
+            if holds {
+                return Ok(Some(Unsure::OtherBatch(oid)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// How LOSAT's refusals name the header record `record` of this database: `the <sequence>
+    /// <OID>`, or where no OID names it, `SeqDb::record_name` and the words of its sequences.
+    fn record_words(&self, record: crate::seqdb::VolumeRecord) -> String {
+        match self.seqdb.record_oid(record) {
+            Some(oid) => format!("the {} {oid}", self.sequence),
+            None => format!("{}, a {}", self.seqdb.record_name(record), self.sequence),
+        }
     }
 }
 

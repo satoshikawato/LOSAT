@@ -223,6 +223,7 @@ fn search(joins: bool) -> HeldSearch {
         joins,
         hits: vec![hit(), hit()],
         run: Arc::new(HeldRun::of(&run(&matrix), None, (None, None))),
+        of: HeldOf::Db,
     }
 }
 
@@ -308,7 +309,7 @@ fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
     write_held_report(
         (&mut document, &run),
         (records, std::slice::from_ref(search)),
-        &made,
+        Some((HeldOf::Db, &made)),
         (None, None),
         &mut out,
         |_, _| Ok(()),
@@ -398,7 +399,7 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
     let kept_fewer = write_held_report(
         (&mut writer(Xml2Kind::Single16), &run(&matrix)),
         (&Records::new(), &[search]),
-        &made,
+        Some((HeldOf::Db, &made)),
         (None, None),
         &mut Vec::new(),
         |_, _| Ok(()),
@@ -423,7 +424,7 @@ fn write_kept(
     write_held_report(
         (document, run),
         (&Records::new(), std::slice::from_ref(search)),
-        &made,
+        Some((HeldOf::Db, &made)),
         (None, None),
         out,
         |_, _| Ok(()),
@@ -589,7 +590,7 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
                 write_held_report(
                     (document, &run),
                     (&KeptRecords, std::slice::from_ref(&search)),
-                    &made,
+                    Some((HeldOf::Db, &made)),
                     (None, None),
                     &mut out,
                     |hit, _| {

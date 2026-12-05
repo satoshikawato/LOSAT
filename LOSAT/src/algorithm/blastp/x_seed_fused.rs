@@ -1007,7 +1007,7 @@ struct XCrossCounts {
 pub(crate) fn x_bp_diag_print_timing() {
     if x_bp_diag() {
         use std::sync::atomic::Ordering::Relaxed;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bpdiag: mode={} cells={} batched_hits={} candidates={}",
             x_diag_mode().name(),
             X_DIAG_CELLS.swap(0, Relaxed),
@@ -1023,7 +1023,7 @@ pub(crate) fn x_bp_diag_print_timing() {
         ))]
         if x_bp_ruled(x_diag_mode()) {
             let least = X_BP_RATIO_MIN.swap(u64::MAX, Relaxed);
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TIMING] x_bpmasked: min_hits_per_cell={} tables_masked={} tables_deferred={} hits_per_cell={}-{}",
                 x_bp_masked_min(),
                 X_BP_TABLES[0].swap(0, Relaxed),
@@ -1124,7 +1124,7 @@ pub fn x_bp_hit_bf_print_summary() {
     }
     let subjects = X_HITBF_SUBJECTS.load(std::sync::atomic::Ordering::Relaxed);
     if subjects > 0 {
-        eprintln!("[X_STATS] BPHITBF subjects={subjects}");
+        crate::report::ostream::diag_line!("[X_STATS] BPHITBF subjects={subjects}");
     }
 }
 

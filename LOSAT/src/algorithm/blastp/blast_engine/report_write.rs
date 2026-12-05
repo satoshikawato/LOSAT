@@ -774,9 +774,10 @@ fn write_xml_of<const PHI: bool>(
                 args.xml2_program_type()
                     .is_some_and(crate::report::record::ProgramType::is_iterative),
             ),
-        // A call that writes the run's whole documents makes its held reports itself.
-        made: reports.makes_held_reports().then(|| hit_loads.made()),
+        // Every call makes its held reports where NCBI makes them, with its walk's answers.
+        made: Some(hit_loads.made()),
         held_failure: hit_loads.held_failure(),
+        held_of: reports.held_of(),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -1123,8 +1124,11 @@ pub(super) fn blastp_xml2_run(
 /// The end of psiblast's XML2 or JSON document of kind `kind` after the last round of its last
 /// query (`PrintEpilog`): the held report of that query's rounds (the state that the rounds'
 /// calls handed on, `carry`, `Xml2Carries`, and the `Search`es that they kept, `kept`,
-/// `HeldCarries::take_kept`, made with the epilog's answers `made`), which fails with `failure`
-/// where a `Hit` of it threw there (`HitLoads::held_failure`), then the document's end, with the
+/// `HeldCarries::take_kept`, made with the epilog's answers `made` of `-db`'s walk: the domain
+/// sections' `Hit`s write their kept records, which the domain database's walk checked, and none
+/// of the `-db` `Hit`s loads where a domain section's `Hit` threw, `made` `None` with `failure`),
+/// which fails with `failure` where a `Hit` of it threw there (`HitLoads::held_failure`), then the
+/// document's end, with the
 /// posts of the held report on the run's diagnostics (`write_document_end`). `params` is the
 /// run's (`blastp_xml2_run`).
 pub(super) fn write_xml2_round_end(
@@ -1170,7 +1174,11 @@ pub(super) fn write_xml2_round_end(
             held_report::write_held_report(
                 (document, &run),
                 (&held_report::KeptRecords, &kept),
-                made.unwrap_or(&none),
+                match made {
+                    Some(made) => Some((held_report::HeldOf::Db, made)),
+                    None if failure.is_some() => None,
+                    None => Some((held_report::HeldOf::Db, &none)),
+                },
                 head.flags,
                 &mut buf,
                 |hit, _| {
@@ -1803,6 +1811,7 @@ pub(super) fn write_pairwise(
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
+                report_view.held.found_records(),
             )
             .map_err(crate::cli::NativeError::of_writer)?;
             continue;
@@ -1837,6 +1846,8 @@ pub(super) fn write_pairwise(
                 .map(|sequences| sequences as &dyn crate::report::query_anchored::ReportSequences),
             html_masks.as_deref(),
             hit_loads,
+            // The found queries' records in their subjects' places (line RG item X7-3).
+            report_view.held.found_records(),
         )
         // A subject whose load throws may end the run there (`x_pairwise_par::alignment_end`).
         .map_err(crate::cli::NativeError::of_writer)?;
@@ -1984,6 +1995,7 @@ fn write_phi_window(
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
+                report_view.held.found_records(),
             )
         })
         .map_err(crate::cli::NativeError::of_writer)?;

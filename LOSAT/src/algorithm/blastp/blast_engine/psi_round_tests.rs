@@ -49,12 +49,12 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381 (cited at
-// `BlastpReports::makes_held_reports`).
+// `BlastpReports::held_of`).
 // A deltablast `-show_domain_hits` domain section's XML2 and JSON report is joined by its query's
-// round 1, a later call's result: the section's call holds the report in the documents that the
-// run's calls continue, as a round's call does, and does not make it itself (that call failed with
-// LOSAT's internal error that its held report is never made). The call of the run's whole
-// documents makes its held reports itself.
+// round 1, a later call's result: the section's call continues the documents that the run's
+// calls continue, as a round's call does, and hands its kept `Search`es on to the call that makes
+// the report (that call failed with LOSAT's internal error that its held report is never made);
+// its `Hit`s are the domain database's, whose walk loads them.
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
@@ -91,10 +91,9 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     };
     let reports = section.reports(&batches, &[], scope_records);
     assert!(reports.psi_round.is_none());
-    assert!(!reports.makes_held_reports());
-    let whole = BlastpReports {
-        xml2_carries: None,
-        ..reports
-    };
-    assert!(whole.makes_held_reports());
+    assert!(reports.xml2_carries.is_some());
+    assert_eq!(
+        reports.held_of(),
+        crate::algorithm::blastp::held_report::HeldOf::Domain
+    );
 }

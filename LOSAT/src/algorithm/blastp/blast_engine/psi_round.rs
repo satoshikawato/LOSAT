@@ -707,9 +707,9 @@ fn round_io(
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
-        held: Default::default(),
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
+        follows_section: false,
     }
 }
 
@@ -1081,6 +1081,9 @@ fn write_delta_batch_archive(
 struct DeltaCall<'s> {
     query: usize,
     ordinal: usize,
+    /// The input position of the batch's first query, whose scope the round-1 calls of the batch
+    /// share (`BlastpRanges::shared_batch`).
+    batch_base: usize,
     /// The results that the run formatted before this one's (`search_delta_batch`).
     formatted: usize,
     io: PsiRoundIo,
@@ -1097,6 +1100,7 @@ impl DeltaCall<'_> {
             query_input: &self.query_input,
             subject_placements: &self.call_placements,
             x_ordinal_base: self.ordinal,
+            shared_batch: Some(self.batch_base),
             searched_base: self.query,
             split_search_spaces: None,
         }
@@ -1119,6 +1123,8 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// `-db`, whose loader the scope asks after the domain database's (`DomainResults::scope_next`).
+    scope_next: Option<&'d super::database::BlastpDatabase>,
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
@@ -1139,6 +1145,7 @@ impl DomainCall<'_> {
             query_input: &self.query_input,
             subject_placements: &self.subject_placements,
             x_ordinal_base: self.ordinal,
+            shared_batch: None,
             searched_base: self.query,
             split_search_spaces: None,
         }
@@ -1177,6 +1184,7 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                scope_next: self.scope_next,
             }),
             record_hits: Some(self.record_hits),
         }
@@ -1389,6 +1397,7 @@ fn search_delta_batch(
         let delta_call = |result_index: usize, call_source, call_placements| DeltaCall {
             query,
             ordinal,
+            batch_base: query_input.ordinal(batch_queries.start),
             formatted: round_formatted(index, result_index),
             io: PsiRoundIo {
                 later_subject: result_index > 0,
@@ -1488,6 +1497,8 @@ fn search_delta_batch(
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
+    // `-db`, whose loader the scope asks after a domain loader of its own.
+    let scope_next = delta.scope_domain().and_then(|_| subject_source.database());
     if let Some(domain) = domain_reports.as_ref() {
         for (index, domains) in domains.iter().enumerate() {
             let query = batch_queries.start + index;
@@ -1500,6 +1511,7 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                scope_next,
                 xml2_carries,
                 record_hits,
                 followed: !one_round && !alone,
@@ -1619,11 +1631,12 @@ fn search_delta_batch(
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
-    // The query of the result reported last (`PsiRoundIo::follows_query`).
+    // The query of the result reported last, and whether it was a domain section
+    // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1664,7 +1677,7 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1682,7 +1695,9 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
-        call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
+        let before = reported_query.replace((call.query, false));
+        call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
+        call.io.follows_section = before == Some((call.query, true));
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // With rounds, a batch of several queries ends with its first query's later rounds where
         // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
@@ -1816,13 +1831,12 @@ fn run_queries(
     let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
-    // `Search`es: `held_report::HeldCarries`). psiblast's calls make their held reports from the
-    // kept `Search`es; deltablast's write them into the documents' held reports, as its round 1
-    // calls and domain sections hand theirs on in the documents.
-    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::making(delta.is_none());
-    // The `Hit`s of the XML2 and JSON report held across the calls, which the next query's first
-    // round or the epilog makes (`HitLoads::held_out`, `CallReads::held_in`).
-    let mut held = crate::report::db_subject::HeldCarry::default();
+    // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
+    // of the report held across the calls, which the next query's first result or the epilog makes
+    // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
+    // the run takes and hands them on, deltablast's results of round 1 and its domain sections too
+    // (whose `Hit`s are the domain database's, `HeldOf::Domain`).
+    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
@@ -1945,6 +1959,7 @@ fn run_queries(
                 query_input: &query_input,
                 subject_placements: &subjects.placements,
                 x_ordinal_base: ordinal,
+                shared_batch: None,
                 searched_base: query,
                 split_search_spaces: None,
             };
@@ -2054,19 +2069,16 @@ fn run_queries(
                             round_args.strategy = None;
                             ran_later_round = true;
                         }
-                        let mut io = PsiRoundIo {
-                            held: std::sync::Mutex::new(std::mem::take(&mut held)),
-                            ..round_io(
-                                args,
-                                plan,
-                                &state,
-                                group_first,
-                                false,
-                                cdd_query.as_ref(),
-                                first_round_ancillary.filter(|_| round >= 2),
-                                phi_handle.filter(|_| round > 1),
-                            )
-                        };
+                        let mut io = round_io(
+                            args,
+                            plan,
+                            &state,
+                            group_first,
+                            false,
+                            cdd_query.as_ref(),
+                            first_round_ancillary.filter(|_| round >= 2),
+                            phi_handle.filter(|_| round > 1),
+                        );
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several.
                         io.follows_query = round > 1
@@ -2108,7 +2120,6 @@ fn run_queries(
                             ),
                             super::x_lookup_ahead::XAheadBlock::none(),
                         );
-                        held = std::mem::take(&mut *io.held.lock().expect("the held report"));
                         if let Err(error) = result {
                             return Err(round_call_error(
                                 error,
@@ -2248,11 +2259,16 @@ fn run_queries(
         }
     }
     if epilog {
+        // The `Hit`s of the report that the last call held, which the epilog makes.
+        let held = xml2_carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Db);
+        let domain_held =
+            xml2_carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Domain);
         let ends = RoundEnds {
             rounds: formatted,
             result_sets,
             xml2_carries: &xml2_carries,
             held: &held,
+            domain_held: &domain_held,
             xml_fails_at_end: super::blastp_xml_failing_query(
                 args,
                 outputs,
@@ -2469,10 +2485,37 @@ struct RoundEnds<'a> {
     xml2_carries: &'a crate::algorithm::blastp::held_report::HeldCarries,
     /// The `Hit`s of the report that the last call held, which the epilog makes.
     held: &'a crate::report::db_subject::HeldCarry,
+    /// The domain database's `Hit`s of that report (deltablast's `-show_domain_hits`: its query's
+    /// domain section), which the epilog makes before `held`.
+    domain_held: &'a crate::report::db_subject::HeldCarry,
     /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
     /// that NCBI's XML does not know (`XmlFailingQuery::fails_at_end`: no query of the run made
     /// the report fail before).
     xml_fails_at_end: bool,
+}
+
+/// The loads of the held report's `Hit`s of `held` in `database`'s walk at the rounds' epilog,
+/// checked as a call's (`BlastpDatabase::check_held_in`), with the epilog's reads, and the
+/// exception of the first whose load throws, which fails the report there: the one making of the
+/// domain database's (deltablast's `-show_domain_hits`) and of `-db`'s.
+fn epilog_held_loads(
+    database: &super::database::BlastpDatabase,
+    held: &crate::report::db_subject::HeldCarry,
+) -> Result<(
+    crate::report::db_subject::CallReads,
+    crate::report::db_subject::HitLoads,
+    Option<crate::ncbi_exception::NcbiException>,
+)> {
+    let call = crate::report::db_subject::CallReads {
+        held: true,
+        epilog: true,
+        held_in: held.hits.clone(),
+        ..Default::default()
+    };
+    let loads = database.held_loads((0, None), 0, (held.run, &call));
+    database.check_held_in(&call.held_in, &loads, None)?;
+    let failure = loads.held_failure().cloned();
+    Ok((call, loads, failure))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -2502,21 +2545,25 @@ fn write_round_epilogs(
     // The epilog makes the held report after the last query's `ResetScopeHistory`: its `Hit`s load
     // their subjects in a new scope, and the first whose lookup throws fails the report
     // (`Xml2Document::fail_held`). The first format, where it is one of these documents, writes the
-    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a call's).
+    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a
+    // call's).
     let first_xml2 = outputs
         .formats
         .first()
         .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
+    // The domain section's `Hit`s of the report come first, in the domain database's walk; one
+    // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
+    // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
+    let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
+        Some(side) if !ends.domain_held.hits.is_empty() => {
+            epilog_held_loads(side.database(), ends.domain_held)?.2
+        }
+        _ => None,
+    };
     let (held_failure, held_arrival, held_made) = match subject_source.database() {
+        _ if domain_failure.is_some() => (domain_failure, None, None),
         Some(database) if !ends.held.hits.is_empty() => {
-            let call = crate::report::db_subject::CallReads {
-                held: true,
-                epilog: true,
-                held_in: ends.held.hits.clone(),
-                ..Default::default()
-            };
-            let loads = database.held_loads((0, None), 0, (ends.held.run, &call));
-            database.check_held_in(&call.held_in, &loads)?;
+            let (call, loads, failure) = epilog_held_loads(database, ends.held)?;
             let made = loads.made().first().cloned();
             let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {
@@ -2534,7 +2581,7 @@ fn write_round_epilogs(
                 }
                 None => None,
             };
-            (loads.held_failure().cloned(), arrival, made)
+            (failure, arrival, made)
         }
         _ => (None, None, None),
     };

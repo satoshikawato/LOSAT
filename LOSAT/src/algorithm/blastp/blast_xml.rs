@@ -18,7 +18,7 @@ use super::blast_engine::query_rows::QueryRows;
 use std::sync::Arc;
 
 use super::held_report::{
-    with_head_params, write_held_report, HeldRecord, HeldRecords, HeldRun, HeldSearch,
+    with_head_params, write_held_report, HeldOf, HeldRecord, HeldRecords, HeldRun, HeldSearch,
     HeldSearchHit, KeptRecords,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
@@ -71,17 +71,21 @@ pub(crate) struct BlastpXml<'a> {
     /// loads (`QueryWarnings::held_arrival`).
     pub held_hits: bool,
     /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
-    /// what each `Hit`'s load gave there, where the call makes them all (a call that writes the
-    /// run's whole documents, `BlastpReports::makes_held_reports`): the document keeps the results
-    /// of a held report and writes it where NCBI makes it (`make_kept`). `None`: the call writes
-    /// its results into the document's held report (`StructuredXml::hold_hits`), which the run's
-    /// other calls continue (psiblast's and deltablast's rounds, deltablast's domain sections).
+    /// what each `Hit`'s load gave there (every call's, `BlastpReports::held_of`'s walk): the
+    /// document keeps the results of a held report and writes it where NCBI makes it
+    /// (`make_kept`), or hands them on (`hand_on_kept`). `None` would write the call's results
+    /// into the document's held report (`StructuredXml::hold_hits`), a path that no call takes
+    /// now and that goes with the held texts' bytes.
     pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
     /// The exception of the `Hit` of the held report that the calls before handed on whose load
     /// threw where this call made the report (`db_subject::HitLoads::held_failure`): the report
     /// fails with it (`StructuredXml::fail_held`) after its make, at the first arrival that does
     /// not join it (or the epilog).
     pub held_failure: Option<&'a crate::ncbi_exception::NcbiException>,
+    /// The database whose walk loads the call's `Hit`s of its held reports ([`HeldOf`]): `-db`'s,
+    /// or the domain database's for a deltablast domain section; the answers of `made` are those
+    /// `Hit`s' and those of the kept `Search`es of that database.
+    pub held_of: HeldOf,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -628,10 +632,12 @@ struct KeptSearch<'q> {
     query: XmlQuery<'q>,
 }
 
-/// A kept `Search` where the report is made: the `Search` and its `Hit`s.
+/// A kept `Search` where the report is made: the `Search`, its `Hit`s, and the database whose walk
+/// loads them (`of`, `HeldSearch::of`).
 struct MadeSearch<'c> {
     query: XmlQuery<'c>,
     hits: Vec<MadeHit<'c>>,
+    of: HeldOf,
 }
 
 /// A `Hit` of a kept `Search`: one of the call's (`Call`: its subject, the HSP lists that it shows
@@ -652,6 +658,7 @@ impl<'c> MadeSearch<'c> {
         MadeSearch {
             query: search.xml_query(),
             hits: search.hits.iter().map(MadeHit::Kept).collect(),
+            of: search.of,
         }
     }
 }
@@ -733,6 +740,7 @@ impl MadeRecords<'_> {
             joins: query.joins_held,
             hits,
             run: Arc::clone(run),
+            of: search.of,
         })
     }
 }
@@ -743,6 +751,10 @@ impl<'c> HeldRecords for MadeRecords<'c> {
 
     fn search<'s>(&'s self, search: &'s MadeSearch<'c>) -> (XmlQuery<'s>, &'s [MadeHit<'c>]) {
         (search.query, &search.hits)
+    }
+
+    fn of(&self, search: &MadeSearch<'c>) -> HeldOf {
+        search.of
     }
 
     // The call's checks of its loads (`ListedTitles::check_parsed_reports`, by key) take the loads
@@ -884,6 +896,7 @@ fn make_kept<W: StructuredXml>(
                 .map(|(search, rows)| MadeSearch {
                     query: search.query,
                     hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
+                    of: xml.held_of,
                 }),
         )
         .collect();
@@ -910,7 +923,7 @@ fn make_kept<W: StructuredXml>(
         write_held_report(
             (document, &run),
             (&records, &searches),
-            made,
+            Some((xml.held_of, made)),
             flags,
             buf,
             |hit, written| {
@@ -965,6 +978,7 @@ fn hand_on_kept<W: StructuredXml>(
         let made = MadeSearch {
             query: search.query,
             hits: call_hits(&xml.subjects, hit_list, hit_rows),
+            of: xml.held_of,
         };
         held.push(records.keep(&made, &run, |names, hit| {
             // A held report's reads of the definition lines post nothing (`make_kept`).

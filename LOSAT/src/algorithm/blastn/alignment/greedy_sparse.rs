@@ -275,9 +275,11 @@ pub(super) fn greedy_gapped_alignment_sparse(
         return None;
     }
     if trace_dir {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[GREEDY_DIRECTION] right q_ext={} s_ext={} score={}",
-            q_ext_r, s_ext_r, score_right
+            q_ext_r,
+            s_ext_r,
+            score_right
         );
     }
 
@@ -303,9 +305,11 @@ pub(super) fn greedy_gapped_alignment_sparse(
         return None;
     }
     if trace_dir {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[GREEDY_DIRECTION] left q_ext={} s_ext={} score={}",
-            q_ext_l, s_ext_l, score_left
+            q_ext_l,
+            s_ext_l,
+            score_left
         );
     }
 

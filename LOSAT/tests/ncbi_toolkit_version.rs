@@ -389,23 +389,27 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
 
 // NCBI writes the version to `cout` and never checks it: a full disk drops it, exit status 0
 // (probes `vf_devfull`, `vx_devfull`, `ver_devfull`; rpsbproc 0.5.1 too, line RG item T8b,
-// `rp.txt-version.full`). `/dev/full` is Linux's.
+// `rp.txt-version.full`). LOSAT ends such a run with "BLAST failed to write output", exit status
+// 6, as a search ends at a failed write of its report (line RG's RGCUT-1, Owner 2026-12-04
+// Q-RGCUT=A: a failed run never ends with exit status 0; line RG-T item W2f, PD-LOSAT-CLI-
+// NONSEARCH-DIFFERENCES exception 10). `-version` and `-version-full` are in `cli_smoke`'s
+// `a_version_or_help_that_cannot_be_written_ends_with_status_6`. `/dev/full` is Linux's.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_full_disk_drops_the_version_as_ncbi_does() {
+fn a_version_on_a_full_disk_ends_with_the_text_of_a_failed_write() {
     let dir = scratch("full");
     for (program, ..) in PROGRAMS {
-        for word in ["-version", "-version-full", "-version-full-xml"] {
+        for word in ["-version-full-xml", "-version-full-json"] {
             let full = fs::OpenOptions::new()
                 .write(true)
                 .open("/dev/full")
                 .unwrap();
             let output = run_to(&dir, program, &[word], Stdio::from(full));
-            assert_eq!(output.status.code(), Some(0), "{program} {word}");
-            assert!(
-                output.stderr.is_empty(),
-                "{program} {word}: {}",
-                String::from_utf8_lossy(&output.stderr)
+            assert_eq!(output.status.code(), Some(6), "{program} {word}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "BLAST failed to write output\n",
+                "{program} {word}"
             );
         }
     }

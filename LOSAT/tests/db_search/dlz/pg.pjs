@@ -1,0 +1,23 @@
+{
+  "version": "1.2",
+  "dbname": "pg",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pg.faa",
+  "number-of-letters": 58,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T03:53:00",
+  "number-of-volumes": 1,
+  "bytes-total": 572,
+  "bytes-to-cache": 158,
+  "files": [
+    "pg.phr",
+    "pg.pin",
+    "pg.pnd",
+    "pg.pni",
+    "pg.pog",
+    "pg.psd",
+    "pg.psi",
+    "pg.psq"
+  ]
+}

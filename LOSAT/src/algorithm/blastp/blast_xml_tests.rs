@@ -112,6 +112,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             lists: std::slice::from_ref(&list),
             rows: &rows,
         }],
+        of: HeldOf::Db,
     };
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(&matrix);
@@ -131,7 +132,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             write_held_report(
                 (&mut document, &run),
                 (&records, std::slice::from_ref(search)),
-                &made,
+                Some((HeldOf::Db, &made)),
                 (None, None),
                 &mut out,
                 |_, _| Ok(()),

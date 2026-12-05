@@ -4,9 +4,14 @@
 //! (`report::db_subject::HitLoads::made`), so the record that a `Hit` writes is the one that its
 //! load gives at that point, not at the round that found it. LOSAT keeps each round's `Search`
 //! as its results ([`HeldSearch`]: its `Hit`s' records, rows and HSPs, not the report's bytes) and
-//! writes the report from them with the made report's answers ([`write_held_report`]).
+//! writes the report from them with the made report's answers ([`write_held_report`]). What the
+//! report calls of such a run (psiblast's and deltablast's rounds, deltablast's domain sections,
+//! the experimental block search's blocks) hand from call to call is [`HeldCarries`]: the states
+//! of the documents, the kept `Search`es, and the `Hit`s of the held report, which NCBI loads
+//! where it makes the report.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+//! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 
 use std::sync::Arc;
@@ -21,7 +26,7 @@ use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
 use crate::report::blast_xml2::{HeldHitText, Xml2Run};
-use crate::report::db_subject::{HeldMade, HitLoad, ParsedSubject};
+use crate::report::db_subject::{HeldCarry, HeldMade, HitLoad, ParsedSubject};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::ProgramType;
 use crate::seqdb::DbSequence;
@@ -31,8 +36,9 @@ use crate::seqdb::DbSequence;
 /// query shows (`id`, `title`, `len`), its statistics, message and masks, its result set
 /// (`ResultSet::of_batch`: whether its batch was searched), whether it joins the report of the round before (`joins`,
 /// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), its `Hit`s
-/// in the order of the report, and the run of the call that found it (`run`: a made report's
-/// head is its first `Search`'s, [`with_head_params`]).
+/// in the order of the report, the run of the call that found it (`run`: a made report's head is
+/// its first `Search`'s, [`with_head_params`]), and the database whose walk loads its `Hit`s
+/// (`of`: the made report's answers of that walk are its `Hit`s', [`write_held_report`]).
 pub(crate) struct HeldSearch {
     pub id: Vec<u8>,
     pub title: Vec<u8>,
@@ -44,6 +50,7 @@ pub(crate) struct HeldSearch {
     pub joins: bool,
     pub hits: Vec<HeldSearchHit>,
     pub run: Arc<HeldRun>,
+    pub of: HeldOf,
 }
 
 /// The run of the call that kept a [`HeldSearch`], as the call's documents read it: its
@@ -166,32 +173,53 @@ pub(crate) struct HeldSearchHit {
 }
 
 /// What a run whose reports are written by several calls (psiblast's and deltablast's rounds,
-/// deltablast's domain sections, the experimental block search's blocks) hands from call to call:
-/// the states of its XML2 and JSON documents (`xml2`), and, by the format's place in the run's
-/// outputs, the `Search`es of the held database report that a later call or the rounds' epilog
-/// makes (`take_kept`, `put_kept`), and whether the run's calls make their held reports
-/// (`makes`, `makes_reports`).
+/// deltablast's domain sections, the experimental block search's blocks) hands from call to call,
+/// in the order NCBI's formatter receives their results: the states of its XML2 and JSON documents
+/// (`xml2`), and, by the format's place in the run's outputs, the `Search`es of the held database
+/// report that a later call or the rounds' epilog makes (`take_kept`, `put_kept`), and the `Hit`s
+/// of the report held at the end of the call before (`take_held_hits`, `put_held_hits`), which the
+/// next call whose result is another query's, or the rounds' epilog, loads. One carry for every
+/// call that writes such a report (each of psiblast's rounds, each of deltablast's results of
+/// round 1 and its later rounds, each of deltablast's domain sections): every call keeps its
+/// `Search`es and makes the held report where NCBI makes it, and every held `Hit` is checked
+/// there, in the walk of its database ([`HeldOf`]).
 #[derive(Default)]
 pub(crate) struct HeldCarries {
     pub xml2: crate::report::blast_xml2::Xml2Carries,
     kept: std::sync::Mutex<Vec<Vec<HeldSearch>>>,
-    makes: bool,
+    held: std::sync::Mutex<HeldCarry>,
+    domain: std::sync::Mutex<HeldCarry>,
+}
+
+/// The database whose `Hit`s of a held report a carry holds: `-db`'s (`Db`), or the domain
+/// database's of deltablast's `-show_domain_hits` (`Domain`, its domain sections' `Hit`s, which
+/// NCBI makes with the query's `-db` results in one report, before them; the domain database's
+/// walk loads them, at the next domain section's arrival or the epilog).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HeldOf {
+    #[default]
+    Db,
+    Domain,
 }
 
 impl HeldCarries {
-    /// The carries of a run whose calls make their held reports where `makes` (each call keeps
-    /// its `Search`es and makes them where NCBI makes the report, `BlastpXml::made`), else write
-    /// them into the documents' held reports: one path for every call of a run.
-    pub(crate) fn making(makes: bool) -> Self {
-        HeldCarries {
-            makes,
-            ..Self::default()
+    fn place(&self, of: HeldOf) -> &std::sync::Mutex<HeldCarry> {
+        match of {
+            HeldOf::Db => &self.held,
+            HeldOf::Domain => &self.domain,
         }
     }
 
-    /// Whether the run's calls make their held reports (`making`).
-    pub(crate) fn makes_reports(&self) -> bool {
-        self.makes
+    /// The `Hit`s of database `of` of the held report that the calls before handed on, leaving
+    /// none.
+    pub(crate) fn take_held_hits(&self, of: HeldOf) -> HeldCarry {
+        std::mem::take(&mut *self.place(of).lock().expect("the held report's Hits"))
+    }
+
+    /// Hands the `Hit`s of database `of` of the report held at the call's end, `held`, on to the
+    /// next call.
+    pub(crate) fn put_held_hits(&self, of: HeldOf, held: HeldCarry) {
+        *self.place(of).lock().expect("the held report's Hits") = held;
     }
 
     /// The `Search`es that the calls before kept for the format at `format`, leaving none.
@@ -294,6 +322,10 @@ impl HeldRecords for KeptRecords {
         (search.xml_query(), &search.hits)
     }
 
+    fn of(&self, search: &HeldSearch) -> HeldOf {
+        search.of
+    }
+
     // A `Hit` without an answer writes the record of the call that found it: a run whose formats
     // refuse a lookup that throws loads nothing (`HitLoads::held_unordered`), and a failed
     // report's `Hit`s past the throw load nothing.
@@ -343,6 +375,12 @@ pub(crate) trait HeldRecords {
     /// masks, `XmlQuery::joins_held`), and its `Hit`s in the order of the report.
     fn search<'s>(&'s self, search: &'s Self::Search) -> (XmlQuery<'s>, &'s [Self::Hit]);
 
+    /// The database whose walk loads the `Hit`s of `search` ([`HeldOf`]): `-db`'s, but for a
+    /// deltablast domain section's.
+    fn of(&self, _search: &Self::Search) -> HeldOf {
+        HeldOf::Db
+    }
+
     /// The record that `hit` writes where NCBI makes the report, whose load there gave `answer`
     /// (`HeldMade::answers`; `None` past the answers): [`HeldRecord::of`] for a `Hit` that an
     /// earlier call found, or LOSAT's refusal (the words of `ParsedSubject::fetched`).
@@ -363,9 +401,13 @@ pub(crate) trait HeldRecords {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 /// Writes the held report `searches` (its rounds' `Search`es, in order) through `document` of the
-/// run `run` to `out` where NCBI makes it, with that point's answers `made`
-/// (`HitLoads::made`: by place among the report's `Hit`s, those of every `Search` in order): each
-/// `Hit` the record that its answer gives ([`HeldRecords::record`]) as `records` reads it, its HSPs
+/// run `run` to `out` where NCBI makes it, with that point's answers `made` of the walk that
+/// made it there (`HitLoads::made` of database `of`, [`HeldOf`]: by place among the `Hit`s of the
+/// report's `Search`es of that database, in order; the other database's `Hit`s, and all of them
+/// where no walk made the report there (`None`: its `-db` part, after a domain section's `Hit`
+/// threw), have none, and their own walk refuses an answer that gives another record,
+/// `BlastpDatabase::check_held_in`): each `Hit` the record that its answer gives
+/// ([`HeldRecords::record`]) as `records` reads it, its HSPs
 /// as a round's document writes them (`blast_xml::write_hsp`, with `flags`:
 /// `BlastpXml::query_other_coding` and `BlastpXml::program_type`), after `made_hit` took the `Hit`
 /// (the texts of its lookups, `StructuredXml::hold_hits`). A `Hit` whose lookup throws fails the
@@ -373,27 +415,36 @@ pub(crate) trait HeldRecords {
 pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
     (records, searches): (&R, &[R::Search]),
-    made: &HeldMade,
+    made: Option<(HeldOf, &HeldMade)>,
     flags: (Option<i32>, Option<crate::report::record::ProgramType>),
     out: &mut Vec<u8>,
     mut made_hit: impl FnMut(&R::Hit, &XmlHit<'_>) -> Result<()>,
 ) -> Result<()> {
-    let hits: usize = searches
-        .iter()
-        .map(|search| records.search(search).1.len())
-        .sum();
-    if hits != made.hits.len() {
-        bail!(
-            "the held report keeps {hits} Hits where NCBI makes {}",
-            made.hits.len()
-        );
+    let answered = |search: &R::Search| made.is_some_and(|(of, _)| records.of(search) == of);
+    if let Some((_, made)) = made {
+        let hits: usize = searches
+            .iter()
+            .filter(|search| answered(search))
+            .map(|search| records.search(search).1.len())
+            .sum();
+        if hits != made.hits.len() {
+            bail!(
+                "the held report keeps {hits} Hits where NCBI makes {}",
+                made.hits.len()
+            );
+        }
     }
-    let mut answers = made.answers.iter().copied();
+    let mut answers = made
+        .map_or(&[][..], |(_, made)| made.answers.as_slice())
+        .iter()
+        .copied();
     for search in searches {
         let (query, hits) = records.search(search);
+        let answered = answered(search);
         document.query(run, &query, out, |sink| {
             for hit in hits {
-                let record = records.record(hit, answers.next())?;
+                let answer = if answered { answers.next() } else { None };
+                let record = records.record(hit, answer)?;
                 let (written, rows) = records.hit(hit, record)?;
                 made_hit(hit, &written)?;
                 sink.hit(&written, |hsps| {

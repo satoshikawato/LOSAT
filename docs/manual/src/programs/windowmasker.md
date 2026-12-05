@@ -85,7 +85,7 @@ Warnings about the input, such as a counts file without percentages when a `-t_*
 
 ## Differences from NCBI BLAST+
 
-None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
+None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 
 A line of an `-ids` or `-exclude_ids` file (matched as text, without `-text_match F`) that gives an empty id, such as a line that starts with a space or a tab, or a line `>` or `|`, gets NCBI's error `bad id: ...: ignoring` and is skipped; the rest of the output is NCBI's for the file without that line. NCBI writes the same error and then crashes. See [`windowmasker`: an empty id in `-ids` or `-exclude_ids`](../differences.md#windowmasker-an-empty-id-in--ids-or--exclude_ids).
 

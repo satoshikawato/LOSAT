@@ -7745,9 +7745,9 @@ Scheduling (each value computed by one thread with the original function; order 
   K = 1 one query unit is searched at a time with all the threads, as NCBI searches one query chunk at a time; the
   batch flow keeps K units live under this rule as under `LOSAT_X_BXUNITCAP` alone. A form of #1893 (2026-12-04)
   kept 2K live at K = 1, so that the next unit built its table and scanned beside the batch end of the one before
-  (its redo and traceback, which hold its matches): `-word_size 4` then took 1.10 to 1.27 times the maximum RSS in
-  0.96 to 1.02 of the time (ws node 1, 5 rounds, 14 of 15 cases of 50 to 800 cDNAs x scer_pep at 4 to 32 threads;
-  reports equal to NCBI's in every arm), so the pull request keeps K live. The
+  (its redo and traceback, which hold its matches): `-word_size 4` then took 1.02 to 1.27 times the maximum RSS
+  (1.10 or more in 13 of 15 cases) in 0.96 to 1.02 of the time (ws node 1, 5 rounds, 15 cases of 50 to 800 cDNAs x
+  scer_pep, the yeast proteins or Swiss-Prot at 4 to 32 threads; reports equal to NCBI's in every arm), so the pull request keeps K live. The
   order of the report is the writing order of the units and of the subjects' tasks, as for `LOSAT_X_BXUNITCAP`, so
   reports do not change (`tests/blastx_unit_cap.rs`: 4 threads with the switch on, `=0` and every BLASTX memory switch
   off, several batches, one subject task per batch, a split query, any number of subjects; `tests/blastx_fast_flat.rs`:

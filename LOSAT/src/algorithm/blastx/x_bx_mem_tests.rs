@@ -176,3 +176,17 @@ fn compressed_and_four_letter_tables_keep_one_unit_at_a_time() {
         }
     }
 }
+
+// The capped batch flow keeps K batches live and K places, whatever K is: the call site of
+// `native.rs`'s batch flow passes `flow_bounds(K)` to `x_flow`, so a 2K flow put back there fails here
+// (and `native_reader_batch_tests`' one-at-a-time test, which runs `x_flow` with these bounds).
+#[test]
+fn capped_flow_keeps_k_batches_live_and_k_places() {
+    for k in [1, 2, 3, 8, 64] {
+        let (bound, lookahead, max_live, max_places) = super::flow_bounds(k);
+        assert_eq!(bound, super::flow_bound(k), "K = {k}");
+        assert_eq!(lookahead, 1, "K = {k}");
+        assert_eq!(max_live, k, "K = {k}");
+        assert_eq!(max_places, k, "K = {k}");
+    }
+}

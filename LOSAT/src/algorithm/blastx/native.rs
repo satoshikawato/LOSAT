@@ -2464,7 +2464,7 @@ pub(super) fn run_query_batches(
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
                     // threads, at one place a thread.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
-                        Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
+                        Some(k) => super::search::x_bx_mem::flow_bounds(k),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
                     };
                     let x_ahead =

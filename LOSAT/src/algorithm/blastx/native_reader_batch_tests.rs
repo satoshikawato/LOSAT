@@ -236,9 +236,11 @@ fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first
 }
 
 /// How long a unit of the one-at-a-time tests holds its scan for the next unit, which must not start
-/// before the scan ends: a flow that started it beside the scan would start it within this time, so
-/// those tests fail every time on such a flow (line RG item X-K1, PR #1893 review 2), not only when
-/// the next unit happens to start in a window of a few instructions.
+/// before the scan ends. On a correct flow the next unit cannot start before the search returns, so
+/// the wait always times out and these tests cannot fail on it, however loaded the runner. A flow
+/// that started the next unit beside the scan does so within this time unless the runner delays it by
+/// more: the tests then fail on it, but they can also miss it (never fail a correct flow); they
+/// are not a guarantee against a broken flow (line RG item X-K1, PR #1893 reviews 2 and 3).
 const SCAN_HOLD: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Units of `places` places each, `max_live` and `max_places` as `x_flow`'s: every unit but the last
@@ -346,8 +348,9 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
 }
 
-/// Under the capped flow's bounds at K = 1 (`LOSAT_X_BXW4CAP`'s table: `flow_bound(1) = 4`,
-/// `lookahead = 1`, K = 1 live and K = 1 place), many units of one place with inner pool work
+/// Under the bounds the batch flow's call site passes for the K of `LOSAT_X_BXW4CAP`'s tables
+/// (`x_bx_mem::flow_bounds(W4_UNIT_CAP)`, K = 1: `flow_bound(1) = 4`, a lookahead of 1, 1 live and
+/// 1 place; the call site reads the same function, so 2K batches live there fail this test), many units of one place with inner pool work
 /// (`xitems::x_map`) are searched one at a time: the first `HELD` units hold their batch ends (after
 /// `scan_end`, which gives back the place) for `SCAN_HOLD`, and the next unit does not start during
 /// them, so no unit's table is built or scanned beside another's batch end; every unit is written in
@@ -357,8 +360,13 @@ fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex};
 
+    use super::super::search::x_bx_mem::{flow_bounds, W4_UNIT_CAP};
+
     const UNITS: usize = 12;
     const HELD: usize = 3;
+    // The checks below are those of K = 1 live.
+    assert_eq!(W4_UNIT_CAP, 1);
+    let (bound, lookahead, max_live, max_places) = flow_bounds(W4_UNIT_CAP);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
@@ -428,10 +436,10 @@ fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
             Ok(())
         };
         x_flow(
-            super::super::search::x_bx_mem::flow_bound(1),
-            1,
-            1,
-            1,
+            bound,
+            lookahead,
+            max_live,
+            max_places,
             None,
             &mut read,
             &split,

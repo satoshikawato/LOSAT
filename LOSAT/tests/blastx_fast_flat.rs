@@ -246,7 +246,7 @@ fn the_units_at_a_time_do_not_change_the_report() {
 }
 
 #[test]
-fn k1_overlap_matches_serial_at_1_4_32_threads() {
+fn k1_reports_match_one_thread_at_4_and_32_threads() {
     let dir = temp_dir("k1_threads");
     let subject = fixture("AP027133.faa");
     let db = make_db(&dir, &subject);

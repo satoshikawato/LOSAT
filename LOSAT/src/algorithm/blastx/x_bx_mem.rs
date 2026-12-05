@@ -78,9 +78,10 @@
 //!   keeps K units live with these tables as with the others (`native.rs` `x_flow`), not K more in
 //!   their batch ends: with 2K live at K = 1 (a form of #1893, 2026-12-04) the next unit built its
 //!   table and scanned beside the batch end of the one before (its redo and traceback, which hold
-//!   its matches), and `-word_size 4` took 1.10 to 1.27 times the maximum RSS of K live in 0.96
-//!   to 1.02 of its time (ws node 1, 5 rounds, 14 of 15 cases of 50 to 800 cDNAs at 4 to 32
-//!   threads; the batch ends of 50 cDNAs at 8 threads take 0.07 s of 1.4 s).
+//!   its matches), and `-word_size 4` took 1.02 to 1.27 times the maximum RSS of K live (1.10 or
+//!   more in 13 of 15 cases) in 0.96 to 1.02 of its time (ws node 1, 5 rounds, 15 cases of 50 to
+//!   800 cDNAs x scer_pep, the yeast proteins or Swiss-Prot at 4 to 32 threads; locally, the batch
+//!   ends of 50 cDNAs at 8 threads take 0.07 s of 1.4 s).
 //! - `LOSAT_X_BXCAPFILL[=f]` (built-in f = 4; acts where `LOSAT_X_BXUNITCAP` caps, and for a
 //!   reader batch searched whole, below): the capped units keep the threads busy with few subjects
 //!   too. A capped unit's subjects run as tasks of
@@ -226,7 +227,7 @@ const UNIT_CAP: usize = 8;
 
 /// No NCBI counterpart: the built-in K of `LOSAT_X_BXW4CAP` (units at a time of the tables it
 /// holds, `w4_cap_table`).
-const W4_UNIT_CAP: usize = 1;
+pub(crate) const W4_UNIT_CAP: usize = 1;
 
 /// No NCBI counterpart: subjects per task of a chunk searched with the pool inside under
 /// `LOSAT_X_BXUNITCAP`; 543 subjects make 34 tasks, enough for the threads a chunk is left.
@@ -663,6 +664,16 @@ pub(crate) fn in_capped_batch(pool: &crate::utils::threading::SearchPool<'_>) ->
 /// cap K: four per batch searched at a time.
 pub(crate) fn flow_bound(k: usize) -> usize {
     4 * k
+}
+
+/// No NCBI counterpart: the capped batch flow's bounds at the cap K, in the order `x_flow` takes
+/// them: `flow_bound(k)` batches read and not yet written, a lookahead of one batch, `k` batches
+/// searched at a time and `k` places scanning at a time. Live and places are both K: more live
+/// batches than K would build the next unit's table and scan it beside the batch end of the one
+/// before (its redo and traceback, which hold its matches), as the 2K flow of #1893's first forms
+/// did. The batch flow's call site (`native.rs`) and its test read the bounds from here.
+pub(crate) fn flow_bounds(k: usize) -> (usize, usize, usize, usize) {
+    (flow_bound(k), 1, k, k)
 }
 
 thread_local! {

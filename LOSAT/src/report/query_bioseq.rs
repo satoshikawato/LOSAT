@@ -734,29 +734,22 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331, 2479
-/// Whether `program`'s pairwise report (outfmt 0) writes a reported sequence whose Bioseq the
-/// scope finds as a query from that query's Bioseq (line RG item X7-3: NCBI's formatter reads
-/// the found Bioseq for the description line, the heading, `Length=` and the rows): BLASTP's,
-/// with psiblast's and deltablast's (`report::pairwise::FoundRecords`, which
-/// `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters), and
-/// BLASTN's (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::list`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+/// Whether `program`'s pairwise report (outfmt 0) and query-anchored formats (outfmt 1 to 4)
+/// write a reported sequence whose Bioseq the scope finds as a query from that query's Bioseq
+/// (line RG item X7-3: NCBI's formatter reads the found Bioseq for the description line, the
+/// heading, `Length=` and the rows; in outfmt 1 to 4 `CAlnVec` reads its letters,
+/// `x_FillSeqid` labels its rows by its Seq-ids and a query's own Bioseq takes the query's row):
+/// BLASTP's, with psiblast's, deltablast's and rpsblast's (`report::pairwise::FoundRecords`,
+/// which `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters and own
+/// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too), and BLASTN's
+/// (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::found_at`, which
+/// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
+/// are the pairwise report's.
 fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(program, Program::Blastp | Program::Blastn)
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
-/// Whether `program`'s query-anchored formats (outfmt 1 to 4) write a reported sequence whose
-/// Bioseq the scope finds as a query from that query's Bioseq (line RG item X7-3: NCBI's
-/// `CAlnVec` reads the found Bioseq's letters and `x_FillSeqid` labels its rows by its Seq-ids,
-/// and a query's own Bioseq takes the query's row): BLASTP's, with psiblast's, deltablast's and
-/// rpsblast's (`blastp::blast_engine::anchored::AnchoredSequences`, which reads the found
-/// letters, records and own pairs that `blastp::blast_engine::report_prep::HeldLetters` keeps
-/// for the pairwise report); their description tables are the pairwise report's.
-fn anchored_reads_found(program: crate::blastinput::app::Program) -> bool {
-    use crate::blastinput::app::Program;
-    matches!(program, Program::Blastp)
 }
 
 /// Which finds of a reported database sequence as a query the call's reports may write as the
@@ -928,17 +921,17 @@ impl FoundWriters<'_> {
 
     /// Which finds the writer `writer` of the call writes as the found query (line RG item X7-3,
     /// RG-XT's Q-XT2): the program's rule `finds` narrowed by the writer's family. The pairwise
-    /// report (outfmt 0, also with `-html` and `-show_gis`) writes an own or weak find where the
-    /// program's pairwise writer reads the found query's record for the description line and the
-    /// heading and its letters and length for the rows ([`pairwise_reads_found`]); its
-    /// generated-id finds keep [`PAIRWISE_EFFECT`] ([`Self::writes_found`]). The query-anchored
-    /// formats (outfmt 1 to 4) likewise where the program's anchored rows read the found query's
-    /// Bioseq ([`anchored_reads_found`]; generated-id finds keep [`QUERY_ANCHORED_EFFECT`]). The
-    /// structured reports (X7-2c) keep LOSAT's refusal.
+    /// report (outfmt 0, also with `-html` and `-show_gis`) and the query-anchored formats
+    /// (outfmt 1 to 4) write an own or weak find where the program's writers read the found
+    /// query's record for the description line, the heading and the rows' labels and its letters
+    /// and length for the rows ([`pairwise_reads_found`]); their generated-id finds keep
+    /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
+    /// reports (X7-2c) keep LOSAT's refusal.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
-            FoundWriter::Pairwise if pairwise_reads_found(self.program) => self.finds,
-            FoundWriter::Anchored if anchored_reads_found(self.program) => self.finds,
+            FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
+                self.finds
+            }
             FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
                 WrittenFinds::Refused
             }

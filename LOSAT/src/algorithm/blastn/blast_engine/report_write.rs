@@ -27,14 +27,14 @@ use std::sync::Arc;
 /// Refuses the call, before any format of it is written, when a description line of its outfmt 0
 /// to 4 shows what LOSAT does not write as NCBI (`common::database::refuse_described_lines`), or
 /// when one of its query-anchored reports (outfmt 1 to 4) is a report that NCBI BLAST+ aborts: a
-/// query whose own record is one of the subjects (`-subject`) and a reported database sequence that
-/// NCBI's scope finds as a query of its batch. `rows_of` renders the hits of a range of queries; `pairwise_hits` holds those of every
-/// query when the call made them already.
+/// query whose own record is one of the subjects (`-subject`) or whose own Bioseq NCBI's scope
+/// finds for a reported database sequence. `rows_of` renders the hits of a range of queries;
+/// `pairwise_hits` holds those of every query when the call made them already.
 ///
 /// No NCBI counterpart: the refusal is LOSAT's (PD-LOSAT-NCBI-DEFECTS rule 3); NCBI writes bytes before
 /// the abort that depend on its buffers. It runs once per call, after `subject_titles` is made.
-/// The pairwise report (outfmt 0) writes a found query's record or title where `found` holds one
-/// (`found_records`, line RG item X7-3), as BLASTP's.
+/// The pairwise report and the query-anchored formats (outfmt 0 to 4) write a found query's record
+/// or title where `found` holds one (`found_records`, line RG item X7-3), as BLASTP's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refuse_anchored_reports(
     output_formats: &[BlastnOutputFormat],
@@ -47,13 +47,14 @@ pub(super) fn refuse_anchored_reports(
 ) -> Result<()> {
     // The query-anchored formats (outfmt 1 to 4, line RG T3b), before any format of the call is
     // written, as BLASTP's (`blast_engine::run_call`): a query whose own record is one of the
-    // subjects (`-subject`, `-parse_deflines`) and whose section NCBI BLAST+ aborts on
+    // subjects (`-subject`, `-parse_deflines`) or whose own Bioseq the scope finds for a reported
+    // database sequence (line RG item X7-3) and whose section NCBI BLAST+ aborts on
     // (`pairwise::section_aborts`, PD-LOSAT-NCBI-DEFECTS rule 3), and in outfmt 0 to 4 a reported
-    // database sequence whose display id NCBI's scope finds as a query of its batch
-    // (`common::database::refuse_display_ids_of_queries`, line RG item X7-1): NCBI shows the
-    // query's title in its description line. The Seq-align ids are checked per batch
-    // (`report::query_bioseq::check`). NCBI's bytes before an abort depend on its buffers, so
-    // LOSAT writes none of the call's.
+    // database sequence whose display id NCBI's scope finds as a query of its batch where the
+    // report does not write that query's title or record
+    // (`common::database::refuse_display_ids_of_queries`, line RG item X7-1). The Seq-align ids
+    // are checked per batch (`report::query_bioseq::check`). NCBI's bytes before an abort depend
+    // on its buffers, so LOSAT writes none of the call's.
     let sort = report.formatting.report_sort();
     let rows_of_query = |q_idx: usize| query_rows(pairwise_hits, rows_of, q_idx);
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
@@ -106,12 +107,11 @@ pub(super) fn refuse_anchored_reports(
                     reported_ranks,
                     |q_idx| {
                         let ranks = described(*view, q_idx)?;
-                        if *view != crate::report::pairwise::PairwiseView::Pairwise {
-                            return Ok(ranks);
-                        }
-                        // The pairwise report writes the found query's record or title
-                        // (`found_records`), checked here as a shown title; the subjects whose
-                        // letters are another sequence's (`SubjectLetters::held`) stay refused.
+                        // The pairwise report and the query-anchored formats (whose description
+                        // tables are the pairwise report's) write the found query's record or
+                        // title (`found_records`), checked here as a shown title; the subjects
+                        // whose letters are another sequence's (`SubjectLetters::held`) stay
+                        // refused.
                         crate::algorithm::common::database::pairwise_unshown_ranks(
                             ranks,
                             |rank| report.subjects.held(rank as usize),
@@ -138,46 +138,63 @@ pub(super) fn refuse_anchored_reports(
         }
         _ => None,
     });
+    // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
+    // for a reported sequence (line RG item X7-3, `pairwise::Rows::finds_own`: that sequence's
+    // rows in the query's section are the query's, `anchored::AnchoredSequences`); asked only
+    // where the scope finds some reported sequence.
+    let own_found = report
+        .database_ordinals
+        .filter(|_| report.database_seen.any());
     if let Some(view) = anchored_view {
-        if report.database_reader.is_none() {
-            for (q_idx, record) in report.queries.iter().enumerate() {
-                if record.believed().is_none_or(|ids| ids.shared.is_none()) {
-                    continue;
+        for (q_idx, record) in report.queries.iter().enumerate() {
+            let is_query = |s_idx: u32| match own_found {
+                Some(ordinals) => ordinals
+                    .get(s_idx as usize)
+                    .is_some_and(|&ordinal| report.database_seen.finds_own(q_idx, ordinal)),
+                None => report
+                    .subjects
+                    .records()
+                    .get(s_idx as usize)
+                    .is_some_and(|subject| {
+                        crate::report::query_anchored::subject_is_query_record(record, subject)
+                    }),
+            };
+            let asked = match report.database_ordinals {
+                None => record.believed().is_some_and(|ids| ids.shared.is_some()),
+                Some(_) => {
+                    own_found.is_some()
+                        && reported_subjects(hit_lists, q_idx)
+                            .into_iter()
+                            .any(is_query)
                 }
-                let is_query = |s_idx: u32| {
-                    report
-                        .subjects
-                        .records()
-                        .get(s_idx as usize)
-                        .is_some_and(|subject| {
-                            crate::report::query_anchored::subject_is_query_record(record, subject)
-                        })
-                };
-                let rows = rows_of_query(q_idx)?;
-                let aborts = crate::report::pairwise::section_aborts(
-                    view,
-                    sort,
-                    report.num_alignments,
-                    q_idx,
-                    &rows,
-                    subject_titles,
-                    report.database_parsed,
-                    is_query,
-                    |group| {
-                        crate::report::pairwise::blastn_section_hsps(
-                            report.num_alignments,
-                            group,
-                            (report.database_parsed, None),
-                            is_query,
-                        )
-                    },
-                )?;
-                if aborts {
-                    return Err(crate::report::query_anchored::aborted_section(
-                        record,
-                        report.app.name(),
-                    ));
-                }
+            };
+            if !asked {
+                continue;
+            }
+            let rows = rows_of_query(q_idx)?;
+            let aborts = crate::report::pairwise::section_aborts(
+                view,
+                sort,
+                report.num_alignments,
+                q_idx,
+                &rows,
+                subject_titles,
+                report.database_parsed,
+                is_query,
+                |group| {
+                    crate::report::pairwise::blastn_section_hsps(
+                        report.num_alignments,
+                        group,
+                        (report.database_parsed, None),
+                        is_query,
+                    )
+                },
+            )?;
+            if aborts {
+                return Err(crate::report::query_anchored::aborted_section(
+                    record,
+                    report.app.name(),
+                ));
             }
         }
     }

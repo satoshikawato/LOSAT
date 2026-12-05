@@ -293,13 +293,7 @@ impl BlastpDatabase {
     ) -> Result<()> {
         use crate::report::db_subject::HeldHitCheck;
         for made in loads.made() {
-            let carried_throws = made.thrown.is_some_and(|thrown| {
-                matches!(
-                    made.hits.get(thrown),
-                    Some(crate::report::db_subject::HeldKey::Carried(_))
-                )
-            });
-            if let Some(program) = others_made.filter(|_| carried_throws) {
+            if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
                 anyhow::bail!(
                     "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's \
                      load fails in the report that NCBI BLAST+ makes at the next query's domain \

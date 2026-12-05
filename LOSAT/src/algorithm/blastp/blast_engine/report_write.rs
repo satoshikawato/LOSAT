@@ -776,7 +776,6 @@ fn write_xml_of<const PHI: bool>(
             ),
         // Every call makes its held reports where NCBI makes them, with its walk's answers.
         made: Some(hit_loads.made()),
-        held_failure: hit_loads.held_failure(),
         held_of: reports.held_of(),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
@@ -1167,6 +1166,7 @@ pub(super) fn write_xml2_round_end(
             hits: Vec::new(),
             answers: Vec::new(),
             thrown: None,
+            exception: None,
         };
         let run = head.xml_run();
         let mut texts = Vec::new();

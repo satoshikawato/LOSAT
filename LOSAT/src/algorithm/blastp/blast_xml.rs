@@ -73,15 +73,12 @@ pub(crate) struct BlastpXml<'a> {
     /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
     /// what each `Hit`'s load gave there (every call's, `BlastpReports::held_of`'s walk): the
     /// document keeps the results of a held report and writes it where NCBI makes it
-    /// (`make_kept`), or hands them on (`hand_on_kept`). `None` would write the call's results
+    /// (`make_kept`), or hands them on (`hand_on_kept`); a report whose `Hit` that the calls
+    /// before handed on threw there fails with its exception after its make
+    /// (`HeldMade::failure`, `StructuredXml::fail_held`). `None` would write the call's results
     /// into the document's held report (`StructuredXml::hold_hits`), a path that no call takes
     /// now and that goes with the held texts' bytes.
     pub made: Option<&'a [crate::report::db_subject::HeldMade]>,
-    /// The exception of the `Hit` of the held report that the calls before handed on whose load
-    /// threw where this call made the report (`db_subject::HitLoads::held_failure`): the report
-    /// fails with it (`StructuredXml::fail_held`) after its make, at the first arrival that does
-    /// not join it (or the epilog).
-    pub held_failure: Option<&'a crate::ncbi_exception::NcbiException>,
     /// The database whose walk loads the call's `Hit`s of its held reports ([`HeldOf`]): `-db`'s,
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
     /// `Hit`s' and those of the kept `Search`es of that database.
@@ -343,9 +340,13 @@ fn write_documents<W: StructuredXml>(
     // The `Search`es of the held database report that the call makes itself (`BlastpXml::made`),
     // kept until NCBI makes the report (`make_kept`).
     let mut kept: Vec<KeptSearch<'_>> = Vec::new();
-    // The failure of the held report that the calls before handed on (`BlastpXml::held_failure`),
-    // until the make that applies it.
-    let mut held_failure = xml.held_failure;
+    // The failure of the held report made at the arrival of result `at` (the number of the
+    // results: the epilog), applied after its make (`HeldMade::failure`).
+    let held_failure = |at: usize| {
+        xml.made
+            .and_then(|made| made.iter().find(|made| made.at == at))
+            .and_then(HeldMade::failure)
+    };
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its document (`QueryWarnings`); those of the queries of
         // a PHI-BLAST result's batch before the batch's first result (`XmlResult::warned`).
@@ -396,7 +397,7 @@ fn write_documents<W: StructuredXml>(
                 (hit_lists, &mut *rows),
                 (&subjects, &mut taxdb_printer, warnings.is_some()),
             )?;
-            if let Some(failure) = held_failure.take() {
+            if let Some(failure) = held_failure(q_idx) {
                 document.fail_held(failure.clone());
             }
             document.arrive(
@@ -601,7 +602,7 @@ fn write_documents<W: StructuredXml>(
                 (hit_lists, &mut *rows),
                 (&subjects, &mut taxdb_printer, warnings.is_some()),
             )?;
-            if let Some(failure) = held_failure.take() {
+            if let Some(failure) = held_failure(hit_lists.len()) {
                 document.fail_held(failure.clone());
             }
             document.arrive(
@@ -905,6 +906,7 @@ fn make_kept<W: StructuredXml>(
         hits: Vec::new(),
         answers: Vec::new(),
         thrown: None,
+        exception: None,
     };
     let made = made.iter().find(|made| made.at == at).unwrap_or(&none);
     let records = MadeRecords {

@@ -304,6 +304,7 @@ fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
         hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
         answers,
         thrown: None,
+        exception: None,
     };
     let mut out = Vec::new();
     write_held_report(
@@ -395,6 +396,7 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
         hits: vec![HeldKey::Key(1); 3],
         answers: vec![HitLoad::Loaded; 3],
         thrown: None,
+        exception: None,
     };
     let kept_fewer = write_held_report(
         (&mut writer(Xml2Kind::Single16), &run(&matrix)),
@@ -420,6 +422,7 @@ fn write_kept(
         hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
         answers: vec![HitLoad::Loaded; search.hits.len()],
         thrown: None,
+        exception: None,
     };
     write_held_report(
         (document, run),
@@ -563,6 +566,7 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
         hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
         answers: vec![HitLoad::Loaded; search.hits.len()],
         thrown: None,
+        exception: None,
     };
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         // The keeping call's writer holds the report that it wrote until NCBI makes it.

@@ -124,6 +124,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         hits: vec![HeldKey::Key(0)],
         answers: vec![HitLoad::Loaded],
         thrown: None,
+        exception: None,
     };
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let bytes = |search: &MadeSearch<'_>| {

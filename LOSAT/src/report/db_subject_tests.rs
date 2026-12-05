@@ -1443,8 +1443,11 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             hits: vec![HeldKey::Key(0), HeldKey::Key(1)],
             answers: vec![HitLoad::Throws],
             thrown: Some(0),
+            exception: parsed[0].lookup_throws(),
         }]
     );
+    // A call's own `Hit` fails the report at its names' lookup: no failure after the make.
+    assert!(loads.made()[0].failure().is_none() && loads.held_failure().is_none());
     // Not held (blastp): the run ends at the `Hit`, before query 1's prefetch, and before query
     // 0's PSSM.
     let written = walk(reports(), &CallReads::default());
@@ -1512,6 +1515,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.carried(0), HitLoad::Throws);
     assert!(loads.carried_thrown(0).is_some());
     assert_eq!(loads.held_failure(), loads.carried_thrown(0));
+    assert_eq!(loads.made()[0].failure(), loads.carried_thrown(0));
     assert_eq!(loads.carried(1), HitLoad::Loaded);
     assert!(!loads.reaches(0) && loads.prefetches(0));
     // The query whose arrival threw makes no PSSM.
@@ -1530,6 +1534,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             hits: vec![HeldKey::Carried(0), HeldKey::Carried(1), HeldKey::Key(3)],
             answers: vec![HitLoad::Throws],
             thrown: Some(0),
+            exception: parsed[0].lookup_throws(),
         }]
     );
     assert_eq!(loads.load(3), HitLoad::Unread);

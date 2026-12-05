@@ -8594,10 +8594,9 @@ pub struct HitLoads {
     /// The held reports that NCBI made in the walk, in order (`CallReads::held`).
     made: Vec<HeldMade>,
     /// What the loads of the `Hit`s handed on from the calls before gave, by place
-    /// (`CallReads::held_in`; `HitLoad::Loaded` for one not loaded in this call), and the
-    /// exception of one that threw.
+    /// (`CallReads::held_in`; `HitLoad::Loaded` for one not loaded in this call; the exception of
+    /// one that threw is its made report's, [`HeldMade::exception`]).
     carried: Vec<HitLoad>,
-    carried_throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// The `Hit`s of the report held at the end of the call, which the call hands on.
     held_out: Vec<HeldKey>,
     /// What each batch's prefetch gave for each subject of its prefetch set where that is another
@@ -8808,14 +8807,28 @@ pub enum HeldKey {
 /// one without parsed Seq-ids: the record that the writers write for the `Hit` at the made point,
 /// a `Key`'s and a `Carried` one's alike; empty for a run whose formats refuse a lookup that
 /// throws, whose held reports load nothing, `HitLoads::held_unordered`), and the place among them
-/// of the `Hit` whose load threw (`thrown`): no `Hit` after it is loaded, and the report fails
-/// there (outfmt 15 and 16 leave it out with the exception's post, 13 and 14 end the run).
+/// of the `Hit` whose load threw (`thrown`) and its exception (`exception`): no `Hit` after it is
+/// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
+/// 13 and 14 end the run).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldMade {
     pub at: usize,
     pub hits: Vec<HeldKey>,
     pub answers: Vec<HitLoad>,
     pub thrown: Option<usize>,
+    pub exception: Option<crate::ncbi_exception::NcbiException>,
+}
+
+impl HeldMade {
+    /// The exception with which the report fails after it is made, where the `Hit` whose load
+    /// threw is one that the calls before handed on (`HeldKey::Carried`: its kept record does not
+    /// throw; a call's own `Hit` fails the report at its names' lookup, `XmlHit::lookup_throws`).
+    pub fn failure(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.thrown
+            .and_then(|thrown| self.hits.get(thrown))
+            .filter(|hit| matches!(hit, HeldKey::Carried(_)))
+            .and(self.exception.as_ref())
+    }
 }
 
 /// Where a call's held report is made after its last report ([`CallReads::held_end`]).
@@ -9713,6 +9726,7 @@ impl HitLoads {
             return;
         }
         let mut thrown = None;
+        let mut thrown_exception = None;
         let mut hits = Vec::with_capacity(pending.len());
         let mut answers = Vec::with_capacity(pending.len());
         for (place, (hit, keys)) in pending.drain(..).enumerate() {
@@ -9763,15 +9777,13 @@ impl HitLoads {
                     // No holder is written where the `Hit`'s load throws (`note_own`, as
                     // `hand_held_on`'s).
                     self.note_own(key, HitLoad::Throws, subject);
-                    self.throws.insert(key, exception);
+                    self.throws.insert(key, exception.clone());
                     passed.extend(keys.into_iter().filter(|&other| other != key));
                 }
-                HeldKey::Carried(carried) => {
-                    self.carried[carried] = HitLoad::Throws;
-                    self.carried_throws.insert(carried, exception);
-                }
+                HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Throws,
             }
             thrown = Some(place);
+            thrown_exception = Some(exception);
             if run.after == AfterThrow::EndsRun {
                 ended.set(true);
                 self.reached.get_or_insert(at);
@@ -9783,6 +9795,7 @@ impl HitLoads {
             hits,
             answers,
             thrown,
+            exception: thrown_exception,
         });
     }
 
@@ -9912,6 +9925,7 @@ impl HitLoads {
                     hits: std::mem::take(&mut pending),
                     answers: Vec::new(),
                     thrown: None,
+                    exception: None,
                 });
             }
             if let ReportKeys::Entries(subjects) = keys {
@@ -9924,6 +9938,7 @@ impl HitLoads {
                 hits: pending,
                 answers: Vec::new(),
                 thrown: None,
+                exception: None,
             }),
             HeldEnd::Later => self.held_out = pending,
             HeldEnd::Epilog | HeldEnd::Never => {}
@@ -10353,7 +10368,6 @@ impl HitLoads {
             // renamed walks (BLASTN's, TBLASTX's) make none.
             made: self.made,
             carried: self.carried,
-            carried_throws: self.carried_throws,
             held_out: self.held_out,
             found: self
                 .found
@@ -10598,20 +10612,24 @@ impl HitLoads {
         self.carried.get(place).copied().unwrap_or_default()
     }
 
-    /// The exception that the `Hit` at `place` among those that the calls before handed on threw.
+    /// The exception that the `Hit` at `place` among those that the calls before handed on threw
+    /// (its made report's, [`HeldMade::exception`]).
     #[cfg(test)]
     pub fn carried_thrown(&self, place: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.carried_throws.get(&place)
+        self.made.iter().find_map(|made| {
+            made.thrown
+                .and_then(|thrown| made.hits.get(thrown))
+                .filter(|&&hit| hit == HeldKey::Carried(place))
+                .and(made.exception.as_ref())
+        })
     }
 
     /// The exception of the `Hit` among those that the calls before handed on whose load threw
-    /// where this call made their report (`carried_thrown`): the report fails with it where it is
-    /// written (`blast_xml2::Xml2Document::fail_held`).
+    /// where this call made their report ([`HeldMade::failure`] of the report that the walk made
+    /// of them): the report fails with it where it is written
+    /// (`blast_xml2::Xml2Document::fail_held`).
     pub fn held_failure(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.carried_throws
-            .iter()
-            .min_by_key(|(place, _)| **place)
-            .map(|(_, exception)| exception)
+        self.made.iter().find_map(HeldMade::failure)
     }
 
     /// The `Hit`s of the report held at the end of the call, which a later call makes

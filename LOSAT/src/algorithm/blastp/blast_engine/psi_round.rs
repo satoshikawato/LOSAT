@@ -1496,6 +1496,14 @@ fn search_delta_batch(
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     // `-db`, whose loader the scope asks after a domain loader of its own.
     let scope_side = delta.scope_domain();
+    // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
+    // scope after each batch but with outfmt 5, and with rounds formats the domain sections first.
+    if let Some(side) = scope_side.as_deref() {
+        let keeps_scope =
+            (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
+        let mut answers = side.answers().lock().expect("deltablast's loader answers");
+        answers.next_batch(!one_round, keeps_scope);
+    }
     let scope_next = scope_side
         .as_deref()
         .zip(subject_source.database())

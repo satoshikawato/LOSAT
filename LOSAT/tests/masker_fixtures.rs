@@ -754,7 +754,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 88] = [
+const REFUSED_ROWS: [RefusedRow; 93] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1521,6 +1521,50 @@ const REFUSED_ROWS: [RefusedRow; 88] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // An archive whose result's query id is no query's first Seq-id (line RG-F3 item L2Q, review
+    // R-L2Q-1b M-2, hand-made: query 1 with the ids lcl|x and the result's, query 2 with another):
+    // NCBI's XML and JSON reports take no query for that result and crash (SIGSEGV) before their
+    // first byte (an -out file that they opened stays empty); LOSAT refuses before its first byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p6_5",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p6_13",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p6_14",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p6_15",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p6_16",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
     },
 ];
 

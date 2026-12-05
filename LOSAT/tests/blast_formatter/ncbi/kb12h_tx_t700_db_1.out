@@ -1,0 +1,135 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_db9.fna
+           2 sequences; 2,200 total letters
+
+
+
+Query= piece of z2 401..1000
+
+Length=600
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+p2 nt 700                                                             481     2e-140  1
+z2 other minus                                                        481     2e-140  1
+
+
+
+For reading frame +1 of query sequence:
+
+qa  1    LAPGVELHIIGFLKVIIRTPPVIKGSVSGDRHND*SCACLSLSI*KYIVFRVG*VKGITL  180
+p2  401  P*IFTNTSEAT*KLKERLHQLSRPSRIKTLGFDYSNRGFWIPLLFSVMAPNI.SRC.SNI  580
+z2  401  ..................................*.........*........*......  580
+
+qa  181  YTCCSPSLVLISCffqfffl**YDILSLVFIIQTVVTRIYTDSHFQIITLRLQ*WVVDES  360
+p2  581  MIK*VTQHS.LQSITCSSVSPPLCPPKADGGA*RQQLHAL--------------------  760
+z2  581  ....................**...............................*......  760
+
+qa  361  LNIYNVIGGFIICTTDEWSKGMQNAVGAN*K*GFIR*LTICNSYEDLASQTIITTDWRVH  540
+p2  761  ------------------------------------------------------------  940
+z2  761  .............................*.*....*.......................  940
+
+qa  541  CPV*LQTPWATVYKYCVCVC  600
+p2  941  --------------------  1000
+p2  314                PRTF    325
+z2  941  ...*................  1000
+z2  314                ....    325
+
+For reading frame +2 of query sequence:
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+qa  600  THTHTIFIHCSPRSL*LHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  421
+p2  1000 ------------------------------------------------------------  821
+z2  1000 ...............*............................................  821
+
+qa  420  FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS  241
+p2  820  -----------------------------------------GMELLPSRAAVSFWWA*GR  641
+p2  288                                           RLRRILSV.            262
+z2  820  ............................................................  641
+z2  288                                           F..SL..R.            262
+
+qa  240  EKKKLEKAAYENKRRAATSIECDTLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTLNDR  61
+p2  640  TNRRAGNRLEQAVL.NLFDHYVGATARADVRSHHAKQQWYPKTSVRV.ET*CFYPARPRK  461
+z2  640  ............................................................  461
+
+qa  60   WSANNNFEKSDDMQFYTRGE  1
+p2  460  LV*SFL*LLRGF*SIRENLW  401
+z2  460  ....................  401
+
+For reading frame -2 of query sequence:
+
+qa  599  HTHTQYLYTVAQGVCSYTGQWTRQSVVIIVWLAKSS*LLQIVSQRMNPHF*LAPTAFCIP  420
+p2  999  ------------------------------------------------------------  820
+p2  998   ---------                                                    972
+z2  999  ....................................*.............*.........  820
+z2  998   ...HNI..L                                                    972
+
+qa  419  LDHSSVVQIMKPPMTL*MLRLSSTTHH*SLRVIIWKWLSVYIRVTTV*IMKTRLRISYHQ  240
+p2  819  ------------------------------------------------------------  640
+z2  819  ................*..........*...................*............  640
+
+qa  239  RKKNWKKQLMRTREGLQQV*SVIPLTHPTLKTIYF*MERDKQAHDQSLCLSPDTLPLMTG  60
+p2  639  ------------------------------------------------------------  460
+z2  639  ...................*...............*........................  460
+
+qa  59   GVRIITLRNPMICNSTPGA  3
+p2  459  -------------------  403
+z2  459  ...................  403
+
+For reading frame -3 of query sequence:
+
+qa  598   THTHNIYTL*PKESVVTQDNGLANQLL*SFG*PNLHNYCR*SVSE*ILIFSWHPLHFAFL  419
+p2  998   ------------------------------------------------------------  819
+p2  996   ---------                                                     970
+z2  998   .........*.................*...*........*....*..............  819
+z2  996   ...QYL..V                                                     970
+
+qa  418   WTTHPWCR**Nrr*rcrc*GFHRRPITEA*G**FGSGCPCIYG*RLFEL*KPD*GYHIIR  239
+p2  818   ------------------------------------------------------------  639
+z2  818   ........**...*....*..........*.**..........*.....*...*......  639
+
+qa  238   EKKIGKSSL*EQEKGCNKYRV*YP*LTLP*RQYTSKWKGTSKHTINRYVYRRTHYP**QV  59
+p2  638   -----------------------------------------NLG*SSRNLVFLSCSAAK.  459
+p2  1002                                           ---------            976
+p2  1008                                                  ------        991
+z2  638   .........*...........*..*....*..........................**..  459
+z2  1002                                           R..HTQ.L.            976
+z2  1008                                                  ...H..        991
+
+qa  58    ECE**L*EIR*YAILHPGR  2
+p2  458   GVVFP.AFTWLLKYS*KFM  402
+z2  458   ...**.*...*........  402
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 123689
+
+
+Query= nt 700
+
+Length=700
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+p2 nt 700                                                             17.1    2.1    1
+z2 other minus                                                        17.1    2.1    1
+
+

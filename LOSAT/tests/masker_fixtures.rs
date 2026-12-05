@@ -778,7 +778,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 42] = [
+const REFUSED_ROWS: [RefusedRow; 46] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -1123,6 +1123,48 @@ const REFUSED_ROWS: [RefusedRow; 42] = [
         ncbi_status: -11,
         ncbi_err: "",
         losat_err: "the title of the query that its display id names, of punctuation",
+    },
+    // A query Bioseq among its own subjects in a BLASTP archive (line RG-KB item 12g): NCBI's merge
+    // of the query-anchored section, which keeps each sequence's rows, leaves out the rows of the
+    // query's own subject and aborts (SIGABRT) in outfmt 1 to 4.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_bp_selfseg3_1",
+        kind: "NotCovered",
+        ncbi_status: -6,
+        ncbi_err: "double free or corruption",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    // The same abort in a TBLASTN archive (line RG-KB item 12h): the query p6's own record is a
+    // database sequence (`-parse_seqids`, `-parse_deflines`) on one diagonal that SEG splits;
+    // NCBI's merge of the query-anchored section keeps that record's rows apart from the query's
+    // and aborts (SIGABRT) in outfmt 1 to 4.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12h_tn_q6_db_1",
+        kind: "NotCovered",
+        ncbi_status: -6,
+        ncbi_err: "double free or corruption",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    // The same abort in p2's own section of TBLASTN archives whose database sequence p2 names the
+    // query p2's record (line RG-KB item 12h, review 1): HSPs wholly past the record's end
+    // (NCBI's crash there is a SIGSEGV) and minus-strand HSPs inside it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12h_tn_a700_db_1",
+        kind: "NotCovered",
+        ncbi_status: -11,
+        ncbi_err: "",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12h_tn_n900_db_1",
+        kind: "NotCovered",
+        ncbi_status: -6,
+        ncbi_err: "double free or corruption",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
     },
     // An archive whose masks name more queries than the top-level entries of its query
     // Bioseq-set (`NESTED_MASKED_ROWS`): NCBI's `GetMasks` stores a mask after the end of its

@@ -1801,6 +1801,31 @@ impl SubjectSource {
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the source is a protein (`IsProtein`: its
+    /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
+    /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
+    /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
+    /// be of another kind than the program's subjects. A query given as a location keeps its
+    /// sequence's kind (`QueryEntry::nucleotide`).
+    pub(super) fn found_protein(
+        &self,
+        subjects: &[Bioseq<'_>],
+        queries: &[QueryEntry<'_>],
+        db: Option<&SeqDb>,
+    ) -> bool {
+        let aa =
+            |bioseq: Bioseq<'_>| bioseq.molecule() == crate::report::archive::read::queries::MOL_AA;
+        match *self {
+            SubjectSource::Database { .. } => {
+                db.expect("a database subject").seqtype() == SeqType::Protein
+            }
+            SubjectSource::Bioseq(at) => aa(subjects[at]),
+            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+        }
+    }
 }
 
 /// The database sequences of the subjects `sources` as NCBI loads them, in their order: each

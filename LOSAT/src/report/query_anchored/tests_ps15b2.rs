@@ -56,7 +56,7 @@ fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     for &(subject, qstart, sstart, btop) in rows {
         push_btop(&mut hsps, subject, qstart, sstart, btop);
     }
-    hsps.set_query_not_protein();
+    hsps.set_query_protein(false);
     hsps
 }
 
@@ -123,15 +123,46 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
     Ok(b"\n".to_vec())
 }
 
+/// The widths of the merged Dense-seg of `hsps` with one gapless HSP of 10 letters added, whose
+/// subject's Bioseq NCBI's scope finds a protein or not (`found`, `Hsps::set_subject_proteins`;
+/// `None`: the program's). None: empty.
+fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+    push_btop(&mut hsps, 0, 1, 1, "10");
+    if let Some(found) = found {
+        hsps.set_subject_proteins(&[found]);
+    }
+    aln_mix::merge(&hsps, &[0])
+        .ok()
+        .flatten()
+        .expect("the merge returns")
+        .widths
+}
+
 #[test]
-fn widths_of_a_query_that_is_not_a_protein() {
-    let mut protein = Hsps::default();
-    assert_eq!(protein.mix_widths(), (1, 1));
-    protein.set_query_not_protein();
-    assert_eq!(protein.mix_widths(), (3, 1));
-    let mut translated = Hsps::of_translated_subjects();
-    translated.set_query_not_protein();
-    assert_eq!(translated.mix_widths(), (1, 3));
+fn widths_follow_each_sequences_molecule() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1230-1238
+    // Proteins only (BLASTP): the Dense-seg's widths stay, and the merged one has none.
+    assert_eq!(merged_widths(Hsps::default(), None), Vec::<u32>::new());
+    // A query whose Bioseq is not a protein with protein subjects (psiblast's PSSM query of the
+    // molecule `other`): 3 for the query's row, 1 for the subject's.
+    let mut other = Hsps::default();
+    other.set_query_protein(false);
+    assert_eq!(merged_widths(other, None), [3, 1]);
+    // The same with nucleotide subjects (TBLASTN's): nucleotides only, so none.
+    let mut other = Hsps::of_translated_subjects();
+    other.set_query_protein(false);
+    assert_eq!(merged_widths(other, None), Vec::<u32>::new());
+    // A BLASTP subject whose Bioseq NCBI's scope finds a nucleotide sequence: 1 for the query's
+    // row, 3 for the subject's.
+    assert_eq!(merged_widths(Hsps::default(), Some(false)), [1, 3]);
+    // A BLASTN subject whose Bioseq is a protein: 3 for the query's row, 1 for the subject's.
+    assert_eq!(merged_widths(Hsps::of_nucleotides(), Some(true)), [3, 1]);
+    // A BLASTN subject found as a nucleotide sequence: the program's, none.
+    assert_eq!(
+        merged_widths(Hsps::of_nucleotides(), Some(false)),
+        Vec::<u32>::new()
+    );
 }
 
 #[test]

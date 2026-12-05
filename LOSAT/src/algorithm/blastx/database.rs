@@ -1820,6 +1820,40 @@ impl ReportedSubjects {
             .of(ordinal, *self.ordinals.get(rank)?)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+    /// The query Bioseq whose record the pairwise report (outfmt 0) writes in the place of the
+    /// sequence of rank `rank` in the report of the reader batch's query `ordinal`
+    /// (`report::query_bioseq::FoundFrom::shown_query`, line RG item X7-3): the one that the
+    /// scope finds by its Seq-align id ([`Self::seen_of`]), else the one whose title its
+    /// description line writes, found by its display id. One test where the scope finds none.
+    pub(crate) fn shown_query_of(
+        &self,
+        ordinal: usize,
+        rank: usize,
+    ) -> Option<crate::report::query_bioseq::ShownQuery<'_>> {
+        let seen = self.seen.numbered_from(self.seen_first);
+        if !seen.shows_any() {
+            return None;
+        }
+        seen.shown_query(ordinal, *self.ordinals.get(rank)?)
+    }
+
+    /// Whether the scope finds or describes some reported sequence as a query
+    /// (`FoundFrom::shows_any`): where none is, no report asks [`Self::shown_query_of`].
+    pub(crate) fn shows_found(&self) -> bool {
+        self.seen.numbered_from(self.seen_first).shows_any()
+    }
+
+    /// Whether the record that the reports write for the sequence of rank `rank` is another
+    /// sequence's, a holder's (`shared::ShownHolders::shown`, line DBID hr-2): its letters and
+    /// display id are the holder's.
+    pub(crate) fn holds_other(&self, rank: usize) -> bool {
+        self.parsed_subject(rank)
+            .and_then(ParsedSubject::database_sequence)
+            .is_some_and(|holder| Some(&holder.ordinal()) != self.ordinals.get(rank))
+    }
+
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none).
     pub(crate) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
         &self.parsed

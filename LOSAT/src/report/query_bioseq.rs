@@ -774,8 +774,19 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 /// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too), and BLASTN's
 /// (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::found_at`, which
 /// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
-/// are the pairwise report's.
+/// are the pairwise report's. BLASTX's pairwise report, RPSTBLASTN's too (`blastx::report`'s
+/// `found_records` and its rows, `pairwise_hits`: the found query's nucleotide letters as they
+/// are in the protein row's place, its length), writes them in outfmt 0 only; its query-anchored
+/// formats keep LOSAT's refusal ([`anchored_reads_found`]).
 fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Blastp | Program::Blastn | Program::Blastx)
+}
+
+/// Whether `program`'s query-anchored formats (outfmt 1 to 4) write a reported sequence whose
+/// Bioseq the scope finds as a query from that query's Bioseq ([`pairwise_reads_found`], whose
+/// programs' query-anchored formats do, but BLASTX's and RPSTBLASTN's, line RG item X7-3 PR-D).
+fn anchored_reads_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(program, Program::Blastp | Program::Blastn)
 }
@@ -957,9 +968,8 @@ impl FoundWriters<'_> {
     /// reports (X7-2c) keep LOSAT's refusal.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
-            FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
-                self.finds
-            }
+            FoundWriter::Pairwise if pairwise_reads_found(self.program) => self.finds,
+            FoundWriter::Anchored if anchored_reads_found(self.program) => self.finds,
             FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
                 WrittenFinds::Refused
             }

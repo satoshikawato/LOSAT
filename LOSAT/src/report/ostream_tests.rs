@@ -543,6 +543,9 @@ fn serial_object_of(
 fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_goes_on() {
     let post = "Error: (802.4) [blastn] [Cannot close serializing output stream] Exception: \
                     basic_ios::clear: iostream error\n";
+    // The post as written: NCBI's text in LOSAT's words (`crate::wording::losat_text`); the
+    // run's error keeps NCBI's text, which `cli::NativeError::text` maps.
+    let written = crate::wording::losat_text(post);
     let failed = "BLAST failed to write output\n";
     let pieces = [4096, 4096, 1808];
     // The file buffer holds the first piece and writes 8,192 bytes at the second: past 8,000
@@ -563,7 +566,7 @@ fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_go
     let posts = posts_of(&stream);
     let mut ostream = NcbiOstream::report(stream_of(&mut stream));
     serial_object(&mut ostream, 10_000, &pieces).unwrap();
-    assert_eq!(String::from_utf8(lock(&posts).clone()).unwrap(), post);
+    assert_eq!(String::from_utf8(lock(&posts).clone()).unwrap(), written);
     let error = serial_object(&mut ostream, 50, &[50]).unwrap_err();
     drop(ostream);
     assert_eq!(
@@ -578,7 +581,7 @@ fn a_serial_object_that_fails_inside_ends_the_run_and_one_that_fails_at_close_go
     serial_object(&mut ostream, 3000, &[3000]).unwrap();
     drop(ostream);
     assert!(stream.finish(Ok(())).is_ok());
-    assert_eq!(lock(&posts).len(), post.len());
+    assert_eq!(lock(&posts).len(), written.len());
     // On standard output the post's tie throws.
     let mut stream = ReportStream::new(
         Box::new(FailAt(0)),
@@ -693,10 +696,13 @@ fn an_xml2_report_that_fails_is_caught_after_its_close() {
         .write(&mut ostream, &report, 0, report.len())
         .unwrap_err();
     assert!(is_caught_report_write_failure(&error));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
-        "Error: (802.4) [blastn] [Cannot close serializing output stream] Exception: \
+        crate::wording::losat_text(
+            "Error: (802.4) [blastn] [Cannot close serializing output stream] Exception: \
              basic_ios::clear: iostream error\nError: [blastn] XML format failed\n"
+        )
     );
 }
 
@@ -723,10 +729,13 @@ fn a_held_xml2_report_caught_at_its_close_ends_the_run_at_what_follows_it() {
         native(stream.finish(Err(error.into()))),
         (6, "BLAST failed to write output\n".to_string())
     );
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
-        "Error: (802.4) [blastn] [Cannot close serializing output stream] Exception: \
+        crate::wording::losat_text(
+            "Error: (802.4) [blastn] [Cannot close serializing output stream] Exception: \
              basic_ios::clear: iostream error\nError: [blastn] XML format failed\n"
+        )
     );
 }
 

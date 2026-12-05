@@ -180,6 +180,14 @@ fn aborts_strips_trailing_newline_from_exception_message() {
         "an error (ERROR: boom) after which the database's writer stops with another \
          (Error: No tax info for any oid; NCBI's makeprofiledb aborts there)",
     );
+
+    // The first error's NCBI message in LOSAT's words, as the second's (review R-TAGD-1 M1).
+    assert_refused(
+        RunError::Exception(b"basic_ios::clear: iostream error".to_vec()),
+        &plain,
+        "an error (ERROR: output stream error) after which the database's writer stops with \
+         another (Error: No tax info for any oid; NCBI's makeprofiledb aborts there)",
+    );
 }
 
 struct FailingWriter(std::io::ErrorKind);

@@ -8221,7 +8221,9 @@ fn the_archive_refuses_the_reads_around_it() {
     assert!(refuse_after(&family, &mut loaded_emb, vec![(true, vec![], vec![])]).is_ok());
     let mut loaded_name = RecordHits::default();
     loaded_name.add([1]);
-    assert!(refuse_after(&a_shape, &mut loaded_name, vec![]).is_err());
+    assert!(refuse_after(&a_shape, &mut loaded_name, vec![(true, vec![], vec![])]).is_err());
+    // A call of no batch writes no archive (blastn's call of the epilog).
+    assert!(refuse_after(&a_shape, &mut loaded_name, vec![]).is_ok());
     // Two queries (probes x.ps.i1.UV.A.pm, NCBI's bytes, and x.ps.i1.VU.B.pm, whose second load
     // of `pir|ABCD|` finds the first call's `pir||ABCD`: refused with it).
     let mut loaded_acc = RecordHits::default();
@@ -8230,6 +8232,34 @@ fn the_archive_refuses_the_reads_around_it() {
     let mut loaded_name = RecordHits::default();
     loaded_name.add([0]);
     assert!(refuse_after(&b_shape, &mut loaded_name, vec![(false, vec![1], vec![])]).is_err());
+    // The same two queries as two batches of one call: each batch's archive follows the loads of
+    // the batches before it and its own, not those of the later batches (line DBID s7dl fix 5,
+    // D2: x.ps.i1.VU.A.pm, where NCBI lists `pir||ABCD` for both in both archives, was written
+    // with each as itself).
+    assert!(refuse(
+        &a_shape,
+        vec![(false, vec![0], vec![]), (false, vec![1], vec![])]
+    )
+    .is_ok());
+    let error = refuse(
+        &a_shape,
+        vec![(false, vec![1], vec![]), (false, vec![0], vec![])],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains(PREFETCH_BEFORE_ARCHIVE)
+            && error.contains("pir|ABCD|")
+            && error.contains("pir||ABCD"),
+        "{error}"
+    );
+    // A PSSM's reads stay loaded for the later batches' archives.
+    assert!(refuse(&a_shape, vec![(true, vec![], vec![1])]).is_ok());
+    assert!(refuse(
+        &a_shape,
+        vec![(true, vec![], vec![1]), (true, vec![], vec![])]
+    )
+    .is_err());
     // Versions (probe vmpspf, `R/ad77/s7dl/p2/`: `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
     // all with hits): the archive lists the record without a version as `gb|LOCUSV.2|` at the
     // default prefetch, as itself after psiblast's prefetch.
@@ -8251,6 +8281,41 @@ fn the_archive_refuses_the_reads_around_it() {
         vec![(false, vec![0, 1], vec![]), (true, vec![], vec![2, 0])]
     )
     .is_ok());
+}
+
+// Line DBID s7dl fix 5, D1 (line DBID item s7wk-a11's probe cells n2, n3 and nub,
+// `blastdb-ids-20261021/R/ad70/a11/i1/probe/`, NCBI BLAST+ 2.17.0's blastn with `-subject
+// -parse_deflines -outfmt 11`, `emb||LOCUSN` and `gb||LOCUSN`): blastn, blastp, blastx, tblastn and
+// tblastx write the archive in place of the prefetch, and its lookups stay in no later archive's
+// scope, so the records with hits of the run's earlier batches (`earlier` of
+// `refuse_weak_batches`) are not loaded before a later batch's archive, which lists
+// `gb||LOCUSN` as `emb||LOCUSN` (`archive_listed`, NCBI's bytes).
+#[test]
+fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
+    let emb_n = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSN")]);
+    let gb_n = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSN")]);
+    let records = [Some(&emb_n), Some(&gb_n)];
+    assert_eq!(archive_listed(&records, "BLASTN").unwrap(), [0, 0]);
+    let refuse = |earlier: &mut RecordHits, batches: Vec<(bool, Vec<usize>)>| {
+        refuse_weak_batches(
+            &records,
+            RecordLookups::Archive,
+            earlier,
+            batches
+                .into_iter()
+                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
+            "BLASTN",
+        )
+    };
+    let mut earlier = RecordHits::default();
+    earlier.add([0, 1]);
+    // A later batch (BATCH_SIZE=1, nub) and the call of the epilog (n2, n3): NCBI's bytes.
+    assert!(refuse(&mut earlier, vec![(true, vec![0, 1])]).is_ok());
+    assert!(refuse(&mut earlier, vec![]).is_ok());
+    // A batch whose prefetch ran before the archive loads its records, and the earlier batches
+    // theirs: `gb||LOCUSN` is listed as itself then.
+    assert!(refuse(&mut earlier, vec![(false, vec![])]).is_err());
+    assert!(refuse(&mut RecordHits::default(), vec![(false, vec![1])]).is_err());
 }
 
 /// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,

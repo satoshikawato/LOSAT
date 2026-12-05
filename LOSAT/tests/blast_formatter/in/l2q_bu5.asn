@@ -56,7 +56,8 @@ Blast4-archive ::= {
               repr raw,
               mol na,
               length 120,
-              seq-data iupacna "GATTATCTGACCAAAAAAATTGAACTGGATGATCATGCGGCGCATCTGCTGTTTAGCGCGAACCGTTGGGAAGTGTGCAGCAAAATTAAACAGCTGCTGGATGATGGCATTCATGTGGTG"
+              seq-data iupacna "GATTATCTGACCAAAAAAATTGAACTGGATGATCATGCGGCGCATC
+TGCTGTTTAGCGCGAACCGTTGGGAAGTGTGCAGCAAAATTAAACAGCTGCTGGATGATGGCATTCATGTGGTG"
             }
           }
         }
@@ -166,7 +167,7 @@ Blast4-archive ::= {
           },
           {
             id str "bit_score",
-            value real { 100, 10, 0 }
+            value real { 1, 10, 2 }
           },
           {
             id str "num_ident",

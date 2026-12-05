@@ -98,17 +98,17 @@ DB44D7CFD08A0150585B3DCFF1'H
                   from 38,
                   to 44,
                   id ddbj {
-                accession "AB000033",
-                version 1
-              }
+                    accession "AB000033",
+                    version 1
+                  }
                 },
                 {
                   from 38,
                   to 44,
                   id ddbj {
-                accession "AB000033",
-                version 1
-              }
+                    accession "AB000033",
+                    version 1
+                  }
                 }
               }
             },

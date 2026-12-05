@@ -8,7 +8,13 @@ Blast4-archive ::= {
         seq-set {
           seq {
             id {
-              patent { seqid 1, cit { country "US", id number "123" } }
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              }
             },
             descr {
               user {
@@ -32,7 +38,13 @@ Blast4-archive ::= {
           },
           seq {
             id {
-              patent { seqid 1, cit { country "US", id app-number "999" } }
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "999"
+                }
+              }
             },
             descr {
               user {
@@ -142,7 +154,13 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           dim 2,
           numseg 1,
           ids {
-            patent { seqid 1, cit { country "US", id app-number "123" } },
+            patent {
+              seqid 1,
+              cit {
+                country "US",
+                id app-number "123"
+              }
+            },
             local str "Subject_1"
           },
           starts {

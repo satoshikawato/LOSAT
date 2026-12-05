@@ -108,8 +108,8 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
             repr raw,
             mol na,
             length 120,
-            seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
-43BC26594FDC88'H
+            seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243
+BC26594FDC88'H
           }
         }
       },
@@ -157,7 +157,7 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           },
           {
             id str "bit_score",
-            value real { 100, 10, 0 }
+            value real { 1, 10, 2 }
           },
           {
             id str "num_ident",

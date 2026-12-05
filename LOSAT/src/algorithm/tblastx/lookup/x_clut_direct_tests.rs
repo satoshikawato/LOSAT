@@ -521,7 +521,8 @@ fn flat_table_equals_reference_on_random_queries() {
         };
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 1 + rng.below(300)).collect();
         let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
         let flat = flat_table(x_try_build_flat_compressed_lookup(
             5, threshold, &query, &locations,
@@ -532,8 +533,9 @@ fn flat_table_equals_reference_on_random_queries() {
     assert!(overflow_seen, "cells with overflow lists");
     // No words at all (every segment shorter than a word).
     let (query, locations, _) = queries(&mut rng, &[3, 4, 2], &FEW_LETTERS, 0);
-    let reference =
-        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).map(Result::unwrap).expect("word size 5");
+    let reference = try_build_blosum62_compressed_lookup(5, 1100, &query, &locations)
+        .map(Result::unwrap)
+        .expect("word size 5");
     let flat = flat_table(x_try_build_flat_compressed_lookup(
         5, 1100, &query, &locations,
     ));
@@ -574,7 +576,8 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
                 let (query, locations, _) = queries(&mut rng, &lengths, letters, 1);
                 let what = format!("{matrix:?} word {word} threshold {threshold}");
                 let reference =
-                    try_build_compressed_lookup(matrix, word, threshold, &query, &locations).map(Result::unwrap)
+                    try_build_compressed_lookup(matrix, word, threshold, &query, &locations)
+                        .map(Result::unwrap)
                         .expect("word size");
                 let counted =
                     x_try_build_flat_of(matrix, word, threshold, &query, &locations, X_COUNT_CHUNK);
@@ -706,7 +709,8 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
     ] {
         let (query, locations, _) = queries(&mut rng, &[length], letters, masked);
         let what = format!("{length} letters");
-        let want = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
+        let want = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
         assert!(want.overflow_cells.len() > 1, "{what}: overflow cells");
         let counted =
@@ -752,8 +756,9 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
         panic!("the record fill builds this table");
     };
     x_assert_same_flat_tables(&got, &want);
-    let reference =
-        try_build_blosum62_compressed_lookup(5, 1100, &query, &locations).map(Result::unwrap).expect("word size 5");
+    let reference = try_build_blosum62_compressed_lookup(5, 1100, &query, &locations)
+        .map(Result::unwrap)
+        .expect("word size 5");
     assert!(
         reference.overflow_cells.len() > COMPRESSED_OVERFLOW_CELLS_IN_BANK,
         "{} overflow cells",
@@ -1010,7 +1015,8 @@ fn flat_scans_give_the_reference_scans_hits() {
     ] {
         let lengths = [120usize, 75, 200, 33];
         let (query, locations, _) = queries(&mut rng, &lengths, letters, 1);
-        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
         let flat = flat_table(x_try_build_flat_compressed_lookup(
             5, threshold, &query, &locations,

@@ -87,7 +87,8 @@ fn compressed_all_batches_table_is_the_words_in_order() {
     assert!(!expected.overflow_cells.is_empty());
     expected.finalize();
 
-    let table = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations).map(Result::unwrap)
+    let table = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .map(Result::unwrap)
         .expect("word size 5");
     assert_same_table(&table, &expected);
     let table = try_build_compressed_lookup(
@@ -96,7 +97,8 @@ fn compressed_all_batches_table_is_the_words_in_order() {
         LOW_THRESHOLD,
         &query,
         &locations,
-    ).map(Result::unwrap)
+    )
+    .map(Result::unwrap)
     .expect("word size 5");
     assert_same_table(&table, &expected);
 }
@@ -126,7 +128,8 @@ fn compressed_score_matrix_of_each_search_matrix() {
     }
     let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
     let (query, locations) = concatenated_queries(&mut rng, &[300, 250], &FEW_LETTERS);
-    let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations).map(Result::unwrap)
+    let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .map(Result::unwrap)
         .expect("word size 5");
     let got = try_build_compressed_lookup(
         ScoringMatrix::Blosum62,
@@ -134,12 +137,14 @@ fn compressed_score_matrix_of_each_search_matrix() {
         LOW_THRESHOLD,
         &query,
         &locations,
-    ).map(Result::unwrap)
+    )
+    .map(Result::unwrap)
     .expect("word size 5");
     assert_same_table(&got, &want);
     // Another matrix's words fill other cells.
     let pam30 =
-        try_build_compressed_lookup(ScoringMatrix::Pam30, 5, LOW_THRESHOLD, &query, &locations).map(Result::unwrap)
+        try_build_compressed_lookup(ScoringMatrix::Pam30, 5, LOW_THRESHOLD, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
     assert!(
         pam30.backbone != want.backbone,
@@ -189,7 +194,8 @@ fn compressed_overflow_cells_follow_the_offsets_of_each_backbone_cell() {
             .sum();
         assert_eq!(whole.overflow_cells.len(), cells, "round {round}");
         whole.finalize();
-        let table = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations).map(Result::unwrap)
+        let table = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
         assert_same_table(&table, &whole);
     }

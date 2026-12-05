@@ -197,7 +197,8 @@ impl BlastCompressedAaLookupTable {
     // order. `None` where the cells cannot grow (`x_reserve_overflow_cells`).
     fn compressed_list_get_new_cell(&mut self) -> Option<usize> {
         let cell_index = self.overflow_cells.len();
-        if cell_index == self.overflow_cells.capacity() && !self.x_reserve_overflow_cells(cell_index)
+        if cell_index == self.overflow_cells.capacity()
+            && !self.x_reserve_overflow_cells(cell_index)
         {
             return None;
         }

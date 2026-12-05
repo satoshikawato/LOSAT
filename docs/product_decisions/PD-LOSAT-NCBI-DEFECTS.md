@@ -3794,7 +3794,10 @@ file would differ, and NCBI's programs still could not open the database).
 - BLASTP and BLASTN `-outfmt 1` to `4` (the query-anchored views; version 1.23, 2026-11-14, line RG
   item T3a, Owner-delegated; BLASTN version 1.28, 2026-11-15, line RG item T3b, probes
   `bn.t3b.bself*`): a query read with `-parse_deflines` that is also a subject (one record, the
-  same definition line and letters) is the query's own Bioseq for NCBI's `CAlnMix`, whose `Add`
+  same definition line and letters; or, in a database search, a database sequence that NCBI's
+  scope finds as the query's own Bioseq by its Seq-align id, line RG item X7-3 PR-C, 2026-12-05,
+  rows `db.x73.bp.own_self.*` and `db.x73.bn.own_self.*`) is the query's own Bioseq for NCBI's
+  `CAlnMix`, whose `Add`
   presets that subject's row to the HSP added first (`alnseq.cpp:165-186`). The first match that
   `x_Merge` places on the query (the longest aligned segment) sets that row to its own HSP
   (`alnmerger.cpp:499-501`) and goes to an extra row; when that HSP has no other segment, the

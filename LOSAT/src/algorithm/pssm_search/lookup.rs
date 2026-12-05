@@ -355,8 +355,8 @@ impl InPlaceTable {
         let overflow_cells_needed: usize = spills.iter().map(Vec::len).sum();
         if overflow.capacity() < overflow_cells_needed {
             // A new array rather than a grown one (nothing of the old one is copied), made after
-            // the old one is freed.
-            overflow = Vec::new();
+            // the old one (empty since `PssmTableVectors::reset`) is freed.
+            overflow.shrink_to_fit();
             overflow.reserve_exact(overflow_cells_needed);
         }
         let mut longest_chain = 0usize;

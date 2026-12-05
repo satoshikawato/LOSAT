@@ -382,7 +382,14 @@ fn assert_warns(dir: &Path, hits: &str, what: &str) {
             "6 std stitle",
         ],
     );
-    assert_output(&search, 0, hits, UTF8_WARNING, what);
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    assert_output(
+        &search,
+        0,
+        hits,
+        &losat::wording::losat_text(UTF8_WARNING),
+        what,
+    );
 }
 
 /// The lookup of the reported subject's Seq-align id `gb|DUP00001.1|` checks the version of each

@@ -653,8 +653,9 @@ fn errors_and_refusals_give_the_off_bytes() {
             let what = format!("{task} outfmt {outfmt} {query:?}");
             let (off, numbers) = same_two(&what, &args, threads, &[RPTSTREAM], None);
             assert_eq!(off.status, Some(status), "{what}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
             assert!(
-                String::from_utf8_lossy(&off.stderr).contains(error),
+                String::from_utf8_lossy(&off.stderr).contains(&*losat::wording::losat_text(error)),
                 "{what}: {}",
                 String::from_utf8_lossy(&off.stderr)
             );

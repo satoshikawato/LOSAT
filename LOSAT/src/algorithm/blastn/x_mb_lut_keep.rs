@@ -445,7 +445,7 @@ fn zero(table: &mut [u32], on_pool: bool) {
 pub(super) fn print_summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if super::x_mb_lookup_par::timing_on() && load(&KEPT) + load(&FRESH) + load(&CSR) > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_mb_lut_keep: kept={} fresh={} csr={} zero={:.4}s released={} qs_kept={} \
              qs_fresh={} qs_idle={} qs_last={}",
             load(&KEPT),

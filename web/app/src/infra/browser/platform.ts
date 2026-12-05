@@ -1,4 +1,5 @@
 // Browser implementations of small platform services used by the composition root.
+import { failureName, isInstanceOf } from 'losat/domain';
 import type { Downloader, FileSaver } from '../../ports/download';
 
 export const browserDownloader: Downloader = {
@@ -30,7 +31,7 @@ export const browserFileSaver: FileSaver = {
       // The id makes the picker open at the folder chosen last time.
       folder = await pick.call(globalThis, { id: 'losat-examples', mode: 'readwrite' });
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return undefined;
+      if (isInstanceOf(error, DOMException) && failureName(error) === 'AbortError') return undefined;
       throw error;
     }
     const data = await file();

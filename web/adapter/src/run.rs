@@ -6706,7 +6706,7 @@ mod tests {
             "-threshold",
             "2",
         ];
-        let exception = "CSeq_align::GetSeqRange(): Row is empty";
+        let exception = ncbi_in_losat_words("CSeq_align::GetSeqRange(): Row is empty");
         let warning = "Warning: [blastx] Error pre-fetching sequence data\n";
         for (argv, stream, ncbi) in [
             (
@@ -6730,10 +6730,10 @@ mod tests {
             let error = text(&written[&3]);
             assert!(error.starts_with(warning), "{argv}: {error}");
             assert_eq!(error.matches(warning).count(), 1, "{argv}: {error}");
-            assert_eq!(error.matches(exception).count(), 1, "{argv}: {error}");
+            assert_eq!(error.matches(&exception).count(), 1, "{argv}: {error}");
         }
         let error = run(&words, &query, &losat::api::QueryEnd::Input, &subject).unwrap_err();
-        assert!(error.contains(exception), "{error}");
+        assert!(error.contains(&exception), "{error}");
     }
 
     // Line RG item T7-W (decision T7-4, review 3 N5 of line RG T7): BLASTX writes its formats
@@ -6980,7 +6980,7 @@ mod tests {
             &query,
             &subject,
             "Warning: [blastx] Error pre-fetching sequence data\n",
-            "CSeq_align::GetSeqRange(): Row is empty",
+            &ncbi_in_losat_words("CSeq_align::GetSeqRange(): Row is empty"),
         );
     }
 
@@ -7523,11 +7523,14 @@ mod tests {
         // leaves out, in LOSAT's words), then what outfmt 6 adds (the warning and its refusal;
         // outfmt 7 adds the same two lines, which stream 3 holds) and what outfmt 0 adds (its
         // refusal).
-        let own =
+        let own = ncbi_in_losat_words(
             "Error: [blastx] Cannot write a query to the XML report: CreateDensegFromStdseg(): \
-                   Std-seg segment lengths not accurate!\n\n";
-        let tabular = "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n";
-        let pairwise = "Error: CSeq_align::GetSeqRange(): Row is empty\n\n";
+             Std-seg segment lengths not accurate!\n\n",
+        );
+        let tabular = ncbi_in_losat_words(
+            "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n",
+        );
+        let pairwise = ncbi_in_losat_words("Error: CSeq_align::GetSeqRange(): Row is empty\n\n");
         assert_eq!(
             diagnostics_of(&written),
             format!("{own}{warning}{tabular}{pairwise}")

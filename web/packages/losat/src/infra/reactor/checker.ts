@@ -3,6 +3,7 @@
 // export that returned -1) is the verdict with the engine's message; an input that does not
 // fit in the instance's memory, or a stopped instance, is a failure of the check itself.
 import type { FastaReader } from '../../domain/dataset.js';
+import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker } from '../../ports/input-check.js';
 import { EngineAllocationError, EngineCallError, ROLE_QUERY, ROLE_SUBJECT, type ReactorAbi } from './abi.js';
 
@@ -21,9 +22,9 @@ export class ReactorInputChecker implements InputChecker {
         bytes,
       );
     } catch (error) {
-      if (error instanceof EngineCallError && !(error instanceof EngineAllocationError)) {
-        return { ok: false, message: error.message };
-      }
+      // An allocation failure is a failure of the check itself, not a refusal of the input: it propagates.
+      if (isInstanceOf(error, EngineAllocationError)) throw error;
+      if (isInstanceOf(error, EngineCallError)) return { ok: false, message: error.message };
       throw error;
     }
     abi.release(registered.handle);

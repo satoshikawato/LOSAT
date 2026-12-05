@@ -869,7 +869,7 @@ fn write_xml_of<const PHI: bool>(
             // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
             // document of the calls before it and hands its state on (`Xml2Carries`).
             if let Some(carries) = reports.xml2_carries {
-                let mut carry = carries.take(format_index);
+                let mut carry = carries.xml2.take(format_index);
                 // The report that the calls before held fails where a `Hit` of it threw at this
                 // call's arrival (`HitLoads::held_failure`).
                 if let Some(exception) = hit_loads.held_failure() {
@@ -886,7 +886,7 @@ fn write_xml_of<const PHI: bool>(
                 warnings.as_mut(),
             )?;
             if let Some(carries) = reports.xml2_carries {
-                carries.put(format_index, document.document_mut().take_carry());
+                carries.xml2.put(format_index, document.document_mut().take_carry());
             }
         }
     }

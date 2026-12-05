@@ -218,12 +218,12 @@ pub(super) fn search_rounds(
 /// flushed, as the first report's start is.
 fn start_round_documents(
     outputs: &mut ReportOutputs<'_>,
-    xml2_carries: &crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
-            xml2_carries.start(format_index, kind, &mut start);
+            xml2_carries.xml2.start(format_index, kind, &mut start);
             let mut writer = format.sink.open()?;
             writer.write_all(&start)?;
             writer.flush()?;
@@ -355,7 +355,7 @@ struct RoundsRun<'r> {
     subject_label: &'r str,
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
-    xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'r crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 }
@@ -707,9 +707,9 @@ fn round_io(
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
-        held: Default::default(),
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
+        follows_section: false,
     }
 }
 
@@ -731,7 +731,7 @@ fn round_reports<'r>(
     query: usize,
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
-    xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
+    xml2_carries: Option<&'r crate::algorithm::blastp::held_report::HeldCarries>,
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
@@ -1124,7 +1124,7 @@ struct DomainCall<'d> {
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
-    xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'d crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
     record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
@@ -1625,11 +1625,12 @@ fn search_delta_batch(
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
-    // The query of the result reported last (`PsiRoundIo::follows_query`).
+    // The query of the result reported last, and whether it was a domain section
+    // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1670,7 +1671,7 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1688,7 +1689,9 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
-        call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
+        let before = reported_query.replace((call.query, false));
+        call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
+        call.io.follows_section = before == Some((call.query, true));
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // With rounds, a batch of several queries ends with its first query's later rounds where
         // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
@@ -1821,11 +1824,11 @@ fn run_queries(
     // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
     let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
-    // formatter holds a query's report across its rounds (`Xml2Carries`).
-    let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
-    // The `Hit`s of the XML2 and JSON report held across the calls, which the next query's first
-    // round or the epilog makes (`HitLoads::held_out`, `CallReads::held_in`).
-    let mut held = crate::report::db_subject::HeldCarry::default();
+    // formatter holds a query's report across its rounds (`Xml2Carries`), and the `Hit`s of the
+    // report held across the calls, which the next query's first result or the epilog makes
+    // (`HeldCarries::take_held`; `HitLoads::held_out`, `CallReads::held_in`): every call of the
+    // run takes and hands them on, deltablast's round 1 and domain sections too.
+    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
@@ -2057,19 +2060,16 @@ fn run_queries(
                             round_args.strategy = None;
                             ran_later_round = true;
                         }
-                        let mut io = PsiRoundIo {
-                            held: std::sync::Mutex::new(std::mem::take(&mut held)),
-                            ..round_io(
-                                args,
-                                plan,
-                                &state,
-                                group_first,
-                                false,
-                                cdd_query.as_ref(),
-                                first_round_ancillary.filter(|_| round >= 2),
-                                phi_handle.filter(|_| round > 1),
-                            )
-                        };
+                        let mut io = round_io(
+                            args,
+                            plan,
+                            &state,
+                            group_first,
+                            false,
+                            cdd_query.as_ref(),
+                            first_round_ancillary.filter(|_| round >= 2),
+                            phi_handle.filter(|_| round > 1),
+                        );
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several.
                         io.follows_query = round > 1
@@ -2111,7 +2111,6 @@ fn run_queries(
                             ),
                             super::x_lookup_ahead::XAheadBlock::none(),
                         );
-                        held = std::mem::take(&mut *io.held.lock().expect("the held report"));
                         if let Err(error) = result {
                             return Err(round_call_error(
                                 error,
@@ -2251,6 +2250,8 @@ fn run_queries(
         }
     }
     if epilog {
+        // The `Hit`s of the report that the last call held, which the epilog makes.
+        let held = xml2_carries.take_held();
         let ends = RoundEnds {
             rounds: formatted,
             result_sets,
@@ -2469,7 +2470,7 @@ struct RoundEnds<'a> {
     /// BLAST XML's result sets of the rounds (its `Iteration`s, `RoundOutcome::result_sets`).
     result_sets: usize,
     /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
-    xml2_carries: &'a crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'a crate::algorithm::blastp::held_report::HeldCarries,
     /// The `Hit`s of the report that the last call held, which the epilog makes.
     held: &'a crate::report::db_subject::HeldCarry,
     /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
@@ -2588,7 +2589,7 @@ fn write_round_epilogs(
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");
-                let mut carry = ends.xml2_carries.take(format_index);
+                let mut carry = ends.xml2_carries.xml2.take(format_index);
                 if let Some(exception) = held_failure.as_ref() {
                     carry.fail_held(exception.clone());
                 }

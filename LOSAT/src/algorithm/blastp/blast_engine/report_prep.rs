@@ -775,6 +775,16 @@ pub(super) fn prefetch_reported_subjects(
     // A subject that a batch's scope finds as a query is loaded by no report and no prefetch
     // (step 0); the PSSM's reads still read it (X7-2d), where `query_bioseq::check` keeps its
     // refusal (`SeenRun::loads_found`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held`), which every call
+    // of `-db` whose reports are held takes and hands on, in the order NCBI's formatter receives
+    // their results: psiblast's rounds, deltablast's results of round 1 and its later rounds. Not
+    // a domain section of deltablast's `-show_domain_hits`, whose `Hit`s are the domain database's:
+    // the `-db` report held before it is made at the arrival of its query's round 1, after the
+    // same prefetch (`PsiRoundIo::follows_section`).
+    let held_carry = reports
+        .xml2_carries
+        .filter(|_| held && reports.domain_results.is_none());
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -796,15 +806,16 @@ pub(super) fn prefetch_reported_subjects(
         domain: Default::default(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
-        // The epilog makes the held report of the call's last query; psiblast's round hands it on
-        // to the next round or query, or to the rounds' epilog (`psi_round::write_round_epilogs`).
-        epilog: reports.epilog && reports.psi_round.is_none(),
-        later: reports.psi_round.is_some() || !reports.last_call,
-        // The held report of the query before, which the round before handed on.
-        held_in: match reports.psi_round {
-            Some(io) if held => std::mem::take(&mut io.held.lock().expect("the held report").hits),
-            _ => Vec::new(),
-        },
+        // The epilog makes the held report of the call's last query; a call whose run's calls
+        // continue its documents (`BlastpReports::xml2_carries`: psiblast's and deltablast's
+        // rounds, deltablast's domain sections) hands it on to the next call, or to the rounds'
+        // epilog (`psi_round::write_round_epilogs`).
+        epilog: reports.epilog && reports.xml2_carries.is_none(),
+        later: reports.xml2_carries.is_some() || !reports.last_call,
+        // The `Hit`s of the held report that the calls before handed on (`held_carry`).
+        held_in: held_carry
+            .map(|carries| carries.take_held().hits)
+            .unwrap_or_default(),
     };
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
@@ -870,14 +881,16 @@ pub(super) fn prefetch_reported_subjects(
         Ok(())
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
-    // The report held at the call's end goes to the next round or query, or to the rounds'
-    // epilog (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
-    if let Some(io) = reports.psi_round.filter(|_| held) {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+    // The report held at the call's end goes to the next call (psiblast's next round or query,
+    // deltablast's next result of round 1 or its later rounds) or to the rounds' epilog
+    // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
+    if let Some(carries) = held_carry {
         let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
-        *io.held.lock().expect("the held report") = crate::report::db_subject::HeldCarry {
+        carries.put_held(crate::report::db_subject::HeldCarry {
             hits,
             run: after_throw,
-        };
+        });
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `db_subject::RunLoads`)
@@ -1581,16 +1594,19 @@ pub(super) fn prefetch_reported_subjects(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
 /// Whether each reported list's result joins the held report (no report is made at its arrival):
-/// the run's result before it is its query's (`PsiRoundIo::follows_query`: its round before), or
-/// it is of a query of the held report's Seq-id (as the writer's `XmlQuery::joins_held`). None
-/// where the call holds no report.
+/// the run's result before it is its query's (`PsiRoundIo::follows_query`: its round before; not
+/// its domain section, `PsiRoundIo::follows_section`, whose arrival made the `-db` report held
+/// before it), or it is of a query of the held report's Seq-id (as the writer's
+/// `XmlQuery::joins_held`). None where the call holds no report.
 fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool> {
     if !held {
         return Vec::new();
     }
     (0..lists)
         .map(|query| {
-            reports.psi_round.is_some_and(|io| io.follows_query)
+            reports
+                .psi_round
+                .is_some_and(|io| io.follows_query && !io.follows_section)
                 || crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query)
                     .joins_held
         })

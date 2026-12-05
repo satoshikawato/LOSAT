@@ -2,7 +2,7 @@
 
 `losat makeprofiledb` builds a profile database, the kind of database that [rpsblast](rpsblast.md), [rpstblastn](rpstblastn.md) and DELTA-BLAST search, from a list of PSSM files. CDD is such a database: NCBI builds it from CDD's `.smp` files with `makeprofiledb`, and you can build it, a part of it, or a database of your own profiles the same way.
 
-It writes the same files as NCBI's `makeprofiledb` 2.17.0 with `-dbtype rps` and `-dbtype delta`, byte for byte, with the same messages and exit statuses.
+It writes the same files as NCBI's `makeprofiledb` 2.17.0 with `-dbtype rps` and `-dbtype delta`, byte for byte, with the same messages and exit statuses, except where an output cannot be written (see Differences below).
 
 ## Synopsis
 
@@ -62,6 +62,8 @@ After an error the RPS (and for `-dbtype delta`, `.wcounts` and `.obsr`) files a
 ## Differences from NCBI BLAST+
 
 None in the files or the messages of a normal run, or of a run that NCBI's `makeprofiledb` ends with an error message. A profile with scores near the limits of 32-bit integers, or a word score threshold (times the scale factor) beyond them, gets the table of words of the exact values, where NCBI's sums overflow. The inputs below, on which NCBI's `makeprofiledb` crashes, aborts, never ends or has no defined result, are refused with a message.
+
+When an alias file of the database cannot be written, as on a full disk, or when a message to a `-logfile` that is a pipe whose reader has closed it meets the closed pipe, LOSAT ends with `BLAST failed to write output` (exit status 6) where NCBI ends with exit status 0 (or, at a closed pipe, by SIGPIPE). See [A write that fails, a closed pipe, memory](../differences.md#a-write-that-fails-a-closed-pipe-memory) and [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 10.
 
 ## What LOSAT refuses
 

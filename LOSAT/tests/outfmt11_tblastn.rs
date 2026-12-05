@@ -485,10 +485,18 @@ fn non_ascii_titles_and_database_names_are_written_as_ncbi_writes_them() {
             // The first batch is completed: its archive is written with the title as `caf##`,
             // before the reader error.
             crate::outfmt11_titles::assert_replaced("utf8", &output, format);
-            assert!(stderr.contains("CFastaReader"), "{format}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+                "{format}: {stderr}"
+            );
         } else {
             // Without the archive the run reaches the reader error.
-            assert!(stderr.contains("CFastaReader"), "{format}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+                "{format}: {stderr}"
+            );
         }
     }
     for database in ["caf\u{e9}", "d\u{7f}b"] {

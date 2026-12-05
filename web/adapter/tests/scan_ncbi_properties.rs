@@ -741,7 +741,8 @@ fn check(input: &[u8], random: &mut Random, context: &str, coverage: &mut Covera
                                 // The record starts with a defline unless it is the input's first,
                                 // read without one (review M2, 2026-11-20).
                                 defline: input.get(*offset as usize) == Some(&b'>'),
-                                message: message.clone()
+                                // The reader's NCBI text as it leaves LOSAT, in LOSAT's words.
+                                message: losat::web_adapter::losat_text(message).into_owned()
                             }),
                             "{context}: reader error"
                         ),

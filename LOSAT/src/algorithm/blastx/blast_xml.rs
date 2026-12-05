@@ -1745,7 +1745,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 message: text.message.as_deref(),
                 // Read by XML2 and JSON alone: a query without NCBI's alignment set
                 // (`BatchResults::has_alignment_set`).
-                searched: batch.has_alignment_set(options),
+                result: crate::report::blast_xml::ResultSet::of_batch(
+                    batch.has_alignment_set(options),
+                ),
                 masks: &masks,
                 joins_held: show.joins_held,
             };

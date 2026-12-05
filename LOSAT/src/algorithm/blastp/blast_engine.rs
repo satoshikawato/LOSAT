@@ -3513,7 +3513,7 @@ fn psiblast_pssms(
             return Err(PssmStop {
                 query,
                 error,
-                files,
+                files: files.stopped(),
             }
             .into());
         }

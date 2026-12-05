@@ -708,8 +708,8 @@ pub(super) fn run_local(
     let _run = start.enter();
     let result = run_local_entry(command, inputs, outputs, start);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
-    // (`ReportOutputs::finish_out`), before the run's error is written as `CATCH_ALL` writes it.
-    let Err(error) = outputs.finish_out(result) else {
+    // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
+    let Err(error) = outputs.end_out(result) else {
         return Ok(RunEnd::Searched);
     };
     let Some(native) = error.downcast_ref::<crate::cli::NativeError>() else {
@@ -718,9 +718,8 @@ pub(super) fn run_local(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     // `CATCH_ALL`'s silent end (`cli::NativeError::silent_end`: a `CEofException` of the `-in_pssm`
     // reader's, `pssm_search::in_pssm`, or of a header record's,
-    // `common::database::database_error_of`; the object manager's failed write after its
-    // diagnostic stream failed): NCBI's run returns 0 without a word, so the call succeeds with
-    // what it wrote (tblastn's error archive of the saved messages,
+    // `common::database::database_error_of`): NCBI's run returns 0 without a word, so the call
+    // succeeds with what it wrote (tblastn's error archive of the saved messages,
     // `report::archive::silent_end_lines`, or nothing).
     if crate::cli::is_silent_end(&error) {
         return Ok(RunEnd::WithoutPost);

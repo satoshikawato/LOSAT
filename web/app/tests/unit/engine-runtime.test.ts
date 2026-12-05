@@ -328,6 +328,26 @@ describe('EngineRuntime.prepare', () => {
     await runtime.prepare(4);
     expect(calls).toEqual({ serial: 1, threads: 0 });
   });
+
+  // Line WQA, D49b: such a browser (Firefox before 145) was told "this page cannot share memory with the engine worker".
+  it('gives a browser without Atomics.waitAsync its own reason, and then prepares the serial engine', async () => {
+    const { runtime, calls } = setup();
+    const atomics = Atomics as { waitAsync?: unknown };
+    const waitAsync = atomics.waitAsync;
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('Worker', class {});
+    atomics.waitAsync = undefined;
+    try {
+      await expect(runtime.prepare(4)).rejects.toThrow(
+        'this browser version cannot run a search on several threads; a newer version can',
+      );
+      await runtime.prepare(4);
+      expect(calls).toEqual({ serial: 1, threads: 0 });
+    } finally {
+      atomics.waitAsync = waitAsync;
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('stopMessage', () => {

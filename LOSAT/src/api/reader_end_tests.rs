@@ -14,9 +14,14 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
 
 /// The command line's message of the bad line of `with_bad_record` (its line number follows), in
-/// LOSAT's words (`crate::wording::QUERY_ERROR`, line NW2).
+/// LOSAT's words (`crate::wording::QUERY_ERROR`, line NW2; NCBI's `CFastaReader: ` in LOSAT's
+/// words, `crate::wording::losat_text`).
 fn bad_line() -> String {
-    format!("{} CFastaReader: Near line ", crate::wording::QUERY_ERROR)
+    crate::wording::losat_text(&format!(
+        "{} CFastaReader: Near line ",
+        crate::wording::QUERY_ERROR
+    ))
+    .into_owned()
 }
 
 /// A path of its own under the test directory (the counter tells apart two of one test).
@@ -702,7 +707,13 @@ fn a_batch_read_past_its_earlier_records_stops_as_on_the_command_line() {
             .iter()
             .map(|pos| format!("Warning: CSeqVector_CI: cannot locate segment at {pos}"))
             .collect();
-        format!("{} {}", crate::wording::ENGINE_ERROR, messages.join(" "))
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        crate::wording::losat_text(&format!(
+            "{} {}",
+            crate::wording::ENGINE_ERROR,
+            messages.join(" ")
+        ))
+        .into_owned()
     };
     // BLASTP with `-query_loc 101-10600`: `q1` of 10500 letters fills the first batch (10000
     // letters), and a `q1` of 11000, counted by the first's letters, the second; its interval (100

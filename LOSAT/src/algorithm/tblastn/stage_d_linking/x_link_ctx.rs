@@ -38,7 +38,9 @@ fn x_stats_on() -> bool {
 pub fn print_summary() {
     let [lists, contexts, pooled] = STATS.each_ref().map(|v| v.load(Ordering::Relaxed));
     if lists > 0 && x_stats_on() {
-        eprintln!("[X_STATS] TBNLINKCTX lists={lists} contexts={contexts} pooled={pooled}");
+        crate::report::ostream::diag_line!(
+            "[X_STATS] TBNLINKCTX lists={lists} contexts={contexts} pooled={pooled}"
+        );
     }
 }
 

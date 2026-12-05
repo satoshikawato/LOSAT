@@ -5878,9 +5878,9 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
-    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under `GetId(index).front()`, the
-    // first of `GetSeqIDs` of the subject's own OID (seqinfosrc_seqdb.cpp:69), whatever Bioseq
-    // the reports then read for its Seq-align id.
+    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under the first Seq-id that `GetId`
+    // gives for the subject's index, the first of `GetSeqIDs` of the subject's own OID
+    // (seqinfosrc_seqdb.cpp:69), whatever Bioseq the reports then read for its Seq-align id.
     /// The Seq-id under which NCBI keeps this subject's database masks: the first Seq-id of the
     /// subject's own sequence (of a holder's record, [`ParsedSubject::shown_by`], the subject's,
     /// not the holder's); `None` for a sequence without one.
@@ -5907,6 +5907,15 @@ impl ParsedSubject {
     /// its last Textseq-id, else the Seq-align id.
     pub fn sam_id(&self) -> &ParsedSeqId {
         forced_accession(&self.alignment_id, &self.target().ids)
+    }
+
+    /// The Seq-id that NCBI's SAM formatter names the subject by where the scope finds the
+    /// Bioseq `found` (a query's: `report::query_bioseq::FoundShown`) for its Seq-align id:
+    /// `GetAccVer` answers the Seq-align id itself where it is an accession with a version, else
+    /// reads the found Bioseq's ids (as [`ParsedSubject::sam_id`] reads the subject's own), else
+    /// keeps the Seq-align id (line RG item X7-2b, decision XT-X7-2b-10).
+    pub fn sam_id_found_as<'a>(&'a self, found: &'a ParsedSubject) -> &'a ParsedSeqId {
+        forced_accession(&self.alignment_id, &found.target().ids)
     }
 
     /// The label of the subject's rows in a query-anchored report (outfmt 1 to 4): the Bioseq's
@@ -7056,14 +7065,15 @@ pub fn wrap_title(title: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Whether NCBI's XML and outfmt 0 reports join the hits of `a` and `b` when they follow each
-/// other in a hit list: their Seq-align ids match (`CSeq_id::Match`, which holds
-/// when `Compare` gives `e_YES`).
+/// Whether NCBI's XML and outfmt 0 reports join the hits of two subjects whose Seq-align ids
+/// (`ParsedSubject::alignment_id`, or `BelievedIds::best` of a `-subject` record) are `a` and `b`
+/// when they follow each other in a hit list: the ids match (`CSeq_id::Match`, which holds when
+/// `Compare` gives `e_YES`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-pub fn joined_in_reports(a: &ParsedSubject, b: &ParsedSubject) -> bool {
-    compare(&a.alignment_id, &b.alignment_id) == Sic::Yes
+pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    compare(a, b) == Sic::Yes
 }
 
 // No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
@@ -7080,7 +7090,7 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
         taxid: None,
         ..defline.clone()
     };
-    joined_in_reports(earlier, later)
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
         && earlier.set.deflines.len() == later.set.deflines.len()
         && earlier
             .set
@@ -7088,6 +7098,293 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
             .iter()
             .zip(&later.set.deflines)
             .all(|(a, b)| without_taxid(a) == without_taxid(b))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `joined_in_reports`)
+/// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
+/// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
+/// records (`of_record`), or copies of one database record (`joins_as_copy`).
+/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
+/// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
+/// record (`pairwise::section_hsps`).
+pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    (earlier.record
+        && later.record
+        && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
+        || joins_as_copy(earlier, later)
+}
+
+/// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
+/// (the subjects with parsed Seq-ids): false where either has none.
+pub fn rank_joins_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    earlier: usize,
+    later: usize,
+) -> bool {
+    match (
+        parsed.get(earlier).and_then(Option::as_deref),
+        parsed.get(later).and_then(Option::as_deref),
+    ) {
+        (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+        _ => false,
+    }
+}
+
+/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
+/// (`ParsedSubject::of_record`).
+pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
+    parsed
+        .get(index)
+        .and_then(Option::as_deref)
+        .is_some_and(|subject| subject.record)
+}
+
+/// Where NCBI's scope looks the `-subject` records up by their ids one by one, which
+/// `refuse_weak_records` refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordLookups {
+    /// The archive (outfmt 11) lists each record with the first record before it in the file that
+    /// the scope finds by one of its ids, whatever the hits.
+    Archive,
+    /// The reports of a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off, or whose
+    /// prefetch fails, read the batch's records with hits one by one: a family of records shows
+    /// the one that the scope finds first.
+    PrefetchOff,
+}
+
+impl RecordLookups {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
+    // `algorithm::common::database::PrefetchFormat::report_rows`)
+    /// The lookups of the `-subject` records that `program`'s report of `format` makes (`spec`:
+    /// its field list, `None` for the default fields and the formats that are no table): the
+    /// archive's (outfmt 11, whatever the prefetch); in a query batch whose reports read the
+    /// records one by one (its prefetch off, `refuse_weak_batches`), those of a report whose rows
+    /// read the subjects (not the Seq-annots 8, 9 and 12, as `PrefetchFormat::report_rows`; a
+    /// table of fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose
+    /// report of the subjects' taxids shows NCBI's bytes there (line DBID item S7,
+    /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others and for a `format`
+    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report).
+    pub fn of(
+        format: Option<crate::blastinput::app::ReportFormat>,
+        spec: Option<&crate::report::tabular::TabularSpec>,
+        program: crate::blastinput::app::Program,
+    ) -> Option<Self> {
+        use crate::blastinput::app::ReportFormat;
+        match format {
+            Some(ReportFormat::ArchiveFormat) => Some(RecordLookups::Archive),
+            Some(
+                ReportFormat::TaxFormat
+                | ReportFormat::AsnText
+                | ReportFormat::AsnBinary
+                | ReportFormat::JsonSeqalign,
+            ) => None,
+            Some(_) if crate::report::tabular::reads_subject(spec, program) => {
+                Some(RecordLookups::PrefetchOff)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The `-subject` records with hits in the query batches of a run so far, by subject index: the
+/// records that NCBI's scope holds after those batches, each batch's prefetch or reports having
+/// loaded its records with hits (`refuse_weak_batches`). A program that writes its reports in
+/// several calls keeps one for the run, to which each call adds its records after its refusals.
+#[derive(Debug, Default)]
+pub struct RecordHits {
+    with_hits: Vec<bool>,
+}
+
+impl RecordHits {
+    /// Adds the records `subjects` (by subject index; a record may come more than once).
+    pub fn add(&mut self, subjects: impl IntoIterator<Item = usize>) {
+        for subject in subjects {
+            if self.with_hits.len() <= subject {
+                self.with_hits.resize(subject + 1, false);
+            }
+            self.with_hits[subject] = true;
+        }
+    }
+
+    /// The records with hits so far, in ascending order.
+    fn indices(&self) -> Vec<usize> {
+        (0..self.with_hits.len())
+            .filter(|&index| self.with_hits[index])
+            .collect()
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (`s_PreFetchSeqs`
+// counts the Seq-aligns of one batch's results)
+/// LOSAT's refusal (`refuse_weak_records`) of the `-subject` records `records` in a run's reports
+/// whose lookups are `lookups` (`RecordLookups::of` the format): the archive's, of all the records;
+/// otherwise per query batch of `batches`, the run's batches in order (or those of a call, whose
+/// earlier calls' records are `earlier`), each with whether its reports read the records one by
+/// one (its prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or
+/// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits (by subject
+/// index, a record maybe more than once): in such a batch, of its records with hits that had none
+/// in the earlier batches, each against the batch's other records with hits and the records with
+/// hits of the earlier batches (`earlier` and those of the batches before it in `batches`). NCBI's
+/// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
+/// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
+/// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
+/// or by their reports, and a batch that reads one by one finds them weakly (probes
+/// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A, and `i8c/probe/`, pe_A, n_A, xe_A,
+/// ps_A; a later batch whose prefetch is on reads its own: pe_B, n_B, xe_C; line DBID item S7),
+/// but a record that the scope holds finds itself by its own id (`refuse_weak_among`; probes
+/// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). Where no batch reads one by
+/// one (the default prefetch), nothing is refused.
+pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    lookups: RecordLookups,
+    earlier: &RecordHits,
+    batches: impl IntoIterator<Item = (bool, B)>,
+    program: &str,
+) -> anyhow::Result<()> {
+    if lookups == RecordLookups::Archive {
+        return refuse_weak_records(records, |_| true, lookups, program);
+    }
+    let batches: Vec<(bool, B)> = batches.into_iter().collect();
+    if !batches.iter().any(|&(one_by_one, _)| one_by_one) {
+        return Ok(());
+    }
+    let mut held = earlier.indices();
+    let mut with_hits: Vec<usize> = Vec::new();
+    for (one_by_one, batch) in batches {
+        with_hits.clear();
+        with_hits.extend(batch);
+        with_hits.sort_unstable();
+        with_hits.dedup();
+        if one_by_one {
+            refuse_weak_among(records, &with_hits, &held, lookups, program)?;
+        }
+        held.extend_from_slice(&with_hits);
+        held.sort_unstable();
+        held.dedup();
+    }
+    Ok(())
+}
+
+/// Whether two of the `-subject` records `records` (as `refuse_weak_records`) find each other
+/// weakly where NCBI's scope looks them up one by one (`RecordLookups::PrefetchOff`, all of them
+/// with hits): the records of which `refuse_weak_batches` may refuse a batch.
+pub fn records_find_each_other(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+) -> bool {
+    refuse_weak_records(records, |_| true, RecordLookups::PrefetchOff, "").is_err()
+}
+
+// No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
+// (`seqid::relation::weak_keys`).
+/// LOSAT's refusal of the `-subject` records whose ids `-parse_deflines` read (`records`, by
+/// subject index; `None`: a record without them) that NCBI's scope takes for one where it looks
+/// them up one by one (`lookups`, `RecordLookups::of` the format): a record with an id by which
+/// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
+/// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
+/// records with hits (`with_hits`: those of one query batch, `refuse_weak_batches`, which also
+/// holds those of the earlier batches and looks up only the batch's records new to the run), one
+/// either way for the reports of a batch whose prefetch is off (one record of such a family with
+/// hits shows itself). NCBI then shows the record found in the other's place (probes of line DBID
+/// item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act
+/// on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
+/// each record by its own id, and its reports show each record's letters
+/// (`blast_xml::subjects::XmlSubjects::joins`).
+/// `program` names the running application.
+pub fn refuse_weak_records(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    with_hits: impl Fn(usize) -> bool,
+    lookups: RecordLookups,
+    program: &str,
+) -> anyhow::Result<()> {
+    let considered: Vec<usize> = (0..records.len())
+        .filter(|&index| lookups == RecordLookups::Archive || with_hits(index))
+        .collect();
+    refuse_weak_among(records, &considered, &[], lookups, program)
+}
+
+/// `refuse_weak_records` of the records `considered` (subject indices in ascending order), where
+/// the scope also holds the records `earlier` (those of the run's earlier query batches, in
+/// ascending order, for the reports that read the records one by one). A considered record among
+/// `earlier` is found by its own id, which the scope holds (`seqid::relation::weak_keys`: no weak
+/// lookup where a held sequence has the id itself), and only the others look it up.
+fn refuse_weak_among(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    considered: &[usize],
+    earlier: &[usize],
+    lookups: RecordLookups,
+    program: &str,
+) -> anyhow::Result<()> {
+    use crate::seqid::relation::{kind_keys, weak_keys};
+    let considered: Vec<(
+        usize,
+        &crate::blastinput::fasta_reader::believed::BelievedIds,
+    )> = considered
+        .iter()
+        .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)))
+        .collect();
+    // The kind keys of the records held so far (all of them where the lookups go either way),
+    // with the first record that holds each.
+    let mut held: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let hold = |held: &mut std::collections::HashMap<u64, usize>,
+                index: usize,
+                ids: &crate::blastinput::fasta_reader::believed::BelievedIds| {
+        let mut keys = Vec::new();
+        for id in &ids.ids {
+            kind_keys(id, &mut keys);
+        }
+        for key in keys {
+            held.entry(key).or_insert(index);
+        }
+    };
+    if lookups == RecordLookups::PrefetchOff {
+        let earlier = earlier
+            .iter()
+            .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)));
+        for (index, ids) in earlier.chain(considered.iter().copied()) {
+            hold(&mut held, index, ids);
+        }
+    }
+    let mut weak = Vec::new();
+    for &(index, ids) in &considered {
+        if earlier.binary_search(&index).is_ok() {
+            continue;
+        }
+        weak.clear();
+        for id in &ids.ids {
+            weak_keys(id, &mut weak);
+        }
+        if let Some(&found) = weak
+            .iter()
+            .filter_map(|key| held.get(key))
+            .find(|&&found| found != index)
+        {
+            let name = |index: usize| {
+                let mut fasta = Vec::new();
+                label::fasta(
+                    &records[index].expect("a considered record").best,
+                    &mut fasta,
+                );
+                String::from_utf8_lossy(&fasta).into_owned()
+            };
+            let (first, second) = (index.min(found), index.max(found));
+            let where_ = match lookups {
+                RecordLookups::Archive => "the archive (-outfmt 11) lists",
+                RecordLookups::PrefetchOff => {
+                    "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show"
+                }
+            };
+            return Err(crate::algorithm::common::database::parsed_records_refusal(format!(
+                "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other ({where_} the record found in the other's place); this is not supported by LOSAT's {program}",
+                name(first),
+                name(second)
+            )));
+        }
+        if lookups == RecordLookups::Archive {
+            hold(&mut held, index, ids);
+        }
+    }
+    Ok(())
 }
 
 /// `joins_as_copy` of the subjects of ranks `earlier` and `later` of `parsed` (the subjects with
@@ -8212,6 +8509,9 @@ pub struct HitLoads {
     /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
     /// subject is found.
     found_only: std::collections::HashSet<usize>,
+    /// The found subjects whose Bioseq is a sequence of deltablast's domain database
+    /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
+    domain: std::collections::HashSet<usize>,
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -8243,15 +8543,20 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`, and a
 /// subject that no other report loads is not loaded ([`HitLoads::loaded`]: its rows are the found
 /// query's, which look nothing up). Empty where no reported subject is found (one test per report
-/// on an ordinary run). `held`: the call's reports are held until the next report arrives
-/// (psiblast's XML2 and JSON documents, `blast_xml2::reports_held`), so a report whose `Hit`
-/// throws ends the run there.
+/// on an ordinary run). `domain`: the keys of `found` (and of `after`) whose Bioseq NCBI's scope
+/// finds in deltablast's domain database (`-show_domain_hits`, BLASTP's
+/// `ListedTitles::domain_shown`) rather than as a query: `-db`'s loader is not asked for them
+/// either (nor by the reads after a report, `load_after`), but their Bioseq is the domain
+/// sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
+/// `held`: the call's reports are held until the next report arrives (psiblast's XML2 and JSON
+/// documents, `blast_xml2::reports_held`), so a report whose `Hit` throws ends the run there.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
     pub after: Vec<Vec<usize>>,
     pub stop: Option<(Option<usize>, Vec<usize>)>,
     pub found: std::collections::HashSet<(usize, usize)>,
+    pub domain: std::collections::HashSet<usize>,
     pub held: bool,
 }
 
@@ -8457,6 +8762,7 @@ impl HitLoads {
     ) -> Self {
         let mut loads = HitLoads {
             found: call.found.clone(),
+            domain: call.domain.clone(),
             ..HitLoads::default()
         };
         let reports: Vec<(ReportRead, ReportKeys)> = reports
@@ -9007,6 +9313,10 @@ impl HitLoads {
             return;
         }
         for &key in call.after(report) {
+            // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
+            if call.domain.contains(&key) {
+                continue;
+            }
             if let Some(subject) = parsed(key) {
                 if let HitLoad::Shown(shown) = walk.read(subject) {
                     self.after_shown.insert((report, key), shown);
@@ -9421,6 +9731,7 @@ impl HitLoads {
                 .filter_map(|(report, old)| Some((report, key(old)?)))
                 .collect(),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
+            domain: self.domain.into_iter().filter_map(&key).collect(),
         }
     }
 
@@ -9528,14 +9839,17 @@ impl HitLoads {
     /// report that reaches it finds as a query and that nothing else loads ([`HitLoads::found`]):
     /// its rows are the found query's, whose Bioseq has no taxid, so none looks a taxid up
     /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
-    /// 671-672). A report's own question is [`HitLoads::loaded_in`].
+    /// 671-672); one that deltablast's domain database gives ([`CallReads::domain`]) is loaded.
+    /// A report's own question is [`HitLoads::loaded_in`].
     pub fn loaded(&self, key: usize) -> bool {
         let loaded = match self.load(key) {
             HitLoad::Loaded | HitLoad::Refused(_) => true,
             HitLoad::Shown(_) => self.writes_shown_records(key),
             HitLoad::Throws | HitLoad::Unread => false,
         };
-        loaded && !self.prefetched_only.contains(&key) && !self.found_only.contains(&key)
+        loaded
+            && !self.prefetched_only.contains(&key)
+            && (!self.found_only.contains(&key) || self.domain.contains(&key))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:605-606
@@ -9544,9 +9858,9 @@ impl HitLoads {
     /// whose scope gives one answer) load the subject `key` for their rows ([`HitLoads::loaded`])
     /// and their batch's scope does not find it as a query ([`HitLoads::found_in`]): a row of a
     /// found subject is the found query's, which looks nothing up, though a report of another
-    /// batch loads the subject.
+    /// batch loads the subject. A domain sequence's ([`CallReads::domain`]) is loaded.
     pub fn loaded_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
-        self.loaded(key) && !self.found_in(reports, key)
+        self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains(&key))
     }
 
     /// Whether NCBI's run reaches the report `report` of those given (counted from 0): false for

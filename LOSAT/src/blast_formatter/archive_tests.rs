@@ -229,11 +229,16 @@ fn a_failed_writer_of_the_caller_ends_the_run_with_the_write_failure() {
 }
 
 #[test]
-fn sam_s_records_on_a_failed_writer_of_the_caller_are_not_reported() {
+fn sam_s_records_on_a_failed_writer_of_the_caller_end_the_run_with_exit_status_6() {
     // SAM's records are written after the object's formatter ends (`Output::end_object`), where
-    // NCBI's stream throws no more: an archive of one object ends well, as NCBI's on a full
-    // `-out` (the rows `*_17_*` of tests/blast_formatter/streams.tsv).
-    assert_eq!(run_archive_full(&["-outfmt", "17"]), (0, String::new()));
+    // NCBI's stream throws no more: NCBI's run of an archive of one object ends well on a full
+    // `-out` (exit status 0, the row bn_17_out_full of tests/blast_formatter/streams.tsv); LOSAT's
+    // ends with "BLAST failed to write output", exit status 6 (`Output::end`; Owner decision
+    // RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
+    assert_eq!(
+        run_archive_full(&["-outfmt", "17"]),
+        (6, "BLAST failed to write output\n".to_string())
+    );
 }
 
 /// A file on which every write fails, as on a full device.

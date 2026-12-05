@@ -383,17 +383,10 @@ pub fn diagnostics_enabled() -> bool {
     })
 }
 
-// Diagnostic lines go out as one write, so a line another thread or the host
-// writes at the same time (stderr is unbuffered) never lands inside it.
-pub(crate) fn write_diagnostic_line(line: String) {
-    use std::io::Write;
-    let _ = std::io::stderr().write_all(line.as_bytes());
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:147,177-188
 fn report_pool(program: &str, requested: usize, pool: usize) {
     if diagnostics_enabled() {
-        write_diagnostic_line(format!("[losat-thread-pool] program={program} requested_threads={requested} pool_threads={pool} caller_participates={} measured_activity=null\n", pool > 0));
+        crate::report::ostream::diagnostic_post(format!("[losat-thread-pool] program={program} requested_threads={requested} pool_threads={pool} caller_participates={} measured_activity=null\n", pool > 0).as_bytes());
     }
 }
 
@@ -415,7 +408,7 @@ pub fn report_stage(program: &str, stage: &str, work_items: usize, parallel: boo
 #[cold]
 #[inline(never)]
 fn report_stage_line(program: &str, stage: &str, work_items: usize, parallel: bool) {
-    write_diagnostic_line(format!("[losat-thread-stage] program={program} stage={stage} work_items={work_items} parallel_selected={parallel} measured_activity=null\n"));
+    crate::report::ostream::diagnostic_post(format!("[losat-thread-stage] program={program} stage={stage} work_items={work_items} parallel_selected={parallel} measured_activity=null\n").as_bytes());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1664

@@ -406,6 +406,22 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         (sum, |_| unreachable!()),
     );
     assert!(off.loads_one_by_one(3) && !off.report_read(3, 0).prefetch_fails);
+    // Line DBID item S7 (review 1 B1): each batch, with whether its reports load their subjects
+    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_batches`): the
+    // second (off under limit 3, or failing), both (limit 0), none (no limit); a query of no batch
+    // range (4) is a batch of its own, taken both ways.
+    let batches = |prefetch: &BatchPrefetch| prefetch.report_batches().collect::<Vec<_>>();
+    let limited = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&limited), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&failing), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&off), [(0..2, true), (2..5, true)]);
+    let every = BatchPrefetch::at(None, table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&every), [(0..2, false), (2..5, false)]);
+    let beyond = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..4], (sum, never));
+    assert_eq!(
+        batches(&beyond),
+        [(0..2, false), (2..4, false), (4..5, true)]
+    );
     let shown = ParsedShown {
         prefetched: true,
         ..ParsedShown::default()
@@ -1647,4 +1663,64 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     let mut merged = LoadedParts::default();
     merged.merge(right);
     assert_eq!(merged, right);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+// `x_GetOid` serves the sequence its lookup gives only where one of its ids compares equal to the
+// asked id (`CSeq_id::Compare` gives `e_YES`); else the scope asks its next loader (review 1 of
+// line DBID item dlz, B1: probes `pl` and `pll`). A sequence without parsed Seq-ids holds its
+// `gnl|BL_ORD_ID|n` alone.
+#[test]
+fn loader_keeps_header_compares_as_x_get_oid() {
+    use crate::seqdb::{OrdinalDefline, SequenceHeader};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let parsed = |text: &str| {
+        let set = DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![id(text)],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        };
+        SequenceHeader::Parsed(set)
+    };
+    // `lcl|AB000001` for `gb|AB000001|`: the line that NCBI builds the Bioseq of holds it (its local
+    // form of the content label), but no id compares equal, so `-db` answers (probe `pl`).
+    let local = parsed("lcl|AB000001");
+    let SequenceHeader::Parsed(set) = &local else {
+        unreachable!()
+    };
+    assert!(set.bioseq_defline(&id("gb|AB000001|")).is_some());
+    assert!(!loader_keeps_header(&local, &id("gb|AB000001|")));
+    // `gb|AB000001.1|` for `lcl|AB000001` (probe `pll`).
+    assert!(!loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("lcl|AB000001")
+    ));
+    // An accession without a version compares equal to the versioned one.
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001|")
+    ));
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001.1|")
+    ));
+    // A sequence without parsed Seq-ids is asked for by its `gnl|BL_ORD_ID|n`.
+    let ordinal = SequenceHeader::Ordinal(vec![OrdinalDefline {
+        title: b"t".to_vec(),
+        bl_ord_id: 7,
+        replaced_title_bytes: 0,
+        taxid: 0,
+        utf8: false,
+    }]);
+    assert!(loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|7")));
+    assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
+    assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
 }

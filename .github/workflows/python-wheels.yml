@@ -61,7 +61,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Where to upload what this run builds (the maintainer's act; pypi: start the run on the release's tag or on main at it)"
+        description: "Where to upload what this run builds (the maintainer's act; pypi: start the run on main at the release's tag)"
         type: choice
         options: [nowhere, testpypi, pypi]
         default: nowhere

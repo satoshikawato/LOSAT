@@ -1622,7 +1622,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         searched_queries: &[FastaRecord],
         all_batches: &[seq_range::RangedBatch],
         block_letters: usize,
-        is_first_block: bool,
+        built_ahead: bool,
         run: impl FnOnce(std::ops::Range<usize>, XAheadBlock<'_>) -> anyhow::Result<R>,
     ) -> (
         anyhow::Result<R>,
@@ -1648,7 +1648,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             return (result, has_next.then_some(Err(next_state)));
         }
         X_BLOCKS.fetch_add(1, Ordering::Relaxed);
-        let counted_prebuilt = !is_first_block;
+        let counted_prebuilt = built_ahead;
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1765,18 +1765,23 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         // The first query of the blocks not searched yet.
         let mut searched_to = 0usize;
         while searched_to < searched_queries.len() {
-            let built = match next_step.take() {
-                Some(Ok(built)) => Some(built),
-                Some(Err(state)) => x_build_next_compressed_block(
-                    self.args,
-                    searched_queries,
-                    Some(all_batches),
-                    block_letters,
-                    self.batch_size,
-                    self.pool,
-                    state,
+            // Whether the block's table was built ahead (`[X_STATS] BPLKPAHEAD`): not the first
+            // block's (the block search's probe) and not one built here.
+            let (built, built_ahead) = match next_step.take() {
+                Some(Ok(built)) => (Some(built), index != 0),
+                Some(Err(state)) => (
+                    x_build_next_compressed_block(
+                        self.args,
+                        searched_queries,
+                        Some(all_batches),
+                        block_letters,
+                        self.batch_size,
+                        self.pool,
+                        state,
+                    ),
+                    false,
                 ),
-                None => None,
+                None => (None, false),
             };
             let Some(current) = built else {
                 // A build that gave no values (its error is dropped): the queries left are one
@@ -1793,7 +1798,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 searched_queries,
                 all_batches,
                 block_letters,
-                index == 0,
+                built_ahead,
                 |block, x_block| run_one_block(index, block, is_last, x_block),
             );
             res?;

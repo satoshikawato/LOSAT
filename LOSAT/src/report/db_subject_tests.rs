@@ -5367,6 +5367,7 @@ fn a_subjects_loads_are_placed_only_where_every_load_is() {
     let loaded = std::collections::HashSet::new();
     let holder = ShownInstead::new(Some(DbSequence::of_unrestricted(0)), ShownBy::Holder, 0);
     loads.note_own(3, HitLoad::Placed, s);
+    loads.shown.insert(3, holder);
     loads.note_shown(3, holder, &loaded);
     assert_eq!(loads.load(3), HitLoad::Shown(holder));
     // A subject whose lookup gives itself notes nothing for its own record.

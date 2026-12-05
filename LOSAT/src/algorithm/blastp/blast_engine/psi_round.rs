@@ -1594,7 +1594,7 @@ fn search_delta_batch(
     // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     let phases = if one_round {
         [false, true]
     } else {
@@ -1628,9 +1628,14 @@ fn search_delta_batch(
             // The first query's round-1 outcome, which its first result's prefetch has made
             // (`round_outcome`), names the call's scope as at its report (`round_one_scope`).
             let first_alignments = prefetched.first().map(|(first, _, _)| {
-                (first.io.outcome.lock().expect("the round's outcome").as_ref())
-                    .expect("a round's prefetch reaches its outcome hook")
-                    .has_alignments
+                (first
+                    .io
+                    .outcome
+                    .lock()
+                    .expect("the round's outcome")
+                    .as_ref())
+                .expect("a round's prefetch reaches its outcome hook")
+                .has_alignments
             });
             let done = prefetch_call(
                 searched,
@@ -1752,7 +1757,9 @@ fn search_delta_batch(
             scope_records,
             &batch_queries,
             one_round,
-            outcomes.first().map(|outcome: &RoundOutcome| outcome.has_alignments),
+            outcomes
+                .first()
+                .map(|outcome: &RoundOutcome| outcome.has_alignments),
         );
         let reported = report_call(
             searched,

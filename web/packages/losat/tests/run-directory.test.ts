@@ -408,8 +408,8 @@ describe("the run's working directory", () => {
     expect(g.wasi.path_readlink!(PREOPEN_FD, 1024, 2, 0, 0, 2048)).toBe(ERRNO.INVAL);
   });
 
-  // Measured 2026-11-23 with the command line: `windowmasker -ustat counts/u4.ascii -in fa` with `fa` a folder prints "basic_filebuf::xsgetn
-  // error reading the file: Is a directory" (exit 3): on Linux the open of a folder for reading succeeds and its read fails with EISDIR.
+  // Measured 2026-11-23 with the command line: `windowmasker -ustat counts/u4.ascii -in fa` with `fa` a folder fails its read ("error
+  // reading the file: Is a directory", exit 3): on Linux the open of a folder for reading succeeds and its read fails with EISDIR.
   it('opens a folder for reading as Linux does, and fails its reads with EISDIR', () => {
     const { directory, reader } = directoryOf({ 'fa/dm2L_3k.fa': 'ACGT', 'fa/sub/x': 'x', 'ids.txt': 'P1\n' });
     const g = guest(directory);

@@ -156,9 +156,10 @@ fn parse_trace_hsp_target_env(var_name: &str) -> Option<TraceHspTarget> {
         .filter(|p| !p.is_empty())
         .collect();
     if parts.len() != 4 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] invalid {} (expected 4 integers): {:?}",
-            var_name, raw
+            var_name,
+            raw
         );
         return None;
     }
@@ -492,18 +493,21 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
     if crate::utils::xenv::debug_cutoffs_is_ok()
         && !DEBUG_CUTOFFS_PRINTED.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
-        eprintln!("=== LOSAT Linking Cutoffs Debug ===");
-        eprintln!("  subject_len_nucl: {}", linking_params.subject_len_nucl);
-        eprintln!("  lambda: {:.6}", params.lambda);
-        eprintln!("  K: {:.6}", params.k);
-        eprintln!("  H: {:.6}", params.h);
-        eprintln!("  cutoff_small_gap: {}", cutoffs.cutoff_small_gap);
-        eprintln!("  cutoff_big_gap: {}", cutoffs.cutoff_big_gap);
-        eprintln!("  gap_prob: {:.6}", cutoffs.gap_prob);
-        eprintln!("  ignore_small_gaps: {}", cutoffs.ignore_small_gaps());
-        eprintln!("  WINDOW_SIZE: {}", WINDOW_SIZE);
-        eprintln!("  TRIM_SIZE: {}", TRIM_SIZE);
-        eprintln!("===================================");
+        crate::report::ostream::diag_line!("=== LOSAT Linking Cutoffs Debug ===");
+        crate::report::ostream::diag_line!(
+            "  subject_len_nucl: {}",
+            linking_params.subject_len_nucl
+        );
+        crate::report::ostream::diag_line!("  lambda: {:.6}", params.lambda);
+        crate::report::ostream::diag_line!("  K: {:.6}", params.k);
+        crate::report::ostream::diag_line!("  H: {:.6}", params.h);
+        crate::report::ostream::diag_line!("  cutoff_small_gap: {}", cutoffs.cutoff_small_gap);
+        crate::report::ostream::diag_line!("  cutoff_big_gap: {}", cutoffs.cutoff_big_gap);
+        crate::report::ostream::diag_line!("  gap_prob: {:.6}", cutoffs.gap_prob);
+        crate::report::ostream::diag_line!("  ignore_small_gaps: {}", cutoffs.ignore_small_gaps());
+        crate::report::ostream::diag_line!("  WINDOW_SIZE: {}", WINDOW_SIZE);
+        crate::report::ostream::diag_line!("  TRIM_SIZE: {}", TRIM_SIZE);
+        crate::report::ostream::diag_line!("===================================");
     }
 
     // =======================================================================
@@ -899,7 +903,7 @@ macro_rules! visit_large_gap_predecessor {
         if b0 {
             visit_large_gap_predecessor!(@jump $mode, $cursor, next_larger);
             if $is_target_hsp {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  [SKIP] current_idx={}, sum={} <= h_sum={}, jump to next_larger={}",
                     $current_idx, sum, $h_sum, next_larger
                 );
@@ -925,11 +929,11 @@ macro_rules! visit_large_gap_predecessor {
             // Use saved $current_idx to retrieve the predecessor HSP index from the helper.
             let j = $helper.hsp_idx;
             if $is_target_hsp {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  [LINK] current_idx={}, j={}, sum={} > h_sum={}, linking to HSP {}",
                     $current_idx, j, sum, $h_sum, j
                 );
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "    Linked HSP: q_aa={}-{}, s_aa={}-{}, score={}, num={}",
                     $group_hits[j].q_aa_start,
                     $group_hits[j].q_end_int4(),
@@ -944,7 +948,7 @@ macro_rules! visit_large_gap_predecessor {
             $h_xsum = $pool_hsp_links[j].xsum[1];
             $h_link = j;
         } else if $is_target_hsp {
-            eprintln!("  [SKIP] current_idx={}, conditions: b0={} (sum<={}), b1={} (qo<={}), b2={} (so<={})",
+            crate::report::ostream::diag_line!("  [SKIP] current_idx={}, conditions: b0={} (sum<={}), b1={} (qo<={}), b2={} (so<={})",
                 $current_idx, b0, $h_sum, b1, $h_qe, b2, $h_se);
         }
     }};
@@ -1276,24 +1280,29 @@ fn link_hsp_group_ncbi(
     // Debug output for first group only (to avoid spam)
     static DEBUG_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if diag_enabled && !DEBUG_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("[DEBUG] link_hsp_group_ncbi first group:");
-        eprintln!(
+        crate::report::ostream::diag_line!("[DEBUG] link_hsp_group_ncbi first group:");
+        crate::report::ostream::diag_line!(
             "  query_context={}, q_aa_len={}, subject_len_nucl={}, subject_aa_len={}",
-            query_context, query_len_aa, subject_len_nucl, subject_len_aa
+            query_context,
+            query_len_aa,
+            subject_len_nucl,
+            subject_len_aa
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  length_adjustment={} (pre-computed), length_adj_for_subject={}",
-            length_adjustment, length_adj_for_subject
+            length_adjustment,
+            length_adj_for_subject
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  eff_query_len={:.2}, eff_subject_len={:.2} (local)",
-            eff_query_len, eff_subject_len
+            eff_query_len,
+            eff_subject_len
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  eff_search_space={} (pre-computed, Int8)",
             eff_search_space
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "  lambda={}, k={}, logK={:.4}",
             params.lambda,
             params.k,
@@ -1304,9 +1313,12 @@ fn link_hsp_group_ncbi(
     // Debug: print cutoffs for first group
     static DEBUG_CUTOFFS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if diag_enabled && !DEBUG_CUTOFFS.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] Linking cutoffs: small_gap={}, big_gap={}, ignore_small_gaps={}, gap_prob={}",
-            cutoff_small, cutoff_big, ignore_small_gaps, gap_prob
+            cutoff_small,
+            cutoff_big,
+            ignore_small_gaps,
+            gap_prob
         );
     }
 
@@ -1391,7 +1403,7 @@ fn link_hsp_group_ncbi(
             let hit = &group_hits[i];
             let (q_start, q_end, s_start, s_end) = int4_nucleotide_coords(hit);
             let link = &pool_hsp_links[i];
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_LINKING] target_in_group idx={} raw_score={} q_frame={} s_frame={} q={}-{} s={}-{} q_aa={}-{} s_aa={}-{} q_trim={}..{} s_trim={}..{} cutoff_small={} cutoff_big={}",
                 i,
                 hit.raw_score,
@@ -1646,12 +1658,15 @@ fn link_hsp_group_ncbi(
                         let h_se_gap = h_se + WINDOW_SIZE;
 
                         if is_target_hsp {
-                            eprintln!(
+                            crate::report::ostream::diag_line!(
                                 "[DEBUG_CHAINING] INDEX 0 (small gap) linking for target HSP:"
                             );
-                            eprintln!(
+                            crate::report::ostream::diag_line!(
                                 "  h_qe: {}, h_se: {}, h_qe_gap: {}, h_se_gap: {}",
-                                h_qe, h_se, h_qe_gap, h_se_gap
+                                h_qe,
+                                h_se,
+                                h_qe_gap,
+                                h_se_gap
                             );
                         }
 
@@ -1665,7 +1680,7 @@ fn link_hsp_group_ncbi(
                             // NCBI line 717
                             if qo > h_qe_gap + TRIM_SIZE {
                                 if is_target_hsp {
-                                    eprintln!(
+                                    crate::report::ostream::diag_line!(
                                         "  [BREAK] j_lh_idx={}, qo={} > h_qe_gap+TRIM_SIZE={}",
                                         j_lh_idx,
                                         qo,
@@ -1678,7 +1693,7 @@ fn link_hsp_group_ncbi(
                             let skip = qo <= h_qe || so <= h_se || qo > h_qe_gap || so > h_se_gap;
                             if skip {
                                 if is_target_hsp {
-                                    eprintln!("  [SKIP] j_lh_idx={}, qo={}, so={}, conditions: qo<={}? {} so<={}? {} qo>{}? {} so>{}? {}",
+                                    crate::report::ostream::diag_line!("  [SKIP] j_lh_idx={}, qo={}, so={}, conditions: qo<={}? {} so<={}? {} qo>{}? {} so>{}? {}",
                                         j_lh_idx, qo, so, h_qe, qo <= h_qe, h_se, so <= h_se,
                                         h_qe_gap, qo > h_qe_gap, h_se_gap, so > h_se_gap);
                                 }
@@ -1689,9 +1704,9 @@ fn link_hsp_group_ncbi(
                             if sum > h_sum {
                                 let j = helper.hsp_idx; // Use stored hsp_idx (NCBI: ptr)
                                 if is_target_hsp {
-                                    eprintln!("  [LINK] j_lh_idx={}, j={}, sum={} > h_sum={}, linking to HSP {}",
+                                    crate::report::ostream::diag_line!("  [LINK] j_lh_idx={}, j={}, sum={} > h_sum={}, linking to HSP {}",
                                         j_lh_idx, j, sum, h_sum, j);
-                                    eprintln!(
+                                    crate::report::ostream::diag_line!(
                                         "    Linked HSP: q_aa={}-{}, s_aa={}-{}, score={}, num={}",
                                         group_hits[j].q_aa_start,
                                         group_hits[j].q_end_int4(),
@@ -1708,7 +1723,7 @@ fn link_hsp_group_ncbi(
                             }
                         }
                     } else if is_target_hsp {
-                        eprintln!("[DEBUG_CHAINING] INDEX 0 (small gap): score {} <= cutoff_small {}, skipping",
+                        crate::report::ostream::diag_line!("[DEBUG_CHAINING] INDEX 0 (small gap): score {} <= cutoff_small {}, skipping",
                             i_score, cutoff_small);
                     }
 
@@ -1729,7 +1744,7 @@ fn link_hsp_group_ncbi(
 
                     // is_target_hsp is already defined at line 1085, reuse it here
                     if is_target_hsp {
-                        eprintln!(
+                        crate::report::ostream::diag_line!(
                             "[DEBUG_CHAINING] INDEX 0 update: new_sum={}, num={}, link={}",
                             new_sum,
                             new_num,
@@ -1752,9 +1767,10 @@ fn link_hsp_group_ncbi(
                         best_sum[0] = new_sum;
                         best[0] = Some(i);
                         if is_target_hsp {
-                            eprintln!(
+                            crate::report::ostream::diag_line!(
                                 "[DEBUG_CHAINING] INDEX 0: new best_sum={}, best={}",
-                                new_sum, i
+                                new_sum,
+                                i
                             );
                         }
                     }
@@ -1818,10 +1834,10 @@ fn link_hsp_group_ncbi(
                         let h_qe = pool_hsp_links[i].q_end_trim;
                         let h_se = pool_hsp_links[i].s_end_trim;
                         if is_target_hsp {
-                            eprintln!(
+                            crate::report::ostream::diag_line!(
                                 "[DEBUG_CHAINING] INDEX 1 (large gap) linking for target HSP:"
                             );
-                            eprintln!(
+                            crate::report::ostream::diag_line!(
                                 "  h_qe: {}, h_se: {}, prev_link: {}",
                                 h_qe,
                                 h_se,
@@ -1844,7 +1860,10 @@ fn link_hsp_group_ncbi(
                         {
                             h_sum = pool_hsp_links[prev_link].sum[1] - 1;
                             if is_target_hsp {
-                                eprintln!("  Initial h_sum from prev_link: {}", h_sum);
+                                crate::report::ostream::diag_line!(
+                                    "  Initial h_sum from prev_link: {}",
+                                    h_sum
+                                );
                             }
                         }
 
@@ -1880,7 +1899,7 @@ fn link_hsp_group_ncbi(
                             }
                         }
                     } else if is_target_hsp {
-                        eprintln!("[DEBUG_CHAINING] INDEX 1 (large gap): score {} <= cutoff_big {}, skipping",
+                        crate::report::ostream::diag_line!("[DEBUG_CHAINING] INDEX 1 (large gap): score {} <= cutoff_big {}, skipping",
                             i_score, cutoff_big);
                     }
                 }
@@ -1900,7 +1919,7 @@ fn link_hsp_group_ncbi(
 
                 // is_target_hsp is already defined at line 1218, reuse it here
                 if is_target_hsp {
-                    eprintln!(
+                    crate::report::ostream::diag_line!(
                         "[DEBUG_CHAINING] INDEX 1 update: new_sum={}, num={}, link={}",
                         new_sum,
                         new_num,
@@ -1940,9 +1959,10 @@ fn link_hsp_group_ncbi(
                     best_sum[1] = new_sum;
                     best[1] = Some(i);
                     if is_target_hsp {
-                        eprintln!(
+                        crate::report::ostream::diag_line!(
                             "[DEBUG_CHAINING] INDEX 1: new best_sum={}, best={}",
-                            new_sum, i
+                            new_sum,
+                            i
                         );
                     }
                 }
@@ -2069,7 +2089,7 @@ fn link_hsp_group_ncbi(
             // a bug in the linking logic. NCBI would never reach this state.
             // However, we must handle this gracefully to avoid panic.
             if is_long_sequence && remaining > 0 {
-                eprintln!("[DEBUG LINKING] WARNING: active_head=SENTINEL but remaining={}, this should not happen in NCBI", remaining);
+                crate::report::ostream::diag_line!("[DEBUG LINKING] WARNING: active_head=SENTINEL but remaining={}, this should not happen in NCBI", remaining);
             }
             // Break out of the loop to avoid panic
             break;
@@ -2085,9 +2105,11 @@ fn link_hsp_group_ncbi(
             if !CHAIN_STATS.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 // Count chain size for first group only
                 let chain_len = pool_hsp_links[best_i].num[ordering];
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[DEBUG] First chain: len={}, e-value={:.2e}, ordering={}",
-                    chain_len, evalue, ordering
+                    chain_len,
+                    evalue,
+                    ordering
                 );
             }
         }
@@ -2124,11 +2146,12 @@ fn link_hsp_group_ncbi(
         let mut chain_members = Vec::new();
         loop {
             if debug_chaining && target_hsp_idx == Some(cur) {
-                eprintln!("[DEBUG_CHAINING] Target HSP is in chain! ordering={}, evalue={:.2e}, is_first={}",
+                crate::report::ostream::diag_line!("[DEBUG_CHAINING] Target HSP is in chain! ordering={}, evalue={:.2e}, is_first={}",
                     ordering, evalue, is_first);
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  Chain head: best_i={}, chain length: {}",
-                    best_i, pool_hsp_links[best_i].num[ordering]
+                    best_i,
+                    pool_hsp_links[best_i].num[ordering]
                 );
             }
             // Avoid heap allocation in normal runs: chain_members is only used for debug output.
@@ -2241,7 +2264,7 @@ fn link_hsp_group_ncbi(
             };
             let head = &group_hits[best_i];
             let (head_q_start, head_q_end, head_s_start, head_s_end) = int4_nucleotide_coords(head);
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_LINK_SELECTION] context={} subject_sign={} round={} remaining_before={} used_current_max={} path_changed_in={} selected={} evalue={:.6e} chain_len={} linked_set={} target_in_chain={} prob_small={:.6e} prob_large={:.6e} head_idx={} head_raw={} head_q={}-{} head_s={}-{} head_q_frame={} head_s_frame={} best_small={} best_large={}",
                 query_context,
                 group_hits[0].s_frame.signum(),
@@ -2273,9 +2296,11 @@ fn link_hsp_group_ncbi(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1046-1056
             // Print the replay chain that NCBI follows from a selected chain
             // head, without enabling the per-candidate DP trace.
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_LINK_SELECTION] target_chain_members head_idx={} ordering={} evalue={:.6e}",
-                best_i, ordering, evalue
+                best_i,
+                ordering,
+                evalue
             );
             for &idx in &chain_members {
                 let hit = &group_hits[idx];
@@ -2285,7 +2310,7 @@ fn link_hsp_group_ncbi(
                 } else {
                     " "
                 };
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  {}idx={} raw_score={} q={}-{} s={}-{} q_frame={} s_frame={} q_aa={}-{} s_aa={}-{} start_of_chain={}",
                     mark,
                     idx,
@@ -2329,7 +2354,7 @@ fn link_hsp_group_ncbi(
                     hit.s_end_int4()
                 )
             };
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_LINKING] ordering_choice prob_small={:.6e} prob_large={:.6e} selected={} best_small={} best_large={}",
                 prob[0],
                 prob[1],
@@ -2337,7 +2362,7 @@ fn link_hsp_group_ncbi(
                 describe_best(best[0]),
                 describe_best(best[1])
             );
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_LINKING] target_chain head_idx={} chain_len={} linked_set={} ordering={} evalue={:.3e}",
                 best_i,
                 pool_hsp_links[best_i].num[ordering],
@@ -2359,7 +2384,7 @@ fn link_hsp_group_ncbi(
                 } else {
                     " "
                 };
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "  {}idx={} raw_score={} q={}-{} s={}-{} q_aa={}-{} s_aa={}-{} start_of_chain={} next={}",
                     mark,
                     idx,
@@ -2407,14 +2432,15 @@ fn link_hsp_group_ncbi(
     {
         let total_index0 = stats_index0_filtered + stats_index0_passed;
         let total_index1 = stats_index1_filtered + stats_index1_passed;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG LINKING_FILTER] subject_len_nucl={}, group_size={}",
-            subject_len_nucl, n
+            subject_len_nucl,
+            n
         );
-        eprintln!("[DEBUG LINKING_FILTER] INDEX 0 (small gap): cutoff={}, filtered={}, passed={}, total={}, filter_rate={:.2}%",
+        crate::report::ostream::diag_line!("[DEBUG LINKING_FILTER] INDEX 0 (small gap): cutoff={}, filtered={}, passed={}, total={}, filter_rate={:.2}%",
             cutoff_small, stats_index0_filtered, stats_index0_passed, total_index0,
             if total_index0 > 0 { (stats_index0_filtered as f64 / total_index0 as f64) * 100.0 } else { 0.0 });
-        eprintln!("[DEBUG LINKING_FILTER] INDEX 1 (large gap): cutoff={}, filtered={}, passed={}, total={}, filter_rate={:.2}%",
+        crate::report::ostream::diag_line!("[DEBUG LINKING_FILTER] INDEX 1 (large gap): cutoff={}, filtered={}, passed={}, total={}, filter_rate={:.2}%",
             cutoff_big, stats_index1_filtered, stats_index1_passed, total_index1,
             if total_index1 > 0 { (stats_index1_filtered as f64 / total_index1 as f64) * 100.0 } else { 0.0 });
     }

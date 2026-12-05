@@ -64,19 +64,31 @@ fn karlin_etos_simple(evalue: f64, kbp: &KarlinParams, searchsp: i64) -> i32 {
     let score = score_before_ceil.ceil();
     // NCBI computes the cutoff without diagnostics; LOSAT's debug lines (no NCBI counterpart).
     if crate::utils::xenv::debug_cutoffs_is_some() && searchsp > 40_000_000_000 {
-        eprintln!("[DEBUG CUTOFF_CALC] eff_searchsp={}", searchsp);
-        eprintln!("[DEBUG CUTOFF_CALC] evalue={}, e_clamped={}", evalue, e);
-        eprintln!("[DEBUG CUTOFF_CALC] K={}, Lambda={}", kbp.k, kbp.lambda);
-        eprintln!(
+        crate::report::ostream::diag_line!("[DEBUG CUTOFF_CALC] eff_searchsp={}", searchsp);
+        crate::report::ostream::diag_line!(
+            "[DEBUG CUTOFF_CALC] evalue={}, e_clamped={}",
+            evalue,
+            e
+        );
+        crate::report::ostream::diag_line!(
+            "[DEBUG CUTOFF_CALC] K={}, Lambda={}",
+            kbp.k,
+            kbp.lambda
+        );
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_CALC] K*searchsp={:.6e}, K*searchsp/E={:.6e}",
             kbp.k * searchsp_f,
             quotient
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG CUTOFF_CALC] log(K*searchsp/E)={:.6e}, score_before_ceil={:.6e}",
-            log_value, score_before_ceil
+            log_value,
+            score_before_ceil
         );
-        eprintln!("[DEBUG CUTOFF_CALC] final_score={} (ceil)", score as i32);
+        crate::report::ostream::diag_line!(
+            "[DEBUG CUTOFF_CALC] final_score={} (ceil)",
+            score as i32
+        );
     }
     score as i32
 }

@@ -228,11 +228,13 @@ impl ResultsSource for &ResultsOut<'_> {
         // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
         // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`, which hands
         // the bytes on before a step once the encoder holds `FLUSH_BYTES`, inside a Seq-align as
-        // between two.
+        // between two; where the encoder has an error there, it stops.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| flush(enc));
+            if !writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| flush(enc)) {
+                break;
+            }
         }
         Ok(())
     }

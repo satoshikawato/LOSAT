@@ -1281,12 +1281,15 @@ impl SeqAnnotDocument for ArchiveDocument<'_> {
     /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, through its
     /// buffer, so `hand_on` (`Spill::after_step`) is called before a step of the writer once the
     /// encoder holds `FLUSH_BYTES`, inside a Seq-align (a long list of segments, a nest of any
-    /// depth) as between two.
+    /// depth) as between two; where the encoder has an error there, the writer stops (no more
+    /// Seq-aligns: NCBI's stream throws at a NaN or an infinity of the JSON stream).
     fn write_aligns<E: Encoder, H: FnMut(&mut E)>(&self, enc: &mut E, hand_on: &mut H) {
         let mut writer = ValueWriter::new();
         for align in self.aligns {
             enc.element();
-            writer.write(enc, align.ty, align.value, FLUSH_BYTES, &mut *hand_on);
+            if !writer.write(enc, align.ty, align.value, FLUSH_BYTES, &mut *hand_on) {
+                break;
+            }
         }
     }
 }

@@ -18,7 +18,9 @@
 //! list of numbers or texts) a writer of a long document hands the encoder's final bytes on once it
 //! holds a given number of bytes and goes on (`ValueWriter::write`, `write_steps`), inside a value
 //! as between values and inside a list as between lists, so that the bytes held stay few whatever
-//! the depth and size of one value.
+//! the depth and size of one value. Where the encoder has met an error by then (the document is not
+//! written, or not past the error: NCBI's stream throws there), the writer stops instead, so that
+//! the bytes after the error are as few.
 
 use super::{resolved, type_info, Encoding, Kind, Member, Storage, StringKind, TextRun, Value};
 use crate::report::serial::asn_text::AsnTextEncoder;
@@ -84,7 +86,9 @@ impl<'a> ValueWriter<'a> {
     /// last `hand_on`, and at least twice what it kept (the caller hands the encoder's final bytes
     /// on: `Encoder::flush_to`). Each element of a list is a step, a number or a text too, and so is
     /// each step of the value of a delayed member that is read before it is written
-    /// (`update_member`).
+    /// (`update_member`). Where the encoder has an error at such a step (`Encoder::error`: the
+    /// document is not written past it), the steps stop there and the value is left unfinished:
+    /// false (else true), and a caller writing more values stops too.
     ///
     /// A `hand_on` looks back over and moves what the encoder keeps: its current line, whose
     /// indentation grows with the depth (2 bytes a level in ASN.1 text). Taking at least as many new
@@ -98,18 +102,21 @@ impl<'a> ValueWriter<'a> {
         value: &'a Value,
         every: usize,
         mut hand_on: impl FnMut(&mut E),
-    ) {
+    ) -> bool {
         self.todo.clear();
         self.todo.push(Step::Value(ty, value));
-        write_steps(&mut self.todo, enc, every, &mut hand_on);
+        write_steps(&mut self.todo, enc, every, &mut hand_on)
     }
 }
 
-/// The steps of `todo` until none is left, with the `hand_on(enc)` of `ValueWriter::write` before
-/// a step once the encoder holds `every` bytes, then each time it holds `every` more than it kept
-/// after the last one and at least twice what it kept. The hook runs in the check before each step,
-/// which never stops the steps: one that does not come back here (an element of a list of numbers
-/// or texts, a step of the value of a delayed member read before it is written) gets it too.
+/// The steps of `todo` until none is left (true), with the `hand_on(enc)` of `ValueWriter::write`
+/// before a step once the encoder holds `every` bytes, then each time it holds `every` more than it
+/// kept after the last one and at least twice what it kept. The hook runs in the check before each
+/// step: one that does not come back here (an element of a list of numbers or texts, a step of the
+/// value of a delayed member read before it is written) gets it too. Where the encoder has an error
+/// there, the check stops the steps instead (false): its bytes after the error, which no caller
+/// writes (a writer that hands bytes on stops at the error: `Spill`), stay below what the hook
+/// would have handed on, and the error costs no check where the encoder holds fewer bytes.
 ///
 /// Out of line, its hook behind a reference: one per encoder, whatever its callers do between two
 /// calls, so that the steps are compiled into it once.
@@ -119,17 +126,25 @@ fn write_steps<'a, E: Encoder>(
     enc: &mut E,
     every: usize,
     hand_on: &mut dyn FnMut(&mut E),
-) {
+) -> bool {
     let mut limit = every;
     let whole = write_until_with(todo, enc, &mut |enc: &mut E| {
-        if enc.buffered() >= limit {
-            hand_on(enc);
-            let kept = enc.buffered();
-            limit = kept.saturating_add(every.max(kept));
+        if enc.buffered() < limit {
+            return false;
         }
+        if enc.error().is_some() {
+            return true;
+        }
+        hand_on(enc);
+        let kept = enc.buffered();
+        limit = kept.saturating_add(every.max(kept));
         false
     });
-    debug_assert!(whole, "a check that never stops writes the steps whole");
+    debug_assert!(
+        whole || enc.error().is_some(),
+        "the steps stop only at an error"
+    );
+    whole
 }
 
 /// `write_value` until `stop(enc)` holds before a step (`write_until_with`): whether the value was
@@ -147,7 +162,8 @@ fn write_until<E: Encoder>(
 /// keeps the steps left). A step that opens a member or an element opens its value too. Each
 /// element of a list of numbers or texts is a step (`write_numbers`, `write_texts`), and so is each
 /// step of the value of a delayed member read before it is written (`update_member`), whose steps
-/// left are not kept: a stop there is final (only `failed_stream_text` stops, and does not go on).
+/// left are not kept: a stop there is final (`failed_stream_text` and `write_steps` at an error
+/// stop, and do not go on).
 fn write_until_with<'a, E: Encoder, F: FnMut(&mut E) -> bool>(
     todo: &mut Vec<Step<'a>>,
     enc: &mut E,

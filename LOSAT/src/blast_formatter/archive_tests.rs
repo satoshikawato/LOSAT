@@ -394,11 +394,13 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
 }
 
 /// A Seq-align nested `depth` deep: a `disc` of one Seq-align at each level, a Dense-seg inside
-/// (the nest of the deep archives of the D42 survey, whose ASN.1 text grows with depth^2), the
-/// innermost Seq-align with the members `inner` before its `segs`.
-fn deep_seq_align(depth: usize, inner: &str) -> Value {
-    let mut text = String::from("Seq-align ::= ");
-    text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+/// (a nest whose ASN.1 text grows with depth^2, as that of a deep archive), the
+/// outermost Seq-align with the members `outer` before its `segs`, the innermost with `inner`.
+fn deep_seq_align(depth: usize, outer: &str, inner: &str) -> Value {
+    let mut text = String::from("Seq-align ::= { type partial, ");
+    text.push_str(outer);
+    text.push_str("segs disc { ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth - 1));
     text.push_str("{ type partial, dim 2, ");
     text.push_str(inner);
     text.push_str(
@@ -473,7 +475,7 @@ const DEEP_DESC: AnnotDesc<'static> = AnnotDesc {
 /// document written whole. Before, the Seq-align went in one piece of all its bytes.
 #[test]
 fn a_deep_seq_align_is_handed_on_while_it_is_written() {
-    let value = deep_seq_align(1_000, "");
+    let value = deep_seq_align(1_000, "", "");
     let aligns = [V::new(named::SEQ_ALIGN, &value)];
     let document = ArchiveDocument {
         desc: DEEP_DESC,
@@ -523,7 +525,7 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
 #[test]
 fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
     use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};
-    let value = deep_seq_align(1_000, "score { { value real NOT-A-NUMBER } }, ");
+    let value = deep_seq_align(1_000, "", "score { { value real NOT-A-NUMBER } }, ");
     let aligns = [V::new(named::SEQ_ALIGN, &value)];
     let document = ArchiveDocument {
         desc: DEEP_DESC,
@@ -540,8 +542,8 @@ fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
     let thrown = json_throw_through(&document, &mut chunks).expect("a throw at the NaN");
     assert_eq!(thrown, want);
     assert!(chunks.largest <= bound, "{}", chunks.largest);
-    // The bytes before the value were handed on but for those of the last pieces (the writer goes
-    // on after the throw: those after it are handed on too).
+    // The bytes before the value were handed on but for those of the last pieces (the writer stops
+    // where it would next hand bytes on after the throw: those before that are handed on too).
     assert!(
         chunks.bytes.len() + bound >= want.at,
         "{} of {} bytes handed on",
@@ -552,6 +554,64 @@ fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
     assert!(
         chunks.bytes[..before] == plain[..before],
         "the bytes handed on differ"
+    );
+}
+
+/// Where the outermost Seq-align of a nest 1,000 deep holds a NaN before its `segs`, NCBI's JSON
+/// stream throws there and writes nothing after the value; LOSAT's writer stops where it would
+/// next hand bytes on (`ValueWriter::write` at the encoder's error): the encoder of the document
+/// (`Traced`, as `write_spilled`'s) holds at most `FLUSH_BYTES` and 2 + `STEP_LINES` of the nest's
+/// longest lines, and `json_throw`'s encoding hands on as few bytes after the value, not the nest
+/// after it (megabytes). Before, both went on to the end of the document.
+#[test]
+fn a_nan_before_a_deep_nest_stops_the_writer() {
+    use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};
+    let value = deep_seq_align(1_000, "score { { value real NOT-A-NUMBER } }, ", "");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    let mut plain = Vec::new();
+    let want = write_document_thrown(SerialFormat::Json, &document, &mut plain)
+        .expect("a throw, not another error")
+        .expect("a throw at the NaN");
+    assert_eq!(plain.len(), want.at);
+    let nest = deep_seq_align(1_000, "", "");
+    let nest_aligns = [V::new(named::SEQ_ALIGN, &nest)];
+    let mut whole = Vec::new();
+    let nest_document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &nest_aligns,
+    };
+    write_document(SerialFormat::Json, &nest_document, &mut whole).expect("written");
+    let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
+    assert!(whole.len() > 100 * bound, "{} bytes", whole.len());
+    let mut buf = Vec::new();
+    let mut chunks = Chunks::default();
+    let (error, out_error) = spilled(
+        Traced::new(JsonEncoder::new(&mut buf), 0),
+        &document,
+        &mut chunks,
+    );
+    assert!(
+        matches!(error, Some(SerialError::JsonDouble(_))),
+        "{error:?}"
+    );
+    assert!(out_error.is_none());
+    assert!(buf.len() <= bound, "{} bytes held", buf.len());
+    chunks.bytes.extend_from_slice(&buf);
+    assert!(
+        chunks.bytes.len() >= want.at && chunks.bytes[..want.at] == plain[..],
+        "the bytes before the value differ"
+    );
+    let mut passed = Chunks::default();
+    let thrown = json_throw_through(&document, &mut passed).expect("a throw at the NaN");
+    assert_eq!(thrown, want);
+    assert!(
+        passed.bytes.len() <= want.at + bound,
+        "{} bytes handed on after the value",
+        passed.bytes.len() - want.at
     );
 }
 

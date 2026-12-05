@@ -1980,6 +1980,9 @@ fn write_seq_align_diags<E: Encoder>(
         enc.end_sequence();
         // A subject's HSPs are one Seq-align: hand the final bytes over after each Std-seg.
         after_each(enc);
+        if enc.error().is_some() {
+            break;
+        }
     }
     enc.end_list();
     enc.end_variant();
@@ -2083,6 +2086,9 @@ fn write_seq_align_dendiag<E: Encoder>(
         enc.end_sequence();
         // A subject's HSPs are one Seq-align: hand the final bytes over after each Dense-diag.
         after_each(enc);
+        if enc.error().is_some() {
+            break;
+        }
     }
     enc.end_list();
     enc.end_variant();
@@ -2469,7 +2475,9 @@ pub(crate) fn seq_align_hsps<'h, 'a>(
 /// (`Seq-annot` `data align` of outfmt 8, `alignments` of the archive of outfmt 11).
 /// `after_each` is called after each Seq-align, and after each Std-seg of an ungapped search's
 /// Seq-align (it holds all of a subject's HSPs); the archive hands the encoder's final bytes to
-/// its sink there.
+/// its sink there. Where the encoder has an error there (the document is not written past it:
+/// NCBI's JSON stream throws at a NaN or an infinity), the Seq-aligns stop, so that the bytes
+/// after the error are at most one Seq-align's, or one segment's.
 pub(crate) fn write_seq_aligns<E: Encoder>(
     enc: &mut E,
     run: &RunRecord<'_>,
@@ -2485,6 +2493,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
             let subject = &subjects[hsp.subject as usize];
             write_seq_align_gapped(enc, run, query, subject, hsp, segments);
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     } else if untranslated(run.program) {
         for list in seq_align_hsps(run, hsps) {
@@ -2496,6 +2507,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
                 &mut after_each,
             );
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     } else {
         for list in seq_align_hsps(run, hsps) {
@@ -2508,6 +2522,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
                 &mut after_each,
             );
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     }
 }

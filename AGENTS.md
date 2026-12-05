@@ -70,7 +70,7 @@ authoritative, current guidance for agent behavior in LOSAT.
      tool's output that NCBI ends with exit 0 (SAM's records, the writes after the
      formatter, where NCBI does not report a failed device), and a closed pipe that
      the tools' outputs meet, end with `BLAST failed to write output`, exit 6, as the
-     searches do (exceptions 5, 9, 10 and 17; exception 10 lists the paths not yet so);
+     searches do (exceptions 5, 9, 10 and 17 name any path not yet so);
      a standard output closed at the start (`>&-`), where NCBI's first write
      fails (outfmt 0 exit 6, outfmt 6/7 abort), is the `/dev/null` that the
      Rust runtime opens before `main`, so LOSAT discards the report and exits
@@ -81,10 +81,8 @@ authoritative, current guidance for agent behavior in LOSAT.
      ends with exit 6, PD 1.50); a closed pipe in the tools' outputs and messages
      (`blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`,
      makeblastdb, `makembindex`, `makeprofiledb`, `rpsbproc`, `blastdb_aliastool`,
-     `blastdbcheck`) ends the run at once with exit 6, and in the paths exception 10
-     lists as not yet so
-     (version/help texts among them) stops with exit 0 or ignores the closed pipe
-     (exception 10); on a terminal, the command line's
+     `blastdbcheck`) and in every program's version and help texts ends the run at
+     once with exit 6 (exception 10); on a terminal, the command line's
      `blastn` draws a progress bar on the standard error while it searches with `-num_threads` 2
      or more against two subjects or more and clears it when each batch's search ends; a standard
      error sent to a file or a pipe gets none of it (exception 11); messages use

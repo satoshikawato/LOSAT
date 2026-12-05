@@ -770,16 +770,11 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
         // Whether the description table runs: not under matrix-only scoring, nor where the first
         // of the query's Seq-aligns after the sort of `-sorthits` or `-sorthsps` is `type global`
-        // (`s_IsGlobalSeqAlign`). The sort's order is not followed here: with a sort, where any
-        // is (only NCBI's alignment display, or a comparison of the sort, reads the segments).
-        let table_runs = !matrix_only && {
-            let mut read = iter_set(&alignments[set.clone()], ungapped && !set.is_empty());
-            if sort.sorts() {
-                !read.any(|align| align.is_global())
-            } else {
-                !read.next().is_some_and(|align| align.is_global())
-            }
-        };
+        // (`s_IsGlobalSeqAlign`). Without a sort, the first Seq-align read below decides; the
+        // sort's order is not followed here: with a sort, where any is, the table does not run
+        // (read after the query's Seq-aligns, by a Disc-seg's end alone; only NCBI's alignment
+        // display, or a comparison of the sort, reads the segments).
+        let mut table_runs = !matrix_only;
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
@@ -793,11 +788,12 @@ pub(super) fn print_object(
         let mut has_disc = false;
         let mut display_disc = false;
         // The runs that the description table has read without a stop (`table_end`), where it
-        // runs and the sort does not read every Seq-align first. On ordinary Dense-seg queries
-        // without discontinuous segments or a failing `table_hsp_num`, `table_end` is deferred:
-        // `validate_object_hits` checks every Dense-seg and score once, and any stop or error
-        // replays `table_end` in NCBI's order.
-        let table_steps = table_runs && !sort.sorts();
+        // runs and the sort does not read every Seq-align first (set with `table_runs`). On
+        // queries without discontinuous segments, `table_end` is deferred:
+        // `validate_object_hits` reads every Seq-align's segments and scores once, each run's
+        // first with the table's scores (`ReadAlign::table_checked_scores`), and any stop or
+        // error, here or there, first replays `table_end` in NCBI's order (`catch_up_tables`).
+        let mut table_steps = false;
         let mut check_table_eager = false;
         let mut table_read = 0usize;
         // Replays any deferred `table_end` on earlier queries and on already-completed runs of
@@ -854,6 +850,10 @@ pub(super) fn print_object(
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
+            if aligns.is_empty() && !sort.sorts() {
+                table_runs &= !align.is_global();
+                table_steps = table_runs;
+            }
             let read_by_table = sort.sorts() || runs_before.saturating_sub(1) < num_descriptions;
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
@@ -862,10 +862,11 @@ pub(super) fn print_object(
                         || !sorted_failures.is_empty()
                         || !range_failures.is_empty() =>
                 {
+                    catch_up_tables!(runs.len().saturating_sub(1));
                     return Err(refused(
                         "a Seq-align whose query Seq-id does not read after a Seq-align that \
                          NCBI BLAST+ cannot convert to a Dense-seg",
-                    ))
+                    ));
                 }
                 Err(stop) => {
                     catch_up_tables!(runs.len().saturating_sub(1));
@@ -891,12 +892,12 @@ pub(super) fn print_object(
             };
             let same_hit =
                 matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
-            if !same_hit {
-                if let Some(stop) = unconverted.take() {
-                    catch_up_tables!(runs.len().saturating_sub(1));
-                    stopped = Some((q, super::archive::stop_error(stop)));
-                    break 'queries;
-                }
+            // The table processes the run of `unconverted` now, in its own order of reads
+            // (`table_end`): its error is the first of those, else only NCBI's alignment display
+            // reads the run's segments (`std_display_refusal`).
+            if !same_hit && unconverted.is_some() {
+                catch_up_tables!(runs.len());
+                return Err(std_display_refusal());
             }
             let source = match subjects.index_of(inputs, &scope, id) {
                 Ok(source) => source,
@@ -907,7 +908,6 @@ pub(super) fn print_object(
             };
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
-            let new_run = !same_hit;
             let s_idx = if same_hit {
                 runs.len() - 1
             } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
@@ -935,13 +935,7 @@ pub(super) fn print_object(
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));
-            if align.variant() == "disc"
-                || (new_run
-                    && table_steps
-                    && !check_table_eager
-                    && s_idx < num_descriptions
-                    && align.table_hsp_num().is_err())
-            {
+            if align.variant() == "disc" {
                 check_table_eager = true;
             }
             // The table processes a run after the Seq-ids of the first Seq-align of the next
@@ -959,7 +953,14 @@ pub(super) fn print_object(
             }
             let table_reads = sort.sorts() || s_idx < formatting.counts.num_descriptions;
             if table_reads && align.variant() == "std" && (sort.sorts() || !range_failed) {
-                if let Some(stops) = std_range_stops(&align)? {
+                let stops = match std_range_stops(&align) {
+                    Ok(stops) => stops,
+                    Err(error) => {
+                        catch_up_tables!(s_idx);
+                        return Err(error);
+                    }
+                };
+                if let Some(stops) = stops {
                     if sort.sorts() {
                         range_failures.push((align_s_idx.len(), stops));
                     } else {
@@ -985,6 +986,7 @@ pub(super) fn print_object(
                         if view != PairwiseView::Pairwise
                             && s_idx < formatting.counts.num_alignments
                         {
+                            catch_up_tables!(s_idx);
                             return Err(refused(
                                 "a query-anchored report (1 to 4) of a tblastx archive with a \
                                  Std-seg Seq-align that converts to a Dense-seg only without \
@@ -1006,7 +1008,10 @@ pub(super) fn print_object(
                     Err(ReadStop::Unsupported(what)) if sort.sorts() => {
                         sorted_unsupported.push((align_s_idx.len(), what))
                     }
-                    Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+                    Err(ReadStop::Unsupported(what)) => {
+                        catch_up_tables!(s_idx);
+                        return Err(refused(what));
+                    }
                 }
             } else if !sort.sorts()
                 && end.is_none()

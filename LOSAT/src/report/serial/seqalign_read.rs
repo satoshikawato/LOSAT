@@ -359,6 +359,22 @@ impl<'a> ReadAlign<'a> {
     /// other kind its `CInvalidChoiceSelection`; the `use_this_gi` scores are not read by the
     /// tabular formats, but a `gi:` score that is no number throws there and is refused.
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
+        self.scores_of::<false>()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+    /// [`Self::scores`] of the first Seq-align of a subject's run whose description table is
+    /// checked later (`print_object`'s deferred `table_end`): each list that
+    /// [`Self::table_hsp_num`] reads is also read as it reads it (`table_scores`), in the same
+    /// pass, so that the error of either read ends here.
+    pub(crate) fn table_checked_scores(&self) -> Result<AlnScores, ReadStop> {
+        self.scores_of::<true>()
+    }
+
+    /// [`Self::scores`]; with `TABLE`, the scores that `table_scores` reads too, of the own list
+    /// and, where it has no score of a string id, of the first segment's.
+    #[inline(always)]
+    fn scores_of<const TABLE: bool>(&self) -> Result<AlnScores, ReadStop> {
         let mut scores = AlnScores {
             score: -1,
             bit_score: -1.0,
@@ -368,13 +384,20 @@ impl<'a> ReadAlign<'a> {
             comp_adjustment_method: 0,
             use_this_gi: false,
         };
+        let mut named = false;
         if let Some(list) = self.own_scores() {
-            if read_scores(list, &mut scores)? {
+            let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores)?;
+            if has_score {
                 return Ok(scores);
             }
+            named = own_named;
         }
         if let Some(list) = self.segment_scores()? {
-            read_scores(list, &mut scores)?;
+            if named {
+                read_scores(list, &mut scores)?;
+            } else {
+                read_scores_of::<TABLE>(list, &mut scores)?;
+            }
         }
         Ok(scores)
     }
@@ -1058,7 +1081,19 @@ fn check_rows(value: V<'_>, dim: M, ids: M) -> Result<(), ReadStop> {
 
 /// `s_GetBlastScore` of `list` into `scores`: whether it has an `e_value` or `sum_e`.
 fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
+    read_scores_of::<false>(list, scores).map(|(has_score, _)| has_score)
+}
+
+/// [`read_scores`]; with `TABLE`, each score that `table_scores` reads besides is read as it
+/// reads it (`seq_hspnum` and the other `seq_` scores of `GetSeqAlignSetCalcParamsFromASN`).
+/// Whether the list has an `e_value` or `sum_e`, and whether it has a score of a string id.
+#[inline(always)]
+fn read_scores_of<const TABLE: bool>(
+    list: V<'_>,
+    scores: &mut AlnScores,
+) -> Result<(bool, bool), ReadStop> {
     let mut has_score = false;
+    let mut named = false;
     for score in list.items() {
         let Some(id) = score.get(member::score::ID) else {
             return Err(Stop::Unassigned {
@@ -1070,6 +1105,7 @@ fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
         let ("str", name) = id.choice() else {
             continue;
         };
+        named = true;
         let value = score.field(member::score::VALUE);
         let int = || match value.choice() {
             ("int", n) => Ok(n.int()),
@@ -1111,10 +1147,18 @@ fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
                     ));
                 }
             }
+            b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen"
+                if TABLE =>
+            {
+                real()?;
+            }
+            b"seq_percent_coverage" | b"seq_hspnum" if TABLE => {
+                int()?;
+            }
             _ => {}
         }
     }
-    Ok(has_score)
+    Ok((has_score, named))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410

@@ -1513,6 +1513,18 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.held_failure(), loads.carried_thrown(0));
     assert_eq!(loads.carried(1), HitLoad::Loaded);
     assert!(!loads.reaches(0) && loads.prefetches(0));
+    // A result of another database made it before this call's prefetch (deltablast's domain
+    // section with rounds, `CallReads::held_made_first`): the `Hit`s load as the walk enters the
+    // call's batch, and the run ends there, before the batch's prefetch.
+    let first = CallReads {
+        held_made_first: true,
+        ..next.clone()
+    };
+    let early = walk(vec![report(false, 1, &[2])], &first);
+    assert_eq!(early.carried(0), HitLoad::Throws);
+    assert_eq!(early.made()[0].at, 0);
+    assert!(!early.reaches(0) && !early.prefetches(0));
+    assert_eq!(early.load(2), HitLoad::Unread);
     // The query whose arrival threw makes no PSSM.
     assert!(loads.run_ended() && !loads.passes(0));
     // A report whose results join it (the query's next round) makes nothing; the epilog makes the
@@ -2064,6 +2076,51 @@ fn a_held_report_handed_on_past_its_batch_writes_what_a_scope_of_its_own_gives()
     assert_eq!(kept.held_out(), &[HeldKey::Key(1), HeldKey::Key(0)]);
     assert_eq!(kept.written_holder(0), None);
     assert_eq!(kept.written_holder(1), None);
+}
+
+// PS15b-5 (review r7-3, B1): A (`gb|AA000001.1|`, X) was the `Hit` of the query before, handed on;
+// this call's batch prefetches B, which holds X on its second line. Where a result of another
+// database made the held report before that prefetch (deltablast's domain section with rounds,
+// `CallReads::held_made_first`), A's load by X comes as the walk enters the batch and finds A,
+// as the call that handed it on made its bytes (`HitLoads::hand_held_on`); made at the arrival
+// after the prefetch, it does not.
+#[test]
+fn a_held_report_made_before_the_prefetch_loads_its_hits_before_it() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(1),
+        prefetch_fails: false,
+    };
+    let loads = |held_made_first: bool| {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            held_in: vec![handed_on(&a, 0)],
+            held_made_first,
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(1)])],
+            parsed,
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let first = loads(true);
+    assert_eq!(first.carried(0), HitLoad::Loaded);
+    assert_eq!(first.made()[0].at, 0);
+    assert!(first.reaches(0) && first.prefetches(0));
+    assert_ne!(loads(false).carried(0), HitLoad::Loaded);
 }
 
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw

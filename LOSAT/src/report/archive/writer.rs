@@ -27,7 +27,7 @@ use super::{ArchiveEncoding, ArchiveHandle};
 use crate::report::diag_log::Message;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, PassSink, ReplacedChar, Traced};
 use crate::report::serial::pssm::PssmWithParameters;
 use crate::report::serial::xml::XmlEncoder;
 
@@ -156,7 +156,8 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list).
+    /// of a long list); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
+    /// stream writes nothing more, and the rest of the document holds no more memory than before).
     pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
         let ArchiveOut {
             enc,
@@ -164,10 +165,13 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
             io_error,
         } = self;
         let mut flush = |enc: &mut E| {
-            if io_error.is_none() && enc.buffered() >= FLUSH_BYTES {
-                if let Err(error) = enc.flush_to(&mut **sink, false) {
-                    *io_error = Some(error);
-                }
+            if enc.buffered() < FLUSH_BYTES {
+                return;
+            }
+            if io_error.is_some() {
+                enc.drop_final();
+            } else if let Err(error) = enc.flush_to(&mut **sink, false) {
+                *io_error = Some(error);
             }
         };
         write(enc, &mut flush)
@@ -891,7 +895,7 @@ fn write_error_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, messages: &[Mes
 /// The archive is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`, `CBlastFormat::PrintArchive`: the archive inserted with `MSerial_AsnText`),
 /// then `~CObjectOStream`'s flush. LOSAT inserts it as NCBI's pieces; where one fails at the device,
-/// NCBI's pieces of the archive (a second encoding of it through `Traced`, `archive_pieces`)
+/// NCBI's pieces of the archive (a second encoding of it through `Traced`, `archive_pass`)
 /// decide NCBI's end.
 pub fn write_archive<A: AlignSource>(
     handle: &ArchiveHandle,
@@ -945,9 +949,19 @@ pub fn write_archive<A: AlignSource>(
         .and_then(|error| error.downcast_ref::<std::io::Error>())
         .is_some_and(crate::report::ostream::is_undecided_report_write_failure);
     if undecided {
-        let (pieces, object) = archive_pieces(handle, batch, aligns, &messages).map_err(failed)?;
-        sink.resolve_object(&pieces, &object)
-            .map_err(|error| failed(error.into()))?;
+        // An error of the second encoding is the write's, as the first's would be (no piece is
+        // decided before the pass ends, `ReportWrite::resolve_object`).
+        let mut pass_error = None;
+        let resolved = sink.resolve_object(&mut |pass_sink: &mut dyn PassSink| {
+            archive_pass(handle, batch, aligns, &messages, pass_sink).map_err(|error| {
+                pass_error = Some(error);
+                std::io::Error::other("the archive's second encoding failed")
+            })
+        });
+        if let Some(error) = pass_error {
+            return Err(failed(error));
+        }
+        resolved.map_err(|error| failed(error.into()))?;
         if !takes_messages {
             // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
@@ -972,64 +986,47 @@ pub fn write_archive<A: AlignSource>(
     Ok(())
 }
 
-/// NCBI's insertions of the archive of `batch` into the report's stream (`Traced::pieces`): the
-/// writes of its object stream's buffer, from a second encoding of the archive (with the
-/// `messages` of the first), and that encoding's bytes.
+/// NCBI's insertions of the archive of `batch` into the report's stream (`Traced::pieces`), given
+/// to `sink`: the writes of its object stream's buffer, from a second encoding of the archive as
+/// `write_archive_object` writes it (`with_search_archive`, with the `messages` of the first),
+/// each before its bytes. The encoding hands them on where the first does (`FLUSH_BYTES`,
+/// `Traced::pass_to`), so it holds as little as that one.
 #[cold]
 #[inline(never)]
-fn archive_pieces<A: AlignSource>(
+fn archive_pass<A: AlignSource>(
     handle: &ArchiveHandle,
     batch: &BatchArchive<'_>,
     aligns: &mut A,
     messages: &[Message],
-) -> Result<(Vec<BufferPiece>, Vec<u8>)> {
-    let sets = handle.request_sets(batch.searched_space);
-    let params = handle.options().database_params();
-    let write = SearchArchive {
-        request: handle.request(),
-        batch,
-        sets: &sets,
-        database_params: &params,
-        messages,
-    };
+    sink: &mut dyn PassSink,
+) -> Result<()> {
     let mut buf = Vec::new();
-    let mut object = Vec::new();
-    let pieces = match handle.encoding() {
-        ArchiveEncoding::Nothing => Vec::new(),
-        ArchiveEncoding::Xml => write
-            .to(
-                Traced::xml(XmlEncoder::archive(&mut buf), 0),
-                &mut object,
-                aligns,
-            )?
-            .into_pieces()?,
-        ArchiveEncoding::Text => write
-            .to(
-                Traced::new(AsnTextEncoder::new(&mut buf), 0),
-                &mut object,
-                aligns,
-            )?
-            .into_pieces()?,
-        ArchiveEncoding::Binary => write
-            .to(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
-                &mut object,
-                aligns,
-            )?
-            .into_pieces()?,
-    };
-    Ok((pieces, object))
+    with_search_archive(handle, batch, messages, |write| match handle.encoding() {
+        ArchiveEncoding::Nothing => Ok(()),
+        ArchiveEncoding::Xml => {
+            write.pass(Traced::xml(XmlEncoder::archive(&mut buf), 0), sink, aligns)
+        }
+        ArchiveEncoding::Text => {
+            write.pass(Traced::new(AsnTextEncoder::new(&mut buf), 0), sink, aligns)
+        }
+        ArchiveEncoding::Binary => write.pass(
+            Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
+            sink,
+            aligns,
+        ),
+    })
 }
 
-/// The archive of `write_archive`, written through the encoder of the handle's encoding.
-fn write_archive_object<A: AlignSource>(
+/// `write` given what the archive of `batch` holds besides its Seq-aligns (`SearchArchive`, with
+/// `messages`): the handle's request and parameters, with a round's own
+/// (`BatchArchive::round`). The one source of both encodings of the archive (`write_archive_object`,
+/// `archive_pass`).
+fn with_search_archive<R>(
     handle: &ArchiveHandle,
     batch: &BatchArchive<'_>,
-    aligns: &mut A,
     messages: &[Message],
-    sink: &mut dyn Write,
-    diagnostics: &mut dyn Write,
-) -> Result<()> {
+    write: impl FnOnce(&SearchArchive<'_>) -> R,
+) -> R {
     let mut sets = handle.request_sets(batch.searched_space);
     let round_request;
     let request = match batch.round {
@@ -1056,57 +1053,70 @@ fn write_archive_object<A: AlignSource>(
         }
         None => handle.request(),
     };
-    let encoding = handle.encoding();
     // A big integer of -2^63 (`-dbsize`), which NCBI's ASN.1 text and XML writers print as `-0` (a
     // signed overflow of `COStreamBuffer::PutInt8`), is written as its digits: PD-LOSAT-NCBI-DEFECTS
     // approved exception 17, Int8 -2^63 written as digits (the Owner's Q1 = A of 2026-11-17,
     // `big_int`).
     let params = handle.options().database_params();
-    let post = |replaced: &ReplacedChar| {
-        super::post_replaced(
-            diagnostics,
-            handle,
-            request.application,
-            std::slice::from_ref(replaced),
-        )?;
-        diagnostics.flush()
-    };
-    let mut buf = Vec::new();
-    let write = SearchArchive {
+    write(&SearchArchive {
         request,
         batch,
         sets: &sets,
         database_params: &params,
         messages,
-    };
-    let application = request.application;
-    // Through `Traced` in every encoding: each write of NCBI's object stream's buffer (its pieces)
-    // is handed on by itself, one insertion into the report's stream, whose buffer writes as
-    // NCBI's does (the `-out` file's writes each piece of 1,024 bytes or more with what it holds).
-    match encoding {
-        ArchiveEncoding::Nothing => Ok(()),
-        ArchiveEncoding::Xml => write
-            .to(
-                Traced::xml(XmlEncoder::archive(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-        ArchiveEncoding::Text => write
-            .to(
-                Traced::new(AsnTextEncoder::new(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-        ArchiveEncoding::Binary => write
-            .to(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-    }
+    })
+}
+
+/// The archive of `write_archive`, written through the encoder of the handle's encoding.
+fn write_archive_object<A: AlignSource>(
+    handle: &ArchiveHandle,
+    batch: &BatchArchive<'_>,
+    aligns: &mut A,
+    messages: &[Message],
+    sink: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    with_search_archive(handle, batch, messages, |write| {
+        let application = write.request.application;
+        let post = |replaced: &ReplacedChar| {
+            super::post_replaced(
+                diagnostics,
+                handle,
+                application,
+                std::slice::from_ref(replaced),
+            )?;
+            diagnostics.flush()
+        };
+        let mut buf = Vec::new();
+        // Through `Traced` in every encoding: each write of NCBI's object stream's buffer (its
+        // pieces) is handed on by itself, one insertion into the report's stream, whose buffer
+        // writes as NCBI's does (the `-out` file's writes each piece of 1,024 bytes or more with
+        // what it holds).
+        match handle.encoding() {
+            ArchiveEncoding::Nothing => Ok(()),
+            ArchiveEncoding::Xml => write
+                .to(
+                    Traced::xml(XmlEncoder::archive(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+            ArchiveEncoding::Text => write
+                .to(
+                    Traced::new(AsnTextEncoder::new(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+            ArchiveEncoding::Binary => write
+                .to(
+                    Traced::new(AsnBinaryEncoder::new(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+        }
+    })
 }
 
 /// What `write_archive_document` writes of a batch besides the encoder and the Seq-aligns.
@@ -1119,6 +1129,16 @@ struct SearchArchive<'a> {
 }
 
 impl SearchArchive<'_> {
+    /// The request of the archive.
+    fn request(&self) -> BatchRequest<'_> {
+        BatchRequest {
+            request: self.request,
+            batch: &self.batch.request,
+            sets: self.sets,
+            database_params: self.database_params,
+        }
+    }
+
     /// The document written through `enc` to `sink`, not finished.
     fn to<'s, E: Encoder, A: AlignSource>(
         &self,
@@ -1127,20 +1147,47 @@ impl SearchArchive<'_> {
         aligns: &mut A,
     ) -> Result<ArchiveOut<'s, E>> {
         let mut out = ArchiveOut::new(enc, sink);
-        let request = BatchRequest {
-            request: self.request,
-            batch: &self.batch.request,
-            sets: self.sets,
-            database_params: self.database_params,
-        };
         let mut results = BatchResults {
             batch: self.batch,
             aligns,
         };
         out.write_with(|enc, flush| {
-            write_archive_document(enc, flush, &request, &mut results, self.messages)
+            write_archive_document(enc, flush, &self.request(), &mut results, self.messages)
         })?;
         Ok(out)
+    }
+
+    /// A second encoding of the document through `enc` (`Traced::passing`), its pieces and bytes
+    /// given to `sink` where `to`'s sink would take them (`ArchiveOut::write_with`).
+    fn pass<E: Encoder, A: AlignSource>(
+        &self,
+        enc: Traced<E>,
+        sink: &mut dyn PassSink,
+        aligns: &mut A,
+    ) -> Result<()> {
+        let mut enc = enc.passing();
+        let mut results = BatchResults {
+            batch: self.batch,
+            aligns,
+        };
+        let mut failed = None;
+        let mut hand_on = |enc: &mut Traced<E>| {
+            if failed.is_none() && enc.buffered() >= FLUSH_BYTES {
+                failed = enc.pass_to(&mut *sink, false).err();
+            }
+        };
+        write_archive_document(
+            &mut enc,
+            &mut hand_on,
+            &self.request(),
+            &mut results,
+            self.messages,
+        )?;
+        if let Some(error) = failed {
+            return Err(error.into());
+        }
+        enc.pass_to(sink, true)?;
+        Ok(())
     }
 }
 
@@ -1172,7 +1219,11 @@ pub fn write_error_archive(
                 .is_some_and(crate::report::ostream::is_undecided_report_write_failure) =>
         {
             let (pieces, object) = error_archive_pieces(handle.encoding(), &messages);
-            sink.resolve_object(&pieces, &object).map_err(Into::into)
+            sink.resolve_object(&mut crate::report::ostream::HeldPieces {
+                pieces: &pieces,
+                object: &object,
+            })
+            .map_err(Into::into)
         }
         written => written,
     };

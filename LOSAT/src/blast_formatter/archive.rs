@@ -49,7 +49,7 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::ostream::{ReportStream, ReportWrite, Site};
+use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
 use crate::report::query_warnings::{write_posts_to, HitPosts};
 use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
@@ -61,10 +61,10 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
-use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{Encoder, PassSink, ReplacedChar, SerialError, Traced};
 use crate::report::serial::json::{JsonEncoder, JsonThrow};
 use crate::report::serial::seqalign::{
-    document_pieces, hand_on_thrown, json_throw, post_thrown, write_seq_annot, AnnotDesc,
+    document_pass, hand_on_thrown, json_throw, post_thrown, write_seq_annot, AnnotDesc,
     DatabaseDesc, SeqAlignError, SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
@@ -568,7 +568,7 @@ impl<'o> Output<'o> {
     /// `report::archive::writer::write_archive`): one object of NCBI's object stream
     /// (`Site::Serial`), its bytes (`write`, given the stream and the diagnostics: NCBI's pieces,
     /// each one insertion), then `~CObjectOStream`'s flush. Where a device write fails, NCBI's pieces of the
-    /// object (`pieces`, a second encoding through `Traced`) decide NCBI's end: `Close`'s 802.4
+    /// object (`object`, a second encoding through `Traced`) decide NCBI's end: `Close`'s 802.4
     /// and the end of the run, or the 802.4 alone where only `Close`'s flush fails (the run goes
     /// on with the failed stream, whose next formatter throws); on standard output tied to
     /// `cerr`, `std::terminate`.
@@ -576,7 +576,7 @@ impl<'o> Output<'o> {
         &mut self,
         diag: &mut Diag,
         write: impl FnOnce(&mut dyn ReportWrite, &mut dyn Write) -> anyhow::Result<()>,
-        pieces: impl FnOnce() -> (Vec<BufferPiece>, Vec<u8>),
+        mut object: impl ObjectPieces,
     ) -> anyhow::Result<()> {
         let report = self.report(diag);
         let writer = self.writer();
@@ -588,8 +588,7 @@ impl<'o> Output<'o> {
         let written = write(&mut *writer, &mut diagnostics).and_then(|()| Ok(writer.ncbi_flush()?));
         let ended = match written {
             Err(error) if is_undecided(&error) => {
-                let (pieces, object) = pieces();
-                writer.resolve_object(&pieces, &object).map_err(Into::into)
+                writer.resolve_object(&mut object).map_err(Into::into)
             }
             written => written,
         }
@@ -611,9 +610,8 @@ impl<'o> Output<'o> {
         self.write_object(
             diag,
             |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
-            || {
-                let document = ArchiveDocument { desc, aligns };
-                document_pieces(format, &document)
+            |sink: &mut dyn PassSink| {
+                document_pass(format, &ArchiveDocument { desc, aligns }, sink)
             },
         )
     }
@@ -1316,12 +1314,16 @@ impl<'w> Spill<'w> {
     }
 
     /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
-    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error.
+    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error; after
+    /// a failed hand-on, dropped (`Encoder::drop_final`: NCBI's stream writes nothing more, and
+    /// the rest of the document holds no more memory than before).
     pub(super) fn after_step<E: Encoder>(&mut self, enc: &mut E) {
-        if self.error.is_some() || enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
+        if enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
             return;
         }
-        if let Err(error) = enc.flush_to(&mut *self.out, false) {
+        if self.error.is_some() {
+            enc.drop_final();
+        } else if let Err(error) = enc.flush_to(&mut *self.out, false) {
             self.error = Some(error);
         }
     }

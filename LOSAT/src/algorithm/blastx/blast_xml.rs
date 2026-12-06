@@ -492,8 +492,7 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
         &mut self,
         object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
-        self.report
-            .map_or(Ok(()), |report| report.resolve(object))
+        self.report.map_or(Ok(()), |report| report.resolve(object))
     }
 }
 

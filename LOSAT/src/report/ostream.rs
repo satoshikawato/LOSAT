@@ -4,7 +4,7 @@
 //! standard error to standard output (`tie_standard_output`).
 
 use crate::cli::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
-use crate::report::serial::out_buffer::{BufferPiece, FailedWindow};
+use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
 /// NCBI's region of the report where an insertion is made: what NCBI's code does where the stream's
@@ -609,10 +609,10 @@ fn object_window(
 /// NCBI's pieces of an object whose write failed at the device (the writes of its object
 /// stream's buffer) and its bytes, which decide NCBI's end (`ReportWrite::resolve_object`): an
 /// object held whole (`HeldPieces`), or one encoded again on each pass, through `Traced`, with as
-/// little memory as when it was written (a closure).
+/// little memory as when it was written (a closure, `Traced::pass_to`).
 pub trait ObjectPieces {
-    /// Gives `window` the object's pieces and its bytes, in order (`FailedWindow`).
-    fn pass(&mut self, window: &mut FailedWindow<'_>) -> std::io::Result<()>;
+    /// Gives `sink` the object's pieces and its bytes, in order (`PassSink`).
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()>;
 }
 
 /// An object's pieces `pieces` and its bytes `object`, held.
@@ -622,17 +622,17 @@ pub struct HeldPieces<'a> {
 }
 
 impl ObjectPieces for HeldPieces<'_> {
-    fn pass(&mut self, window: &mut FailedWindow<'_>) -> std::io::Result<()> {
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()> {
         for piece in self.pieces {
-            window.piece(piece);
+            sink.piece(piece);
         }
-        window.write_all(self.object)
+        sink.write_all(self.object)
     }
 }
 
-impl<F: FnMut(&mut FailedWindow<'_>) -> std::io::Result<()>> ObjectPieces for F {
-    fn pass(&mut self, window: &mut FailedWindow<'_>) -> std::io::Result<()> {
-        self(window)
+impl<F: FnMut(&mut dyn PassSink) -> std::io::Result<()>> ObjectPieces for F {
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()> {
+        self(sink)
     }
 }
 

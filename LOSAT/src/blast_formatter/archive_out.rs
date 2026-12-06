@@ -9,7 +9,6 @@
 //! `-max_target_seqs` and `-num_alignments` update `HitlistSize` in `algorithm-options`, and
 //! stored `messages` are never written back into the emitted archive.
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::Write;
 
@@ -40,7 +39,7 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::Value;
-use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{Encoder, PassSink, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
 use crate::seqdb::SeqDb;
 use crate::seqid::accguide::is_local_id;
@@ -494,7 +493,7 @@ pub(super) fn write_archive(
     output.write_object(
         diag,
         |sink, diagnostics| write_archive_streamed(encoding, &doc, buf, sink, diagnostics),
-        || archive_pieces(encoding, &doc),
+        |sink: &mut dyn PassSink| archive_pass(encoding, &doc, sink),
     )
 }
 
@@ -662,40 +661,52 @@ fn located_endpoint<'a>(
     Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
 }
 
-/// Encodes `doc` into `enc` (`writer::write_archive_document`), spilling finalized bytes after
-/// each element of a list and before a step of a Seq-align's writer when `spill` is present.
-fn encode_archive<E: Encoder>(
-    enc: &mut E,
-    doc: &ArchiveDoc<'_>,
-    spill: Option<&RefCell<Spill<'_>>>,
-) {
-    let mut flush = |enc: &mut E| {
-        if let Some(spill) = spill {
-            spill.borrow_mut().after_step(enc);
-        }
-    };
-    let written = write_archive_document(enc, &mut flush, &doc.request, &mut &doc.results, &[]);
+/// Encodes `doc` into `enc` (`writer::write_archive_document`), `hand_on` after each element of a
+/// list and before a step of a Seq-align's writer (where the encoder's final bytes may be handed
+/// on: `Spill`, `archive_pass`).
+fn encode_archive<E: Encoder>(enc: &mut E, doc: &ArchiveDoc<'_>, hand_on: &mut dyn FnMut(&mut E)) {
+    let written = write_archive_document(enc, hand_on, &doc.request, &mut &doc.results, &[]);
     written.expect("the read Seq-aligns are written without an error");
 }
 
 /// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
-/// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
-/// buffer, from a second encoding of it, and that encoding's bytes.
+/// programs' `report::archive::writer::archive_pass`), given to `sink`: the writes of its object
+/// stream's buffer, from a second encoding of it, each before its bytes. The encoding hands them
+/// on where the archive's own encoding does (`FLUSH_BYTES`, `Traced::pass_to`), so it holds as
+/// little as that one.
 #[cold]
 #[inline(never)]
-fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> (Vec<BufferPiece>, Vec<u8>) {
-    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<BufferPiece> {
-        encode_archive(&mut enc, doc, None);
-        enc.pieces().to_vec()
+fn archive_pass(
+    encoding: ArchiveEncoding,
+    doc: &ArchiveDoc<'_>,
+    sink: &mut dyn PassSink,
+) -> std::io::Result<()> {
+    fn pass<E: Encoder>(
+        enc: Traced<E>,
+        doc: &ArchiveDoc<'_>,
+        sink: &mut dyn PassSink,
+    ) -> std::io::Result<()> {
+        let mut enc = enc.passing();
+        let mut failed = None;
+        encode_archive(&mut enc, doc, &mut |enc: &mut Traced<E>| {
+            if failed.is_none() && enc.error().is_none() && enc.buffered() >= FLUSH_BYTES {
+                failed = enc.pass_to(&mut *sink, false).err();
+            }
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        enc.pass_to(sink, true)
     }
     let mut bytes = Vec::new();
-    let pieces = match encoding {
-        ArchiveEncoding::Text => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc),
-        ArchiveEncoding::Binary => pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc),
-        ArchiveEncoding::Xml => pieces(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc),
-        ArchiveEncoding::Nothing => Vec::new(),
-    };
-    (pieces, bytes)
+    match encoding {
+        ArchiveEncoding::Text => pass(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc, sink),
+        ArchiveEncoding::Binary => {
+            pass(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc, sink)
+        }
+        ArchiveEncoding::Xml => pass(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc, sink),
+        ArchiveEncoding::Nothing => Ok(()),
+    }
 }
 
 /// Streams `doc` in `encoding` through `Traced` with `Spill`: each write of NCBI's object stream's
@@ -740,9 +751,9 @@ fn write_traced_archive<E: Encoder>(
     doc: &ArchiveDoc<'_>,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    let spill = RefCell::new(Spill::new(&mut *out));
-    encode_archive(&mut enc, doc, Some(&spill));
-    if let Some(error) = spill.into_inner().into_error() {
+    let mut spill = Spill::new(&mut *out);
+    encode_archive(&mut enc, doc, &mut |enc: &mut E| spill.after_step(enc));
+    if let Some(error) = spill.into_error() {
         return Err(error.into());
     }
     if let Some(error) = enc.error() {

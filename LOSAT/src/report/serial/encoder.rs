@@ -16,7 +16,7 @@
 //! variant's 0-based position in its ASN.1 SEQUENCE or CHOICE (absent OPTIONAL members still
 //! count), which only the binary encoder writes (its context tag `[tag]`).
 
-pub use super::out_buffer::{BufferPiece, FailedWindow, Stream};
+pub use super::out_buffer::{BufferPiece, FailedWindow, PassSink, Stream};
 use super::out_buffer::{OutBuffer, Piece};
 use crate::utils::byte_search::count_byte;
 
@@ -1593,16 +1593,18 @@ impl<E: Encoder> Traced<E> {
 
 impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Traced<E, P> {
     /// A step of a second encoding of the document (`passing`; `all` where it is complete):
-    /// `window` is given the writes of NCBI's buffer made since the last step (`pieces`), then
+    /// `sink` is given the writes of NCBI's buffer made since the last step (`pieces`), then
     /// their bytes, as `flush_to` hands them on. The pieces and bytes given are dropped, so the
     /// encoding holds as little as when the document is written (`FLUSH_BYTES`).
-    pub(crate) fn pass_to(&mut self, window: &mut FailedWindow<'_>, all: bool) {
-        debug_assert!(self.post.is_some(), "a pass drops the pieces given (`passing`)");
+    pub(crate) fn pass_to(&mut self, sink: &mut dyn PassSink, all: bool) -> std::io::Result<()> {
+        debug_assert!(
+            self.post.is_some(),
+            "a pass drops the pieces given (`passing`)"
+        );
         for piece in self.pieces() {
-            window.piece(piece);
+            sink.piece(piece);
         }
-        // A window takes every byte.
-        let _ = self.flush_to(window, all);
+        self.flush_to(sink, all)
     }
 
     /// `flush_to` to the counting sink.

@@ -331,7 +331,7 @@ fn the_request_s_values_are_handed_on_while_they_are_written() {
         ($($format:literal, $lines:literal => $new:expr),*) => {$({
             let mut whole = Vec::new();
             let mut enc = $new(&mut whole);
-            encode_archive(&mut enc, &doc, None);
+            encode_archive(&mut enc, &doc, &mut |_| {});
             drop(enc);
             let (mut buf, mut handed) = (Vec::new(), Vec::new());
             let most = held_handing_on($new(&mut buf), &doc, &mut handed);

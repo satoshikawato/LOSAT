@@ -719,8 +719,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         }
         fn resolve_object(
             &mut self,
-            _pieces: &[crate::report::serial::encoder::BufferPiece],
-            _object: &[u8],
+            _object: &mut dyn crate::report::ostream::ObjectPieces,
         ) -> std::io::Result<()> {
             Ok(())
         }
@@ -803,7 +802,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     );
 }
 
-/// Every error exit of `write_archive` after `take_messages` (`sink.site` and `archive_pieces`)
+/// Every error exit of `write_archive` after `take_messages` (`sink.site` and `archive_pass`)
 /// restores the archive's messages in front of any posts saved during the write.
 #[test]
 fn write_archive_restores_messages_on_site_and_pieces_errors() {
@@ -849,6 +848,13 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
             Err(std::io::Error::other(
                 crate::report::ostream::ReportWriteFailure::undecided(),
             ))
+        }
+        // As the report's stream does (`ostream::Core::resolve_object`): a pass over the object.
+        fn resolve_object(
+            &mut self,
+            object: &mut dyn crate::report::ostream::ObjectPieces,
+        ) -> std::io::Result<()> {
+            object.pass(&mut crate::report::serial::encoder::FailedWindow::whole())
         }
     }
     let handle = ArchiveHandle::new(
@@ -898,7 +904,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
     )
     .unwrap_err();
     assert_eq!(handle.take_messages(), vec![before.clone()]);
-    // Failure in `archive_pieces` restores `before` in front of the 803.7 post from the first pass.
+    // Failure in `archive_pass` restores `before` in front of the 803.7 post from the first pass.
     handle.post(before.0, &before.1);
     let mut diag = Vec::new();
     write_archive(

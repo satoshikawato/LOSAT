@@ -3236,8 +3236,9 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
 /// into its own `XRecord` (`<= parts` records rather than one per run); when the backbone exceeds
 /// `X_WAVE_CELLS` (word sizes 6 and 7), the build proceeds in waves of last letters (reusing the
 /// workers' `XRecord` blocks and growing `hits` wave-by-wave so intermediate buffers stay one wave
-/// wide instead of the whole table, cutting page faults and unmaps). A run stops only where the
-/// build's appends pass `x_max_bucket_appends` (`TooLarge` at any part or wave). On the final wave
+/// wide instead of the whole table, cutting page faults and unmaps). A run stops where the build's
+/// appends pass `x_max_bucket_appends` (`TooLarge` at any part or wave) or where the allocator
+/// refuses the room it needs (`OutOfMemory`). On the final wave
 /// (or the sole wave for word size 5), each worker reads its record from its last append back and
 /// frees each block once read (`XRecord::pop_back_with::<false>`).
 #[inline(always)]
@@ -4442,9 +4443,10 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
 /// words: 2^`X_BUCKET_SHIFT` cells), are counted, laid out and filled as on one thread, each range
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
-/// fill's but for a pass over each bucket's pieces. A piece stops only where the build's appends
-/// pass `x_max_bx_bucket_appends` (its part's chunks', the parts' together, or another piece's
-/// stop, which follows one of those), where the serial fill stops: `TooLarge` at any part.
+/// fill's but for a pass over each bucket's pieces. A piece stops where the build's appends pass
+/// `x_max_bx_bucket_appends` (its part's chunks', the parts' together, or another piece's stop,
+/// which follows one of those), where the serial fill stops: `TooLarge` at any part; or where the
+/// allocator refused its part's chunks their room: `OutOfMemory`.
 /// `max_appends` is that bound (`None`: `x_max_bx_bucket_appends`; a unit test takes smaller ones,
 /// as `x_buckets_with`), `CHUNK` the least appends a piece makes between its reports to `appended`
 /// (as `x_buckets_with`'s).
@@ -4586,8 +4588,9 @@ where
             let task = worker.task;
             workers[task] = Some(worker);
         }
-        // A stop shows that the build's appends pass `max_appends`; else the workers' appends
-        // together are the serial fill's at its end.
+        // A stop shows that the build's appends pass `max_appends` or that the allocator refused a
+        // part's chunks (`OutOfMemory`, checked first); else the workers' appends together are the
+        // serial fill's at its end.
         let total: usize = workers.iter().flatten().map(|w| w.appends.total).sum();
         if pieces.iter().any(|piece| piece.stop) || total > max_appends {
             if workers.iter().flatten().any(|w| w.appends.refused) {

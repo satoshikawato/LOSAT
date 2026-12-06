@@ -139,6 +139,8 @@ badmotif.mfirst.doms	compare	-	data-with:badmotif	-i arch/mfirst.asn -d badmotif
 rd1.mfirst	compare	-	data-with:sites+rd1	-i arch/mfirst.asn -d rd1
 rd5.mfirst	compare	-	data-with:sites+rd5	-i arch/mfirst.asn -d rd5
 both.mfirst_delta	compare	-	data-with:sites	-i arch/mfirst_delta.asn -d sites
+both.mfirst_stdaa28	compare	-	data-with:sites	-i arch/mfirst_stdaa28.asn -d sites
+both.mfirst_ncbi8aa	compare	-	data-with:sites	-i arch/mfirst_ncbi8aa.asn -d sites
 rd4.mfirst	compare	-	data-with:sites+rd4	-i arch/mfirst.asn -d rd4
 rd13.mfirst	compare	-	data-with:sites+rd13	-i arch/mfirst.asn -d rd13
 rd14.mfirst	compare	-	data-with:sites+rd14	-i arch/mfirst.asn -d rd14
@@ -465,3 +467,6 @@ defline_non_string_object.doms	compare	-	-	-i arch/defline_non_string_object.asn
 defline_non_string_objects.doms	compare	-	-	-i arch/defline_non_string_objects.asn -d data -t doms
 defline_non_string_nonlocal.doms	compare	-	-	-i arch/defline_non_string_nonlocal.asn -d data -t doms
 defline_str_then_int.doms	compare	-	-	-i arch/defline_str_then_int.asn -d data -t doms
+defline_int_no_length.doms	compare	-	-	-i arch/defline_int_no_length.asn -d data -t doms
+defline_int_ncbipaa.doms	compare	-	-	-i arch/defline_int_ncbipaa.asn -d data -t doms
+defline_int_stdaa28.doms	compare	-	-	-i arch/defline_int_stdaa28.asn -d data -t doms

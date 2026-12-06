@@ -254,10 +254,10 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
 // twice.
 fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), ProcessError> {
     // `SeqDataTo1LtrSeq` (biodata_core.cpp:149-197) converts the encodings with
-    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding (NCBIpaa and NCBIpna throw
-    // NCBI's exception), for the `seq-data` and for each literal of `ext delta`
-    // (`Get1LetterSeqData` converts each, in order). The conversion comes first: its exception
-    // comes before those of the length, the title and the `DefLine`.
+    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding but `gap` data (refused,
+    // `one_letter`; NCBIpaa and NCBIpna throw NCBI's exception), for the `seq-data` and for each
+    // literal of `ext delta` (`Get1LetterSeqData` converts each, in order). The conversion comes
+    // first: its exception comes before those of the length, the title and the `DefLine`.
     let residues = one_letter_residues(query).map_err(|(what, name)| {
         if name == UNCONVERTIBLE {
             return ProcessError::Std(UNCONVERTIBLE.to_string());

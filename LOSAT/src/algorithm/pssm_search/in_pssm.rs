@@ -742,37 +742,48 @@ pub(crate) fn psi_search_and_object_of(
     // LOSAT's refusals of the values that NCBI reads only after the search strategy's request
     // (line WQA DECISIONS 153) are stops there (`refuse_after_request`), in the slot of the stage
     // where NCBI first reads the value: `scores_error` for what `CPsiBlastImpl`'s constructor
-    // (the PSSM engine) or psiblast's round files read (the query's Seq-data, Seq-inst, letters
-    // and sizes, frequency ratios by row), `setup_error` for what only the search or its reports
-    // read (the query's Seq-ids and titles, the scores' range and sums). NCBI's errors, recorded
-    // first, keep their place. A value of a stage is read only while no stop of that stage or an
-    // earlier one is recorded (`reads_values`, and `setup_error` for the search's values), so the
-    // conversions and the PSSM engine never run on a refused value, and the constructor's engine
-    // still runs for a PSSM whose refusal comes later (the round files hold its scores). The
-    // refusals of what NCBI meets as it reads the PSSM (no Seq-id) stay at the read.
+    // reads (the PSSM engine of a PSSM of frequency ratios only: the query's Seq-data, Seq-inst,
+    // letters and sizes, the frequency ratios by row), `setup_error` for what only the search or
+    // its reports read (the query's Seq-ids and titles, the scores' range and sums, and the
+    // query's values of a PSSM with scores, `refuse_value`). NCBI's errors, recorded first, keep
+    // their place. A value of a stage is read only while no stop of that stage or an earlier one
+    // is recorded (`reads_values`, `value_refused`, and `setup_error` for the search's values), so
+    // the conversions and the PSSM engine never run on a refused value, and the constructor's
+    // engine still runs for a PSSM whose refusal comes later (the round files hold its scores).
+    // The refusals of what NCBI meets as it reads the PSSM (no Seq-id) stay at the read.
     let reads_values =
         |scores_error: &Option<StopError>| ncbi_reads_values && scores_error.is_none();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:59-68, 105-112
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:202-206, 252-258
     // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:61-98
-    // A query that NCBI's set-up stops at (`query_error`: its molecule, its title, its length or a
-    // residue without a code) is never searched: NCBI's search reads none of the query's coding,
-    // Seq-inst, letters or sizes that LOSAT refuses below, so none of those refusals comes before
-    // that error, which a PSSM with scores meets after round 1's files (`setup_error`; line WQA D48,
-    // review r3 M1). psiblast's ASCII PSSM of round 1 (`PrintAsciiPssm`) reads, before that error,
-    // the query's coding, its letters up to the Seq-inst's length and the scores by the PSSM's
-    // sizes: the refusals of those are that file's (`refuse_value`, `InPssmFile::ascii_refusal`).
+    // The query's coding, Seq-inst, letters and sizes that LOSAT refuses below (`refuse_value`):
+    // for a PSSM of frequency ratios only NCBI's PSSM engine reads them first, in `CPsiBlastImpl`'s
+    // constructor (`scores_error`, after NCBI's query error there). For a PSSM with scores that
+    // constructor reads no query value: psiblast writes round 1's `-out_pssm`, then its ASCII
+    // PSSM (`PrintAsciiPssm` reads the coding, the letters up to the Seq-inst's length and the
+    // scores by the PSSM's sizes: `ascii`, the refusal of that file, `InPssmFile::ascii_refusal`),
+    // then `CPsiBlast::Run` sets the query up (`setup_error`), where NCBI's own error of that
+    // set-up (`query_error`: its molecule, its title, its length or a residue without a code)
+    // comes first: a query that it stops at is never searched (line WQA D48, review r3 M1 and L1,
+    // DECISIONS 156). A refused value is not converted (`value_refused`).
     let mut ascii_refusal = None;
-    let mut refuse_value = |scores_error: &mut Option<StopError>, what: String| {
-        if ncbi_reads_values {
+    let mut value_refused = false;
+    let mut refuse_value = |scores_error: &mut Option<StopError>,
+                            setup_error: &mut Option<StopError>,
+                            ascii: bool,
+                            what: String| {
+        value_refused = true;
+        if ratios_only {
             refuse_after_request(scores_error, reader.refuse(what));
-        } else if ascii_refusal.is_none() {
-            ascii_refusal = Some(
-                reader
-                    .refuse(format!(
-                        "an ASCII PSSM (-out_ascii_pssm) before NCBI BLAST+'s query set-up error, of {what}"
-                    ))
-                    .to_string(),
-            );
+        } else {
+            if ascii && ascii_refusal.is_none() {
+                ascii_refusal = Some(
+                    reader
+                        .refuse(format!("an ASCII PSSM (-out_ascii_pssm) of {what}"))
+                        .to_string(),
+                );
+            }
+            refuse_after_request(setup_error, reader.refuse(what));
         }
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-125, 310-328
@@ -787,6 +798,8 @@ pub(crate) fn psi_search_and_object_of(
         let (name, _, _) = data.variant();
         refuse_value(
             &mut scores_error,
+            &mut setup_error,
+            true,
             format!(
                 "a PSSM query whose Seq-data is {name} (LOSAT's PSSM search reads iupacaa, ncbieaa and ncbistdaa)"
             ),
@@ -913,15 +926,15 @@ pub(crate) fn psi_search_and_object_of(
         None
     };
     // NCBI's ASCII PSSM reads neither: no refusal of the file (above).
-    if ncbi_reads_values
-        && (!(matches!(query.inst.mol.1, 1..=4) || mol_other.is_some()) || query.inst.repr.1 != 2)
-    {
-        refuse_after_request(
+    if !(matches!(query.inst.mol.1, 1..=4) || mol_other.is_some()) || query.inst.repr.1 != 2 {
+        refuse_value(
             &mut scores_error,
-            reader.refuse(format!(
+            &mut setup_error,
+            false,
+            format!(
                 "a PSSM query whose Seq-inst is not a raw protein (repr {}, mol {})",
                 query.inst.repr.0, query.inst.mol.0
-            )),
+            ),
         );
     }
     // A gap letter (`-` of ncbieaa, the code 0 of ncbistdaa) is a residue that NCBI's search
@@ -972,14 +985,17 @@ pub(crate) fn psi_search_and_object_of(
     {
         refuse_value(
             &mut scores_error,
+            &mut setup_error,
+            true,
             "a PSSM query whose letters are missing or of another length than its Seq-inst (NCBI BLAST+ 2.17.0 writes outside its query buffer or crashes unless there is one letter more than the Seq-inst's length)".to_string(),
         );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:240-261
     // NCBI only asserts the sizes (its release build reads or writes past the matrix): LOSAT
-    // refuses a PSSM whose sizes do not match its data, its query, or the 28 rows. The ASCII PSSM
-    // of a query that NCBI's set-up stops at (above) reads no frequency ratios, and no letters
-    // without the Seq-inst's length (a query that NCBI searches has one, `query_error`).
+    // refuses a PSSM whose sizes do not match its data, its query, or the 28 rows. psiblast's
+    // ASCII PSSM reads the scores by the sizes and the letters up to the Seq-inst's length (none
+    // without it; a query that NCBI searches has one, `query_error`), not the frequency ratios,
+    // which only NCBI's search reads (`ncbi_reads_values`).
     let rows_n = pssm.pssm.num_rows;
     let columns_n = pssm.pssm.num_columns;
     let cells = i64::from(rows_n) * i64::from(columns_n);
@@ -988,14 +1004,16 @@ pub(crate) fn psi_search_and_object_of(
         .intermediate_data
         .as_ref()
         .map_or(0, |data| data.freq_ratios.len());
+    let sizes_differ = !(1..=BLASTAA_SIZE as i32).contains(&rows_n)
+        || (query.inst.length.is_some() && i64::from(columns_n) != letters.len() as i64)
+        || (!ratios_only && scores.len() as i64 != cells);
     if scores_error.is_none()
-        && (!(1..=BLASTAA_SIZE as i32).contains(&rows_n)
-            || (query.inst.length.is_some() && i64::from(columns_n) != letters.len() as i64)
-            || (!ratios_only && scores.len() as i64 != cells)
-            || (ncbi_reads_values && ratios_len != 0 && ratios_len as i64 != cells))
+        && (sizes_differ || (ncbi_reads_values && ratios_len != 0 && ratios_len as i64 != cells))
     {
         refuse_value(
             &mut scores_error,
+            &mut setup_error,
+            sizes_differ,
             format!(
                 "a PSSM whose dimensions ({rows_n} rows, {columns_n} columns) do not match its scores ({}), frequency ratios ({ratios_len}) or query ({} letters)",
                 scores.len(),
@@ -1022,7 +1040,10 @@ pub(crate) fn psi_search_and_object_of(
         }
     }
     let by_row = pssm.pssm.by_row == Some(true);
-    let mut rows = if reads_values(&scores_error) {
+    // Not on a refused value (`refuse_value`): by row, more than 28 rows would index past a
+    // column's row (`convert_2_matrix`).
+    let reads_matrix = reads_values(&scores_error) && !value_refused;
+    let mut rows = if reads_matrix {
         convert_2_matrix(
             scores,
             rows_n as usize,
@@ -1058,15 +1079,13 @@ pub(crate) fn psi_search_and_object_of(
     // rows), which the position-based composition-based statistics read; none when the PSSM has
     // none (NCBI's then stay zero).
     let mut freq_ratios = match pssm.pssm.intermediate_data.as_ref() {
-        Some(data) if reads_values(&scores_error) && !data.freq_ratios.is_empty() => {
-            convert_2_matrix(
-                &data.freq_ratios,
-                rows_n as usize,
-                columns_n as usize,
-                by_row,
-                0.0,
-            )
-        }
+        Some(data) if reads_matrix && !data.freq_ratios.is_empty() => convert_2_matrix(
+            &data.freq_ratios,
+            rows_n as usize,
+            columns_n as usize,
+            by_row,
+            0.0,
+        ),
         _ => Vec::new(),
     };
     let final_data = pssm.pssm.final_data.as_ref();
@@ -1391,10 +1410,10 @@ pub(crate) struct InPssmFile {
     pub(crate) object: PssmWithParameters,
     pub(crate) computed: bool,
     pub(crate) valid: bool,
-    /// LOSAT's refusal of psiblast's ASCII PSSM of round 1 (`-out_ascii_pssm`) of a query that
-    /// NCBI's set-up stops at (`query_error`), whose coding, letters or sizes LOSAT refuses where
-    /// NCBI's search reads them: NCBI's ASCII PSSM reads them before that error
-    /// (`psi_search_and_object`; `psiblast::in_pssm_files::rounds_input`).
+    /// LOSAT's refusal of psiblast's ASCII PSSM of round 1 (`-out_ascii_pssm`) of a PSSM with
+    /// scores whose query's coding, letters or sizes LOSAT refuses at the query set-up
+    /// (`PsiSearch::setup_error`, after NCBI's own error there): NCBI's ASCII PSSM reads them
+    /// first (`psi_search_and_object`; `psiblast::in_pssm_files::rounds_input`).
     pub(crate) ascii_refusal: Option<String>,
 }
 

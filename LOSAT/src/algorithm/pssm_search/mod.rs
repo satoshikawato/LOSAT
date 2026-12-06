@@ -107,17 +107,19 @@ pub struct PsiSearch {
     /// frequency ratios only (`PsiBlastComputePssmScores`; `in_pssm::psi_search_and_object`),
     /// after the search strategy's request and before psiblast's round files
     /// (`PssmQueryStop::Scores`): the PSSM engine's error, or LOSAT's refusal of a value that NCBI
-    /// reads first there or in psiblast's round files (`StopError::Refused`: a PSSM from which the
-    /// engine makes no scaled scores, the query's letters, sizes or Seq-inst).
+    /// reads first there (`StopError::Refused`: a PSSM from which the engine makes no scaled
+    /// scores, the query's coding, letters, sizes or Seq-inst, which the engine reads).
     pub(crate) scores_error: Option<StopError>,
     /// What stops the run where `CPsiBlast::Run` sets the query of the PSSM's search up, after
     /// the search strategy's request and, in psiblast, after round 1's PSSM files
     /// (`PssmQueryStop::Setup`): NCBI's error of that set-up (`SetupQueries_OMF`: the query's
     /// invalid residues, `in_pssm::query_residues`), or LOSAT's refusal of a value that only the
     /// search or its reports read (`StopError::Refused`: the query's Seq-ids and titles, the
-    /// scores' range and sums). A PSSM of frequency ratios only meets that set-up in
-    /// `CPsiBlastImpl`'s constructor, where the PSSM engine reads the query: its set-up error is
-    /// then `scores_error`.
+    /// scores' range and sums, and for a PSSM with scores the query's coding, letters, sizes and
+    /// Seq-inst, which `CPsiBlastImpl`'s constructor does not read; psiblast's ASCII PSSM of
+    /// round 1 may read them first, `in_pssm::InPssmFile::ascii_refusal`). A PSSM of frequency
+    /// ratios only meets that set-up in `CPsiBlastImpl`'s constructor, where the PSSM engine
+    /// reads the query: its set-up error is then `scores_error`.
     pub(crate) setup_error: Option<StopError>,
     /// The warnings of `PsiBlastSetupScoreBlock` for the search's options (the frequency ratios
     /// all zero, the composition-based statistics reset to mode 1), which the query's warning

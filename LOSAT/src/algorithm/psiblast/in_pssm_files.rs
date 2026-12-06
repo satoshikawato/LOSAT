@@ -48,10 +48,10 @@ pub(crate) struct InPssmRounds {
 /// - with `-out_ascii_pssm`, a PSSM with `informationContent` (the long form) whose
 ///   `weightedResFreqsPerPos`, `informationContent`, `numMatchingSeqs` or the
 ///   `gaplessColumnWeights` it reads do not cover every column (`PrintAsciiPssm` dereferences
-///   the missing matrix or reads past the vectors: undefined behaviour), and a PSSM whose query
-///   NCBI's set-up stops at (its error comes after round 1's files) with a query coding, letters
-///   or sizes that LOSAT refuses where NCBI's search reads them (`InPssmFile::ascii_refusal`:
-///   `PrintAsciiPssm` converts the coding and reads the letters and scores by them first).
+///   the missing matrix or reads past the vectors: undefined behaviour), and a PSSM with scores
+///   whose query's coding, letters or sizes LOSAT refuses at the query set-up, after round 1's
+///   files (`InPssmFile::ascii_refusal`: `PrintAsciiPssm` converts the coding and reads the
+///   letters and scores by them first).
 ///
 /// A PSSM that `CPsiBlastValidate::Pssm` refuses gets NCBI's error when the search starts, before
 /// any file (the batch stop, `blast_engine::psiblast_stop_at_pssm_query`).

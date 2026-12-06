@@ -249,9 +249,9 @@ fn rounds_input_keeps_the_id_and_refuses_what_ncbi_writes_otherwise() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("informationContent"), "{error}");
-    // A query that NCBI's set-up stops at, with a value that NCBI's ASCII PSSM reads before that
-    // error and LOSAT refuses (`InPssmFile::ascii_refusal`; line WQA D48, review r3 M1): the ASCII
-    // PSSM is refused before any file, the ASN.1 PSSM is written back.
+    // A PSSM with scores whose query value NCBI's ASCII PSSM reads and LOSAT refuses at the query
+    // set-up (`InPssmFile::ascii_refusal`; line WQA D48, review r3 M1 and L1): the ASCII PSSM is
+    // refused before any file, the ASN.1 PSSM is written back before the set-up's stop.
     let at_set_up = || {
         let mut stopped = file(vec![], false, true);
         stopped.ascii_refusal = Some("the ASCII PSSM's refusal".to_string());

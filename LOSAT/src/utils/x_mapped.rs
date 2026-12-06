@@ -33,12 +33,14 @@
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
-//! its own pool with the bound of `X_BYTES`); a buffer that
-//! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
-//! since idle copies of it would only add to those in use. A worker that keeps its own buffer
-//! below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and BLASTP,
-//! `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back after
-//! (`x_keep`), so that it does not keep an outlier's room.
+//! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
+//! lookup tables, done after each range of a build's step 2 and freed when its lists are made
+//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`); a
+//! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
+//! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
+//! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and
+//! BLASTP, `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back
+//! after (`x_keep`), so that it does not keep an outlier's room.
 
 /// No NCBI counterpart: the buffers from which a buffer is mapped (Linux with glibc).
 pub(crate) const X_MAPPED_FROM: usize = 1 << 20;
@@ -82,6 +84,22 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
         elements.max(X_MAPPED_BYTES.div_ceil(size.max(1)))
     } else {
         elements
+    }
+}
+
+/// No NCBI counterpart (LOSAT_X_WIDEPOOL, the cells and counts of a build of the joint builder of
+/// 4-letter lookup tables, its own, freed when its tables are written): the capacity, in elements
+/// of `size` bytes, of a new buffer of `elements`: at least `X_MAPPED_FROM` bytes, and from there
+/// `x_mapped_capacity`'s, above glibc's ceiling, so that glibc maps it and its free leaves the mmap
+/// threshold as it is; `elements` elsewhere. A buffer below `X_MAPPED_FROM` bytes thus takes 1 MiB
+/// of address space, not the 32 MiB of `x_unthresholded_capacity`; glibc maps it or puts it in the
+/// arena of the thread that makes it.
+pub(crate) fn x_pooled_capacity(elements: usize, size: usize) -> usize {
+    let size = size.max(1);
+    if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) < X_MAPPED_FROM {
+        X_MAPPED_FROM.div_ceil(size)
+    } else {
+        x_mapped_capacity(elements, size)
     }
 }
 
@@ -307,7 +325,8 @@ impl<T: Copy> XPool<T> {
     }
 
     /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search).
+    /// the process is closed, and its frames would stay resident until the next search; a joint
+    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,6 +378,27 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
+
+    /// The idle buffers: (address, capacity, touched bytes), ascending.
+    #[cfg(test)]
+    pub(crate) fn x_idle(&self) -> Vec<(usize, usize, usize)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle: Vec<(usize, usize, usize)> = st
+            .idle
+            .iter()
+            .map(|(v, touched)| (v.as_ptr() as usize, v.capacity(), *touched))
+            .collect();
+        idle.sort_unstable();
+        idle
+    }
+
+    /// The buffers lent out whose address the pool still holds (`take` lends; `give` and
+    /// `x_disown` forget): 0 once every buffer a user took went back or was forgotten.
+    #[cfg(test)]
+    pub(crate) fn x_lent_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lent.len()
     }
 }
 

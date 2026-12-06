@@ -156,6 +156,44 @@ fn blastx(query: &Path, args: &[&str], threads: u32, env: &[(&str, &str)]) -> Ve
     output.stdout
 }
 
+/// `blastx` with `LOSAT_X_STATS`: the report and `[pooled, own, lent]` of the one
+/// `[X_STATS] WIDEPOOL` line (`LOSAT_X_WIDEPOOL`, `src/algorithm/tblastx/lookup/x_pair_lut_wide.rs`:
+/// the joint builds that took the pool's buffers, those that made their own, and the lists'
+/// buffers the pool lent).
+fn blastx_wide_pool(
+    query: &Path,
+    args: &[&str],
+    threads: u32,
+    env: &[(&str, &str)],
+) -> (Vec<u8>, [u64; 3]) {
+    let output = losat()
+        .arg("blastx")
+        .arg("-query")
+        .arg(query)
+        .args(args)
+        .args(["-num_threads", &threads.to_string()])
+        .env("LOSAT_X_STATS", "1")
+        .envs(env.iter().copied())
+        .output()
+        .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{args:?} {env:?}: {stderr}");
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
+        .collect();
+    assert_eq!(lines.len(), 1, "{env:?}: one WIDEPOOL line:\n{stderr}");
+    let counts = ["pooled", "own", "lent"].map(|field| {
+        lines[0]
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
+            .parse()
+            .expect("a number")
+    });
+    (output.stdout, counts)
+}
+
 /// The sides of `LOSAT_X_BXUNITCAP` one search reached (`LOSAT_X_REACH`): (own path, reference).
 fn cap_sides(dir: &Path, query: &Path, args: &[&str], env: &[(&str, &str)]) -> (bool, bool) {
     sides(dir, query, args, 4, env, "LOSAT_X_BXUNITCAP")
@@ -199,6 +237,7 @@ const ALL_OFF: &[(&str, &str)] = &[
     ("LOSAT_X_BXPOOLN1", "0"),
     ("LOSAT_X_BXREDOFLOW", "0"),
     ("LOSAT_X_BXUNITCAP", "0"),
+    ("LOSAT_X_WIDEPOOL", "0"),
 ];
 
 #[test]
@@ -377,7 +416,8 @@ fn a_split_query_gives_the_report_without_the_switches() {
 /// batches and for a split query. Its own K holds with any number of subjects: one subject at 4
 /// threads and 8 subjects at 16 threads are capped at K = 1 too (no `ceil(threads / subjects)`
 /// clause for this table: Owner, 2026-11-14). The switch holds the compressed lookup table's units
-/// the same way since 2026-11-30 (Owner; `tests/blastx_fast_flat.rs`).
+/// the same way since 2026-11-30 (Owner; `tests/blastx_fast_flat.rs`). The tables built in
+/// buffers of their own (`LOSAT_X_WIDEPOOL=0`) give the same report too.
 #[test]
 fn four_letter_tables_give_the_report_without_their_cap() {
     let dir = temp_dir("w4");
@@ -396,11 +436,33 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         reference.iter().filter(|&&b| b == b'\n').count() > 20,
         "too few hits to test"
     );
-    for env in [&[][..], ALL_OFF] {
-        assert!(
-            blastx(&query, &args, 4, env) == reference,
-            "{env:?}: report differs"
-        );
+    // The builds took the pool's buffers by default only (`[X_STATS] WIDEPOOL`), and the pool lent
+    // some where it keeps any (64-bit Linux with glibc): a build's ranges, more than its threads,
+    // take the lists' buffers the ranges before gave back.
+    let keeps = cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ));
+    for (env, pooled) in [
+        (&[][..], true),
+        (ALL_OFF, false),
+        (&[("LOSAT_X_WIDEPOOL", "0")][..], false),
+    ] {
+        let (report, [builds, own, lent]) = blastx_wide_pool(&query, &args, 4, env);
+        assert!(report == reference, "{env:?}: report differs");
+        if pooled {
+            assert!(
+                builds > 0 && own == 0,
+                "{env:?}: {builds} pooled, {own} own"
+            );
+            assert_eq!(lent > 0, keeps, "{env:?}: {lent} lent");
+        } else {
+            assert!(
+                builds == 0 && own > 0 && lent == 0,
+                "{env:?}: {builds} pooled, {own} own, {lent} lent"
+            );
+        }
     }
     assert_eq!(
         sides(&dir, &query, &args, 4, &[], "LOSAT_X_BXW4CAP"),

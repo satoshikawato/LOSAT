@@ -230,6 +230,10 @@ use std::ops::RangeInclusive;
 /// `tblastx/lookup/x_lut_direct.rs`)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
+/// `LOSAT_X_WIDEPOOL` (the lists of the joint builder of 4-letter lookup tables, BLASTX, BLASTP,
+/// TBLASTN and TBLASTX `-word_size 4`, in buffers of a pool shared by the threads during a build's
+/// step 2, its cells and counts at a mapped capacity, `tblastx/lookup/x_pair_lut_wide.rs`) joined the set in the pull request that added it, after it
+/// was verified (its timing with it on and off is pending, the pull request's A/B).
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
@@ -463,6 +467,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBXSTORE",
     "LOSAT_X_TBXUNGAPSENT",
     "LOSAT_X_TBXUNITMASK",
+    "LOSAT_X_WIDEPOOL",
 ];
 
 /// No NCBI counterpart: the conditional and platform switches that left the strict set when they

@@ -52,6 +52,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
+use crate::report::archive::RunDiagnostics;
 use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
@@ -161,11 +162,9 @@ pub(super) fn search_rounds(
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;
                 RoundFiles::new(&plan.request, args.app.ncbi_name()).write(
-                    files
-                        .asn
-                        .as_deref()
-                        .map(|bytes| AsnText::of(bytes, input.object())),
+                    files.asn_text(input.object()),
                     files.ascii.as_ref(),
+                    &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
                 )?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
                 if let Some(thrown) = files.thrown {
@@ -262,6 +261,7 @@ fn write_round_pssm(
             .as_deref()
             .map(|bytes| AsnText::of(bytes, current.object.as_deref())),
         current.ascii.as_ref(),
+        &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
     )
 }
 
@@ -2062,11 +2062,12 @@ fn run_queries(
                                 let object = plan.input.as_ref().and_then(|input| input.object());
                                 let written = files
                                     .write(
-                                        input
-                                            .asn
-                                            .as_deref()
-                                            .map(|bytes| AsnText::of(bytes, object)),
+                                        input.asn_text(object),
                                         input.ascii.as_ref(),
+                                        &mut RunDiagnostics::new(
+                                            &mut *outputs.diagnostics,
+                                            args.archive.as_ref(),
+                                        ),
                                     )
                                     .and_then(|()| match input.thrown.take() {
                                         Some(thrown) => Err(thrown.into()),
@@ -2257,8 +2258,16 @@ fn run_queries(
                             object: object
                                 .as_ref()
                                 .map(|(object, karlin)| (object, Some(*karlin))),
+                            throws: false,
                         });
-                        files.write(asn, round_1.ascii.as_ref())?;
+                        files.write(
+                            asn,
+                            round_1.ascii.as_ref(),
+                            &mut RunDiagnostics::new(
+                                &mut *outputs.diagnostics,
+                                args.archive.as_ref(),
+                            ),
+                        )?;
                     }
                     _ => {}
                 }

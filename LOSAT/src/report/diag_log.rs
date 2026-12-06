@@ -50,9 +50,11 @@ enum Post {
 /// A save of a file that NCBI makes at one place among its posts (`Posts::save`): made once, by
 /// the first write of the posts that hold it (a clone of the posts holds the same save).
 #[derive(Clone)]
-struct SaveMark(
-    std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnOnce() -> anyhow::Result<()> + Send>>>>,
-);
+struct SaveMark(std::sync::Arc<std::sync::Mutex<Option<SaveFn>>>);
+
+/// A save of `SaveMark`, given the run's diagnostics for its posts.
+type SaveFn =
+    Box<dyn FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()> + Send>;
 
 impl std::fmt::Debug for SaveMark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -122,8 +124,13 @@ impl Posts {
 
     /// The place where NCBI saves a file (psiblast's `SavePssmToFile` of a query's PSSM, after
     /// the query's report and its other posts): writing these posts there (`write`) makes the
-    /// save, once; a failed save ends the posts' write with its error (`SaveEnd`).
-    pub fn save(save: impl FnOnce() -> anyhow::Result<()> + Send + 'static) -> Self {
+    /// save, once, its posts among the run's diagnostics (`RunDiagnostics`); a failed save ends
+    /// the posts' write with its error (`SaveEnd`).
+    pub fn save(
+        save: impl FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()>
+            + Send
+            + 'static,
+    ) -> Self {
         Self(vec![Post::Save(SaveMark(std::sync::Arc::new(
             std::sync::Mutex::new(Some(Box::new(save))),
         )))])
@@ -342,7 +349,9 @@ impl Posts {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take();
                     if let Some(save) = save {
-                        save().map_err(|error| std::io::Error::other(SaveEnd(error)))?;
+                        let mut posts =
+                            crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive);
+                        save(&mut posts).map_err(|error| std::io::Error::other(SaveEnd(error)))?;
                     }
                 }
                 (Post::Loads(reads), _) => {

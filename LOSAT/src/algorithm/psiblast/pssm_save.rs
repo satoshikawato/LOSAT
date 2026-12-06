@@ -204,7 +204,9 @@ struct Saves {
 ///
 /// It also holds whether a PSSM save of the run failed where NCBI's run goes on: an ASCII file
 /// that does not open or whose write fails (NCBI's `ofstream` is never checked), and an ASN.1
-/// file whose object stream fails only at its `Close` (`report::ostream::write_object_file`).
+/// file whose object stream fails only at its `Close`, after NCBI's posts
+/// (`report::ostream::write_object_file`), on the command line, in a library call and in LOSAT
+/// Web's run alike.
 /// NCBI BLAST+ 2.17.0 ends such a run with exit status 0; LOSAT's ends with `BLAST failed to
 /// write output`, exit status 6 (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
 /// 2026-12-04, Q-RGCUT=A, and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), after its reports
@@ -250,18 +252,24 @@ impl AsciiStream {
 
 /// A PSSM's ASN.1 text for its file: its bytes and the object they write, with the six values of
 /// `finalData` written in place of the object's where given (`None`: no object stream to model,
-/// one write of the whole text), whose buffer's writes NCBI's position of a failure needs.
+/// one write of the whole text), whose buffer's writes NCBI's position of a failure needs, and
+/// whether NCBI's object stream throws at the end of `bytes` (`throws`: an element stated as
+/// `NULL` in the query, `in_pssm_files::InputFiles::thrown`), which swallows a failed write there
+/// (`report::ostream::write_object_file`).
 #[derive(Clone, Copy)]
 pub(crate) struct AsnText<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) object: Option<(&'a PssmWithParameters, Option<FinalKarlin>)>,
+    pub(crate) throws: bool,
 }
 
 impl<'a> AsnText<'a> {
+    /// The whole text `bytes` of `object` (no throw).
     pub(crate) fn of(bytes: &'a [u8], object: Option<&'a PssmWithParameters>) -> Self {
         Self {
             bytes,
             object: object.map(|object| (object, None)),
+            throws: false,
         }
     }
 
@@ -278,22 +286,24 @@ impl<'a> AsnText<'a> {
 }
 
 /// The ASN.1 save into `file` (the PSSM's ASN.1 text into `GetCheckpointStream`) by the program
-/// `app` (`BlastpApp::ncbi_name`) of the run whose saves are `saves`: NCBI's writes of the report
-/// so far are made, then the file is opened anew and written whole (`write_object_file`). A file
-/// that cannot be opened or written ends the run there with NCBI's post and `BLAST failed to write
-/// output`, exit status 6, or, where NCBI's object stream fails only at its `Close`, after NCBI's
-/// posts the run goes on and ends so after its reports (`AsciiStream::note_failure`).
+/// `app` (`BlastpApp::ncbi_name`) of the run whose saves are `saves` and diagnostics
+/// `diagnostics`: NCBI's writes of the report so far are made, then the file is opened anew and
+/// written whole (`write_object_file`). A file that cannot be opened or written ends the run there
+/// with NCBI's post and `BLAST failed to write output`, exit status 6, or, where NCBI's object
+/// stream fails only at its `Close`, after NCBI's posts on `diagnostics` the run goes on and ends
+/// so after its reports (`AsciiStream::note_failure`).
 pub(crate) fn save_asn(
     saves: &AsciiStream,
     file: &PssmFile,
     asn: AsnText<'_>,
     app: &'static str,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
 ) -> Result<()> {
     // NCBI's writes of the report so far come before its `GetStream`: one that fails ends the
     // run there (`BLAST failed to write output`) with no file opened, and a report stream that
     // is the PSSM file takes them before the open truncates it.
     crate::report::ostream::sync_report()?;
-    save_asn_into(saves, file.open(), asn, app)
+    save_asn_into(saves, file.open(), asn, app, diagnostics)
 }
 
 /// `save_asn` into `opened`, the open of the file (the command line's, or LOSAT Web's run file,
@@ -303,8 +313,16 @@ pub(crate) fn save_asn_into(
     opened: std::io::Result<impl std::io::Write>,
     asn: AsnText<'_>,
     app: &'static str,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
 ) -> Result<()> {
-    let whole = crate::report::ostream::write_object_file(opened, asn.bytes, || asn.pieces(), app)?;
+    let whole = crate::report::ostream::write_object_file(
+        opened,
+        asn.bytes,
+        || asn.pieces(),
+        app,
+        asn.throws,
+        diagnostics,
+    )?;
     if !whole {
         saves.note_failure();
     }

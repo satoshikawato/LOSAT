@@ -3519,33 +3519,41 @@ fn write_file_pieces(
 
 // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-828
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896 (`COStreamBuffer::FlushBuffer`)
-// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:339-354, :373-402
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :373-402, :527-531 (`ThrowError1`)
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247 (eWrite: exit status 0)
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:270, :421, :477-479
 /// An object's ASN.1 text (`MSerial_AsnText`) into a file that NCBI's `GetStream` opened for it
 /// (psiblast's and deltablast's `-out_pssm`, `algorithm::psiblast::pssm_save`) in a run of
 /// `program`: `file` is that open, `document` the object's bytes, `pieces` its object stream's
-/// writes of its buffer (`back_limit` that buffer's `m_BackLimit`). The caller made NCBI's writes
-/// of the report so far before the open (`sync_report`; what NCBI's buffer holds stays there): a
-/// report write that fails stops NCBI before the save, and the open's truncation follows the
-/// report's writes. The document is written whole; `Ok(true)` where the file took it.
+/// writes of its buffer (`back_limit` that buffer's `m_BackLimit`), `throws` whether NCBI's object
+/// stream throws at the document's end (an element stated as `NULL`: `document` is the text before
+/// the throw), `diagnostics` the run's diagnostics. The caller made NCBI's writes of the report so
+/// far before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
+/// fails stops NCBI before the save, and the open's truncation follows the report's writes. The
+/// document is written whole; `Ok(true)` where the file took it.
 ///
 /// A file that did not open is a failed `ofstream`, which takes no byte: the object stream's first
 /// write of its buffer fails, posted at the buffer's position then (`write_fault_post`; NCBI
 /// BLAST+ 2.17.0: deltablast `-save_each_pssm -out_pssm /dev/stdout`, `error at byte 4094`; a
 /// missing folder), or at its line where that write is inside the hex of the query's letters. A
-/// file whose write fails ends as a side file's (`side_file_failure`): a write of the object
-/// stream's buffer that fails posts the write fault. NCBI's `CATCH_ALL` ends the run there with
-/// exit status 0; LOSAT's ends there with `BLAST failed to write output`, exit status 6, after
-/// the post (`NativeError::write_failure_after`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A,
-/// and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), on the command line, in a library call
-/// and in LOSAT Web's run alike. Where only `Close`'s flush fails, the command line writes NCBI's
-/// chain of posts and its run goes on, as NCBI's (`Ok(false)`: the caller ends the run so after
-/// its reports); a run without the command line's standard error ends there with that chain.
+/// write of the object stream's buffer that fails posts the write fault. NCBI's `CATCH_ALL` ends
+/// the run there with exit status 0; LOSAT's ends there with `BLAST failed to write output`, exit
+/// status 6, after the post (`NativeError::write_failure_after`; Owner decision RGCUT-1,
+/// 2026-12-04, Q-RGCUT=A, and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A). Where only the
+/// stream's last write fails (its `Close`'s flush), NCBI posts its chain of four errors and its
+/// run goes on: the chain goes to `diagnostics` (with the BLAST archive, four of its messages, as
+/// NCBI's `CBlastAppDiagHandler` saves every post) and the run goes on (`Ok(false)`: the caller
+/// ends the run so after its reports). Where the stream throws, NCBI's flush of the throw is
+/// inside its `try`/`catch (...)` and `Close` does not throw again on a stream that is not in a
+/// good state: a write that fails there is swallowed, nothing is posted, and the throw ends the
+/// run (`Ok(true)`). The command line, a library call and LOSAT Web's run end alike.
 pub fn write_object_file(
     file: std::io::Result<impl std::io::Write>,
     document: &[u8],
     pieces: impl FnOnce() -> Vec<BufferPiece>,
     program: &str,
+    throws: bool,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
 ) -> anyhow::Result<bool> {
     let mut landed = 0u64;
     let opened = file.is_ok();
@@ -3558,41 +3566,55 @@ pub fn write_object_file(
         return Ok(true);
     }
     let pieces = pieces();
-    if opened {
-        return object_file_failure(program, landed, document, &pieces);
-    }
-    let post = match pieces.first() {
-        Some(first) => write_fault_post(program, document, first.size, first),
-        None => write_fault_post(program, document, 0, &BufferPiece::new(0, 0)),
-    };
-    Err(crate::cli::NativeError::write_failure_after(&post).into())
+    object_file_failure(
+        program,
+        opened.then_some(landed),
+        document,
+        &pieces,
+        throws,
+        diagnostics,
+    )
 }
 
-/// `write_object_file`'s end where the file took `landed` bytes of `document`: the write fault
-/// (`side_file_failure`), or, where only `Close`'s flush failed, NCBI's chain of posts, written to
-/// the command line's standard error (`Ok(false)`, the run goes on) or, without it, the run's end
-/// with them.
+/// `write_object_file`'s end where the file took `landed` bytes of `document` (`None`: the file
+/// did not open): a write of the object stream's buffer that fails is a write fault, which ends the
+/// run; else the stream's throw swallows the failure (`Ok(true)`); else a file that did not open
+/// fails at the stream's first write, and an open file's `Close`'s flush posts NCBI's chain
+/// to `diagnostics` and the run goes on (`Ok(false)`).
 #[cold]
 #[inline(never)]
 fn object_file_failure(
     program: &str,
-    landed: u64,
+    landed: Option<u64>,
     document: &[u8],
     pieces: &[BufferPiece],
+    throws: bool,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
 ) -> anyhow::Result<bool> {
-    if crate::cli::is_command_line_run() {
-        return side_file_failure(program, landed, document, pieces).map(|()| false);
-    }
-    let buffer = NcbiBuffer::new(NcbiStdio::File);
-    let sizes = pieces.iter().map(|piece| piece.size);
-    let posts = match failed_piece(buffer, 0, sizes, landed) {
-        Some((k, end)) => write_fault_post(program, document, end as usize, &pieces[k]),
-        None => {
-            let end: usize = pieces.iter().map(|piece| piece.size).sum();
-            close_failure_posts(program, end).concat()
+    let failed = match landed {
+        Some(landed) => {
+            let buffer = NcbiBuffer::new(NcbiStdio::File);
+            let sizes = pieces.iter().map(|piece| piece.size);
+            failed_piece(buffer, 0, sizes, landed).map(|(k, end)| (end as usize, &pieces[k]))
         }
+        None => pieces.first().map(|first| (first.size, first)),
     };
-    Err(crate::cli::NativeError::write_failure_after(&posts).into())
+    let unopened = BufferPiece::new(0, 0);
+    let fault = match (failed, landed) {
+        (Some(failed), _) => Some(failed),
+        (None, _) if throws => return Ok(true),
+        (None, None) => Some((0, &unopened)),
+        (None, Some(_)) => None,
+    };
+    if let Some((end, piece)) = fault {
+        let post = write_fault_post(program, document, end, piece);
+        return Err(crate::cli::NativeError::write_failure_after(&post).into());
+    }
+    let end: usize = pieces.iter().map(|piece| piece.size).sum();
+    for post in close_failure_posts(program, end) {
+        diagnostics.post(crate::report::diag_log::ERROR, &post)?;
+    }
+    Ok(false)
 }
 
 /// NCBI's end where a side file's device took `landed` bytes of its document `document`, whose

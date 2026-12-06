@@ -1517,7 +1517,12 @@ struct PendingPssm {
 }
 
 impl PendingPssm {
-    fn save(self, files: &std::sync::Mutex<super::rounds::RoundFiles>) -> Result<()> {
+    /// The save into `files`, NCBI's posts of it on `diagnostics`.
+    fn save(
+        self,
+        files: &std::sync::Mutex<super::rounds::RoundFiles>,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+    ) -> Result<()> {
         let asn = self
             .asn
             .as_ref()
@@ -1525,7 +1530,7 @@ impl PendingPssm {
         files
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .write(asn, self.ascii.as_ref())
+            .write(asn, self.ascii.as_ref(), diagnostics)
     }
 }
 
@@ -1605,7 +1610,9 @@ impl PssmFiles {
             by_query
                 .entry(query)
                 .or_default()
-                .append(&Posts::save(move || pending.save(&files)));
+                .append(&Posts::save(move |diagnostics| {
+                    pending.save(&files, diagnostics)
+                }));
         }
         by_query
             .into_iter()

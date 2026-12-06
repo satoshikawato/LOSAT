@@ -404,18 +404,21 @@ impl RoundFiles {
     }
 
     /// `SavePssmToFile` of a PSSM whose ASN.1 text is `asn` and ASCII PSSM `ascii` (each as
-    /// requested), through `pssm_save`. An ASN.1 file that cannot be opened or written ends the
-    /// run with NCBI's post and `BLAST failed to write output`, exit status 6, where NCBI's run
-    /// stops with exit status 0 (after the report of the round before, or with `-in_pssm` before
-    /// round 1, after the prolog; `pssm_save::save_asn`). An ASCII file that cannot be opened or
-    /// written gets nothing and the run goes on, as with NCBI's unchecked `ofstream`, to end with
-    /// the write failure after its reports (`end`). LOSAT Web's run gives the bytes to its run
-    /// files, where the null device takes them and `/dev/full` or a name that the command line
-    /// cannot open fails as there.
+    /// requested), through `pssm_save`, in a run whose diagnostics are `diagnostics`. An ASN.1
+    /// file that cannot be opened or written ends the run with NCBI's post and `BLAST failed to
+    /// write output`, exit status 6, where NCBI's run stops with exit status 0 (after the report
+    /// of the round before, or with `-in_pssm` before round 1, after the prolog;
+    /// `pssm_save::save_asn`); one whose object stream fails only at its `Close` gets NCBI's posts
+    /// on `diagnostics` and the run goes on, as NCBI's, to end with the write failure after its
+    /// reports (`end`). An ASCII file that cannot be opened or written gets nothing and the run
+    /// goes on, as with NCBI's unchecked `ofstream`, to end so too. LOSAT Web's run gives the
+    /// bytes to its run files, where the null device takes them and `/dev/full` or a name that the
+    /// command line cannot open fails as there.
     pub(crate) fn write(
         &mut self,
         asn: Option<super::pssm_save::AsnText<'_>>,
         ascii: Option<&super::pssm_save::InsertedText>,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<()> {
         use crate::report::run_files::RunFiles;
         let app = self.check.app();
@@ -424,7 +427,7 @@ impl RoundFiles {
                 let file = stream.next_file();
                 let opened =
                     self.receiver_open(crate::report::run_files::RunFileOption::OutPssm, &file)?;
-                super::pssm_save::save_asn_into(&self.ascii_stream, opened, asn, app)?;
+                super::pssm_save::save_asn_into(&self.ascii_stream, opened, asn, app, diagnostics)?;
             }
             if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
@@ -440,7 +443,7 @@ impl RoundFiles {
         if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
             let file = stream.next_file();
             self.check.check("-out_pssm", &file.path)?;
-            super::pssm_save::save_asn(&self.ascii_stream, &file, asn, app)?;
+            super::pssm_save::save_asn(&self.ascii_stream, &file, asn, app, diagnostics)?;
         }
         if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();

@@ -251,6 +251,20 @@ pub(crate) struct InputFiles {
     pub(crate) thrown: Option<crate::cli::NativeError>,
 }
 
+impl InputFiles {
+    /// The ASN.1 file's text of the input PSSM `object` (`InPssmRounds::object`), which NCBI's
+    /// stream throws at its end where `thrown` is set (`pssm_save::AsnText::throws`).
+    pub(crate) fn asn_text<'a>(
+        &'a self,
+        object: Option<&'a PssmWithParameters>,
+    ) -> Option<super::pssm_save::AsnText<'a>> {
+        self.asn.as_deref().map(|bytes| super::pssm_save::AsnText {
+            throws: self.thrown.is_some(),
+            ..super::pssm_save::AsnText::of(bytes, object)
+        })
+    }
+}
+
 impl InPssmRounds {
     /// The input PSSM's object (`pssm_save::AsnText` of its ASN.1 text).
     pub(crate) fn object(&self) -> Option<&PssmWithParameters> {

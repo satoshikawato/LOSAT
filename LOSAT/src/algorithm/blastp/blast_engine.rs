@@ -12998,7 +12998,9 @@ fn report_call(
             _ => None,
         };
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes, which the archive saves where it reaches each query
+        // (`ArchiveHandle::at_query`; the end of the formats saves the rest, `end_formats`).
         if let Some(handle) = args.archive.as_ref() {
             handle.set_muted(outfmt != BlastpReport::Archive);
         }
@@ -13064,7 +13066,7 @@ fn report_call(
         }
     }
     if let Some(handle) = args.archive.as_ref() {
-        handle.set_muted(false);
+        handle.end_formats();
     }
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_call(

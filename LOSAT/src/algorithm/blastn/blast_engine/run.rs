@@ -5739,7 +5739,9 @@ fn post_process_hits_and_write(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a search with several formats, `run_local`).
+        // messages (a search with several formats, `run_local`), except the posts of its queries
+        // that the first format writes, which the archive saves where it reaches each query
+        // (`ArchiveHandle::at_query`; the end of the formats saves the rest, `end_formats`).
         if let Some(handle) = report.archive {
             handle.set_muted(output_format != BlastnOutputFormat::Archive);
         }
@@ -6036,7 +6038,7 @@ fn post_process_hits_and_write(
     }
     // Without an output format the warnings are written all at once.
     if let Some(handle) = report.archive {
-        handle.set_muted(false);
+        handle.end_formats();
     }
     if let Some(before) = warning_lines {
         for query_warnings in before {
@@ -10094,7 +10096,7 @@ fn run_in_pool(
                     &messages,
                 );
                 match result_warnings {
-                    true => bw[index].lines(&text),
+                    true => bw[index].result(&text),
                     false => bw[index].later(&text),
                 }
             }

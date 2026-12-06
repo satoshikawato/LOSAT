@@ -674,7 +674,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     let mut whole = Posts::of_lines(b"R2\n".to_vec());
     whole.append(&post(b"P2a\n"));
     whole.append(&post(b"P2b\n"));
-    whole.lines(b"T2\nW2\n");
+    // The rest is the query's result warnings, which the BLAST archive never saves.
+    whole.result(b"T2\nW2\n");
     assert_eq!(posts[2], whole);
     // A request after the last query's lines keeps its posts after them.
     let posts = query_posts(

@@ -478,6 +478,44 @@ struct RunState {
     /// Whether the diagnostics that are written now are not the archive's (the warnings that
     /// another format of the same search writes, which a run of the archive alone does not).
     muted: bool,
+    /// The query whose posts the search's first format writes now with the handle muted
+    /// (`ArchiveHandle::at_query`): what is saved while it is set goes to `held` under it.
+    holding: Option<usize>,
+    /// What the first format of a search with several formats wrote, muted, of each query's
+    /// posts (by the query's index, in order), which the archive, a later format, saves where it
+    /// reaches the query (`ArchiveHandle::at_query`) and the end of the formats saves of those it
+    /// did not reach (`ArchiveHandle::end_formats`).
+    held: Vec<(usize, DiagLog)>,
+}
+
+impl RunState {
+    /// The log that what is written now goes to: the archive's, the held posts of a query
+    /// (`holding`), or none while muted.
+    fn saving(&mut self) -> Option<&mut DiagLog> {
+        match (self.muted, self.holding) {
+            (false, _) => Some(&mut self.log),
+            (true, Some(query)) => {
+                if self.held.last().is_none_or(|&(last, _)| last != query) {
+                    self.held.push((query, DiagLog::default()));
+                }
+                self.held.last_mut().map(|(_, log)| log)
+            }
+            (true, None) => None,
+        }
+    }
+
+    /// Saves the held posts of the queries up to `query` (all of them: `usize::MAX`) as the
+    /// archive's, in the order of their queries.
+    fn release_held(&mut self, query: usize) {
+        if self.held.is_empty() {
+            return;
+        }
+        self.held.sort_by_key(|&(key, _)| key);
+        let at = self.held.partition_point(|&(key, _)| key <= query);
+        for (_, mut log) in self.held.drain(..at) {
+            self.log.append(log.take());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -594,8 +632,8 @@ impl ArchiveHandle {
     /// Saves the lines that a write to the diagnostics stream completes.
     pub fn feed(&self, bytes: &[u8]) {
         self.with_state(|state| {
-            if !state.muted {
-                state.log.feed(bytes);
+            if let Some(log) = state.saving() {
+                log.feed(bytes);
             }
         });
     }
@@ -603,9 +641,58 @@ impl ArchiveHandle {
     /// While muted, what is written to the diagnostics stream is not saved. The report of a
     /// format other than the archive is written with the handle muted: a search with several
     /// formats writes the warnings of the first one once, and the archive of the same search
-    /// alone has none of them.
+    /// alone has none of them; the posts of its queries that the first format writes are held
+    /// for the archive (`at_query`).
     pub fn set_muted(&self, muted: bool) {
         self.with_state(|state| state.muted = muted);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-282
+    /// `write` writes the posts of query `query` that a search writes once, with its first format
+    /// (the reader's messages of its batch, its search strategy request's posts, the texts of the
+    /// reads that the reports before did not place: `QueryWarnings::before_query`). A run of the
+    /// archive alone saves them, where it reaches the query, as the messages of the query's batch
+    /// (NCBI's application writes them before the batch's archive). Muted (the first format is
+    /// another), what `write` saves is held under `query`; unmuted (the archive), the posts held
+    /// of the queries up to `query` are saved first, as the archive alone saves them there.
+    pub fn at_query<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let held = self.with_state(|state| {
+            if state.muted {
+                Some(state.holding.replace(query))
+            } else {
+                state.release_held(query);
+                None
+            }
+        });
+        let written = write();
+        if let Some(before) = held {
+            self.with_state(|state| state.holding = before);
+        }
+        written
+    }
+
+    /// `at_query` of what the first format writes of query `query`'s posts within its report
+    /// (the texts of the reads that it places, `QueryWarnings::subject_read`, which come before
+    /// the next query's posts in the archive's run): held while muted, else written as they are.
+    pub fn holding<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let held = self.with_state(|state| state.muted.then(|| state.holding.replace(query)));
+        let written = write();
+        if let Some(before) = held {
+            self.with_state(|state| state.holding = before);
+        }
+        written
+    }
+
+    /// The end of the formats of a search (`set_muted(false)`): what the archive saves after
+    /// them is its own again, and the posts held that the archive did not reach (those after
+    /// the last query: psiblast's PSSM reads, the texts of reads that no report placed) are saved
+    /// now, as the archive alone saves them after its last query.
+    pub fn end_formats(&self) {
+        self.with_state(|state| {
+            state.muted = false;
+            state.holding = None;
+            state.release_held(usize::MAX);
+        });
     }
 
     /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
@@ -635,11 +722,25 @@ impl ArchiveHandle {
         severity: i32,
         text: &[u8],
     ) -> std::io::Result<()> {
-        let (written, muted) = self.write_unsaved(diagnostics, text);
-        if !muted {
-            self.with_state(|state| state.log.post(severity, text));
-        }
+        let written = self.write_unsaved(diagnostics, text);
+        self.with_state(|state| {
+            if let Some(log) = state.saving() {
+                log.post(severity, text);
+            }
+        });
         written
+    }
+
+    /// Writes `lines`, warnings that a run of the archive alone does not make (a query's result
+    /// warnings, which the archive's format does not write: `diag_log::Posts::result`), to
+    /// `diagnostics` without saving them, also where the first format's posts are held for the
+    /// archive (`at_query`).
+    pub(crate) fn write_unsaved_lines(
+        &self,
+        diagnostics: &mut dyn Write,
+        lines: &[u8],
+    ) -> std::io::Result<()> {
+        self.write_unsaved(diagnostics, lines)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
@@ -647,20 +748,21 @@ impl ArchiveHandle {
     /// to `diagnostics` without saving it: the handler saves only its posts as the archive's
     /// messages (`RunDiagnostics::cerr`).
     fn write_cerr(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
-        self.write_unsaved(diagnostics, text).0
+        self.write_unsaved(diagnostics, text)
     }
 
-    /// Writes `text` to `diagnostics` with the handle muted: the write and whether the handle was
-    /// muted before it.
-    fn write_unsaved(
-        &self,
-        diagnostics: &mut dyn Write,
-        text: &[u8],
-    ) -> (std::io::Result<()>, bool) {
-        let muted = self.with_state(|state| std::mem::replace(&mut state.muted, true));
+    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
+    /// that the diagnostics stream saves none of it.
+    fn write_unsaved(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+        let saving = self.with_state(|state| {
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.take(),
+            )
+        });
         let written = diagnostics.write_all(text);
-        self.with_state(|state| state.muted = muted);
-        (written, muted)
+        self.with_state(|state| (state.muted, state.holding) = saving);
+        written
     }
 
     /// Whether messages are saved since the last archive.

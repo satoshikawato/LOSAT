@@ -845,7 +845,9 @@ pub(super) fn render(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes, which the archive saves where it reaches each query
+        // (`ArchiveHandle::at_query`; the end of the formats saves the rest, `end_formats`).
         if let Some(handle) = archive.map(|render| render.handle) {
             handle.set_muted(format_number(format.outfmt) != ARCHIVE_FORMAT);
         }
@@ -1067,7 +1069,7 @@ pub(super) fn render(
     // The messages that `search` writes after the formats (the stop messages) are the archive's
     // again, whichever format came last (as in blastn and blastp).
     if let Some(handle) = archive.map(|render| render.handle) {
-        handle.set_muted(false);
+        handle.end_formats();
     }
     Ok(())
 }

@@ -306,6 +306,54 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+/// A search with several formats writes its queries' posts once, with its first format; where
+/// that is not the archive (the handle muted), the archive saves each query's posts where it
+/// reaches the query, as the archive alone saves them (`ArchiveHandle::at_query`), and the end of
+/// the formats saves those after its last query (`end_formats`). A cerr text stays unsaved, and
+/// what a muted format writes outside a query's posts stays the other format's.
+#[test]
+fn the_posts_that_a_muted_first_format_writes_are_saved_where_the_archive_reaches_its_queries() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let mut seen: Vec<u8> = Vec::new();
+    // The first format, muted: the posts of queries 0 and 1, a text after the last query, and a
+    // post of its own report.
+    handle.set_muted(true);
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        for (query, text) in [(0, &b"q0 line\n"[..]), (1, b"q1 line\n"), (2, b"after\n")] {
+            handle.at_query(query, || {
+                let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+                diagnostics.cerr(b"c\n").unwrap();
+                diagnostics.post(WARNING, text).unwrap();
+            });
+        }
+        tee.write_all(b"own\n").unwrap();
+    }
+    assert!(handle.take_messages().is_empty());
+    // The archive (unmuted) of a batch of query 0, then of query 1.
+    handle.set_muted(false);
+    handle.at_query(0, || ());
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q0 line".to_vec())]);
+    handle.at_query(1, || ());
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q1 line".to_vec())]);
+    handle.set_muted(true);
+    handle.end_formats();
+    assert!(!handle.with_state(|state| state.muted));
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"after".to_vec())]);
+    assert_eq!(seen, b"c\nq0 line\nc\nq1 line\nc\nafter\nown\n");
+}
+
 /// Line RG-F3 item TAG-D (review R-TAGD-1 H1, deltablast row `db.device.dl.apost.close2.11`): a
 /// post saved without being written again (`ArchiveHandle::post`: deltablast's 802.4 of a PSSM
 /// round whose `Close` alone failed) holds the words that standard error showed for it, NCBI's

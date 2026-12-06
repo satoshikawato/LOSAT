@@ -1258,8 +1258,16 @@ impl Drop for QueryWarnings<'_> {
         if let Some(cursor) = self.reads.as_mut() {
             let text = cursor.unwritten();
             if !text.is_empty() {
-                let _ = self.sink.write_all(&text);
-                let _ = self.sink.flush();
+                let sink = &mut *self.sink;
+                // The archive alone saves them after its last query (`ArchiveHandle::at_query`).
+                let mut write = || {
+                    let _ = sink.write_all(&text);
+                    let _ = sink.flush();
+                };
+                match self.archive {
+                    Some(archive) => archive.holding(usize::MAX, write),
+                    None => write(),
+                }
             }
         }
     }
@@ -1324,9 +1332,16 @@ impl<'a> QueryWarnings<'a> {
             report.flush()?;
             load()?;
         }
-        match self.reads.as_mut() {
-            Some(cursor) => cursor.subject_read(query, subject, report, &mut *self.sink),
-            None => Ok(()),
+        let Some(cursor) = self.reads.as_mut() else {
+            return Ok(());
+        };
+        let sink = &mut *self.sink;
+        // The archive alone saves the read's texts before the next query's posts
+        // (`ArchiveHandle::holding`).
+        let mut read = || cursor.subject_read(query, subject, report, sink);
+        match self.archive {
+            Some(archive) => archive.holding(query + 1, read),
+            None => read(),
         }
     }
 
@@ -1528,8 +1543,17 @@ impl<'a> QueryWarnings<'a> {
         result
     }
 
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// `before_query_posts`, which the BLAST archive's handle saves as the archive alone saves
+    /// them, where it reaches the query (`ArchiveHandle::at_query`).
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
+        match self.archive {
+            Some(archive) => archive.at_query(index, || self.before_query_posts(index, report)),
+            None => self.before_query_posts(index, report),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    fn before_query_posts(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
         let placed = before_report(
             self.reads.as_mut(),
             self.before.get(index),
@@ -1667,7 +1691,8 @@ fn before_report(
 /// after it read the batch and before the batch's search, and the prefetch's after the search:
 /// in the batch's first query, after the reader's messages of the batch (the first
 /// `reader(query)` bytes of its lines), the request's, the prefetch's, then the rest (the query's
-/// own warnings). NCBI's posts of its first read of the reported sequences' headers
+/// own warnings: of every query, the bytes of its lines after `reader(query)` are its result
+/// warnings, `Posts::result`, which the BLAST archive never saves). NCBI's posts of its first read of the reported sequences' headers
 /// (`header_read`: with the first query of the batch whose Seq-aligns read them,
 /// `common::database::Utf8Read`) come after the search, before the prefetch: at the batch's first
 /// query after its request's posts and before its prefetch's. The posts of the search's first
@@ -1696,16 +1721,14 @@ pub fn query_posts(
         .into_iter()
         .enumerate()
         .map(|(query, mut lines)| {
-            let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) else {
-                return Posts::of_lines(lines);
-            };
+            // The query's own warnings, after the reader's messages, are its result warnings
+            // (`Posts::result`).
             let rest = lines.split_off(reader(query).min(lines.len()));
             let mut posts = Posts::of_lines(lines);
-            posts.append(&request);
             while let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) {
                 posts.append(&request);
             }
-            posts.lines(&rest);
+            posts.result(&rest);
             posts
         })
         .collect();

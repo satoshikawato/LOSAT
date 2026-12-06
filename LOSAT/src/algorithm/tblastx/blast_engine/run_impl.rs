@@ -2634,7 +2634,9 @@ fn write_tblastx_outputs(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes, which the archive saves where it reaches each query
+        // (`ArchiveHandle::at_query`; the end of the formats saves the rest, `end_formats`).
         if let Some(handle) = &run.args.archive {
             handle.set_muted(output_format != report::TblastxOutputFormat::Archive);
         }
@@ -3098,7 +3100,7 @@ fn write_tblastx_outputs(
         format.refusal.check(written)?;
     }
     if let Some(handle) = &run.args.archive {
-        handle.set_muted(false);
+        handle.end_formats();
     }
     // Without an output format the warnings are written all at once.
     if let Some(posts) = warning_lines {
@@ -5044,7 +5046,7 @@ fn run_batch_loop(
                     &messages,
                 );
                 match result_warnings {
-                    true => warnings[index].lines(&text),
+                    true => warnings[index].result(&text),
                     false => warnings[index].later(&text),
                 }
             }

@@ -23,6 +23,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::blast_engine::TblastxHsp;
@@ -95,13 +96,13 @@ pub(crate) fn query_records_of<'a>(
             subject_records.push(match subjects {
                 SeqalignSubjects::Records { placements, .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: i32::try_from(subject_letters.length(s_idx))?,
-                    offset: i32::try_from(placements.offset(s_idx))?,
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    offset: SubjectPos::try_from(placements.offset(s_idx))?,
                     use_this_seqid: &[],
                 },
                 SeqalignSubjects::Database { parsed, .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: i32::try_from(subject_letters.length(s_idx))?,
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
                     offset: 0,
                     use_this_seqid: crate::report::db_subject::use_this_seqid(
                         parsed.get(s_idx).and_then(Option::as_deref),
@@ -114,8 +115,8 @@ pub(crate) fn query_records_of<'a>(
             q_offset: i32::try_from(hit.sort_query_offset)?,
             q_end: i32::try_from(hit.sort_query_end)?,
             q_left_out: 0,
-            s_offset: i32::try_from(hit.sort_subject_offset)?,
-            s_end: i32::try_from(hit.sort_subject_end)?,
+            s_offset: SubjectPos::try_from(hit.sort_subject_offset)?,
+            s_end: SubjectPos::try_from(hit.sort_subject_end)?,
             q_frame: i8::try_from(hit.query_frame)?,
             s_frame: hsp.subject_frame,
             score: hit.raw_score,

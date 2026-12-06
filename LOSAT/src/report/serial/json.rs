@@ -8,7 +8,7 @@
 //! The members that BLAST sets are always written, DEFAULT ones too
 //! (`m_EnforceWritingDefaults`), as the type writers do.
 
-use super::asn_text::itoa_i32;
+use super::asn_text::{itoa_i32, itoa_i64};
 use super::encoder::{Encoder, SerialError};
 use super::real::write_json_double;
 
@@ -438,7 +438,8 @@ impl Encoder for JsonEncoder<'_> {
 
     /// `WriteInt8`: the decimal digits, as `WriteInt4`.
     fn big_int(&mut self, value: i64) {
-        self.out.extend_from_slice(value.to_string().as_bytes());
+        let mut digits = itoa_i64(value);
+        self.out.extend_from_slice(digits.text());
     }
 
     /// An ENUMERATED value is its name as a string (not an INTEGER with named values).

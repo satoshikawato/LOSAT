@@ -175,7 +175,7 @@ batch-driver	LOSAT/src/report/db_subject.rs	loop	1	0	#1918 (-subject records fou
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
-db-u32	LOSAT/src/algorithm/common/database.rs	as u32	7	7	
+db-u32	LOSAT/src/algorithm/common/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
@@ -184,8 +184,8 @@ db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	7	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	10	9	feature/rg-ff3-5c: NCBI Int4 query length of a translated HSP's frame, the Bioseq length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147; blastxml2_format.cpp:109, 135)
-db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	5	5	feature/rg-ff3-5c: NCBI Int4 query length and a Hit's length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147, 398-399; blastxml2_format.cpp:109, 135, 410-411)
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	feature/rg-d2-ls NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
 db-u32	LOSAT/src/blastdbcheck/work.rs	as u32	1	1	
@@ -199,7 +199,7 @@ db-u32	LOSAT/src/dbindex/format.rs	as i32	1	1
 db-u32	LOSAT/src/dbindex/search.rs	as u32	9	9	
 db-u32	LOSAT/src/dbindex/stream.rs	as i32	1	1	
 db-u32	LOSAT/src/dbindex/stream.rs	as u32	2	2	
-db-u32	LOSAT/src/report/query_bioseq.rs	as i32	1	1	
+db-u32	LOSAT/src/report/query_bioseq.rs	as i32	2	1	feature/rg-d2-ls NCBI Int4: frame in -3..=3 (ls P1)
 db-u32	LOSAT/src/seqdb/alias.rs	as i32	4	4	
 db-u32	LOSAT/src/seqdb/alias.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/column.rs	as i32	2	2	

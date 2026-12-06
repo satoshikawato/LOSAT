@@ -141,8 +141,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     let positions = |ds: &PairDenseg| {
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
+            ds.starts(),
+            ds.lens(),
             ds.strands,
             ds.widths,
             ds.first_minus,
@@ -153,25 +153,23 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     };
     // Mixed-strand Dense-seg (`strands_mp.asn`): seg 0 has (0, 100, len 60), seg 1 has
     // (60, 160, len 60), first-segment strands are (minus, minus).
-    let ds = PairDenseg {
-        starts: vec![0, 100, 60, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Minus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-    };
+    let mut ds = PairDenseg::new(
+        &[0, 100, 60, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Minus],
+        [1, 1],
+    );
+    ds.first_minus = true;
     assert_eq!(positions(&ds), [(61, 60), (161, 160)]);
 
     // Standard minus-strand blastn alignment: starts decrease on minus query, increase on plus subject.
-    let normal_minus = PairDenseg {
-        starts: vec![60, 100, 0, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Plus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-    };
+    let mut normal_minus = PairDenseg::new(
+        &[60, 100, 0, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+    );
+    normal_minus.first_minus = true;
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
@@ -190,16 +188,109 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     assert!(!scope.conflicted(None));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:209-259
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:197-247
+/// An archive's HSP whose subject row starts past 2^31 or 2^32 (`build_xml_hsp`, outfmt 5 and
+/// 13-16): `Hsp_hit-from` / `Hsp_hit-to` are its true 1-based positions, the minus subject's
+/// swapped (line RG-D2 item ls, Owner 2026-11-30 Q-LS-OUT=A), and the subject's letters are those
+/// of its positions (the minus strand's for a reversed Dense-seg, whose query row is plus); the
+/// query's row, ending past 2^31, keeps NCBI's `TSeqPos` in an `int` (`Hsp_query-to` wraps
+/// negative).
+#[test]
+fn hit_positions_past_int4_are_their_values() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTTGCAACGT";
+    const SUBJECT: &[u8] = b"ACGTAGCAACGT";
+    let q0: u64 = (1 << 31) - 6;
+    let codes = GeneticCodes::new(1, 0);
+    let scores = HspScores {
+        score: 20,
+        bit_score: 24.5,
+        evalue: 1e-3,
+        alignment_identities: 11,
+    };
+    for s0 in [1u64 << 31, (1 << 32) - 12, (1 << 32) + 5, (1 << 33) + 5] {
+        for first_minus in [false, true] {
+            let strands = if first_minus {
+                [Strand::Minus, Strand::Plus]
+            } else {
+                [Strand::Plus, Strand::Plus]
+            };
+            let mut ds =
+                PairDenseg::new(&[q0 as SubjectPos, s0 as SubjectPos], [12], strands, [1, 1]);
+            ds.first_minus = first_minus;
+            let denseg = Denseg::pair(
+                [SeqKey::Query, SeqKey::Subject(0)],
+                ds.starts(),
+                ds.lens(),
+                ds.strands,
+                ds.widths,
+                ds.first_minus,
+            );
+            let mut bufs = MapBuffers::default();
+            let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+            let letters = RowLetters {
+                query: RowSequence {
+                    letters: RowSource::Held(QUERY, q0),
+                    size: q0 + 12,
+                    protein: false,
+                },
+                subject: RowSequence {
+                    letters: RowSource::Held(SUBJECT, s0),
+                    size: s0 + 12,
+                    protein: false,
+                },
+                codes: codes.display_for_widths(ds.widths),
+            };
+            let mut ops = Vec::new();
+            let hsp = build_xml_hsp(
+                &ds,
+                &aln,
+                None,
+                scores,
+                true,
+                &letters,
+                &codes,
+                Some(&mut ops),
+            )
+            .expect("an HSP");
+            let (first, last) = ((s0 + 1) as SubjectPos, (s0 + 12) as SubjectPos);
+            let expected = if first_minus {
+                (last, first, -1)
+            } else {
+                (first, last, 1)
+            };
+            assert_eq!((hsp.hit_from, hsp.hit_to, hsp.hit_frame), expected, "{s0}");
+            // The query's 1-based stop 2^31 + 6 is NCBI's `int` of it.
+            assert_eq!(
+                (hsp.query_from, hsp.query_to, hsp.query_first),
+                (2_147_483_643, -2_147_483_642, 2_147_483_642),
+                "{s0}"
+            );
+            assert_eq!((hsp.query_frame, ops.len()), (1, 1), "{s0}");
+            assert_eq!(hsp.qrow, QUERY, "{s0}");
+            // SUBJECT's reverse complement on the minus strand.
+            let srow: &[u8] = if first_minus {
+                b"ACGTTGCTACGT"
+            } else {
+                SUBJECT
+            };
+            assert_eq!(hsp.srow, srow, "{s0}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
 /// A translated HSP's frames come from each nucleotide row's strand, positions and the length
-/// the HSP read (a minus-strand frame from the length, in NCBI's `int`); only a nucleotide row's
-/// frame is set; a query row of codons walks its residues from its lower position on the plus
-/// strand and from its higher one on the minus strand.
+/// the HSP read (a minus-strand frame from the length: the query's NCBI `int`, a subject's true
+/// length); only a nucleotide row's frame is set; a query row of codons walks its residues from
+/// its lower position on the plus strand and from its higher one on the minus strand.
 #[test]
 fn translated_hsp_frames_follow_strand_length_and_query_width() {
     use crate::report::serial::seqalign::Strand;
-    let hsp = |query: (i32, i32), hit: (i32, i32)| {
+    let hsp = |query: (i32, i32), hit: (SubjectPos, SubjectPos)| {
         let mut hsp = OwnedHsp::unaligned(HspScores {
             score: 50,
             bit_score: 23.5,
@@ -223,20 +314,53 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&bx), (-1, 0, [true, false]));
     assert_eq!(walk(&bx), (30, -3));
     // The length the HSP read decides a minus-strand frame: 101 letters, or 4294967295 letters
-    // declared (NCBI's `int` -1) where no map gives the length.
+    // declared where no map gives the length, the query's NCBI `int` -1.
     let mut bx = hsp((5, 31), (2, 10));
     bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [101, 40]);
     assert_eq!(frames(&bx).0, -2);
     let mut bx = hsp((5, 31), (2, 10));
-    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [-1, 40]);
+    bx.set_translated(
+        [true, false],
+        [Strand::Minus, Strand::Plus],
+        3,
+        [u32::MAX.into(), 40],
+    );
     assert_eq!(frames(&bx).0, 1);
     // TBLASTN: the subject's frame only; a protein query row walks one residue at a time.
     let mut tn = hsp((3, 12), (20, 49));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, 60]);
     assert_eq!(frames(&tn), (0, -3, [false, true]));
     assert_eq!(walk(&tn), (0, 1));
+    // A subject row past 2^31 has the frame of its true positions (line RG-D2 item ls): the
+    // start 2^32 + 1 is in frame 2 (a 32-bit wrap would give frame 1).
+    let mut tn = hsp((3, 12), ((1 << 32) + 1, (1 << 32) + 30));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Plus], 1, [12, 60]);
+    assert_eq!(frames(&tn), (0, 2, [false, true]));
+    // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
+    // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
+    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    let long: SubjectPos = (1 << 31) + 10;
+    let mut tn = hsp((3, 12), (long - 29, long - 1));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
+    assert_eq!(frames(&tn), (0, -2, [false, true]));
+    assert_eq!(
+        frames(&tn).1,
+        translation_frame(false, long - 29, long - 1, long)
+    );
+    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
     assert_eq!(frames(&tx), (1, -3, [true, true]));
+}
+
+// A held XML2/JSON hit (`HeldHit`, one per subject group of a held query) keeps dev
+// 5330d822d7's 456 bytes: its `slen` (`SubjectPos`) takes the padding after dev's `i32` (dev's
+// layout, with `i32` in place of `SubjectPos`, measured by `size_of` 2026-12-06). The subjects'
+// lengths of an object keep dev's 4 bytes per subject (`SubjectLengths`,
+// core/subject_pos_tests.rs).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_held_hit_keeps_dev_size() {
+    assert_eq!(std::mem::size_of::<HeldHit>(), 456);
 }

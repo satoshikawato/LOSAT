@@ -514,7 +514,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         result
     }
 
-    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`).
+    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`; the typed
+    /// readers read no position of a Seq-align's subject row, `read::wide_interval`).
     #[inline(always)]
     pub(crate) fn integer(&mut self, ty: u16) -> R<i64> {
         let Kind::Integer(storage) = resolved(ty).kind else {

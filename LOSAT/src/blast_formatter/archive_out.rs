@@ -230,7 +230,8 @@ impl ResultsSource for &ResultsOut<'_> {
 
     fn write_mask<E: Encoder>(&self, enc: &mut E, index: usize) {
         let mask = &self.masks[index];
-        // The reader's table reads the positions as `TSeqPos` (`Uint4`).
+        // The positions of `TSeqPos` (`Uint4`): the archive reader reads a query mask's
+        // position as NCBI's `Uint4` and throws NCBI's overflow past it.
         write_blast4_mask(
             enc,
             mask.frame,
@@ -605,8 +606,10 @@ fn located_endpoint<'a>(
     // theirs (the one lookup of the object's scope, `tabular::QueryLookups`).
     let (blocks, load_texts) = tabular::located_loads(located, &entries, &subjects)?;
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
-    // NCBI's conversion to `int` of the `TSeqPos` positions and length; the range's length
-    // (one more than the stop less the start) taken without the overflow of NCBI's `int`.
+    // NCBI's conversion to `int` of the `TSeqPos` positions (below 2^32: the archive reader
+    // reads a query position as NCBI's `Uint4` and throws NCBI's overflow past it) and length; the
+    // range's length (one more than the stop less the start) taken without the overflow of
+    // NCBI's `int`.
     let required = match locs[0].choice() {
         ("int", int) => {
             let at = |m| int.field(m).int() as u32 as i32;

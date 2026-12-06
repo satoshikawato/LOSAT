@@ -17,11 +17,12 @@
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
 
 use crate::algorithm::tblastx::report::DisplayCode;
+use crate::core::subject_pos::AlignRow;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
 use crate::report::query_anchored::aln_vec::{
-    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode,
+    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode, WideRows,
 };
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
@@ -107,12 +108,24 @@ impl GeneticCodes {
     }
 }
 
-/// The vectors that the rows of a report reuse.
-#[derive(Default)]
+/// The vectors that the rows of a report reuse: the row's Dense-seg (`set_pair_denseg`), its
+/// map's and its rows' letters.
 pub(crate) struct RowBuffers {
+    ds: Denseg,
     map: MapBuffers,
     query: Vec<u8>,
     subject: Vec<u8>,
+}
+
+impl Default for RowBuffers {
+    fn default() -> Self {
+        Self {
+            ds: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
+            map: MapBuffers::default(),
+            query: Vec::new(),
+            subject: Vec::new(),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:972-980
@@ -302,7 +315,7 @@ impl RowPlan {
     /// The subject letters that the row reads: from the first to the last letter of row 1's
     /// segments (inclusive, plus strand, whatever their strands; a segment's letters are its
     /// length times the row's width), `None` where it reads none (`reads_letters`).
-    pub(crate) fn subject_range(&self, ctx: &RowContext<'_>) -> Option<(u32, u32)> {
+    pub(crate) fn subject_range(&self, ctx: &RowContext<'_>) -> Option<(u64, u64)> {
         let ds = self
             .ds
             .as_ref()
@@ -334,7 +347,9 @@ impl RowPlan {
         let code = (ds.widths[row] == 3).then(|| ctx.codes.display(row));
         let risky = code.is_some_and(|code| {
             code.is_none()
-                || row_extent(ds, row).is_some_and(|(_, last)| i64::from(last) >= lengths[row])
+                || row_extent(ds, row).is_some_and(|(_, last)| {
+                    i64::try_from(last).map_or(true, |last| last >= lengths[row])
+                })
         });
         if !risky {
             return Ok(None);
@@ -345,26 +360,27 @@ impl RowPlan {
         let mut codes = [None; 2];
         codes[row] = code.flatten();
         let counted = LengthsOnly {
-            sizes: lengths.map(|length| length.clamp(0, i64::from(u32::MAX)) as u32),
+            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
             codes,
         };
-        match aln.whole_aln_seq_string(row, 0, &counted) {
+        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
             Ok(_) => Ok(None),
             Err(error) => translation_exception(&error, row, ctx).map(Some),
         }
     }
 }
 
-/// The first and the last position (`TSeqPos`, plus strand) of `row`'s letters in `ds`: from the
-/// first to the last letter of its segments with a start, `None` where it has none.
-pub(crate) fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
-    let mut range: Option<(u32, u32)> = None;
-    for (seg, &len) in ds.lens.iter().enumerate() {
-        let Ok(start) = u32::try_from(ds.starts[seg * 2 + row]) else {
+/// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
+/// the last letter of its segments with a start, `None` where it has none. A subject's positions
+/// are their values past 2^32 (line RG-D2 item ls).
+pub(crate) fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u64, u64)> {
+    let mut range: Option<(u64, u64)> = None;
+    for (seg, &len) in ds.lens().iter().enumerate() {
+        let Ok(start) = u64::try_from(ds.start(seg * 2 + row)) else {
             continue;
         };
-        let letters = len.saturating_mul(ds.widths[row]);
-        let last = start.saturating_add(letters.saturating_sub(1));
+        let letters = u64::from(len) * u64::from(ds.widths[row]);
+        let last = start + letters.saturating_sub(1);
         range = Some(match range {
             Some((from, to)) => (from.min(start), to.max(last)),
             None => (start, last),
@@ -408,16 +424,16 @@ pub(crate) fn translation_failure(
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
 struct LengthsOnly {
-    sizes: [u32; 2],
+    sizes: [u64; 2],
     codes: RowCodes,
 }
 
 impl Sequences for LengthsOnly {
-    fn letters(&self, _seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         out.resize(out.len() + (to - from + 1) as usize, b'A');
     }
 
-    fn size(&self, seq: SeqKey) -> Option<u32> {
+    fn size(&self, seq: SeqKey) -> Option<u64> {
         Some(self.sizes[usize::from(matches!(seq, SeqKey::Subject(_)))])
     }
 
@@ -436,12 +452,14 @@ impl Sequences for LengthsOnly {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
-/// `GetFrame` of the 0-based `start` of a row of strand `strand` in a sequence of `length`:
+/// `GetFrame` of the 0-based `start` of `row` of strand `strand` in a sequence of `length`:
 /// `start % 3 + 1` on the plus strand, `-((length - start - 1) % 3 + 1)` on the minus strand,
-/// 0 on any other (a protein's).
-pub(crate) fn frame(start: i64, strand: Strand, length: i64) -> i32 {
-    // `GetBioseqLength` cast to an `int`: the `TSeqPos` length cut to 32 signed bits.
-    let length = i64::from(length as u32 as i32);
+/// 0 on any other (a protein's). The query's length is NCBI's `GetBioseqLength` cast to an `int`
+/// (the `TSeqPos` length cut to 32 signed bits); a subject's is its value (Owner 2026-11-30
+/// Q-LS-OUT=A), the length from which the searches' frames and Seq-aligns of a subject of 2^31
+/// letters or more are computed (`seq_range::record_frame`, `seqalign::translated_row_segments`).
+pub(crate) fn frame(start: i64, strand: Strand, length: i64, row: AlignRow) -> i32 {
+    let length = row.signed_pos(length);
     match strand {
         Strand::Plus => (start % 3 + 1) as i32,
         Strand::Minus => -(((length - start - 1) % 3 + 1) as i32),
@@ -482,13 +500,14 @@ pub(crate) fn row_hsp<'r>(
     let Some(ds) = &plan.ds else {
         return Ok(hsp);
     };
-    let denseg = pair_denseg(ds);
     let RowBuffers {
+        ds: denseg,
         map,
         query,
         subject,
     } = buffers;
-    let aln = AlnMap::new_in(&denseg, &mut *map).map_err(ReadStop::Unsupported)?;
+    set_pair_denseg(denseg, ds);
+    let aln = AlnMap::new_in(denseg, &mut *map).map_err(ReadStop::Unsupported)?;
     if spec.has_any(&[
         AlignmentLength,
         Gaps,
@@ -505,25 +524,25 @@ pub(crate) fn row_hsp<'r>(
     let letters = reads_letters(spec, ctx.no_fetch);
     if letters {
         let row = |row: usize, out: &mut Vec<u8>| -> Result<(), ReadStop> {
-            let string = aln
-                .whole_aln_seq_string(row, 0, sequences)
+            aln.whole_aln_letters(row, sequences, out)
                 .map_err(|error| match translation_exception(&error, row, ctx) {
                     Ok(exception) => ReadStop::Stop(Stop::Exception(exception)),
                     Err(stop) => stop,
-                })?;
-            *out = string.buffer;
-            Ok(())
+                })
         };
         row(0, query)?;
         row(1, subject)?;
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     // (translated: each row swapped where its own strand is minus; not translated: the query as
-    // it is, the subject swapped where its strand, or the query's, is minus.)
+    // it is, the subject swapped where its strand, or the query's, is minus.) The query's in
+    // NCBI's `int`, a subject's at their values (`AlignRow`); a row with a Std-seg interval that
+    // runs backwards ends at NCBI's `TSeqPos` stop (`PairDenseg::wrapped`).
     let first_last = |row: usize| {
+        let kind = AlignRow::of(row);
         (
-            i64::from(aln.seq_start(row)) + 1,
-            i64::from(aln.seq_stop(row)) + 1,
+            kind.one_based(aln.seq_start(row)),
+            kind.one_based(kind.seq_stop(aln.seq_stop(row), ds.wrapped[row])),
         )
     };
     let (q_first, q_last) = first_last(0);
@@ -545,10 +564,20 @@ pub(crate) fn row_hsp<'r>(
     (hsp.q_frame, hsp.s_frame) = (1, 1);
     if ds.translated {
         if spec.has_any(&[QueryFrame, Frames]) {
-            hsp.q_frame = frame(hsp.q_start - 1, ds.strands[0], ctx.query_length);
+            hsp.q_frame = frame(
+                hsp.q_start - 1,
+                ds.strands[0],
+                ctx.query_length,
+                AlignRow::Query,
+            );
         }
         if spec.has_any(&[SubjectFrame, Frames]) {
-            hsp.s_frame = frame(hsp.s_start - 1, ds.strands[1], ctx.subject_length);
+            hsp.s_frame = frame(
+                hsp.s_start - 1,
+                ds.strands[1],
+                ctx.subject_length,
+                AlignRow::Subject,
+            );
         }
     } else if spec.has_any(&[SubjectFrame, Frames]) && hsp.s_start > hsp.s_end {
         hsp.s_frame = -1;
@@ -564,16 +593,23 @@ pub(crate) fn row_hsp<'r>(
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:644-681
 /// The Dense-seg of a row as `CAlnVec` reads it: reversed where its first strand is minus
 /// (`CDense_seg::Reverse` flips each strand in place without reversing the strands vector, so the
-/// reversed Dense-seg's first-segment strands are `ds.strands` flipped).
-fn pair_denseg(ds: &PairDenseg) -> Denseg {
-    Denseg::pair(
-        [SeqKey::Query, SeqKey::Subject(0)],
-        &ds.starts,
-        &ds.lens,
+/// reversed Dense-seg's first-segment strands are `ds.strands` flipped): set in `denseg` (a pair
+/// of the query and `SeqKey::Subject(0)`, `Denseg::new_pair`), whose vectors the rows reuse.
+pub(crate) fn set_pair_denseg(denseg: &mut Denseg, ds: &PairDenseg) {
+    denseg.set_pair(
+        ds.starts(),
+        ds.lens().iter().copied(),
         ds.strands,
         ds.widths,
         ds.first_minus,
-    )
+    );
+}
+
+/// `set_pair_denseg` in a new Dense-seg, for a row that has no `RowBuffers`.
+fn pair_denseg(ds: &PairDenseg) -> Denseg {
+    let mut denseg = Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]);
+    set_pair_denseg(&mut denseg, ds);
+    denseg
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
@@ -585,7 +621,7 @@ pub(crate) fn row_reads<E: From<ReadStop>>(
     plan: &RowPlan,
     ctx: &RowContext<'_>,
     buffers: &mut RowBuffers,
-    mut read: impl FnMut(usize, bool, u32, u32) -> Result<(), E>,
+    mut read: impl FnMut(usize, bool, u64, u64) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some(ds) = plan
         .ds
@@ -594,8 +630,8 @@ pub(crate) fn row_reads<E: From<ReadStop>>(
     else {
         return Ok(());
     };
-    let denseg = pair_denseg(ds);
-    let aln = AlnMap::new_in(&denseg, &mut buffers.map).map_err(ReadStop::Unsupported)?;
+    set_pair_denseg(&mut buffers.ds, ds);
+    let aln = AlnMap::new_in(&buffers.ds, &mut buffers.map).map_err(ReadStop::Unsupported)?;
     for row in 0..2 {
         let plus = aln.is_positive_strand(row);
         aln.seq_string_reads(row, |from, to| read(row, plus, from, to))?;
@@ -808,12 +844,21 @@ pub(crate) fn subject_scores(
     Ok(out)
 }
 
+/// `GetSeqRange` of the query's row (0) of `align` in NCBI's `TSeqPos`: the archive reader reads
+/// the query row's positions as NCBI's `Uint4` / `Int4` (`TypedReader::read_integer`) and
+/// `seqalign_read` keeps row 0's range in `TSeqPos` (`row_pos`), so the `as u32` is exact.
+fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
+    let (from, to) = align.row_range(0)?;
+    Ok((from as u32, to as u32))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
 /// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
-        let (from, to) = align.row_range(0)?;
+        // The query's `TSeqPos` positions (`query_row_range`).
+        let (from, to) = query_row_range(align)?;
         let (from, to) = if from > to { (to, from) } else { (from, to) };
         ranges.push((u64::from(from), u64::from(to)));
     }
@@ -832,15 +877,21 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         return Ok(0);
     };
     let variant = first.variant();
-    let range = |align: &ReadAlign<'_>, row: usize| -> Result<SeqRange, ReadStop> {
-        let (from, to) = align.row_range(row)?;
+    // The subject's ranges in 64 bits (a long subject's positions, as the search's
+    // `subject_range`), the query's in NCBI's `TSeqPos` (`query_row_range`).
+    let subject_range = |align: &ReadAlign<'_>| -> Result<SeqRange<u64>, ReadStop> {
+        let (from, to) = align.row_range(1)?;
         Ok(SeqRange::new(from, to))
     };
-    let mut subject_ranges = RangeCollection(vec![range(first, 1)?]);
-    let mut query_ranges = RangeCollection(vec![range(first, 0)?.fix_minus_strand()]);
+    let query_range = |align: &ReadAlign<'_>| -> Result<SeqRange, ReadStop> {
+        let (from, to) = query_row_range(align)?;
+        Ok(SeqRange::new(from, to).fix_minus_strand())
+    };
+    let mut subject_ranges = RangeCollection(vec![subject_range(first)?]);
+    let mut query_ranges = RangeCollection(vec![query_range(first)?]);
     let mut buffers = MapBuffers::default();
     for align in rest {
-        let align_subject = range(align, 1)?;
+        let align_subject = subject_range(align)?;
         let mut parts = RangeCollection(vec![align_subject]);
         for &covered in &subject_ranges.0 {
             parts.subtract(covered);
@@ -849,7 +900,7 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
             continue;
         }
         if parts.0[0] == align_subject {
-            query_ranges.combine_with(range(align, 0)?.fix_minus_strand());
+            query_ranges.combine_with(query_range(align)?);
             subject_ranges.combine_with(align_subject);
             continue;
         }
@@ -869,8 +920,8 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         let ds = align.dense_seg(false)?;
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
+            ds.starts(),
+            ds.lens(),
             ds.strands,
             ds.widths,
             false,
@@ -878,8 +929,9 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         let map = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         for part in parts.0 {
             // `SetFrom` and `SetTo` of a `TSignedSeqPos` into the `TSeqPos` range.
-            let position = |subject: u32| {
-                map.seq_pos_from_aln_pos(0, map.aln_pos_from_seq_pos_none(1, subject) as u32) as u32
+            let position = |subject: u64| {
+                let aln_pos = map.aln_pos_from_seq_pos_none(1, subject);
+                map.seq_pos_from_aln_pos(0, aln_pos as u32) as u32
             };
             let query_part = SeqRange::new(position(part.from), position(part.to()));
             query_ranges.combine_with(query_part.fix_minus_strand());
@@ -904,7 +956,7 @@ pub(crate) struct RowSequence<'a> {
     pub(crate) letters: RowSource<'a>,
     /// The vector's size: the sequence's length (`GetBioseqLength`), of which a row on the minus
     /// strand reads as `GetSeqString` does (`Sequences::size`, `AlnMap::seq_string`).
-    pub(crate) size: u32,
+    pub(crate) size: u64,
     /// Whether the underlying Bioseq or database sequence is a protein.
     pub(crate) protein: bool,
 }
@@ -914,7 +966,7 @@ pub(crate) struct RowSequence<'a> {
 pub(crate) enum RowSource<'a> {
     /// Letters held from a position on: a database sequence's (a protein's whole, a nucleotide's
     /// of the row's range, `RowPlan::subject_range`).
-    Held(&'a [u8], u32),
+    Held(&'a [u8], u64),
     /// A Bioseq of the request, through its sequence map (the letters of the reads that did not
     /// throw, `seq_vector::RowVector`).
     Map(&'a SeqMap<'a>),
@@ -936,7 +988,7 @@ impl Sequences for RowLetters<'_> {
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// `GetSeqString`'s letters (of the range that `seq_string_range` gives of the vector's
     /// `size`, `AlnMap::seq_string`).
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let end = to + 1;
         match self.row(seq).letters {
             RowSource::Held(letters, offset) => {
@@ -944,16 +996,25 @@ impl Sequences for RowLetters<'_> {
                 else {
                     return;
                 };
-                let end = (end as usize).min(letters.len());
-                if let Some(range) = letters.get(from as usize..end) {
+                let end = usize::try_from(end).map_or(letters.len(), |end| end.min(letters.len()));
+                if let Some(range) = usize::try_from(from)
+                    .ok()
+                    .and_then(|from| letters.get(from..end))
+                {
                     out.extend_from_slice(range);
                 }
             }
-            RowSource::Map(map) => map.letters(from, end, out),
+            // A sequence map's Bioseq is the request's, its size its `TSeqPos` length: the range
+            // (`from < end <= size`) fits it.
+            RowSource::Map(map) => {
+                if let (Ok(from), Ok(end)) = (u32::try_from(from), u32::try_from(end)) {
+                    map.letters(from, end, out);
+                }
+            }
         }
     }
 
-    fn size(&self, seq: SeqKey) -> Option<u32> {
+    fn size(&self, seq: SeqKey) -> Option<u64> {
         Some(self.row(seq).size)
     }
 

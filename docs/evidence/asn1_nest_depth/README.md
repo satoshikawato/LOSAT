@@ -18,8 +18,10 @@ reads (`seeds/COMMANDS.txt`: the commands, from the test inputs of `LOSAT/tests/
 | rpsbproc (`rpsbproc -i`, an rpsblast archive) | text | Seq-aligns through `segs disc` (`align`), User-objects through `data objects` (`user`), Seq-loc mixes in a feature's location (`mix`) | `rpsblast_archive.asn` |
 | makeblastdb (`-input_type asn1_txt`, `asn1_bin`) | text, binary | Bioseq-sets around the Seq-entry (`set`), Seq-loc mixes in a feature's location (`mix`) | `entry.asn`, `entry.ber` |
 
-The case names of `results.tsv` are `<input>_<kind>_<encoding>[_f<outfmt>]_<depth>`; archive depths are 7,000 and
-100,000, the others 20,000 and 100,000. The archive at `-outfmt 11` writes the whole nest back, a report that grows as
+The case names of `results.tsv` are `<arch|ss|rpsbproc|mkdb>_<kind>_<encoding or program>[_f<outfmt>]_<depth>` (the
+`ss` rows, the strategies, carry the program); archive depths are 7,000 and 100,000;
+the others 20,000 and 100,000, except the strategies, which have 20,000 for every program and 100,000 for one
+(`ss_set_blastp`). The archive at `-outfmt 11` writes the whole nest back, a report that grows as
 the square of the depth (589,791,405 bytes at 7,000 levels), so it has no 100,000-level row.
 
 ## What NCBI does
@@ -28,8 +30,8 @@ The reader of each encoding reads a value whose type holds values of its own typ
 stack: `ReadObject` (`c++/include/serial/impl/objistr.inl:93-96`), entered from each member
 (`c++/src/serial/member.cpp:710-711`) and variant (`c++/src/serial/variant.cpp:471-472`), through the choice
 (`ReadChoiceSimple`, `c++/src/serial/objistr.cpp:1482-1500`) and the container, which reads each element with
-`ReadData` (text `c++/src/serial/objistrasn.cpp:1246-1274`, element at `:1259`; binary
-`c++/src/serial/objistrasnb.cpp:956-1000`, element at `:979`). All the programs here read through it, so a nest of
+`ReadData` (text `c++/src/serial/objistrasn.cpp:1246-1274`, element added at `:1263`; binary
+`c++/src/serial/objistrasnb.cpp:956-1000`, element added at `:983`). All the programs here read through it, so a nest of
 some thousands of levels fills the 8 MiB stack and NCBI ends with SIGSEGV: exit status 139, no report (makeblastdb
 only the first lines of its log, no database).
 
@@ -57,7 +59,8 @@ bioconda build of BLAST+ 2.17.0 crashes earlier on the archive: 5,565 / 5,603 in
 
 The depths of `results.tsv` are deeper than every value of this table. NCBI with 8 MiB crashes (139) in all 3 runs of
 each of the 18 rows at 7,000 and 20,000 levels (54 of 54 runs) and in the one run of each of the 10 rows at 100,000
-levels. With no stack limit (`ulimit -s unlimited`) NCBI reads every one of them, up to 100,000 levels, exits 0 and
+levels. With no stack limit (`ulimit -s unlimited`) NCBI reads every one of them, up to 100,000 levels (for a strategy,
+one program, blastp), exits 0 and
 writes the normal report: for example 211,274 bytes (`-outfmt 9`, 7,000 levels) or 3,001,274 bytes (100,000 levels)
 for an archive, 4,282 bytes for the blastp strategy, 393 bytes of log and a database for makeblastdb. At depths 0,
 1 and 10 the run with 8 MiB and the run with no limit give the same exit status, stdout and stderr in all 49 cases
@@ -65,6 +68,10 @@ that were tried, so the crash is the depth's (`raw_sanity.tsv`; its LOSAT runs a
 rpsbproc fix, which does not touch these depths).
 
 ## What LOSAT does
+
+The LOSAT rows of `results.tsv`, `raw_main.tsv` and `raw_big.tsv` are of a build of this branch's source at commit
+5e3c3e8adb (2026-12-01), which has the rpsbproc change described below; the LOSAT rows of `raw_sanity.tsv` are of the
+build before that change.
 
 LOSAT reads these inputs with its shared reader, which keeps the levels on the heap (`TypedReader::nest`,
 `LOSAT/src/report/serial/asn_types/typed.rs`), so a nest takes memory and no stack, and it reads every depth as far as
@@ -78,7 +85,7 @@ Two kinds of rows are not equal, by documented refusals of LOSAT and not by dept
 - `ss_set_rpsblast`, `ss_set_rpstblastn`: LOSAT does not import a strategy of rpsblast and rpstblastn
   (`docs/manual/src/refusals.md:53`), at every depth, 0 included; exit status 1, nothing on stdout.
 - `rpsbproc_align_text`: LOSAT refuses a Seq-align with `disc` segments in an rpsbproc archive
-  (`docs/manual/src/refusals-edge-cases.md:278`), from depth 1; exit status 1. Only NCBI's rows are evidence here.
+  (`docs/manual/src/refusals-edge-cases.md:290`), from depth 1; exit status 1. Only NCBI's rows are evidence here.
 
 The rows `rpsbproc_user_text` are the next section.
 
@@ -98,20 +105,14 @@ differs by 2 to 5 bytes (NCBI 392 to 398, LOSAT 389 to 393), all in the masked f
 ## rpsbproc nested User-objects and Bioseq-sets
 
 Before this change LOSAT's rpsbproc read nested User-objects and Bioseq-sets with its own recursive grammar, outside
-the shared reader, and overflowed its 8 MiB stack from 9,536 levels (last read / first overflow 9,497 / 9,536; NCBI's
-8 MiB band for the same input is 2,898 / 2,937). This change reads every level below the first through the shared
-reader, so the `rpsbproc_user_text` rows (and `rpsbproc set` at 20,000 levels: NCBI with no stack limit exits 3 with
-`CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.set`, since rpsbproc takes each query entry
-as a Bioseq) are LOSAT's result after the change.
+the shared reader, which recursed over the nest on the stack. This change reads every level below the first through
+the shared reader, so the `rpsbproc_user_text` rows are LOSAT's result after the change.
 
 With this change LOSAT's `rpsbproc_user_text` rows (20,000 and 100,000 levels of User-objects through `data objects`)
-give the result of NCBI's run with no stack limit (`losat = ncbi_unlimited` is `yes`). The same holds, in runs outside
-these tables, for User-objects nested 100,000 levels through a User-field's `data object`, through `data fields` and
-through the three alternating, and for query Bioseq-sets nested 20,000 and 100,000 levels: exit status 3 and NCBI's
-stdout, with stderr's messages in LOSAT's words (it does not name NCBI's exception class
-`(CInvalidChoiceSelection::eFail)`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12). The build before the change
-aborted on each of these runs and rows (exit status 134). The unit tests `user_values_nest_to_any_depth` and
-`query_sets_nest_to_any_depth` (`LOSAT/src/rpsbproc/archive_tests.rs`) read these nests on a small stack.
+give the result of NCBI's run with no stack limit (`losat = ncbi_unlimited` is `yes`). The unit tests
+`user_values_nest_to_any_depth` (User-objects nested through `object`, `objects`, `fields` and the three alternating)
+and `query_sets_nest_to_any_depth` (query Bioseq-sets), both in `LOSAT/src/rpsbproc/archive_tests.rs`, read such nests
+on a small stack.
 
 ## The runs
 
@@ -153,20 +154,10 @@ release (`deltablast`) and in the bioconda build (`deltablast_bio`).
 ## Cases dropped
 
 After the sanity run at depths 0, 1 and 10 these are not rows, with the reason:
-- archive `set` (Bioseq-sets around the queries): NCBI's blast_formatter ends with SIGSEGV (139, no output) at depth 1 and
-  10 even with no stack limit, and LOSAT writes the report: not a depth case but another finding (the input at
-  depth 1: `python3 -I gen_asn1_nests.py seeds/archive.asn set 1`, 6,423 bytes).
-- strategy `mix` and `user`: LOSAT refuses a query Bioseq with annotations ("a query Bioseq with annotations is not
-  supported") and a query's user object at every depth, depth 0 included, so they show nothing about depth (a
-  documented refusal).
-- strategy of psiblast and deltablast: their seeds fail in NCBI itself (exit status 3: psiblast "Could not calculate
-  ungapped Karlin-Altschul parameters", deltablast "Missing options", in the release and the bioconda build alike),
-  and LOSAT refuses their import by name (`docs/manual/src/refusals.md:53`). deltablast's reader still crashes on a
+- strategy of psiblast and deltablast: LOSAT refuses their import by name (`docs/manual/src/refusals.md:53`), and
+  deltablast's seed fails in NCBI itself (exit status 3, "Missing options", in the release and the bioconda build
+  alike). deltablast's reader still crashes on a
   deep strategy with 8 MiB, from 5,108 levels in the release (last without a crash 5,070) and from 4,955 in the
   bioconda build (4,917; `bisect.tsv`, `ss_set_deltablast` and `ss_set_deltablast_bio`); at 20,000 and 100,000
   levels both crash with 8 MiB and exit 3 with no stack limit (`raw_release.tsv`). rpsblast and rpstblastn stay,
   with LOSAT's refusal.
-- rpsbproc, binary archive: rpsbproc 0.5.1 processes 0 queries of a binary archive at every depth ("All done, 0
-  queries processed", no data), LOSAT the same (`LOSAT/tests/fixtures/rpsbproc/CASES.tsv:67`), so no nest is read.
-- rpsbproc `set`: NCBI with no stack limit exits 3 at depth 1, 10 and 20,000 (the GetSeq error above), so its report
-  is not a search result; it is the probe of the previous section, not a row.

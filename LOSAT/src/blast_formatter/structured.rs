@@ -38,7 +38,7 @@ use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::common::GapEditOp;
-use crate::core::subject_pos::{query_one_based, AlignRow, SubjectPos};
+use crate::core::subject_pos::{query_one_based, AlignRow, SubjectLengths, SubjectPos};
 use crate::ncbi_app::Diag;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::report::archive::read::options::{BuiltOptions, EProgram};
@@ -935,7 +935,7 @@ impl Document {
                 let mut held_hits = Vec::with_capacity(groups.len());
                 for (src_idx, aligns, own) in groups {
                     let (thrown_names, slen) = maker.hit_subject(
-                        subject_lengths[*src_idx],
+                        subject_lengths.get(*src_idx),
                         subjects.sources.get(*src_idx),
                         aligns,
                     )?;
@@ -1006,7 +1006,7 @@ impl Document {
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
                 for (src_idx, aligns, own) in groups {
                     let (thrown_names, slen) = maker.hit_subject(
-                        subject_lengths[*src_idx],
+                        subject_lengths.get(*src_idx),
                         subjects.sources.get(*src_idx),
                         aligns,
                     )?;
@@ -1196,10 +1196,10 @@ impl Document {
 fn own_sources<'s>(
     own: &[(usize, usize)],
     sources: &'s [SubjectSource],
-    lengths: &[SubjectPos],
+    lengths: &SubjectLengths,
 ) -> Vec<(usize, &'s SubjectSource, SubjectPos)> {
     own.iter()
-        .map(|&(at, source)| (at, &sources[source], lengths[source]))
+        .map(|&(at, source)| (at, &sources[source], lengths.get(source)))
         .collect()
 }
 
@@ -1414,8 +1414,8 @@ fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
         .collect()
 }
 
-/// Builds `SubjectNames`, lengths, and XML2 `TaxdbNotes` for every subject source referenced by
-/// the object.
+/// Builds `SubjectNames`, lengths (`SubjectLengths`, 4 bytes per subject as in dev), and XML2
+/// `TaxdbNotes` for every subject source referenced by the object.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:365-415
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
 fn build_subject_names(
@@ -1425,7 +1425,7 @@ fn build_subject_names(
     taxdb: &TaxdbRun,
     protein: bool,
     is_xml2: bool,
-) -> Result<(Vec<SubjectNames>, Vec<SubjectPos>, TaxdbNotes)> {
+) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
     let mut db_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = Vec::new();
@@ -1454,7 +1454,7 @@ fn build_subject_names(
     };
 
     let mut names_out = Vec::with_capacity(sources.len());
-    let mut lengths_out = Vec::with_capacity(sources.len());
+    let mut lengths_out = SubjectLengths::with_capacity(sources.len());
     for (idx, source) in sources.iter().enumerate() {
         match source {
             SubjectSource::Database {

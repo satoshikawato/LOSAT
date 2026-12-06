@@ -15,7 +15,7 @@ use super::tabular::{
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{SubjectLengths, SubjectPos};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::forced_accession;
@@ -68,7 +68,7 @@ struct Slots<'a> {
     of_id: BTreeMap<&'a ParsedSeqId, usize>,
     names: Vec<ParsedSeqId>,
     sources: Vec<usize>,
-    lengths: Vec<SubjectPos>,
+    lengths: SubjectLengths,
     /// By subject index, its first slot.
     first_of_source: Vec<Option<usize>>,
 }
@@ -376,17 +376,18 @@ impl<'a> Slots<'a> {
     /// The reference of the slot `slot` as the records read it: its name, its subject index and
     /// its length (`subject_reference_length`).
     fn reference(&self, slot: usize) -> SamSequence<'_> {
+        let length = self.lengths.get(slot);
         SamSequence {
             record: SamId::Subject(SubjectRecord {
                 id: SeqId::Db(&self.names[slot]),
                 // Unread, as the query's (`print_object`).
-                searched_length: self.lengths[slot],
+                searched_length: length,
                 offset: 0,
                 use_this_seqid: &[],
             }),
             key: SamKey::Own(slot as u64),
             index: self.sources[slot],
-            length: self.lengths[slot],
+            length,
         }
     }
 }

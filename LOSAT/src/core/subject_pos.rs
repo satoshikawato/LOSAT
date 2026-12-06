@@ -262,6 +262,54 @@ impl WidePositions {
     }
 }
 
+/// The lengths of a report's subjects by subject (a subject index or a slot), as many as the
+/// report has subjects, each stored as dev's 4-byte tables held it: by [`narrow`] (NCBI's -1 of a
+/// subject that no Bioseq holds as [`NARROW_NONE`]), a length of 2^32 - 2 letters or more in the
+/// side list ([`WidePositions`]), empty for every ordinary input. [`SubjectLengths::get`] gives
+/// each length back as it was stored, any [`SubjectPos`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SubjectLengths {
+    stored: Vec<u32>,
+    wide: WidePositions,
+}
+
+impl SubjectLengths {
+    /// No lengths, with room for `capacity` subjects.
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        SubjectLengths {
+            stored: Vec::with_capacity(capacity),
+            wide: WidePositions::default(),
+        }
+    }
+
+    /// `count` subjects of length 0, each set later (`SubjectLengths::set`).
+    pub(crate) fn zeroed(count: usize) -> Self {
+        SubjectLengths {
+            stored: vec![0; count],
+            wide: WidePositions::default(),
+        }
+    }
+
+    /// Adds the length of the next subject.
+    #[inline]
+    pub(crate) fn push(&mut self, length: SubjectPos) {
+        let stored = self.wide.encode(self.stored.len(), length as u64);
+        self.stored.push(stored);
+    }
+
+    /// Sets the length of the subject `index`.
+    #[inline]
+    pub(crate) fn set(&mut self, index: usize, length: SubjectPos) {
+        self.stored[index] = self.wide.encode(index, length as u64);
+    }
+
+    /// The length of the subject `index`.
+    #[inline]
+    pub(crate) fn get(&self, index: usize) -> SubjectPos {
+        self.wide.decode(index, self.stored[index]) as SubjectPos
+    }
+}
+
 #[cfg(test)]
 #[path = "subject_pos_tests.rs"]
 mod tests;

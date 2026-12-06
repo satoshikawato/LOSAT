@@ -362,3 +362,14 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
     assert_eq!(frames(&tx), (1, -3, [true, true]));
 }
+
+// A held XML2/JSON hit (`HeldHit`, one per subject group of a held query) keeps dev
+// 5330d822d7's 456 bytes: its `slen` (`SubjectPos`) takes the padding after dev's `i32` (dev's
+// layout, with `i32` in place of `SubjectPos`, measured by `size_of` 2026-12-06). The subjects'
+// lengths of an object keep dev's 4 bytes per subject (`SubjectLengths`,
+// core/subject_pos_tests.rs).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_held_hit_keeps_dev_size() {
+    assert_eq!(std::mem::size_of::<HeldHit>(), 456);
+}

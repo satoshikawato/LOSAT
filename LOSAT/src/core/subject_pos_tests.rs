@@ -215,3 +215,64 @@ fn narrow_positions_and_their_side_list_round_trip() {
     assert_eq!(empty.encode(3, P32 - 3), (P32 - 3) as u32);
     assert!(empty.is_empty());
 }
+
+// A report's subject lengths (`SubjectLengths`: the XML, XML2 and JSON reports of an archive, its
+// SAM report, TBLASTN's XML) keep dev's 4 bytes per subject and give every length back: 0, NCBI's
+// -1 of a subject that no Bioseq holds, 2^31, and through the side list 2^32 - 2, 2^32 - 1 (a
+// Bioseq declaring 4294967295 letters, not NCBI's -1) and 2^32 + 15; pushed, or set by index in
+// any order, an escaped length set again to an ordinary one too.
+#[test]
+fn subject_lengths_round_trip_at_and_past_int4() {
+    let lengths: [SubjectPos; 9] = [
+        0,
+        -1,
+        1,
+        (P31 - 1) as SubjectPos,
+        P31 as SubjectPos,
+        (P32 - 3) as SubjectPos,
+        (P32 - 2) as SubjectPos,
+        (P32 - 1) as SubjectPos,
+        (P32 + 15) as SubjectPos,
+    ];
+    let mut pushed = SubjectLengths::with_capacity(lengths.len());
+    for &length in &lengths {
+        pushed.push(length);
+    }
+    let mut set = SubjectLengths::zeroed(lengths.len());
+    for (index, &length) in lengths.iter().enumerate().rev() {
+        assert_eq!(set.get(index), 0, "index {index}");
+        set.set(index, length);
+    }
+    for (index, &length) in lengths.iter().enumerate() {
+        assert_eq!(pushed.get(index), length, "index {index}");
+        assert_eq!(set.get(index), length, "index {index}");
+    }
+    assert_eq!(pushed, set);
+    assert_eq!(pushed.stored[1], NARROW_NONE);
+    assert_eq!(pushed.stored[4], P31 as u32);
+    assert_eq!(&pushed.stored[6..], [NARROW_ESCAPE; 3]);
+
+    // Every ordinary length is its own `u32` value: the side list stays empty.
+    let mut ordinary = SubjectLengths::default();
+    for &length in &lengths[..6] {
+        ordinary.push(length);
+    }
+    assert!(ordinary.wide.is_empty());
+    assert_eq!(
+        ordinary.stored,
+        [
+            0,
+            NARROW_NONE,
+            1,
+            (P31 - 1) as u32,
+            P31 as u32,
+            (P32 - 3) as u32
+        ]
+    );
+
+    set.set(8, 7);
+    assert_eq!(set.get(8), 7);
+    set.set(8, (P32 + 16) as SubjectPos);
+    assert_eq!(set.get(8), (P32 + 16) as SubjectPos);
+    assert_eq!(set.get(7), (P32 - 1) as SubjectPos);
+}

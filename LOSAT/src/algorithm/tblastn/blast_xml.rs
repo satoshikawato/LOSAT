@@ -36,7 +36,7 @@ use super::stage_e_report::{
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ProteinScoringSpec;
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{SubjectLengths, SubjectPos};
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names::{self, QueryText};
@@ -107,7 +107,7 @@ pub(super) struct PreparedXml {
     /// By subject index: the names of the subjects with hits.
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
-    subject_lengths: Vec<SubjectPos>,
+    subject_lengths: SubjectLengths,
     /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
     /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
     /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
@@ -280,7 +280,7 @@ pub(super) fn prepare(
         ShownSubjects::Database { reported, .. } => reported.records.len(),
     };
     subject_names.resize_with(count, || None);
-    let mut subject_lengths: Vec<SubjectPos> = vec![0; count];
+    let mut subject_lengths = SubjectLengths::zeroed(count);
     // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
     // answer; a subject set's records are always loaded).
     let every_loaded = crate::report::db_subject::HitLoads::default();
@@ -332,8 +332,10 @@ pub(super) fn prepare(
             },
         )?);
         // The whole record (`-subject_loc` searches part of it).
-        subject_lengths[s_idx] =
-            SubjectPos::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
+        subject_lengths.set(
+            s_idx,
+            SubjectPos::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?,
+        );
     }
     let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
         ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
@@ -635,7 +637,7 @@ impl PreparedXml {
                         .as_ref()
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, self.subject_lengths[first]);
+                    let hit = XmlHit::of(names, self.subject_lengths.get(first));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
@@ -683,7 +685,7 @@ impl PreparedXml {
                             if hsps.unaligned(unaligned)? {
                                 continue;
                             }
-                            let record_length = self.subject_lengths[oid];
+                            let record_length = self.subject_lengths.get(oid);
                             let subject_seq = subject_letters.nt(oid);
                             let mut translation = TargetTranslation::of(subject_seq, &code);
                             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {

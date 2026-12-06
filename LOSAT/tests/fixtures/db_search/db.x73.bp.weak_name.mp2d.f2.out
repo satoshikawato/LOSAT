@@ -1,0 +1,75 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+Query= KCNAMEE q weak_name pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb4 kc12c weak_name better                                           421     2e-154
+KCNAMEE q weak_name pos2                                              255     2e-90 
+
+
+
+KCNAMEE  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+kcb4     1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+
+KCNAMEE  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+kcb4     61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+
+KCNAMEE  121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+kcb4     121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+
+KCNAMEE  181  DSAMYYESRFWNLPWPPEYVFFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDA  240
+kcb4     181  DSAMYYESRFWNLPWPPEYV                                          200
+KCNAMEE  1                        CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRIL  40
+
+KCNAMEE  241  TMKMRTYNINISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDG  300
+KCNAMEE  41   KGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVK  100
+
+KCNAMEE  301  AKYMHQFWCANDQYTKTQNK  320
+KCNAMEE  101  LINSEAHNWSEDECRNHPQH  120
+
+
+Lambda      K        H        a         alpha
+   0.326    0.139    0.517    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

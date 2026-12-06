@@ -38,6 +38,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::closed_pipe::closed_pipe;
+
 mod temp_support;
 use temp_support::unique_dir;
 
@@ -47,12 +49,6 @@ const FAILED_WRITE: &[u8] = b"BLAST failed to write output\n";
 
 fn fixtures_in() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in")
-}
-
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 fn run_makeprofiledb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {

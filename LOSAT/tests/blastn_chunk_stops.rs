@@ -541,22 +541,31 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
         "gapvalid avg2p32 masks both chunks before traceback setup fails: {gv_avg_err}"
     );
 
-    // Refused split duplicate-id batch (`q_dup300.fna`, `CHUNK_SIZE=150 OVERLAP_CHUNK_SIZE=10`):
-    // the refused duplicate-id batch loads chunk 0's registry as NCBI does, so it posts 3 times
-    // before emitting NCBI's error on `avg2p32`, `nonsq`, and `e_nF`, and posts 3 times before
-    // LOSAT's duplicate-id refusal on `tfn`.
+    // Split batch of two records with one id (`q_dup300.fna`, `CHUNK_SIZE=150
+    // OVERLAP_CHUNK_SIZE=10`): chunk 0 loads the registry as NCBI does, so it posts 3 times
+    // before NCBI's error on `avg2p32`, `nonsq`, and `e_nF`; on `tfn` NCBI searches both records
+    // (two reports of 4 hits, exit 0) and posts 4 times (NCBI BLAST+ 2.17.0, 2026-11-30).
     let q_dup300 = manifest_path("tests/fasta/xchunk/q_dup300.fna");
     let db_nonsq = manifest_path("tests/db_search/arch_tbn_snucl_nonsq");
-    for (tag, db_path, expected_rc, expected_err) in [
+    for (tag, db_path, expected_rc, expected_err, expected_posts, expected_reports) in [
         (
             "avg2p32",
             &db_avg,
             3,
             "The average subject length is too short",
+            3,
+            0,
         ),
-        ("nonsq", &db_nonsq, 3, "Database memory map file error"),
-        ("e_nF", &db_enf, 3, "Database memory map file error"),
-        ("tfn", &db, 1, "two query records have the Seq-id lcl|dup"),
+        (
+            "nonsq",
+            &db_nonsq,
+            3,
+            "Database memory map file error",
+            3,
+            0,
+        ),
+        ("e_nF", &db_enf, 3, "Database memory map file error", 3, 0),
+        ("tfn", &db, 0, "", 4, 2),
     ] {
         let out = run_blastn(
             &[
@@ -584,8 +593,14 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
         assert!(stderr.contains(expected_err), "dup300 {tag}: {stderr}");
         assert_eq!(
             count_posts(&out.stderr),
-            3,
+            expected_posts,
             "dup300 {tag} loads chunk 0 registry as NCBI does: {stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            stdout.matches("# 4 hits found").count(),
+            expected_reports,
+            "dup300 {tag}: {stdout}"
         );
     }
 }

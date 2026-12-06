@@ -671,7 +671,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     let ids = [
         "local str \"AB12\", genbank { name \"AB12\" }",
         "local str \"AB13\", genbank { name \"AB12\" }",
-        "genbank { accession \"AB34\", name \"NAMEX\" }",
+        "genbank { name \"NAMEX\", accession \"AB34\" }",
     ];
     let seqs: Vec<String> = ids
         .iter()

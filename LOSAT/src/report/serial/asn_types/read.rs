@@ -740,8 +740,8 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
 /// information is first asked for (`GetTypeInfo`), and so is registered by its name; building it
 /// asks for none of its members' types. The reader asks for a type where NCBI's does (`resolve`):
 /// each member and variant read or skipped, each absent OPTIONAL `CRef<>` member that a read
-/// passes (`missing`), the element of a named list whose value is read (`value`) and the root of
-/// each object. A `CRef<>`'s type information is built on the type it points to
+/// passes (`missing`), the element of a named list whose value is read or skipped (`value`) and
+/// the root of each object. A `CRef<>`'s type information is built on the type it points to
 /// (`CRefTypeInfo::GetTypeInfo`), so the member, variant or list element that holds a pointer has
 /// built the pointer's type before `ReadPointer` is given it (`GetPointedType`), and reading the
 /// pointer builds nothing more. What a program builds before its first read is its starting set
@@ -797,8 +797,11 @@ impl Built {
         }
     }
 
-    /// A value of the type `ty` read: a named list (NCBI's implicit class) reads its list as the
-    /// class's one member (`ReadImplicitMember`), whose type is the list of its elements.
+    // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:289-306
+    // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:428-440
+    /// A value of the type `ty` read or skipped: a named list (NCBI's implicit class) reads or
+    /// skips its list as the class's one member (`ReadImplicitMember`, `SkipImplicitMember`), whose
+    /// type is the list of its elements.
     pub(crate) fn value(&mut self, ty: u16) {
         if usize::from(ty) >= super::table::TYPES.len() {
             return;

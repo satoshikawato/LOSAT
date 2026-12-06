@@ -792,7 +792,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     fn hit<'s>(
         &'s self,
         hit: &'s MadeHit<'c>,
-        record: HeldRecord,
+        _: HeldRecord,
     ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
         match *hit {
             MadeHit::Call { s_idx, rows, .. } => {

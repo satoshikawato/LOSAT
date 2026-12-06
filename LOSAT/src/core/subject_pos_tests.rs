@@ -121,8 +121,9 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // measured by `size_of` in a test build of it). HspRecord 96 -> 104, SubjectRecord 48 -> 56,
 // XmlHsp 112 -> 120 (their position fields from `i32`), SamSequence 88 -> 96 (its `record`, a
 // SamId that holds a SubjectRecord, and its `length` from `u32`; its `key`, a SamKey of 24
-// bytes, is dev's); XmlHit 96 and Segments 72 unchanged (XmlHit's length fills a padding;
-// Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
+// bytes, is dev's); XmlHit 96 unchanged (its length fills a padding); Segments 72 -> 96 (the
+// side list `wide` of its starts, once per scratch; the starts keep dev's 4 bytes each in its
+// `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
 // The query-anchored reports (outfmt 1-4) keep dev's 32-bit tables: a subject position is stored
 // as its own `u32` value, or, at 2^32 - 2 or more, as `NARROW_ESCAPE` with its value in a side
@@ -150,7 +151,7 @@ fn widened_types_have_the_measured_sizes() {
         size_of::<crate::report::blast_xml::records::XmlHsp<'_>>(),
         120
     );
-    assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 72);
+    assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 96);
     assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 20);
     assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 12);
     assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 152);

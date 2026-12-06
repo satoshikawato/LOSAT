@@ -10331,6 +10331,8 @@ impl HitLoads {
                 .collect(),
             // By report and Seq-align id: no key to rename.
             held: self.held,
+            // By ordinal id: no key to rename.
+            batch_pass: self.batch_pass,
             written: self
                 .written
                 .into_iter()

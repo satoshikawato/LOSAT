@@ -7503,6 +7503,7 @@ fn search(
             domain_results: None,
             record_hits: Some(&record_hits),
             batch_pass: &[],
+            batch_seq_aligns: 0,
         };
         run_resolved_in_pool(
             args,
@@ -7925,6 +7926,7 @@ fn search(
                                 domain_results: None,
                                 record_hits: Some(&record_hits),
                                 batch_pass: &[],
+                                batch_seq_aligns: 0,
                             },
                             x_block,
                         )
@@ -9834,6 +9836,7 @@ fn reports_then_batch_error(
         domain_results: None,
         record_hits: reports.record_hits,
         batch_pass: &[],
+        batch_seq_aligns: 0,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9979,6 +9982,11 @@ struct BlastpReports<'a> {
     /// (`db_subject::CallReads::batch_pass`, `psi_round`'s `batch_pass`); the batch's first
     /// call's only, empty for every other call.
     batch_pass: &'a [crate::report::db_subject::PassSubject],
+    /// deltablast's round 1 of a batch of several queries: the Seq-aligns of the batch's other
+    /// calls (`blastp_seq_aligns`), which NCBI's `PRE_FETCH_SEQS_LIMIT` counts with this call's
+    /// for the batch's one prefetch, so that every call of the batch takes NCBI's one answer
+    /// (`shared::BatchPrefetch`, the batch counts of `report_prep`); 0 elsewhere.
+    batch_seq_aligns: usize,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -10016,6 +10024,8 @@ impl<'a> BlastpReports<'a> {
             x_plan_blocks: false,
             domain_results: None,
             record_hits: None,
+            batch_pass: &[],
+            batch_seq_aligns: 0,
         }
     }
 }

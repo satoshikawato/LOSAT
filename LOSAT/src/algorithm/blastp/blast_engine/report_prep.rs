@@ -1115,16 +1115,17 @@ pub(super) fn prefetch_reported_subjects(
         }
         _ => crate::report::tabular::SubjectFetch::Every,
     });
-    // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
-    // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
-    // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
-    // and rpsblast's before the cut (`psiblast_hits_found`, their searches gapped).
+    // The Seq-aligns of the batch of the searched queries `span` and of a deltablast batch's
+    // other calls (`BlastpReports::batch_seq_aligns`), which `PRE_FETCH_SEQS_LIMIT` counts
+    // (`prefetch_off`, as `batch_prefetch`): one for each HSP, each subject of `-ungapped`
+    // (`blastp_seq_aligns`); psiblast's and rpsblast's before the cut (`psiblast_hits_found`).
     let gapped = !args.ungapped;
     let batch_seq_aligns = |span: std::ops::Range<usize>| -> usize {
-        match psiblast_hits_found.as_ref() {
-            Some(found) => found[span].iter().sum(),
-            None => blastp_seq_aligns(&hit_lists[span], gapped),
-        }
+        reports.batch_seq_aligns
+            + match psiblast_hits_found.as_ref() {
+                Some(found) => found[span].iter().sum::<usize>(),
+                None => blastp_seq_aligns(&hit_lists[span], gapped),
+            }
     };
     // Outfmt 5 first: whether NCBI's XML stream cuts a query's report before its hits
     // (`shared::XmlCuts`), the one answer for the run's record of the batches' loads (`loaded`:
@@ -3486,12 +3487,15 @@ pub(super) fn report_values<'a>(
         0,
         &batch_ranges,
         (
+            // deltablast's round 1 of a batch of several queries: with the batch's other calls'
+            // (`BlastpReports::batch_seq_aligns`), as NCBI's one prefetch of the batch counts them.
             |span: Range<usize>| {
                 blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
                     + setup
                         .unlisted
                         .get(span)
                         .map_or(0, |counts| counts.iter().sum())
+                    + setup.reports.batch_seq_aligns
             },
             // The prefetch reads the subjects of the batch's results before the cut, as the
             // count.

@@ -758,6 +758,7 @@ fn round_reports<'r>(
         domain_results: None,
         record_hits: Some(record_hits),
         batch_pass: &[],
+        batch_seq_aligns: 0,
     }
 }
 
@@ -1117,24 +1118,36 @@ impl DeltaCall<'_> {
 /// makes it, the first whose results have a subject with parsed Seq-ids (the calls before load
 /// nothing of `-db`), and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
-/// of the run is XML). None where the batch's calls search no database or are one.
+/// of the run is XML), and, for each call, the Seq-aligns of the other calls, which the
+/// prefetch's `PRE_FETCH_SEQS_LIMIT` counts with the call's own (`blastp_seq_aligns`,
+/// `BlastpReports::batch_seq_aligns`): NCBI decides once for the batch. None and zeros where the
+/// batch's calls search no database or are one.
 fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
     held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
     xml: bool,
-) -> (usize, Vec<crate::report::db_subject::PassSubject>) {
-    let none = (0, Vec::new());
+) -> (
+    usize,
+    Vec<crate::report::db_subject::PassSubject>,
+    Vec<usize>,
+) {
     let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
-        return none;
+        return (0, Vec::new(), vec![0; held.len()]);
     };
+    let own: Vec<usize> = held
+        .iter()
+        .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
+        .collect();
+    let total: usize = own.iter().sum();
+    let others = own.iter().map(|own| total - own).collect();
     let Some(first) = held.iter().position(|(_, searched)| {
         searched
             .titles
             .as_ref()
             .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
     }) else {
-        return none;
+        return (0, Vec::new(), others);
     };
     let (taker, later) = held.split_at_mut(first + 1);
     // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
@@ -1168,7 +1181,7 @@ fn batch_pass(
             &mut skip,
         ));
     }
-    (first, pass)
+    (first, pass, others)
 }
 
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
@@ -1256,6 +1269,7 @@ impl DomainCall<'_> {
             }),
             record_hits: Some(self.record_hits),
             batch_pass: &[],
+            batch_seq_aligns: 0,
         }
     }
 }
@@ -1652,7 +1666,7 @@ fn search_delta_batch(
         let xml = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
-        let (pass_call, pass) = batch_pass(run, scope_records, &mut held, xml);
+        let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
             let mut reports = round_reports(
@@ -1669,6 +1683,7 @@ fn search_delta_batch(
             if at == pass_call {
                 reports.batch_pass = &pass;
             }
+            reports.batch_seq_aligns = others[at];
             let done = prefetch_call(
                 searched,
                 record,

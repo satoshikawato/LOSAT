@@ -226,18 +226,18 @@ impl BlastpDatabase {
         &self,
         made: &crate::report::db_subject::HeldMade,
         hits: &[crate::report::db_subject::HeldHit],
-        held_found: &std::collections::HashSet<(usize, usize)>,
+        held_found: &std::collections::HashSet<(usize, crate::report::db_subject::HeldKey)>,
     ) -> Result<crate::report::blast_xml2::HeldArrival> {
         let made_hits = &hits[..made
             .thrown
             .map_or(hits.len(), |thrown| thrown + 1)
             .min(hits.len())];
-        // A carried `Hit` that the arrival's scope finds as a query loads nothing
-        // (`CallReads::held_found`); a call's own `Hit` that its scope finds is LOSAT's refusal
-        // before the search (`refuse_held_xml2_reports`).
+        // A `Hit` that the arrival's scope finds as a query loads nothing
+        // (`CallReads::held_found`), a carried one and a call's own alike.
         let found = |place: usize| {
-            matches!(made.hits.get(place), Some(&crate::report::db_subject::HeldKey::Carried(carried))
-                if held_found.contains(&(made.at, carried)))
+            made.hits
+                .get(place)
+                .is_some_and(|&hit| held_found.contains(&(made.at, hit)))
         };
         let reads = shared::subject_read_texts(
             &self.db,
@@ -338,6 +338,35 @@ impl BlastpDatabase {
             }
             let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];
             for &key in loaded {
+                // The scope of the arrival finds a query for the `Hit`'s Seq-align id: nothing of
+                // the database sequence is loaded (`CallReads::held_found`), and the report
+                // writes the query's record, for a carried `Hit` and a call's own alike.
+                let found = making.and_then(|making| {
+                    making
+                        .arrival
+                        .iter()
+                        .find(|find| find.at == made.at && find.hit == key)
+                });
+                if let Some(find) = found {
+                    let record = MadeRecord::of_found(
+                        (made.at, key, find.ordinal),
+                        find.query,
+                        find.subject.alignment_fasta(),
+                    )
+                    .map_err(|reason| {
+                        shared::parsed_refusal(
+                            self.oid_map().oid(find.ordinal),
+                            &reason,
+                            self.program,
+                        )
+                    })?;
+                    if made.thrown.is_none() {
+                        records.push(record);
+                    }
+                    continue;
+                }
+                // The call's own `Hit`s are checked with its reports
+                // (`ListedTitles::check_parsed_reports`).
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {
                     continue;
                 };
@@ -349,27 +378,6 @@ impl BlastpDatabase {
                 let refused = |reason: &str| {
                     shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
                 };
-                // The scope of the arrival finds a query for the `Hit`'s Seq-align id: nothing of
-                // the database sequence is loaded (`CallReads::held_found`), and the report
-                // writes the query's record.
-                let found = making.and_then(|making| {
-                    making
-                        .arrival
-                        .iter()
-                        .find(|find| find.at == made.at && find.place == place)
-                });
-                if let Some(find) = found {
-                    let record = MadeRecord::of_found(
-                        (place, hit.ordinal),
-                        find.query,
-                        subject.alignment_fasta(),
-                    )
-                    .map_err(|reason| refused(&reason))?;
-                    if made.thrown.is_none() {
-                        records.push(record);
-                    }
-                    continue;
-                }
                 match hit.check_load(load, made.thrown.is_some()) {
                     HeldHitCheck::Nothing => {}
                     HeldHitCheck::Texts => shared::check_prefetched_parsed(
@@ -2379,14 +2387,18 @@ pub(super) struct HeldMaking<'m> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-/// A `Hit` that the calls before handed on (at `place` of `CallReads::held_in`) whose Seq-align id
-/// the scope of the call's query whose report's arrival (`at`) makes its held report finds as a
-/// query (`report_prep::BatchScopes::arrival_found`, the one lookup): that query's record
-/// (`None`: several queries of the batch, which LOSAT refuses, `MadeRecord::of_found`).
-#[derive(Clone, Copy)]
+/// A `Hit` of a held report (`hit`: one that the calls before handed on, at its place of
+/// `CallReads::held_in`, or one of the call's own reports) whose Seq-align id the scope of the
+/// call's query whose report's arrival (`at`) makes the report finds as a query
+/// (`report_prep::BatchScopes::arrival_found`, the one lookup): the `Hit`'s subject and its
+/// ordinal id, and that query's record (`None`: several queries of the batch, which LOSAT refuses,
+/// `MadeRecord::of_found`).
+#[derive(Clone)]
 pub(super) struct ArrivalFind<'m> {
     pub(super) at: usize,
-    pub(super) place: usize,
+    pub(super) hit: crate::report::db_subject::HeldKey,
+    pub(super) subject: std::sync::Arc<crate::report::db_subject::ParsedSubject>,
+    pub(super) ordinal: u32,
     pub(super) query: Option<crate::report::query_bioseq::QueryRecordRef<'m>>,
 }
 
@@ -4972,6 +4984,14 @@ impl ListedTitles<'_> {
     /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
     /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
     /// `ListedTitles::check_parsed_reports` takes it).
+    /// The parsed subject of rank `rank` (`None` without parsed Seq-ids) and its ordinal id, for
+    /// the scopes that may find its Seq-align id where a held report is made
+    /// (`report_prep::arrival_finds`).
+    pub(super) fn parsed_subject(&self, rank: usize) -> Option<(Arc<ParsedSubject>, u32)> {
+        let subject = self.parsed.get(rank).cloned().flatten()?;
+        Some((subject, self.listed.ordinals[rank]))
+    }
+
     pub(super) fn held_hit(
         &self,
         rank: usize,

@@ -2061,6 +2061,17 @@ fn run_queries(
             } else {
                 batch_queries.end - 1
             }),
+            next: batches
+                .starts
+                .get(batch + 1)
+                .map(|&(start, query)| super::NextBatch {
+                    query,
+                    start,
+                    end: batches
+                        .starts
+                        .get(batch + 2)
+                        .map_or(batches.input_done, |&(input, _)| input),
+                }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {
@@ -2722,7 +2733,7 @@ fn epilog_held_loads(
                 making
                     .arrival
                     .iter()
-                    .map(|find| (find.at, find.place))
+                    .map(|find| (find.at, find.hit))
                     .collect()
             })
             .unwrap_or_default(),

@@ -296,6 +296,40 @@ impl<'a> BatchScopes<'a> {
     }
 }
 
+impl BatchScopes<'_> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// Whether the scope of the run's next batch (`ScopeRecords::next`), whose first result makes
+    /// the report that a round's call hands on after NCBI's loop drops its batch, finds a query
+    /// for the Seq-align id of `subject`: the one lookup of `arrival_found` (by the
+    /// `-parse_deflines` ids, else by a generated id), asked of that batch's scope. False where
+    /// the call does not know that batch (no rounds, or the run's last batch).
+    pub(super) fn later_found(self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
+        let Some((scope, next)) = self
+            .reports
+            .scope_records
+            .and_then(|scope| Some((scope, scope.next?)))
+        else {
+            return false;
+        };
+        if let Some(scopes) = self.reports.query_scopes {
+            return scopes
+                .run()
+                .of_query(next.query)
+                .found(subject.reported_keys())
+                .is_some();
+        }
+        let records = match self.xml {
+            true => scope.records,
+            false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
+        };
+        let index = || crate::blastinput::query_batch::index_of_shown_records(records);
+        crate::blastinput::query_batch::GeneratedQueries::new(&index, None, next.end)
+            .found(subject)
+            .is_some()
+    }
+}
+
 /// Queries read without `-parse_deflines`: notes, in each batch, the subjects with parsed Seq-ids
 /// of the final hit lists `hit_lists` whose Seq-align id the batch's scope finds as a generated id
 /// (`ListedTitles::note_generated_ids`, the batch's scope of `scopes` as the check of line RG item
@@ -931,8 +965,10 @@ pub(super) fn prefetch_reported_subjects(
         dropped: reports.made_after_drop(ranges) && reports.fasta_queries(args),
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
-        // Set from the scope of the arrival that makes the held report (`arrival_finds`).
+        // Set from the scope of the arrival that makes the held report (`arrival_finds`), and of
+        // the next batch's where the call hands it on (`later_finds`).
         held_found: Default::default(),
+        later_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
@@ -965,8 +1001,10 @@ pub(super) fn prefetch_reported_subjects(
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
-    let arrival = arrival_finds(prep, &call_reads, reported_lists.len());
-    call_reads.held_found = arrival.iter().map(|find| (find.at, find.place)).collect();
+    let arrival = arrival_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    call_reads.held_found = arrival.iter().map(|find| (find.at, find.hit)).collect();
+    call_reads.later_found =
+        later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
     let (hit_loads, walk) = call_hit_loads(
         prep,
         reported_lists,
@@ -1782,32 +1820,123 @@ fn call_after_throw(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-/// The `Hit`s that the calls before handed on (`CallReads::held_in`) whose Seq-align id the scope
-/// of the call's query whose report's arrival makes their held report (`CallReads::held_report_arrival`)
-/// finds as a query (`BatchScopes::arrival_found`, the one lookup): the walk leaves them out of
-/// its loads (`CallReads::held_found`), and the check writes that query's record for them
-/// (`database::HeldMaking::arrival`). None where the call has no database or makes no such report.
+/// The `Hit`s of the held reports that the call makes at an arrival whose Seq-align id the scope
+/// of the call's query whose report arrives there finds as a query (`BatchScopes::arrival_found`,
+/// the one lookup): those that the calls before handed on (`CallReads::held_in`), at the first
+/// arrival that makes a held report (`CallReads::held_report_arrival`), and those of the call's
+/// own reports (`titles`' subjects of `hit_lists`), each at the first later arrival that makes
+/// its report (`CallReads::arrival_makes_held`). The walk leaves them out of its loads
+/// (`CallReads::held_found`), and the report writes that query's record for them
+/// (`database::HeldMaking::arrival`). None where the call has no database.
 fn arrival_finds<'p>(
     prep: &'p ReportPrep<'_, '_>,
     call_reads: &crate::report::db_subject::CallReads,
-    reports: usize,
+    (titles, hit_lists): (
+        Option<&database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
+    ),
 ) -> Vec<database::ArrivalFind<'p>> {
-    let Some(at) = call_reads
-        .held_report_arrival(reports)
-        .filter(|_| prep.database.is_some())
-    else {
+    use crate::report::db_subject::HeldKey;
+    if prep.database.is_none() {
         return Vec::new();
-    };
+    }
+    let reports = hit_lists.len();
     let scopes = prep.batch_scopes();
-    call_reads
-        .held_in
-        .iter()
-        .enumerate()
-        .filter_map(|(place, hit)| {
-            let query = scopes.arrival_found(at, hit.subject.as_deref()?)?;
-            Some(database::ArrivalFind { at, place, query })
-        })
-        .collect()
+    let mut finds = Vec::new();
+    if let Some(at) = call_reads.held_report_arrival(reports) {
+        for (place, hit) in call_reads.held_in.iter().enumerate() {
+            let Some(subject) = hit.subject.as_ref() else {
+                continue;
+            };
+            if let Some(query) = scopes.arrival_found(at, subject) {
+                finds.push(database::ArrivalFind {
+                    at,
+                    hit: HeldKey::Carried(place),
+                    subject: std::sync::Arc::clone(subject),
+                    ordinal: hit.ordinal,
+                    query,
+                });
+            }
+        }
+    }
+    let Some(titles) = titles.filter(|_| call_reads.held) else {
+        return finds;
+    };
+    for (report, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
+        let Some(at) = (report + 1..reports).find(|&at| call_reads.arrival_makes_held(at)) else {
+            continue;
+        };
+        let hit = HeldKey::Key(rank);
+        if finds.iter().any(|find| find.at == at && find.hit == hit) {
+            continue;
+        }
+        let Some((subject, ordinal)) = titles.parsed_subject(rank) else {
+            continue;
+        };
+        if let Some(query) = scopes.arrival_found(at, &subject) {
+            finds.push(database::ArrivalFind {
+                at,
+                hit,
+                subject,
+                ordinal,
+                query,
+            });
+        }
+    }
+    finds
+}
+
+/// The `Hit`s of the held report that the call hands on to a later call (`CallReads::later`)
+/// after NCBI's loop drops the call's batch (`CallReads::dropped`) whose Seq-align id the scope of
+/// the run's next batch finds as a query (`BatchScopes::later_found`): those that the calls before
+/// handed on and those of the call's own reports (`titles`' subjects of `hit_lists`). The
+/// prediction of the report's bytes loads nothing of them (`CallReads::later_found`), as the walk
+/// of the later call that makes it (`arrival_finds`) does. Where the making is in the batch
+/// (`dropped` false), that batch's scope finds a query only for a subject that the reports'
+/// check refuses (line RG item X7-2c).
+fn later_finds(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    (titles, hit_lists): (
+        Option<&database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
+    ),
+) -> std::collections::HashSet<crate::report::db_subject::HeldKey> {
+    use crate::report::db_subject::HeldKey;
+    let mut finds = std::collections::HashSet::new();
+    if prep.database.is_none() || !call_reads.held || !call_reads.later || !call_reads.dropped {
+        return finds;
+    }
+    let scopes = prep.batch_scopes();
+    if scopes
+        .reports
+        .scope_records
+        .and_then(|scope| scope.next)
+        .is_none()
+    {
+        return finds;
+    }
+    for (place, hit) in call_reads.held_in.iter().enumerate() {
+        if hit
+            .subject
+            .as_deref()
+            .is_some_and(|subject| scopes.later_found(subject))
+        {
+            finds.insert(HeldKey::Carried(place));
+        }
+    }
+    let Some(titles) = titles else {
+        return finds;
+    };
+    for (_, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
+        let Some((subject, _)) = titles.parsed_subject(rank) else {
+            continue;
+        };
+        if scopes.later_found(&subject) {
+            finds.insert(HeldKey::Key(rank));
+        }
+    }
+    finds
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562
@@ -1831,12 +1960,15 @@ pub(super) fn epilog_finds<'p>(
         .iter()
         .enumerate()
         .filter_map(|(place, hit)| {
-            let found = scope.found(hit.subject.as_deref()?.reported_keys())?;
+            let subject = hit.subject.as_ref()?;
+            let found = scope.found(subject.reported_keys())?;
             let query = matches!(found, crate::seqid::relation::Found::Query { item: 0, .. })
                 .then(|| crate::report::query_bioseq::QueryRecordRef::of(psi.query()));
             Some(database::ArrivalFind {
                 at: 0,
-                place,
+                hit: crate::report::db_subject::HeldKey::Carried(place),
+                subject: std::sync::Arc::clone(subject),
+                ordinal: hit.ordinal,
                 query,
             })
         })

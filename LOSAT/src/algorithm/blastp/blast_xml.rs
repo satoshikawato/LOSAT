@@ -673,6 +673,10 @@ struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
     made_records: &'c [MadeRecord],
+    /// Whether the call's queries are dropped from the scope where the report is made
+    /// (`Xml2Run::query_dropped` of the call's document): the form of a call's own `Hit` that
+    /// writes a made record (`MadeRecord::form`).
+    query_dropped: bool,
 }
 
 impl MadeRecords<'_> {
@@ -763,7 +767,9 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     // of its held reports too (`HitLoads::made` notes each `Hit`'s answer by its key), as
     // `BlastpDatabase::check_held_in` leaves a call's own `Hit`s to them: a `Hit` writes the record
     // that the call's reports write for its subject (`HitLoads::written_holder`), which the answer
-    // where NCBI makes the report gives. A kept `Hit`'s answer was checked by `check_held_in`.
+    // where NCBI makes the report gives; one whose Seq-align id the scope there finds as a query,
+    // which loads nothing, that query's (`MadeRecord`, as a kept `Hit`'s). A kept `Hit`'s answer
+    // was checked by `check_held_in`.
     fn record(
         &self,
         hit: &MadeHit<'c>,
@@ -774,6 +780,9 @@ impl<'c> HeldRecords for MadeRecords<'c> {
             MadeHit::Call { s_idx, .. } => s_idx,
             MadeHit::Kept(hit) => return KeptRecords(self.made_records).record(hit, answer, key),
         };
+        if let Some(made) = KeptRecords(self.made_records).made(key) {
+            return Ok(made.record);
+        }
         let written = match self.subjects {
             XmlSubjects::Database { loads, .. } => loads.written_holder(s_idx),
             XmlSubjects::Records { .. } => None,
@@ -798,7 +807,10 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         key: Option<HeldKey>,
     ) -> Result<Option<HeldForm>> {
         match (hit, search.kept) {
-            (MadeHit::Call { .. }, _) => Ok(None),
+            (MadeHit::Call { .. }, _) => KeptRecords(self.made_records)
+                .made(key)
+                .map(|made| made.form(self.query_dropped))
+                .transpose(),
             (MadeHit::Kept(hit), Some(kept)) => {
                 KeptRecords(self.made_records).form(kept, hit, record, key)
             }
@@ -937,10 +949,21 @@ fn make_kept<W: StructuredXml>(
         exception: None,
     };
     let made = made.iter().find(|made| made.at == at).unwrap_or(&none);
+    // The records that the walk made for this report's `Hit`s (a `Hit` of the call's own may be
+    // in reports made at several arrivals).
+    let made_records: Vec<MadeRecord> = xml
+        .made_records
+        .iter()
+        .filter(|record| record.at == at)
+        .cloned()
+        .collect();
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        made_records: xml.made_records,
+        made_records: &made_records,
+        query_dropped: document
+            .run_params()
+            .is_some_and(|params| params.query_dropped),
     };
     // The head of the report: its first `Search`'s call's run (the making call's own where the
     // report starts in the call).
@@ -967,7 +990,11 @@ fn make_kept<W: StructuredXml>(
                     // A held report's reads of the definition lines post nothing: psiblast and
                     // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
                     MadeHit::Call { .. } if posting && written.lookup_throws.is_none() => {
-                        texts.push(taxdb_printer.held_hit(records.names(hit)?)?);
+                        let names = match made {
+                            Some(names) => names,
+                            None => records.names(hit)?,
+                        };
+                        texts.push(taxdb_printer.held_hit(names)?);
                     }
                     MadeHit::Call { .. } => {}
                 }
@@ -1004,6 +1031,9 @@ fn hand_on_kept<W: StructuredXml>(
         subjects: &xml.subjects,
         names,
         made_records: xml.made_records,
+        query_dropped: document
+            .run_params()
+            .is_some_and(|params| params.query_dropped),
     };
     for search in kept {
         let hit_list = hit_lists[search.q_idx].as_ref();

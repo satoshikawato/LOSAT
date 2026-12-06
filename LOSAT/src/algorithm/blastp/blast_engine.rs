@@ -9926,6 +9926,20 @@ pub(super) struct ScopeRecords<'a> {
     /// for calls that another query's report follows in the batch, whose reports NCBI makes at that
     /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
     pub(super) dropped: Option<usize>,
+    /// The run's batch after this one, whose first result makes the report that the calls of this
+    /// batch hand on after NCBI's loop drops the batch (`db_subject::CallReads::later_found`);
+    /// `None` for the run's last batch, whose held report the epilog makes.
+    pub(super) next: Option<NextBatch>,
+}
+
+/// The run's query batch after a round's (`ScopeRecords::next`): its first searched query
+/// (`query`, of the run's numbering) and its input records (`start..end` of
+/// `ScopeRecords::records`).
+#[derive(Clone, Copy)]
+pub(super) struct NextBatch {
+    pub(super) query: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call

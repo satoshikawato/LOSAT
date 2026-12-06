@@ -90,6 +90,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         end: 1,
         in_pssm: None,
         dropped: None,
+        next: None,
     };
     let reports = section.reports(&batches, &[], scope_records);
     assert!(reports.psi_round.is_none());
@@ -149,6 +150,7 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
         end: 2,
         in_pssm: None,
         dropped: Some(0),
+        next: None,
     };
     let dropped = |alone, first| round_one_scope(scope, (alone, 1), first).dropped;
     assert_eq!(dropped(false, None), None);

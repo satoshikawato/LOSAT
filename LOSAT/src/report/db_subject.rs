@@ -8928,10 +8928,16 @@ pub struct CallReads {
     pub domain: std::collections::HashSet<usize>,
     pub held: bool,
     pub held_in: Vec<HeldHit>,
-    /// The `Hit`s of `held_in` (arrival report, place) whose Seq-align id the scope of the query
-    /// whose report's arrival makes their held report finds as a query: NCBI loads nothing of
-    /// them there and writes that query's record ([`CallReads::held_found`]).
-    pub held_found: std::collections::HashSet<(usize, usize)>,
+    /// The `Hit`s of the held reports that the call makes at an arrival (arrival report, `Hit`:
+    /// one that the calls before handed on, or one of the call's own reports before that arrival)
+    /// whose Seq-align id the scope of the query whose report arrives there finds as a query: NCBI
+    /// loads nothing of them there and writes that query's record ([`CallReads::held_found`]).
+    pub held_found: std::collections::HashSet<(usize, HeldKey)>,
+    /// The `Hit`s of the held report that the call hands on (`later`) whose Seq-align id the scope
+    /// of the query whose report's arrival makes it in the later call finds as a query, where the
+    /// call knows that scope (psiblast's and deltablast's rounds: the next batch's queries; empty
+    /// elsewhere): `hand_held_on` loads nothing of them ([`CallReads::later_found`]).
+    pub later_found: std::collections::HashSet<HeldKey>,
     pub held_made_first: bool,
     pub joins: Vec<bool>,
     pub epilog: bool,
@@ -9153,17 +9159,24 @@ impl CallReads {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
     /// Whether the scope of the arrival of report `at`, which makes the held report, finds a
-    /// query for the `Hit` at `place` of those that the calls before handed on
-    /// ([`CallReads::held_found`]): the walk leaves it out of its loads.
-    fn held_found(&self, at: usize, place: usize) -> bool {
-        !self.held_found.is_empty() && self.held_found.contains(&(at, place))
+    /// query for its `Hit` `hit` ([`CallReads::held_found`]): the walk leaves it out of its loads.
+    fn held_found(&self, at: usize, hit: HeldKey) -> bool {
+        !self.held_found.is_empty() && self.held_found.contains(&(at, hit))
     }
 
-    /// Whether the `Hit` at `place` of the held report `made` is one that the calls before handed
-    /// on whose Seq-align id the scope of the arrival that makes the report finds as a query
-    /// ([`CallReads::held_found`]): it loads nothing there.
+    /// Whether the scope of the arrival that makes the held report that the call hands on finds a
+    /// query for its `Hit` `hit` ([`CallReads::later_found`]): the prediction loads nothing of it.
+    fn later_found(&self, hit: HeldKey) -> bool {
+        !self.later_found.is_empty() && self.later_found.contains(&hit)
+    }
+
+    /// Whether the `Hit` at `place` of the held report `made` is one whose Seq-align id the scope
+    /// of the arrival that makes the report finds as a query ([`CallReads::held_found`]): it
+    /// loads nothing there.
     pub fn finds_held(&self, made: &HeldMade, place: usize) -> bool {
-        matches!(made.hits.get(place), Some(&HeldKey::Carried(carried)) if self.held_found(made.at, carried))
+        made.hits
+            .get(place)
+            .is_some_and(|&hit| self.held_found(made.at, hit))
     }
 }
 
@@ -10053,15 +10066,18 @@ impl HitLoads {
                 continue;
             }
             let subject = match hit {
-                HeldKey::Key(key) => parsed(key),
                 // The scope of the arrival gives a query for the id: no load, nothing held,
-                // nothing thrown (`CallReads::held_found`).
-                HeldKey::Carried(carried) if call.held_found(at, carried) => {
+                // nothing thrown (`CallReads::held_found`), for a call's own `Hit` and a carried
+                // one alike; the report writes that query's record (`held_report::MadeRecord`).
+                hit if call.held_found(at, hit) => {
                     answers.push(HitLoad::Unread);
-                    self.carried[carried] = HitLoad::Unread;
+                    if let HeldKey::Carried(carried) = hit {
+                        self.carried[carried] = HitLoad::Unread;
+                    }
                     loaded.extend(keys);
                     continue;
                 }
+                HeldKey::Key(key) => parsed(key),
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
             let (Some(run), Some(subject)) = (run, subject) else {
@@ -10135,8 +10151,10 @@ impl HitLoads {
     /// registers its ids for the later ones), as `HitLoads::make_held` loads them: another
     /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
     /// `loaded`), or the exception of a lookup that throws (no holder written), after which the
-    /// report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it gives
-    /// another sequence than written and fails the report at the first that throws there.
+    /// report's later `Hit`s load nothing; a `Hit` whose Seq-align id the scope of that arrival
+    /// finds as a query loads nothing (`CallReads::later_found`, where the call knows that scope;
+    /// as `make_held` there). The arrival's walk refuses a `Hit` for which it gives another
+    /// sequence than written and fails the report at the first that throws there.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
@@ -10159,9 +10177,15 @@ impl HitLoads {
                 HeldKey::Key(key) => parsed(key),
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
+            // The scope of the arrival that makes the report finds a query for the id
+            // (`CallReads::later_found`): nothing of it is loaded there, and the report writes
+            // that query's record (`held_report::MadeRecord`), whatever the call writes now.
             let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
+            if call.later_found(*hit) {
+                continue;
+            }
             let load = made.load(subject);
             let exception = match load {
                 HitLoad::Throws => subject.lookup_throws(),

@@ -354,14 +354,16 @@ pub(crate) struct HeldForm {
     pub len: i32,
 }
 
-/// The record that a `Hit` that the calls before handed on writes where the call made its report
-/// (`HeldKey::Carried(place)`; the database sequence `ordinal`), other than the one that the call
-/// that found it wrote: the record's names and length as NCBI's walk reads them there, that of
-/// the query that the scope there finds for its Seq-align id ([`MadeRecord::of_found`], which
+/// The record that a held report's `Hit` writes where the call made the report (at the arrival of
+/// report `at`, `HeldMade::at`; `hit`: one that the calls before handed on, or one of the call's
+/// own reports; the database sequence `ordinal`), other than the one that the call that found it
+/// wrote: the record's names and length as NCBI's walk reads them there, that of the query that
+/// the scope there finds for its Seq-align id ([`MadeRecord::of_found`], which
 /// `BlastpDatabase::check_held_in` calls; it refuses every load that gives another record).
 #[derive(Clone)]
 pub(crate) struct MadeRecord {
-    pub place: usize,
+    pub at: usize,
+    pub hit: HeldKey,
     pub ordinal: u32,
     pub record: HeldRecord,
     pub names: SubjectNames,
@@ -371,14 +373,15 @@ pub(crate) struct MadeRecord {
 impl MadeRecord {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
-    /// The record of the `Hit` at place `place` of those that the calls before handed on (the
-    /// database sequence `ordinal`), whose Seq-align id (of FASTA form `alignment_fasta`) the scope where its report is made finds as
-    /// the query `query` (`None`: as several queries): that query's names
+    /// The record of the `Hit` `hit` of the report made at the arrival of report `at` (the
+    /// database sequence `ordinal`), whose Seq-align id (of FASTA form `alignment_fasta`) the
+    /// scope where its report is made finds as the query `query` (`None`: as several queries):
+    /// that query's names
     /// (`SubjectNames::of_found_query`) and length. Where the scope finds several queries, NCBI
     /// takes the better weak match or throws its conflict of TSEs, which LOSAT does not tell
     /// apart: the `Err` is the end of LOSAT's refusal of the `Hit`'s database sequence.
     pub(crate) fn of_found(
-        (place, ordinal): (usize, u32),
+        (at, hit, ordinal): (usize, HeldKey, u32),
         query: Option<crate::report::query_bioseq::QueryRecordRef<'_>>,
         alignment_fasta: Vec<u8>,
     ) -> Result<Self, String> {
@@ -400,7 +403,8 @@ impl MadeRecord {
                 )
             })?;
         Ok(MadeRecord {
-            place,
+            at,
+            hit,
             ordinal,
             record: HeldRecord::Found,
             names,
@@ -410,19 +414,41 @@ impl MadeRecord {
 }
 
 /// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]) where a call makes their report, with
-/// the records that its walk gave the `Hit`s that the calls before handed on, other than the ones
-/// that their calls wrote (`MadeRecord`, by place; `BlastpDatabase::check_held_in`, which refuses
-/// every other answer that gives another record): such a `Hit` writes that record in its form
-/// ([`HeldForm`]); every other `Hit` its kept names and HSPs.
+/// the records that its walk gave the report's `Hit`s, other than the ones that their calls wrote
+/// (`MadeRecord`, by `Hit`, of that report alone; `BlastpDatabase::check_held_in`, which refuses
+/// every other answer of a carried `Hit` that gives another record): such a `Hit` writes that
+/// record in its form ([`HeldForm`]); every other `Hit` its kept names and HSPs.
 pub(crate) struct KeptRecords<'h>(pub &'h [MadeRecord]);
 
 impl KeptRecords<'_> {
     /// The record that the walk gave the `Hit` at `key` where it is not the kept one.
-    fn made(&self, key: Option<HeldKey>) -> Option<&MadeRecord> {
-        let Some(HeldKey::Carried(place)) = key else {
-            return None;
-        };
-        self.0.iter().find(|made| made.place == place)
+    pub(crate) fn made(&self, key: Option<HeldKey>) -> Option<&MadeRecord> {
+        let key = key?;
+        self.0.iter().find(|made| made.hit == key)
+    }
+}
+
+impl MadeRecord {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
+    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
+    // identities and positives again on the record's letters: LOSAT does not write that form.
+    /// The form in which the `Hit` writes this record ([`HeldForm`]), in a report whose query is
+    /// dropped where it is made (`query_dropped`, `Xml2Run::query_dropped`); LOSAT's refusal
+    /// where the query stays in the scope.
+    pub(crate) fn form(&self, query_dropped: bool) -> Result<HeldForm> {
+        if !query_dropped {
+            bail!(
+                "a Hit of database sequence {} of a held report whose query stays in the scope \
+                 writes another record where NCBI BLAST+ makes the report, whose identities \
+                 NCBI BLAST+ 2.17.0 counts again on that record's letters: this is not \
+                 supported by LOSAT",
+                self.ordinal
+            );
+        }
+        Ok(HeldForm {
+            names: self.names.clone(),
+            len: self.len,
+        })
     }
 }
 
@@ -454,9 +480,8 @@ impl HeldRecords for KeptRecords<'_> {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
-    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
-    // identities and positives again on the record's letters: LOSAT does not write that form.
+    // The made record's form (`MadeRecord::form`), by whether the kept `Search`'s query is
+    // dropped where the report is made.
     fn form(
         &self,
         search: &HeldSearch,
@@ -467,24 +492,12 @@ impl HeldRecords for KeptRecords<'_> {
         let Some(made) = self.made(key) else {
             return Ok(None);
         };
-        if !search
+        let dropped = search
             .run
             .params
             .as_ref()
-            .is_some_and(|params| params.query_dropped)
-        {
-            bail!(
-                "a Hit of database sequence {} of a held report whose query stays in the scope \
-                 writes another record where NCBI BLAST+ makes the report, whose identities \
-                 NCBI BLAST+ 2.17.0 counts again on that record's letters: this is not \
-                 supported by LOSAT",
-                made.ordinal
-            );
-        }
-        Ok(Some(HeldForm {
-            names: made.names.clone(),
-            len: made.len,
-        }))
+            .is_some_and(|params| params.query_dropped);
+        made.form(dropped).map(Some)
     }
 
     fn hit<'s>(&'s self, hit: &'s HeldSearchHit, _: HeldRecord) -> Result<XmlHit<'s>> {

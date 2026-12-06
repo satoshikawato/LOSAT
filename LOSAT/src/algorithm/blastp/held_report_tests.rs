@@ -557,7 +557,8 @@ fn holder_names() -> SubjectNames {
 /// (`MadeRecord`).
 fn holder_made(place: usize) -> MadeRecord {
     MadeRecord {
-        place,
+        at: 0,
+        hit: HeldKey::Carried(place),
         ordinal: 1,
         record: HeldRecord::Holder(DbSequence::of_unrestricted(0), 0),
         names: holder_names(),
@@ -654,7 +655,7 @@ fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
 // keeps its answer's record.
 #[test]
 fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record() {
-    let several = MadeRecord::of_found((1, 1), None, b"lcl|Query_1".to_vec())
+    let several = MadeRecord::of_found((0, HeldKey::Carried(1), 1), None, b"lcl|Query_1".to_vec())
         .err()
         .unwrap_or_default();
     assert!(several.contains("several queries"));
@@ -665,10 +666,15 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         length: 5,
         letters: b"MKVLA",
     };
-    let found = MadeRecord::of_found((1, 1), Some(query), b"lcl|Query_1".to_vec()).unwrap();
+    let found = MadeRecord::of_found(
+        (0, HeldKey::Carried(1), 1),
+        Some(query),
+        b"lcl|Query_1".to_vec(),
+    )
+    .unwrap();
     assert_eq!(
-        (found.place, found.record, found.len),
-        (1, HeldRecord::Found, 5)
+        (found.hit, found.record, found.len),
+        (HeldKey::Carried(1), HeldRecord::Found, 5)
     );
     assert_eq!(
         found.names.descriptions,

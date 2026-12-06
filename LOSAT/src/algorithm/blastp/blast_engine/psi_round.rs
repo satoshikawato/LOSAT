@@ -1303,6 +1303,31 @@ impl DomainCall<'_> {
     }
 }
 
+/// The scope records of a deltablast round-1 call (`ScopeRecords::dropped`), one answer for its
+/// prefetch's walk (whether the report that the call holds at its end is made after NCBI drops
+/// the batch, `db_subject::CallReads::dropped`) and for its report. With rounds, a batch of
+/// several queries ends with its first query's later rounds where that query's round 1 has
+/// alignments (`first_has_alignments`, its round's outcome; `run_queries`), whose query
+/// `scope_records` names; else with its last query's round 1 (`last_query`). No other round 1 is
+/// the batch's last report: the next round 1 makes the report of the one before in the batch's
+/// scope. `first_has_alignments` is `None` before the first query's outcome is made (that
+/// query's own call, not the last report either way). `alone`: one round or one query, whose
+/// `scope_records` hold the answer.
+fn round_one_scope(
+    scope_records: super::ScopeRecords<'_>,
+    (alone, last_query): (bool, usize),
+    first_has_alignments: Option<bool>,
+) -> super::ScopeRecords<'_> {
+    super::ScopeRecords {
+        dropped: match first_has_alignments {
+            _ if alone => scope_records.dropped,
+            Some(false) => Some(last_query),
+            _ => None,
+        },
+        ..scope_records
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-375
 /// Round 1 of every query of a deltablast batch, the queries `batch_queries` (`CDeltaBlast::Run`,
@@ -1698,6 +1723,20 @@ fn search_delta_batch(
         let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
+            // The first query's round-1 outcome, which its call's prefetch has made by now
+            // (`round_outcome`), as the reports below read it.
+            let first_has_alignments = prefetched
+                .first()
+                .filter(|(first, _, _)| first.query == batch_queries.start)
+                .and_then(|(first, _, _)| {
+                    first
+                        .io
+                        .outcome
+                        .lock()
+                        .expect("the round's outcome")
+                        .as_ref()
+                        .map(|outcome| outcome.has_alignments)
+                });
             let mut reports = round_reports(
                 &[],
                 call.formatted,
@@ -1705,7 +1744,11 @@ fn search_delta_batch(
                 batches,
                 call.query,
                 searched_queries,
-                scope_records,
+                round_one_scope(
+                    scope_records,
+                    (one_round || alone, batch_queries.end - 1),
+                    first_has_alignments,
+                ),
                 Some(xml2_carries),
                 record_hits,
             );
@@ -1821,20 +1864,13 @@ fn search_delta_batch(
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
         let record = std::slice::from_ref(&searched_queries[call.query]);
-        // With rounds, a batch of several queries ends with its first query's later rounds where
-        // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
-        // else with its last query's round 1. No other round 1 is the batch's last report.
-        let round_scope = super::ScopeRecords {
-            dropped: match outcomes.first() {
-                _ if one_round || alone => scope_records.dropped,
-                Some(RoundOutcome {
-                    has_alignments: false,
-                    ..
-                }) => Some(batch_queries.end - 1),
-                _ => None,
-            },
-            ..scope_records
-        };
+        let round_scope = round_one_scope(
+            scope_records,
+            (one_round || alone, batch_queries.end - 1),
+            outcomes
+                .first()
+                .map(|outcome: &RoundOutcome| outcome.has_alignments),
+        );
         let reported = report_call(
             searched,
             done,

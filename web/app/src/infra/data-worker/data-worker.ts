@@ -28,7 +28,7 @@ import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
-import { startDataSession, type SessionLocks } from '../data/session';
+import { beginDataSession, type SessionLocks } from '../data/session';
 import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
@@ -84,9 +84,10 @@ if (ENGINE_ASSETS === null) {
   control = reactorControl(reactor, instantiate);
 }
 
-// The session's storage opens in the background (session.ts): a source is read meanwhile, and the calls that need the
-// storage, the saved Example sets or the saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts).
-const started = startDataSession({ token, locks, opfs: opfsAccess });
+// The session's storage opens in the background (session.ts): a source is read once the session's lock is known, which
+// the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
+// saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts).
+const { lock, session: started } = beginDataSession({ token, locks, opfs: opfsAccess });
 const data = new DataService({
   session: started,
   scanner,
@@ -138,7 +139,7 @@ const counts = started.then(async (session): Promise<CountsStore> => {
 
 serveDataWorker(self as unknown as RpcEndpoint, {
   data,
-  lock: started.then((session) => session.lock),
+  lock,
   examples,
   counts,
   whole,

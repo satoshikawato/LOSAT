@@ -2,17 +2,20 @@
 // it served no call until the session had started (its Web Lock, the OPFS root and tmp/, the check of its directory) and
 // examples/ and windowmasker/ had opened: a pasted query, kept as a File in memory, stayed "Reading the records…" for
 // 3-21 s in Firefox on a busy disk, and past 30 s the e2e tests' wait for it ran out. The calls that use the storage
-// still wait for it, in the order they came, and a start that fails still answers them as before.
+// still wait for it, in the order they came, and a start that fails still answers them as before. No call is answered
+// before the session's lock is known: the page learns from it that the worker ended (gateway.ts).
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { DataService } from '../../src/infra/data/data-service';
 import {
+  beginDataSession,
   REFUSED_REASON,
   SESSION_LOCK_PREFIX,
-  startDataSession,
   StorageRefusedError,
+  type DataSession,
+  type DataSessionStart,
   type OpfsAccess,
   type SessionLocks,
 } from '../../src/infra/data/session';
@@ -66,10 +69,16 @@ function pair(): [RpcEndpoint, RpcEndpoint] {
   return [make(left, right), make(right, left)];
 }
 
-/** Web Locks that give every lock at once and keep it until its callback settles. */
-const locks: SessionLocks = {
-  request: async (_name, options, callback) => callback(options.ifAvailable ? null : {}),
-};
+/** Web Locks that give every lock once `granted` settles (at once by default) and keep it until its callback settles. */
+function grantingLocks(granted: Promise<void> = Promise.resolve()): SessionLocks {
+  return {
+    request: async (_name, options, callback) => {
+      await granted;
+      return callback(options.ifAvailable ? null : {});
+    },
+  };
+}
+const locks = grantingLocks();
 
 /** OPFS whose root opens when `root` settles (a browser that takes its time, or refuses), and the store it opens. */
 function slowOpfs(root: Promise<void>) {
@@ -110,8 +119,8 @@ const noCounts: CountsStore = {
   deleteCounts: async () => undefined,
 };
 
-/** A Data worker as data-worker.ts composes it, on a session that starts with `session`, and the page's client of it. */
-function connect(session: ReturnType<typeof startDataSession>) {
+/** A Data worker as data-worker.ts composes it, on a session that starts as `start` does, and the page's client of it. */
+function connect({ session, lock }: DataSessionStart) {
   let token = 0;
   const [page, worker] = pair();
   const data = new DataService({
@@ -134,7 +143,7 @@ function connect(session: ReturnType<typeof startDataSession>) {
   } as unknown as DataWorkerParts['control'];
   serveDataWorker(worker, {
     data,
-    lock: session.then((started) => started.lock),
+    lock,
     examples: session.then(() => noExamples),
     counts: session.then(() => noCounts),
     whole: { inflateFile: async (file) => file },
@@ -155,7 +164,7 @@ describe('the Data worker while the storage opens', () => {
   it('reads a source while the storage is still opening, and answers the calls that use the storage once it has opened', async () => {
     const root = deferred();
     const { opfs, opened } = slowOpfs(root.promise);
-    const { client, described } = connect(startDataSession({ token: 'tab', locks, opfs }));
+    const { client, described } = connect(beginDataSession({ token: 'tab', locks, opfs }));
     const status = track(client.storageInfo());
     const life = track(client.lifeLock());
     const saved = track(client.readExample('pdbaa', 'https://example.org/pdbaa.fa'));
@@ -176,10 +185,12 @@ describe('the Data worker while the storage opens', () => {
     expect(described).toEqual(['blastn']);
     await client.dropSource(source.sourceId);
 
-    // The storage has not opened: no call has reached it, and those that use it still wait.
+    // The storage has not opened: no call has reached it, and those that use it still wait. The session's lock, its
+    // first step, is held: the page has its name.
     await turns();
     expect(opened).toEqual([]);
-    expect([status.settled, life.settled, saved.settled, kept.settled]).toEqual([false, false, false, false]);
+    expect([status.settled, saved.settled, kept.settled]).toEqual([false, false, false]);
+    expect(life.settled).toBe(true);
 
     root.resolve();
     const info = await client.storageInfo();
@@ -194,7 +205,7 @@ describe('the Data worker while the storage opens', () => {
   it('runs a call that uses the storage, asked before it opened, once it has opened, and keeps the order of the calls and of a run\'s output', async () => {
     const root = deferred();
     const { opfs, created } = slowOpfs(root.promise);
-    const { client, sink } = connect(startDataSession({ token: 'tab', locks, opfs }));
+    const { client, sink } = connect(beginDataSession({ token: 'tab', locks, opfs }));
     const answered: string[] = [];
     const opening = client.openRun('run-1', [6]).then(() => answered.push('run-1'));
     const tool = client.openToolRun('tool-1').then(() => answered.push('tool-1'));
@@ -222,7 +233,7 @@ describe('the Data worker while the storage opens', () => {
     const root = deferred();
     const refused = new DOMException('Security error when calling GetDirectory', 'SecurityError');
     const { opfs, opened } = slowOpfs(root.promise.then(() => Promise.reject(new StorageRefusedError(refused))));
-    const { client } = connect(startDataSession({ token: 'tab', locks, opfs }));
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }));
     const status = client.storageInfo();
     const source = await client.addSource(new File([THREE], 'three.fa'));
     expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
@@ -243,22 +254,61 @@ describe('the Data worker while the storage opens', () => {
 
   it('reads a source when the session cannot start, and answers every call that needs the session with its error', async () => {
     const root = deferred();
-    const broken = root.promise.then(() => Promise.reject(new Error('the session did not start')));
-    const { client } = connect(broken as ReturnType<typeof startDataSession>);
+    // Its lock was held (the first step), then the rest of the start failed: not reachable today, as startDataSession
+    // catches the failures of the storage and falls back to memory.
+    const broken = root.promise.then((): Promise<DataSession> => Promise.reject(new Error('the session did not start')));
+    const { client } = connect({ session: broken, lock: Promise.resolve(`${SESSION_LOCK_PREFIX}tab`) });
     const waiting = [
       client.storageInfo(),
       client.openRun('run-1'),
-      client.lifeLock(),
       client.readExample('pdbaa', 'https://example.org/pdbaa.fa'),
       client.readCounts(9606),
     ].map((call) => call.then(() => 'answered', (error: Error) => error.message));
+    expect(await client.lifeLock()).toBe(`${SESSION_LOCK_PREFIX}tab`);
     const source = await client.addSource(new File([THREE], 'three.fa'));
     expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
 
     root.resolve();
-    expect(await Promise.all(waiting)).toEqual(Array(5).fill('the session did not start'));
+    expect(await Promise.all(waiting)).toEqual(Array(4).fill('the session did not start'));
     // A source is still read after it.
     const again = await client.addSource(new File(['>d\nAC'], 'd.fa'));
     expect((await client.indexSource(again.sourceId, NUCLEOTIDE)).records).toHaveLength(1);
+  });
+
+  it('answers no call before the session holds its lock, and gives the page that lock before any other answer', async () => {
+    // The page watches the lock to learn that the worker ended (gateway.ts): an answer before it, then the worker's end,
+    // left the page waiting for good (unavailable.spec.ts, "nothing waits for it for good", Firefox 2 of 3, 2026-12-06).
+    const granted = deferred();
+    const root = deferred();
+    const { opfs, opened } = slowOpfs(root.promise);
+    const { client } = connect(beginDataSession({ token: 'tab', locks: grantingLocks(granted.promise), opfs }));
+    const answered: string[] = [];
+    const life = client.lifeLock().then((name) => answered.push(`lifeLock ${name}`));
+    const source = client.addSource(new File([THREE], 'three.fa')).then(() => answered.push('addSource'));
+    const described = client.describe('blastn').then(() => answered.push('describe'));
+    await turns();
+    expect(answered).toEqual([]);
+
+    granted.resolve();
+    await Promise.all([life, source, described]);
+    // The lock's name is the first answer; the others come as their work ends (a source's reading takes longer).
+    expect(answered[0]).toBe(`lifeLock ${SESSION_LOCK_PREFIX}tab`);
+    expect(answered.slice(1).sort()).toEqual(['addSource', 'describe']);
+    // The storage is still opening: the calls that use it wait for it.
+    const status = track(client.storageInfo());
+    await turns();
+    expect(status.settled).toBe(false);
+    expect(opened).toEqual([]);
+    root.resolve();
+    expect(await client.storageInfo()).toMatchObject({ backend: 'memory' });
+  });
+
+  it('reads a source at once where the browser has no Web Locks, and tells the page that there is no lock to watch', async () => {
+    const root = deferred();
+    const { opfs } = slowOpfs(root.promise);
+    const { client } = connect(beginDataSession({ token: 'tab', locks: undefined, opfs }));
+    expect(await client.lifeLock()).toBeUndefined();
+    const source = await client.addSource(new File([THREE], 'three.fa'));
+    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
   });
 });

@@ -89,28 +89,28 @@ void complete;
 
 /**
  * What a call of the Data worker waits for before the worker serves it (serve.ts), one entry per method:
- * - `nothing`: served at once. A source's reading needs nothing of the session's storage: the Data worker keeps a source
- *   as the File it was given and its record tables in memory (DataService). Nor do the engine's calls and the inflation
- *   of a downloaded Example set.
- * - `session`: the start of the session (session.ts): its lock, and the storage that the runs, the tool runs, the
- *   session files and the storage status use (DataService.opened). It settles once, with the storage in OPFS or in
- *   memory.
+ * - `lock`: the session's lock (session.ts, the first step of its start, before the storage): held, or known not to be.
+ *   The page learns from that lock's release that the worker ended (gateway.ts, lifeLock), so no call is answered before
+ *   it is known. A source's reading needs nothing else: the Data worker keeps a source as the File it was given and its
+ *   record tables in memory (DataService). Nor do the engine's calls and the inflation of a downloaded Example set.
+ * - `session`: the rest of the session's start: the storage that the runs, the tool runs, the session files and the
+ *   storage status use (DataService.opened). It settles once, with the storage in OPFS or in memory.
  * - `examples`, `counts`: the saved Example sets (examples/ in OPFS) and the saved WindowMasker counts (windowmasker/),
  *   each opened after the session, or none where the session keeps its data in memory.
  *
  * Until line WUX's fix of 2026-12-06 every call waited for all of them: a pasted query, read from the File in memory,
  * stayed "Reading the records…" while the browser opened the site's storage (3-21 s in Firefox on a busy disk).
  */
-export type DataWorkerNeed = 'nothing' | 'session' | 'examples' | 'counts';
+export type DataWorkerNeed = 'lock' | 'session' | 'examples' | 'counts';
 
 export const DATA_WORKER_NEEDS = {
-  addSource: 'nothing',
-  indexSource: 'nothing',
-  reviseDataset: 'nothing',
-  buildRunInput: 'nothing',
-  checkInput: 'nothing',
-  previewSource: 'nothing',
-  dropSource: 'nothing',
+  addSource: 'lock',
+  indexSource: 'lock',
+  reviseDataset: 'lock',
+  buildRunInput: 'lock',
+  checkInput: 'lock',
+  previewSource: 'lock',
+  dropSource: 'lock',
   openRun: 'session',
   commitRun: 'session',
   discardRun: 'session',
@@ -139,12 +139,12 @@ export const DATA_WORKER_NEEDS = {
   finishCounts: 'counts',
   closeCounts: 'counts',
   deleteCounts: 'counts',
-  inflateFile: 'nothing',
-  describe: 'nothing',
-  describeTool: 'nothing',
-  start: 'nothing',
-  validate: 'nothing',
-  lifeLock: 'session',
+  inflateFile: 'lock',
+  describe: 'lock',
+  describeTool: 'lock',
+  start: 'lock',
+  validate: 'lock',
+  lifeLock: 'lock',
 } as const satisfies Record<(typeof DATA_WORKER_METHODS)[number], DataWorkerNeed>;
 
 /**

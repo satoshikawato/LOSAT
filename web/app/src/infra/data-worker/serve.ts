@@ -1,6 +1,7 @@
 // What the Data worker serves (methods.ts), each call once what it needs is ready (DATA_WORKER_NEEDS): a source's reading
-// at once, the runs and the storage status once the session's storage has opened, the saved Example sets and counts once
-// their stores have. data-worker.ts serves it as the worker starts, before the browser has opened the site's storage.
+// once the session's lock is known, the runs and the storage status once the session's storage has opened, the saved
+// Example sets and counts once their stores have. data-worker.ts serves it as the worker starts, before the browser has
+// opened the site's storage.
 import type { EngineControl, ToolControl } from 'losat';
 import type { RunOutputSink, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
@@ -22,7 +23,10 @@ import { serveRpc, type RpcEndpoint } from './rpc';
 export interface DataWorkerParts {
   /** The sources, their record tables and the runs of the session, whose storage opens later (`DataService.opened`). */
   readonly data: DataService;
-  /** The name of the session's lock (session.ts, DataSession.lock), once the session has started. */
+  /**
+   * The name of the session's lock (session.ts, DataSession.lock) once it is held, or undefined once the session knows
+   * that it holds none: the first step of its start, before the storage (DataSessionEnv.lockKnown).
+   */
   readonly lock: Promise<string | undefined>;
   /** The saved Example sets, opened after the session. */
   readonly examples: Promise<ExampleStore>;
@@ -57,26 +61,24 @@ export function serveDataWorker(endpoint: RpcEndpoint, parts: DataWorkerParts): 
     validate: (argv, registry) => control.validate(argv, registry),
     lifeLock: () => lock,
   };
-  const ready: Readonly<Record<DataWorkerNeed, Promise<unknown> | undefined>> = {
-    nothing: undefined,
+  const ready: Readonly<Record<DataWorkerNeed, Promise<unknown>>> = {
+    lock,
     session: data.opened,
     examples,
     counts,
   };
   // A part that failed to start is told to the calls that wait for it, not as an unhandled rejection.
-  for (const part of [...Object.values(ready), lock]) part?.catch(() => undefined);
+  for (const part of Object.values(ready)) part.catch(() => undefined);
   const api = Object.fromEntries(
     DATA_WORKER_METHODS.map((method) => {
       const call = served[method] as (...args: unknown[]) => Promise<unknown>;
       const need = ready[DATA_WORKER_NEEDS[method]];
       return [
         method,
-        need === undefined
-          ? call
-          : async (...args: unknown[]) => {
-              await need;
-              return call(...args);
-            },
+        async (...args: unknown[]) => {
+          await need;
+          return call(...args);
+        },
       ];
     }),
   ) as unknown as DataWorkerApi;

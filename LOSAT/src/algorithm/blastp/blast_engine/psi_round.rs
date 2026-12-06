@@ -1116,15 +1116,16 @@ impl DeltaCall<'_> {
 /// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
 /// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
 /// makes it, the batch's first (whose arrival makes the report that the batch before held, after
-/// NCBI's prefetch) where a subject of the batch has parsed Seq-ids, and the subjects of the calls
-/// after it that its walk loads with its own
+/// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
+/// Seq-ids, and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
 /// of the run is XML), and, for each call, what the other calls give the prefetch
 /// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
 /// with the call's own (`blastp_seq_aligns`), and whether a subject of theirs fails it (a lookup
 /// that throws on the id): NCBI decides once for the batch, and writes the warning of its failed
-/// prefetch once, which the taker does (`shared::PrefetchWarning`). None and zeros where the
-/// batch's calls search no database or are one.
+/// prefetch once, which the batch's first call with a subject of parsed Seq-ids does
+/// (`shared::PrefetchWarning`). None and zeros where the batch's calls search no database or are
+/// one.
 fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
@@ -1161,21 +1162,21 @@ fn batch_pass(
             prefetch_fails: failing > usize::from(fails),
         })
         .collect();
-    if !held.iter().any(|(_, searched)| {
+    let Some(writer) = held.iter().position(|(_, searched)| {
         searched
             .titles
             .as_ref()
             .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
-    }) {
+    }) else {
         return (0, Vec::new(), others);
-    }
+    };
     // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
-    // the batch before held, also where the first query has no hit.
+    // the batch before held, also where the first query has no hit: the first call's walk takes
+    // it. The warning where it fails is written by the first call that reads a subject's Seq-ids.
     let first = 0;
-    // The batch's one prefetch is the taker's: so is the warning where it fails.
     for (at, (_, searched)) in held.iter_mut().enumerate() {
         if let Some(titles) = searched.titles.as_mut() {
-            titles.share_prefetch(if at == first {
+            titles.share_prefetch(if at == writer {
                 PrefetchWarning::Taker(others[at].prefetch_fails)
             } else {
                 PrefetchWarning::Other

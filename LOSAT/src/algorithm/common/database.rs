@@ -11440,8 +11440,9 @@ pub(crate) enum PrefetchWarning {
     /// The batch's own subjects decide (every batch but such a deltablast one).
     #[default]
     Own,
-    /// The call whose walk makes the batch's one prefetch: its own subjects, or the batch's other
-    /// calls' where `true` (one of them fails the prefetch).
+    /// The call that writes the warning of the batch's one prefetch (its first with a subject of
+    /// parsed Seq-ids): its own subjects, or the batch's other calls' where `true` (one of them
+    /// fails the prefetch).
     Taker(bool),
     /// Another call of that batch: the taker writes the batch's warning.
     Other,

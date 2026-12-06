@@ -177,10 +177,11 @@ impl BlastpDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
     /// The walk of a call whose reports give it no keys of their own (no listed subjects;
     /// `reports` reports read as `prefetch` says, numbered from `batch_base`), or of the rounds'
-    /// epilog (no report, no prefetch): only the `Hit`s of the held report that the calls before
-    /// handed on (`CallReads::held_in`) load, at the call's first arrival or at the epilog, after
-    /// the loads of the calls before on this database; with the walk's order of those loads for
-    /// the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
+    /// epilog (no report, no prefetch): only the later calls' subjects of its batch's one prefetch
+    /// that it takes (`CallReads::batch_pass`) and the `Hit`s of the held report that the calls
+    /// before handed on (`CallReads::held_in`) load, at the call's first arrival or at the epilog,
+    /// after the loads of the calls before on this database; with the walk's order of those loads
+    /// for the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
     pub(super) fn held_loads(
         &self,
         (batch_base, prefetch): (usize, Option<&shared::BatchPrefetch>),

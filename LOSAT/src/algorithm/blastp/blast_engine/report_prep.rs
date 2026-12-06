@@ -1780,8 +1780,9 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
 }
 
 /// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's
-/// `m_Ids`; where the call has no listed subjects, the held report that the calls before handed on
-/// still makes its loads, at its first arrival.
+/// `m_Ids`; where the call has no listed subjects, its batch's one prefetch still loads the later
+/// calls' subjects that it takes (`CallReads::batch_pass`), and the held report that the calls
+/// before handed on still makes its loads, at its first arrival, after that prefetch.
 fn call_hit_loads(
     prep: &ReportPrep<'_, '_>,
     reported_lists: &[Option<BlastpHitList>],
@@ -1806,14 +1807,18 @@ fn call_hit_loads(
         ..
     } = *prep;
     match listed_titles.as_ref() {
-        // A call without listed subjects still makes the held report that the calls before
-        // handed on, at its first arrival.
+        // A call without listed subjects still takes its batch's one prefetch and makes the held
+        // report that the calls before handed on, at its first arrival.
         None => match database {
-            Some(database) if !call_reads.held_in.is_empty() => database.held_loads(
-                (ranges.batch_base(), Some(batch_prefetch)),
-                reported_lists.len(),
-                (after_throw, call_reads),
-            ),
+            Some(database)
+                if !call_reads.held_in.is_empty() || !call_reads.batch_pass.is_empty() =>
+            {
+                database.held_loads(
+                    (ranges.batch_base(), Some(batch_prefetch)),
+                    reported_lists.len(),
+                    (after_throw, call_reads),
+                )
+            }
             _ => Default::default(),
         },
         Some(titles) => {

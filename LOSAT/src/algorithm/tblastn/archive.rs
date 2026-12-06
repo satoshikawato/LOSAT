@@ -318,7 +318,8 @@ fn for_each_batch(
     let requests = requests(
         matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
         data.mask_lowercase,
-    );
+    )
+    .with_listing(data.shown.archive_listing());
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;

@@ -7418,8 +7418,9 @@ fn search(
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
     // the warning. These are the searched queries of the first batch.
     let identity_warned = batches.identity_warned(args.identity_cbs_reset);
-    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    let record_hits = std::sync::Mutex::default();
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
+    // and the archive's listing of the records, made before the search.
+    let record_hits = RunRecords::of_run(&subjects.records, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -9969,14 +9970,56 @@ struct BlastpReports<'a> {
     /// for one (`prefetch_call`): NCBI's scope keeps them from batch to batch. The run's one,
     /// which all of its calls share (the search of all queries, the batches before a failing
     /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
-    /// own (a call of the preliminary stage only, which reports nothing).
-    record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::FormatRecordHits>>,
+    /// own (a call of the preliminary stage only, which reports nothing). It also holds the
+    /// run's archive listing of its `-subject` records (`RunRecords::listing`).
+    record_hits: Option<&'a RunRecords>,
     /// The prefetch of a call of deltablast's round 1 (`DeltaResult`): its batch's count and its
     /// subjects among the run's; `None` for every other call, whose batches are its own.
     delta_result: Option<DeltaResult<'a>>,
 }
 
+// No NCBI counterpart: NCBI's archive writer looks the records up in its scope at each archive;
+// LOSAT lists them once for the run (`db_subject::archive_listed`).
+/// What a run keeps of its `-subject` records across its calls (`BlastpReports::record_hits`):
+/// the records with hits of its calls so far, one set for each format, and the archive's listing
+/// of its records (`db_subject::archive_listed`), made once by the run after its records are read
+/// and before its search, where a format writes the archive (`ArchiveListing::of_run`), which its
+/// calls' refusals and archives read (line DBID s7dl heap fix: one producer per run, none at the
+/// search's peak).
+#[derive(Default)]
+struct RunRecords {
+    hits: std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
+    listing: crate::report::db_subject::ArchiveListing,
+}
+
+impl RunRecords {
+    /// The records of a run of the `-subject` records `subjects` (none for `-db`) and the
+    /// outputs `outputs`.
+    fn of_run(subjects: &[FastaRecord], outputs: &ReportOutputs<'_>) -> Self {
+        RunRecords {
+            hits: std::sync::Mutex::default(),
+            listing: crate::report::db_subject::ArchiveListing::of_run(
+                subjects.iter().map(FastaRecord::believed),
+                outputs.writes_archive(),
+            ),
+        }
+    }
+}
+
 impl<'a> BlastpReports<'a> {
+    /// The archive's listing of the call's `-subject` records, where the run made it
+    /// (`RunRecords::listing`): the run's, whose records are the call's, but for a later result
+    /// of deltablast's round 1 other than its batch's last, whose one record lists itself
+    /// (`DeltaResult`); `None` for a call without the run's records.
+    fn archive_listing(&self) -> Option<&'a crate::report::db_subject::ArchiveListing> {
+        match (self.record_hits, self.delta_result) {
+            (_, Some(result)) if result.first_subject > 0 && !result.last => {
+                Some(crate::report::db_subject::ArchiveListing::own())
+            }
+            (run, _) => run.map(|run| &run.listing),
+        }
+    }
+
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the
     /// whole query or of all queries writes them, and the archive). `x_prolog`: an error of the
     /// call's search is written after the outfmt 0 prolog (`preliminary_search_error`).
@@ -12529,10 +12572,19 @@ fn prefetch_call<'a>(
             Some(_) => (call_believed, false),
             None => (call_believed, true),
         };
+        // The archive's listing of `archive_believed`: the run's (`BlastpReports::archive_listing`),
+        // or the call's own where the run has none (a call that reports nothing).
+        let own_listing = std::cell::OnceCell::new();
+        let archive_listing = || {
+            reports.archive_listing().unwrap_or_else(|| {
+                own_listing
+                    .get_or_init(|| crate::report::db_subject::archive_listed(archive_believed))
+            })
+        };
         let own_hits = std::sync::Mutex::default();
         let mut held = reports
             .record_hits
-            .unwrap_or(&own_hits)
+            .map_or(&own_hits, |run| &run.hits)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (index, (format, outfmt)) in outputs.formats.iter_mut().zip(format_plans).enumerate() {
@@ -12574,6 +12626,11 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::refuse_weak_reads(
                         if archive { archive_believed } else { believed },
                         lookups,
+                        if archive {
+                            archive_listing()
+                        } else {
+                            crate::report::db_subject::ArchiveListing::own()
+                        },
                         archive_written,
                         held.format(index),
                         batches.report_batches().map(|(batch, one_by_one)| {
@@ -12898,6 +12955,7 @@ fn report_call(
     // Where the run's XML formats fail for the matrix name (`blastp_xml_failing_query`).
     let scopes = reports.query_scopes.map(|scopes| scopes.run());
     let xml_matrix_failure = blastp_xml_failing_query(&args, outputs, database.is_some(), scopes);
+    let writes_archive = outputs.writes_archive();
     let observer = &mut outputs.observer;
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
@@ -12930,11 +12988,24 @@ fn report_call(
             .map(|batch| batch.searched.clone())
             .collect()
     };
-    // (`masks` and `spans` are each format's.)
+    // (`masks` and `spans` are each format's.) The archive lists the records as the run does
+    // (`BlastpReports::archive_listing`), or as the call does where the run has no listing.
+    let own_listing;
+    let subject_listing = match reports.archive_listing() {
+        Some(listing) => listing,
+        None => {
+            own_listing = crate::report::db_subject::ArchiveListing::of_run(
+                subject_records.iter().map(FastaRecord::believed),
+                database.is_none() && writes_archive,
+            );
+            &own_listing
+        }
+    };
     let call_batches = super::archive::CallBatches {
         queries: query_records,
         query_placements: &ranges.query_input.placements,
         subject_records: database.is_none().then_some(subject_records),
+        subject_listing,
         masks: &[],
         lcase_masking: args.lcase_masking,
         unsearched: &query_batch_skipped,

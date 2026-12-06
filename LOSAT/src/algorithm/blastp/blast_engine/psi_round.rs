@@ -358,7 +358,7 @@ struct RoundsRun<'r> {
     modes: RoundModes,
     xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
+    record_hits: &'r super::RunRecords,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -733,7 +733,7 @@ fn round_reports<'r>(
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
     xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
+    record_hits: &'r super::RunRecords,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -968,7 +968,8 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
 /// Writes one `Blast4-archive` for a deltablast round-1 query batch across all its `(query,
 /// subject)` calls: `ka-blocks` and `search-stats` come from the batch's first result
 /// (`(*results)[0]`), while `EffectiveSearchSpace` in `algorithm-options` is the space left in the
-/// shared options handle by the batch's last query (`prefetched.last()`).
+/// shared options handle by the batch's last query (`prefetched.last()`). Its `-subject` records
+/// are listed as `listing` (the run's, `RunRecords::listing`).
 #[allow(clippy::too_many_arguments)]
 fn write_delta_batch_archive(
     args: &ResolvedBlastpArgs,
@@ -978,6 +979,7 @@ fn write_delta_batch_archive(
     searched_queries: &[FastaRecord],
     query_input: &seq_range::QueryInput,
     subject_source: BlastpSubjectSource<'_>,
+    listing: &crate::report::db_subject::ArchiveListing,
     prefetched: &[(
         DeltaCall<'_>,
         super::SearchedCall<'_>,
@@ -1035,7 +1037,8 @@ fn write_delta_batch_archive(
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
     let request_subjects = database.is_none().then(|| subject_source.fasta_records());
-    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None);
+    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None)
+        .with_listing(listing);
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
     for format in outputs.formats.iter_mut() {
@@ -1128,7 +1131,7 @@ struct DomainCall<'d> {
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
     xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
-    record_hits: &'d std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
+    record_hits: &'d super::RunRecords,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
@@ -1690,6 +1693,7 @@ fn search_delta_batch(
         searched_queries,
         query_input,
         subject_source,
+        &record_hits.listing,
         &prefetched,
         last_searched,
         outputs,
@@ -1859,8 +1863,9 @@ fn run_queries(
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`).
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
-    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    let record_hits = std::sync::Mutex::default();
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
+    // and the archive's listing of the records, made before the rounds' searches.
+    let record_hits = super::RunRecords::of_run(subject_source.fasta_records(), outputs);
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),

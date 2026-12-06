@@ -7471,6 +7471,7 @@ impl FormatRecordHits {
 pub fn refuse_weak_batches(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
+    listing: &ArchiveListing,
     earlier: &mut RecordHits,
     batches: impl IntoIterator<Item = (bool, SeqAlignReads)>,
     program: &str,
@@ -7486,6 +7487,7 @@ pub fn refuse_weak_batches(
     refuse_weak_reads(
         records,
         Some(lookups),
+        listing,
         true,
         if none { &mut none_held } else { &mut *earlier },
         batches
@@ -7537,6 +7539,7 @@ pub fn refuse_weak_batches(
 pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,
+    listing: &ArchiveListing,
     archive_written: bool,
     earlier: &mut RecordHits,
     batches: impl IntoIterator<Item = (bool, SeqAlignReads, P)>,
@@ -7546,14 +7549,17 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
-    // The archive's list of the records (`archive_listed`), which each batch's archive writes,
-    // and whether the run's first archive is written (by an earlier call, `RecordHits::archived`),
-    // or the loads are checked at a later call (`archive_written` false).
+    // The archive's list of the records (`listing`, the run's `archive_listed`), which each
+    // batch's archive writes, and whether the run's first archive is written (by an earlier call,
+    // `RecordHits::archived`), or the loads are checked at a later call (`archive_written` false).
     let mut archive = match lookups {
-        Some(RecordLookups::Archive) => Some(ArchiveCheck {
-            listed: archive_listed(records, program)?,
-            loads_checked: earlier.archived || !archive_written,
-        }),
+        Some(RecordLookups::Archive) => {
+            listing.check(program)?;
+            Some(ArchiveCheck {
+                listed: listing,
+                loads_checked: earlier.archived || !archive_written,
+            })
+        }
         _ => None,
     };
     if archive.is_none()
@@ -7593,8 +7599,8 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
 /// run's first archive are checked (`refuse_loaded_before_archive`), at the call's first batch or
 /// by an earlier call of the run (`RecordHits::archived`): the run's first archive fixes each
 /// record's listing, so the loads of the later batches and calls change none.
-struct ArchiveCheck {
-    listed: Vec<usize>,
+struct ArchiveCheck<'l> {
+    listed: &'l ArchiveListing,
     loads_checked: bool,
 }
 
@@ -7682,7 +7688,7 @@ struct ArchiveCheck {
 /// itself.
 fn refuse_archive_reads(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    archive: &mut ArchiveCheck,
+    archive: &mut ArchiveCheck<'_>,
     held: &mut HeldBefore<'_>,
     (one_by_one, reads, pssm): (bool, &SeqAlignReads, &[usize]),
     program: &str,
@@ -7694,12 +7700,13 @@ fn refuse_archive_reads(
         if !one_by_one {
             held.add(records, reads.iter());
         }
-        refuse_loaded_before_archive(records, &archive.listed, held, program)?;
+        refuse_loaded_before_archive(records, archive.listed, held, program)?;
     }
-    let listed = &archive.listed;
-    let listed_as_other = pssm
-        .iter()
-        .find_map(|&index| Some((index, *listed.get(index).filter(|&&found| found != index)?)));
+    let listed = archive.listed;
+    let listed_as_other = pssm.iter().find_map(|&index| {
+        let found = listed.listed(index);
+        (found != index).then_some((index, found))
+    });
     if let Some((index, found)) = listed_as_other {
         return Err(weak_refusal(
             records,
@@ -7731,7 +7738,7 @@ fn refuse_archive_reads(
 /// an earlier query batch's.
 fn refuse_loaded_before_archive(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    listed: &[usize],
+    listed: &ArchiveListing,
     held: &HeldBefore<'_>,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -7741,14 +7748,11 @@ fn refuse_loaded_before_archive(
     if loads.is_empty() {
         return Ok(());
     }
-    if let Some(&index) = loads
-        .iter()
-        .find(|&&index| listed.get(index).is_some_and(|&found| found != index))
-    {
+    if let Some(&index) = loads.iter().find(|&&index| listed.listed(index) != index) {
         return Err(weak_refusal(
             records,
             index,
-            listed[index],
+            listed.listed(index),
             PREFETCH_BEFORE_ARCHIVE,
             program,
         ));
@@ -7772,7 +7776,7 @@ fn refuse_loaded_before_archive(
     }
     let weak = weak_key_records(records);
     let finds = |index: usize, found: usize| {
-        found != index && !(found < index && listed.get(found) == Some(&found))
+        found != index && !(found < index && listed.listed(found) == found)
     };
     // The first record not loaded whose best id finds a load so, and the load that it finds first.
     let index = kinds
@@ -7960,7 +7964,7 @@ pub fn refuse_weak_records(
     program: &str,
 ) -> anyhow::Result<()> {
     let where_ = match lookups {
-        RecordLookups::Archive => return archive_listed(records, program).map(drop),
+        RecordLookups::Archive => return archive_listed(records).check(program),
         RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
         RecordLookups::PrefetchOffSorted => PREFETCH_OFF_SORTED,
     };
@@ -7995,19 +7999,38 @@ pub fn refuse_weak_records(
 /// two trees, probe s_vo) or where the exact rule does not confirm a found record; where the
 /// scope finds it or not by the other handles of the run (a `pir` or `prf` accession alone that
 /// packs and a read record that holds that name alone, `seqid::relation::loaded_find`'s `Unsure`,
-/// line RG-KB item 12i-c), in the words of `UNSURE_FIND` ([`archive_unsure`]).
-/// `program` names the running application.
+/// line RG-KB item 12i-c), in the words of `UNSURE_FIND` ([`archive_unsure`]), kept with the
+/// listing and raised by [`ArchiveListing::check`] where the callers check it.
+///
+/// The one producer of a run's listing: the run makes it once, after its `-subject` records are
+/// read and before its search, where a format writes the archive (`ArchiveListing::of_run`). Its
+/// working set is one sorted list of the records' kind keys (the records that a record's best id
+/// may find are those before it, listed as themselves, under one of its weak keys).
 pub fn archive_listed(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    program: &str,
-) -> anyhow::Result<Vec<usize>> {
+) -> ArchiveListing {
     use crate::seqid::relation::{
         kind_keys, weak_keys, weak_match_choice, weak_match_holds, LoadedFind,
     };
-    // The kind keys of the read records, each with the read records that hold it, in read order.
-    let mut held: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-    let mut listed: Vec<usize> = (0..records.len()).collect();
-    let (mut weak, mut keys, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    // The kind keys of every record with ids, each with its record, sorted: a key's records in
+    // file order.
+    let mut kinds: Vec<(u64, usize)> = Vec::new();
+    let mut keys = Vec::new();
+    for (index, ids) in records.iter().enumerate() {
+        let Some(ids) = ids else {
+            continue;
+        };
+        keys.clear();
+        for id in &ids.ids {
+            kind_keys(id, &mut keys);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        kinds.extend(keys.iter().map(|&key| (key, index)));
+    }
+    kinds.sort_unstable();
+    let mut listing = ArchiveListing::default();
+    let (mut weak, mut found) = (Vec::new(), Vec::new());
     let name = |index: usize| {
         let mut fasta = Vec::new();
         label::fasta(&records[index].expect("a record with ids").best, &mut fasta);
@@ -8019,63 +8042,144 @@ pub fn archive_listed(
         };
         weak.clear();
         weak_keys(&ids.best, &mut weak);
+        // The records read before this one (listed as themselves) that hold one of its weak keys.
         found.clear();
-        found.extend(
-            weak.iter()
-                .filter_map(|key| held.get(key))
-                .flatten()
-                .copied(),
-        );
+        for &key in &weak {
+            let from = kinds.partition_point(|&(held, _)| held < key);
+            found.extend(
+                kinds[from..]
+                    .iter()
+                    .take_while(|&&(held, read)| held == key && read < index)
+                    .map(|&(_, read)| read)
+                    .filter(|&read| listing.listed(read) == read),
+            );
+        }
         found.sort_unstable();
         found.dedup();
-        if !found.is_empty() {
-            // The ids of the found records that `best` finds (the scope's handles), each with its
-            // record; a found record with none is one that the keys alone take.
-            let mut handles = Vec::new();
-            for &read in &found {
-                let before = handles.len();
-                let read_ids = &records[read].expect("a read record has ids").ids;
-                handles.extend(
-                    read_ids
-                        .iter()
-                        .filter(|id| weak_match_holds(&ids.best, id))
-                        .map(|id| (id, read)),
-                );
-                if handles.len() == before {
-                    // The keys alone take it: NCBI's scope does not find it, or finds it or not by
-                    // the other handles of the run (`loaded_find`, with the handles of the read
-                    // records' ids, which the scope holds), refused in those words.
-                    let registered = || {
-                        (0..index)
-                            .filter(|&other| listed[other] == other)
-                            .filter_map(|other| records[other])
-                            .flat_map(|other| other.ids.iter())
-                    };
-                    if crate::seqid::relation::loaded_find(read_ids, registered, &ids.best)
-                        == LoadedFind::Unsure
-                    {
-                        return Err(archive_unsure(&name(index), &name(read), program));
-                    }
-                    return Err(archive_refusal(&name(index), &name(read), program));
-                }
-            }
-            let Some(best) = weak_match_choice(&handles) else {
-                return Err(archive_refusal(&name(index), &name(found[0]), program));
-            };
-            listed[index] = best;
+        if found.is_empty() {
             continue;
         }
-        keys.clear();
-        for id in &ids.ids {
-            kind_keys(id, &mut keys);
+        // The ids of the found records that `best` finds (the scope's handles), each with its
+        // record; a found record with none is one that the keys alone take.
+        let mut handles = Vec::new();
+        for &read in &found {
+            let before = handles.len();
+            let read_ids = &records[read].expect("a read record has ids").ids;
+            handles.extend(
+                read_ids
+                    .iter()
+                    .filter(|id| weak_match_holds(&ids.best, id))
+                    .map(|id| (id, read)),
+            );
+            if handles.len() == before {
+                // The keys alone take it: NCBI's scope does not find it, or finds it or not by
+                // the other handles of the run (`loaded_find`, with the handles of the read
+                // records' ids, which the scope holds), refused in those words.
+                let registered = || {
+                    (0..index)
+                        .filter(|&other| listing.listed(other) == other)
+                        .filter_map(|other| records[other])
+                        .flat_map(|other| other.ids.iter())
+                };
+                let unsure = crate::seqid::relation::loaded_find(read_ids, registered, &ids.best)
+                    == LoadedFind::Unsure;
+                listing.refuse(name(index), name(read), unsure);
+                return listing;
+            }
         }
-        keys.sort_unstable();
-        keys.dedup();
-        for &key in &keys {
-            held.entry(key).or_default().push(index);
+        let Some(best) = weak_match_choice(&handles) else {
+            listing.refuse(name(index), name(found[0]), false);
+            return listing;
+        };
+        listing.others.push((index, best));
+    }
+    listing
+}
+
+/// `archive_listed`'s answer for a run's `-subject` records: the records that the archive lists in
+/// another record's place (none, and nothing allocated, where each record lists itself), and its
+/// refusal, which the callers raise where they check the records (`check`), before any byte of
+/// the run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArchiveListing {
+    /// Each record listed in another's place, with that record, in ascending order.
+    others: Vec<(usize, usize)>,
+    /// The refusal of the records, where NCBI's choice is not sure (`archive_unsure`,
+    /// `archive_refusal`).
+    refusal: Option<Box<ListingRefusal>>,
+}
+
+/// `archive_listed`'s refusal: the record refused and the read record found (each its best id in
+/// FASTA form), and whether the scope finds it or not by the other handles of the run
+/// (`archive_unsure`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListingRefusal {
+    record: String,
+    found: String,
+    unsure: bool,
+}
+
+impl ArchiveListing {
+    /// The listing of a set where each record lists itself: a run without `-subject` records or
+    /// archive, and a set of one record.
+    pub fn own() -> &'static ArchiveListing {
+        static OWN: ArchiveListing = ArchiveListing {
+            others: Vec::new(),
+            refusal: None,
+        };
+        &OWN
+    }
+
+    /// The listing of a run's `-subject` records, of the ids `believed` that `-parse_deflines`
+    /// read of each (`archive_listed`), made where a format of the run writes the archive
+    /// (`writes_archive`); `own` elsewhere, which no caller reads.
+    pub fn of_run<'r>(
+        believed: impl IntoIterator<
+            Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
+        >,
+        writes_archive: bool,
+    ) -> ArchiveListing {
+        if !writes_archive {
+            return ArchiveListing::default();
+        }
+        let records: Vec<_> = believed.into_iter().collect();
+        archive_listed(&records)
+    }
+
+    /// The record that the archive lists in the place of record `index`.
+    pub fn listed(&self, index: usize) -> usize {
+        match self
+            .others
+            .binary_search_by_key(&index, |&(record, _)| record)
+        {
+            Ok(at) => self.others[at].1,
+            Err(_) => index,
         }
     }
-    Ok(listed)
+
+    /// The records listed in another's place, each with that record, in ascending order.
+    pub fn others(&self) -> &[(usize, usize)] {
+        &self.others
+    }
+
+    /// The refusal of the records, in the words of the running application `program`.
+    pub fn check(&self, program: &str) -> anyhow::Result<()> {
+        match self.refusal.as_deref() {
+            None => Ok(()),
+            Some(refusal) if refusal.unsure => {
+                Err(archive_unsure(&refusal.record, &refusal.found, program))
+            }
+            Some(refusal) => Err(archive_refusal(&refusal.record, &refusal.found, program)),
+        }
+    }
+
+    fn refuse(&mut self, record: String, found: String, unsure: bool) {
+        self.refusal = Some(Box::new(ListingRefusal {
+            record,
+            found,
+            unsure,
+        }));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487

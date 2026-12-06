@@ -78,8 +78,8 @@ pub struct RequestInputs<'a> {
     pub subjects: &'a [BioseqInput<'a>],
     /// The subject (an index of `subjects`) whose Bioseq the archive lists in the place of each
     /// subject, as NCBI's archive writer finds them in its scope (`db_subject::archive_listed`);
-    /// empty: each its own, as the search strategy lists them.
-    pub listed_subjects: &'a [usize],
+    /// `ArchiveListing::own`: each its own, as the search strategy lists them.
+    pub listed_subjects: &'a crate::report::db_subject::ArchiveListing,
     /// `RequiredStart` and `RequiredEnd` (0-based) of a `-query_loc` that is not the first
     /// query's whole length.
     pub required: Option<(i32, i32)>,
@@ -571,12 +571,7 @@ impl RequestSource for BatchRequest<'_> {
     }
 
     fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
-        let listed = self
-            .batch
-            .listed_subjects
-            .get(index)
-            .copied()
-            .unwrap_or(index);
+        let listed = self.batch.listed_subjects.listed(index);
         write_bioseq(enc, &self.batch.subjects[listed]);
     }
 
@@ -792,7 +787,7 @@ pub(super) fn encode_strategy_request(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:661-679
         // The strategy's subjects are the subject factory's records as read: each its own.
         let batch = &RequestInputs {
-            listed_subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             ..*batch
         };
         let source = BatchRequest {

@@ -186,6 +186,12 @@ fn search_records(
     // (`native::run_inner`).
     app::check_search_environment(args.app().name(), true)?;
     let records_parsed = if args.parse_deflines {
+        // The archive's listing of the records, made once before the search
+        // (`db_subject::archive_listed`).
+        let listing = crate::report::db_subject::ArchiveListing::of_run(
+            subjects.iter().map(|record| record.believed()),
+            outputs.writes_archive(),
+        );
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             for (format, options) in outputs.formats.iter_mut().zip(&resolved) {
@@ -200,10 +206,11 @@ fn search_records(
                 }
                 format
                     .refusal
-                    .check(report::refuse_archived_records(&subjects, options))?;
+                    .check(report::refuse_archived_records(&listing, options))?;
             }
             Ok(())
         })?
+        .with_listing(listing)
     } else {
         RecordsParsed::default()
     };
@@ -1029,7 +1036,8 @@ fn write_run(
                         batch: archive::CallBatch {
                             options,
                             queries,
-                            requests: &archive::requests(subject_records),
+                            requests: &archive::requests(subject_records)
+                                .with_listing(shown.archive_listing()),
                             batches: results,
                         },
                         subjects: call_subjects,

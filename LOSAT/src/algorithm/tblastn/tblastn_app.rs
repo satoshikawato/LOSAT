@@ -2013,6 +2013,7 @@ fn posts_from_failed<T>(
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     subjects: &[FastaRecord],
+    listing: &crate::report::db_subject::ArchiveListing,
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
     gapped: bool,
@@ -2072,6 +2073,7 @@ fn refuse_parsed_records(
                 .check(crate::report::db_subject::refuse_weak_batches(
                     &believed,
                     lookups,
+                    listing,
                     &mut crate::report::db_subject::RecordHits::default(),
                     format_batches
                         .format(index, &prefetch)
@@ -2282,6 +2284,12 @@ fn search(
     }
     app::check_search_environment("TBLASTN", database.is_none())?;
     let subjects = subject_records;
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); `refuse_parsed_records` raises its refusal.
+    let listing = crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        outputs.writes_archive(),
+    );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT
     // (LOSAT_X_TBNSTORE): or from their packed form.
@@ -3471,6 +3479,7 @@ fn search(
             refuse_parsed_records(
                 &records_parsed,
                 subjects,
+                &listing,
                 &results,
                 &batch_spans,
                 resolved.gapped,
@@ -3499,6 +3508,7 @@ fn search(
                 ShownSubjects::Fasta {
                     path: subject_path.expect("a search of -subject has its path"),
                     parsed: &records_parsed,
+                    listing: &listing,
                 },
             ),
         };

@@ -4811,6 +4811,9 @@ struct BlastnReportInputs<'a> {
     subjects: SubjectLetters<'a>,
     /// Where the searched letters lie in the records (`-query_loc`, `-subject_loc`).
     ranges: &'a ReportRanges<'a>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`, `ReportSubjects::listing`).
+    subject_listing: &'a crate::report::db_subject::ArchiveListing,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
     /// The DUST-only masks of every query (outfmt 11's `LCaseMask`), or with
@@ -5075,6 +5078,7 @@ fn call_batches<'a>(
                 .records
                 .unwrap_or_else(|| report.subjects.records())
         }),
+        subject_listing: report.subject_listing,
         query_masks: report.query_masks,
         dust_masks: report.archive_dust,
         repeat_hits: report.archive_repeats,
@@ -8901,6 +8905,15 @@ fn run_in_pool(
     // The subjects as the reports show them, and the stored titles of the database
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
+    let listing = match source {
+        SubjectSource::Prepared(prepared) => crate::report::db_subject::ArchiveListing::of_run(
+            prepared.records.iter().map(FastaRecord::believed),
+            outputs.writes_archive(),
+        ),
+        SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
+    };
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
@@ -8929,6 +8942,7 @@ fn run_in_pool(
                 parsed: parsed_shown,
                 titles: &titles,
                 seen: &query_bioseqs,
+                listing: &listing,
             }
         };
     }
@@ -10493,6 +10507,9 @@ struct ReportSubjects<'a> {
     /// The query Bioseqs that NCBI's scope finds for reported sequences, by the run's searched
     /// query (`report::query_bioseq`).
     seen: &'a crate::report::query_bioseq::FoundShown,
+    /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`), made
+    /// once in `run_in_pool` before the search; each its own for a database.
+    listing: &'a crate::report::db_subject::ArchiveListing,
 }
 
 /// Writes the reports of `query_records` (the queries of the batches searched), with
@@ -10796,6 +10813,7 @@ fn write_reports_untimed(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
+                        subjects.listing,
                         &mut *earlier,
                         format_batches
                             .format(index, &prefetch)
@@ -10844,6 +10862,7 @@ fn write_reports_untimed(
         ),
         subjects: subject_letters,
         ranges,
+        subject_listing: subjects.listing,
         query_masks: results.query_masks,
         archive_dust: &archive_dust,
         // With `-filtering_db` the query vector's masks of a query with repeat hits are its masks

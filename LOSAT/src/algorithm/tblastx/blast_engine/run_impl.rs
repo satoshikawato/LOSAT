@@ -2010,6 +2010,9 @@ pub(crate) struct TblastxReportRun<'a> {
     /// The `-subject` records with hits in the batches before these, these added by their
     /// reports (`db_subject::refuse_weak_batches`).
     pub record_hits: &'a std::cell::RefCell<crate::report::db_subject::RecordHits>,
+    /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
+    /// by the run before its search (`BatchReports::listing`).
+    pub listing: &'a crate::report::db_subject::ArchiveListing,
     pub args: &'a TblastxArgs,
     /// The queries reported (those of the batches searched so far) and the subjects.
     pub queries: &'a [FastaRecord],
@@ -2362,6 +2365,7 @@ fn archive_data<'a>(
             Some(_) => &[],
             None => run.subjects,
         },
+        subject_listing: run.listing,
         hits,
         engine: engine_counts,
         subjects,
@@ -2463,6 +2467,7 @@ fn write_tblastx_outputs(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
+                        run.listing,
                         &mut run.record_hits.borrow_mut(),
                         format_batches
                             .format(index, &prefetch)
@@ -3397,8 +3402,18 @@ fn run_in_pool(
         ShownSubjects::Database { database, .. } => database.filtered_empty(),
         ShownSubjects::Fasta { .. } => false,
     };
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); the reports' refusal of the archive raises its refusal.
+    let listing = match &subjects.shown {
+        ShownSubjects::Fasta { records, .. } => crate::report::db_subject::ArchiveListing::of_run(
+            records.iter().map(FastaRecord::believed),
+            outputs.writes_archive(),
+        ),
+        ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::default(),
+    };
     let reports = BatchReports {
         record_hits: std::cell::RefCell::default(),
+        listing,
         filtered_empty,
         args: &args,
         query_runs,
@@ -5223,6 +5238,9 @@ struct BatchReports<'a> {
     /// The `-subject` records with hits in the batches written so far
     /// (`db_subject::RecordHits`, `TblastxReportRun::record_hits`).
     record_hits: std::cell::RefCell<crate::report::db_subject::RecordHits>,
+    /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
+    /// in `run_in_pool` before the search; each its own for a database.
+    listing: crate::report::db_subject::ArchiveListing,
     /// How the loop writes the batches' reports (`report_stream::Writes`, set before the loop).
     writes: std::cell::Cell<report_stream::Writes>,
     /// The texts of the subjects that each query's report reads one by one (its batch's prefetch
@@ -5507,6 +5525,7 @@ impl BatchReports<'_> {
             outputs,
             &TblastxReportRun {
                 record_hits: &self.record_hits,
+                listing: &self.listing,
                 args: self.args,
                 queries,
                 subjects,

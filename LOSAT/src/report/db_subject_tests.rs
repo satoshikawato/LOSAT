@@ -7721,6 +7721,19 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
     );
 }
 
+/// `archive_listed`'s listing of `records` as the list of the record that the archive lists in
+/// each record's place, or its refusal in the words of `program` (`ArchiveListing::check`).
+fn listed_all(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    program: &str,
+) -> anyhow::Result<Vec<usize>> {
+    let listing = archive_listed(records);
+    listing.check(program)?;
+    Ok((0..records.len())
+        .map(|index| listing.listed(index))
+        .collect())
+}
+
 // Line DBID items S7 and s7wk-a11 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1, and
 // `R/ad70/a11/i1/probe/`, NOTES.md section 1): NCBI 2.17.0's archive lists in each `-subject`
 // record's place the record read before it that its best id finds weakly, whatever the hits
@@ -7734,7 +7747,7 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
 fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
     let archive = |records: &[Option<
         &crate::blastinput::fasta_reader::believed::BelievedIds,
-    >]| { archive_listed(records, "blastp") };
+    >]| { listed_all(records, "blastp") };
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let dbj_y = believed(vec![name_alone(ParsedSeqId::Ddbj, "locusy")]);
@@ -7884,7 +7897,7 @@ fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
 fn the_archive_refuses_a_record_found_by_a_name_alone_by_the_run_s_handles() {
     let archive = |records: &[&crate::blastinput::fasta_reader::believed::BelievedIds]| {
         let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
-        archive_listed(&records, "blastp").unwrap_err().to_string()
+        listed_all(&records, "blastp").unwrap_err().to_string()
     };
     let text_id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
@@ -7910,6 +7923,77 @@ fn the_archive_refuses_a_record_found_by_a_name_alone_by_the_run_s_handles() {
     assert!(
         !error.contains(crate::seqid::relation::UNSURE_FIND)
             && error.contains("may find several subject records"),
+        "{error}"
+    );
+}
+
+// Line DBID s7dl heap fix (#1936 review, site 1): `ArchiveListing` keeps of `archive_listed`'s
+// list only the records listed in another's place, and its refusal as data that `check` raises in
+// the words of the running application; a run makes it only where it writes the archive
+// (`of_run`), each record its own elsewhere (`own`).
+#[test]
+fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refusal() {
+    let (v2, unversioned, v3) = (
+        believed(vec![gb("LOCUSV", 2)]),
+        believed(vec![gb_unversioned("LOCUSV")]),
+        believed(vec![gb("LOCUSV", 3)]),
+    );
+    let versions = [Some(&v2), Some(&unversioned), Some(&v3)];
+    let listing = archive_listed(&versions);
+    assert_eq!(listing.others(), [(1, 0)]);
+    assert_eq!(
+        (0..4)
+            .map(|index| listing.listed(index))
+            .collect::<Vec<_>>(),
+        [0, 0, 2, 3]
+    );
+    assert!(listing.check("PSIBLAST").is_ok());
+    assert_eq!(ArchiveListing::of_run(versions, true), listing);
+    assert_eq!(
+        &ArchiveListing::of_run(versions, false),
+        ArchiveListing::own()
+    );
+    let own = ArchiveListing::own();
+    assert!(own.others().is_empty() && own.listed(5) == 5 && own.check("PSIBLAST").is_ok());
+    // Two trees: the listing's refusal, raised by `check` in the words of each application.
+    let tpg_v2 = believed(vec![ParsedSeqId::Tpg(crate::seqid::model::TextseqId {
+        accession: Some(b"LOCUSV".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    })]);
+    let refused = archive_listed(&[Some(&v3), Some(&tpg_v2), Some(&unversioned)]);
+    for program in ["PSIBLAST", "BLASTN"] {
+        let error = refused.check(program).unwrap_err().to_string();
+        assert!(
+            error.contains("gb|LOCUSV|")
+                && error.contains("several subject records")
+                && error.contains("the archive (-outfmt 11)")
+                && error.ends_with(&format!("not supported by LOSAT's {program}")),
+            "{error}"
+        );
+    }
+    // A name alone that the run's handles decide (`archive_unsure`).
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let name = believed(vec![
+        text_id("lcl|AB12"),
+        name_alone(ParsedSeqId::Genbank, "AB12"),
+    ]);
+    let pir = believed(vec![text_id("pir|AB12|")]);
+    let error = archive_listed(&[Some(&name), Some(&pir)])
+        .check("PSIBLAST")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(crate::seqid::relation::UNSURE_FIND)
+            && error.contains("pir|AB12")
+            && error.ends_with("not supported by LOSAT's PSIBLAST"),
         "{error}"
     );
 }
@@ -7972,6 +8056,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
         refuse_weak_batches(
             &records,
             RecordLookups::PrefetchOff,
+            ArchiveListing::own(),
             earlier,
             batches
                 .into_iter()
@@ -8032,6 +8117,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
         refuse_weak_batches(
             &records,
             RecordLookups::Archive,
+            &archive_listed(&records),
             &mut RecordHits::default(),
             batches
                 .into_iter()
@@ -8062,6 +8148,7 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
                 refuse_weak_batches(
                     records,
                     RecordLookups::PrefetchOff,
+                    ArchiveListing::own(),
                     &mut earlier,
                     [(one_by_one, SeqAlignReads::of_report(subject))],
                     "deltablast",
@@ -8160,7 +8247,10 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
         let batches = batches
             .into_iter()
             .map(|(one_by_one, reads, pssm)| (one_by_one, SeqAlignReads::of_report(reads), pssm));
-        refuse_weak_reads(records, lookups, true, earlier, batches, "PSIBLAST")
+        let listing = archive_listed(records);
+        refuse_weak_reads(
+            records, lookups, &listing, true, earlier, batches, "PSIBLAST",
+        )
     };
     let mut none = RecordHits::default();
     let off = Some(RecordLookups::PrefetchOff);
@@ -8264,6 +8354,7 @@ fn the_archive_refuses_the_reads_around_it() {
             refuse_weak_reads(
                 records,
                 Some(RecordLookups::Archive),
+                &archive_listed(records),
                 true,
                 earlier,
                 batches,
@@ -8275,7 +8366,7 @@ fn the_archive_refuses_the_reads_around_it() {
         refuse_after(records, &mut RecordHits::default(), batches)
     };
     let family = [Some(&emb_y), Some(&middle), Some(&gb_y)];
-    assert_eq!(archive_listed(&family, "PSIBLAST").unwrap(), [0, 1, 0]);
+    assert_eq!(listed_all(&family, "PSIBLAST").unwrap(), [0, 1, 0]);
     // A PSSM after the archive: its read of `gb||LOCUSY` (listed as `emb||LOCUSY`) is refused,
     // whatever the batch and the reads before it; those of records listed as themselves are not.
     assert!(refuse(&family, vec![(true, vec![], vec![0, 1])]).is_ok());
@@ -8313,14 +8404,14 @@ fn the_archive_refuses_the_reads_around_it() {
     // itself): NCBI's bytes where both are loaded or the first alone; where the second alone is,
     // the first finds it, after it.
     let a_shape = [Some(&pir_acc), Some(&pir_name)];
-    assert_eq!(archive_listed(&a_shape, "PSIBLAST").unwrap(), [0, 1]);
+    assert_eq!(listed_all(&a_shape, "PSIBLAST").unwrap(), [0, 1]);
     assert!(refuse(&a_shape, vec![(false, vec![0, 1], vec![])]).is_ok());
     assert!(refuse(&a_shape, vec![(false, vec![0], vec![])]).is_ok());
     assert!(refuse(&a_shape, vec![(false, vec![1], vec![])]).is_err());
     // x.ps.i1.B.pm (`pir||ABCD` first, `archive_listed` lists `pir|ABCD|` as it): refused where
     // `pir|ABCD|` is loaded; not where `pir||ABCD` alone is, which it finds before it.
     let b_shape = [Some(&pir_name), Some(&pir_acc)];
-    assert_eq!(archive_listed(&b_shape, "PSIBLAST").unwrap(), [0, 0]);
+    assert_eq!(listed_all(&b_shape, "PSIBLAST").unwrap(), [0, 0]);
     assert!(refuse(&b_shape, vec![(false, vec![0, 1], vec![])]).is_err());
     assert!(refuse(&b_shape, vec![(false, vec![1], vec![])]).is_err());
     assert!(refuse(&b_shape, vec![(false, vec![0], vec![])]).is_ok());
@@ -8378,14 +8469,18 @@ fn the_archive_refuses_the_reads_around_it() {
             .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads)))
     };
     let archive = RecordLookups::Archive;
-    assert!(refuse_weak_batches(&b_shape, archive, &mut run, batches(vec![]), "BLASTN").is_ok());
+    let listing = archive_listed(&b_shape);
+    let run_batches = |run: &mut RecordHits, batches| {
+        refuse_weak_batches(&b_shape, archive, &listing, run, batches, "BLASTN")
+    };
+    assert!(run_batches(&mut run, batches(vec![])).is_ok());
     assert!(!run.archived);
     let first = batches(vec![(true, vec![0, 1])]);
-    assert!(refuse_weak_batches(&b_shape, archive, &mut run, first, "BLASTN").is_ok());
+    assert!(run_batches(&mut run, first).is_ok());
     assert!(run.archived);
     run.add([0, 1]);
     let later = batches(vec![(false, vec![1])]);
-    assert!(refuse_weak_batches(&b_shape, archive, &mut run, later, "BLASTN").is_ok());
+    assert!(run_batches(&mut run, later).is_ok());
     // The same two queries as two batches of one call: each batch's archive follows the loads of
     // the batches before it and its own, not those of the later batches (line DBID s7dl fix 5,
     // D2: x.ps.i1.VU.A.pm, where NCBI lists `pir||ABCD` for both in both archives, was written
@@ -8482,7 +8577,7 @@ fn the_archive_refuses_the_reads_around_it() {
         believed(vec![gb("LOCUSV", 3)]),
     );
     let versions = [Some(&v2), Some(&unversioned), Some(&v3)];
-    assert_eq!(archive_listed(&versions, "PSIBLAST").unwrap(), [0, 0, 2]);
+    assert_eq!(listed_all(&versions, "PSIBLAST").unwrap(), [0, 0, 2]);
     assert!(refuse(&versions, vec![(true, vec![], vec![])]).is_ok());
     assert!(refuse(&versions, vec![(false, vec![0, 1, 2], vec![])]).is_err());
     assert!(refuse(&versions, vec![(false, vec![0, 2], vec![])]).is_err());
@@ -8508,11 +8603,12 @@ fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
     let emb_n = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSN")]);
     let gb_n = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSN")]);
     let records = [Some(&emb_n), Some(&gb_n)];
-    assert_eq!(archive_listed(&records, "BLASTN").unwrap(), [0, 0]);
+    assert_eq!(listed_all(&records, "BLASTN").unwrap(), [0, 0]);
     let refuse = |earlier: &mut RecordHits, batches: Vec<(bool, Vec<usize>)>| {
         refuse_weak_batches(
             &records,
             RecordLookups::Archive,
+            &archive_listed(&records),
             earlier,
             batches
                 .into_iter()
@@ -8575,12 +8671,13 @@ fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
     let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
     // s_pB.fa: `pir||ABCD`, then `pir|ABCD|`, which `archive_listed` lists as `pir||ABCD`.
     let b_shape = [Some(&pir_name), Some(&pir_acc)];
-    assert_eq!(archive_listed(&b_shape, "DELTABLAST").unwrap(), [0, 0]);
+    assert_eq!(listed_all(&b_shape, "DELTABLAST").unwrap(), [0, 0]);
     // A result's call that prefetches `loads`, then holds them as `prefetch_call` does.
     let call = |run: &mut RecordHits, archive_written: bool, loads: Vec<usize>| {
         let checked = refuse_weak_reads(
             &b_shape,
             Some(RecordLookups::Archive),
+            &archive_listed(&b_shape),
             archive_written,
             run,
             [(

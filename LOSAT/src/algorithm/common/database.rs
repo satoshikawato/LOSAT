@@ -14275,7 +14275,7 @@ impl TaxdbPrinter<'_> {
     }
 
     /// Whether the `Hit` of a subject named `names` asks the taxonomy database (`at_names`).
-    fn asks(names: &crate::report::blast_xml::subjects::SubjectNames) -> bool {
+    pub(crate) fn asks(names: &crate::report::blast_xml::subjects::SubjectNames) -> bool {
         use crate::report::blast_xml::HitTaxonomy;
         if names.descriptions.is_empty() {
             return names.taxid != 0;

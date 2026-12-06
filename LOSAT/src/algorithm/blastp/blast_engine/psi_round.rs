@@ -2509,28 +2509,76 @@ struct RoundEnds<'a> {
     xml_fails_at_end: bool,
 }
 
-/// The loads of the held report's `Hit`s of `held` in `database`'s walk at the rounds' epilog,
-/// checked as a call's (`BlastpDatabase::check_held_in`), with the epilog's reads, and the
-/// exception of the first whose load throws, which fails the report there: the one making of the
-/// domain database's (deltablast's `-show_domain_hits`) and of `-db`'s.
-fn epilog_held_loads(
-    database: &super::database::BlastpDatabase,
-    held: &crate::report::db_subject::HeldCarry,
-) -> Result<(
+/// What the epilog's walk gives the held report: its reads (`CallReads`), its loads, the
+/// exception of the first `Hit` whose load throws, which fails the report there, and the records
+/// that the loads give the `Hit`s where they differ from the ones that the calls of their reports
+/// wrote (`BlastpDatabase::check_held_in`, for the writer, `held_report::MadeForms`).
+type EpilogLoads = (
     crate::report::db_subject::CallReads,
     crate::report::db_subject::HitLoads,
     Option<crate::ncbi_exception::NcbiException>,
-)> {
+    Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+);
+
+/// The loads of the held report's `Hit`s of `held` in `database`'s walk at the rounds' epilog,
+/// checked as a call's (`BlastpDatabase::check_held_in`, with `making` where the records that
+/// the loads give are made: `-db`'s walk, `epilog_made_loads`), with the epilog's reads, the
+/// exception of the first whose load throws and the made records (`EpilogLoads`): the one making
+/// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
+/// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
+/// (`CallReads::held_found`).
+fn epilog_held_loads(
+    database: &super::database::BlastpDatabase,
+    held: &crate::report::db_subject::HeldCarry,
+    making: Option<&super::database::HeldMaking<'_>>,
+) -> Result<EpilogLoads> {
     let call = crate::report::db_subject::CallReads {
         held: true,
         epilog: true,
         held_in: held.hits.clone(),
+        held_found: making
+            .map(|making| {
+                making
+                    .arrival
+                    .iter()
+                    .map(|find| (find.at, find.place))
+                    .collect()
+            })
+            .unwrap_or_default(),
         ..Default::default()
     };
     let loads = database.held_loads((0, None), 0, (held.run, &call));
-    database.check_held_in(&call.held_in, &loads, None, None)?;
+    let records = database.check_held_in(&call.held_in, &loads, None, making)?;
     let failure = loads.held_failure().cloned();
-    Ok((call, loads, failure))
+    Ok((call, loads, failure, records))
+}
+
+/// `epilog_held_loads` of `-db`'s walk, with what the run's formats read of the records that the
+/// loads give (`HeldMaking`, as a call's, `report_prep::held_made_records`; no query of a call is
+/// in the scope) and the `Hit`s whose Seq-align id the epilog's scope finds as a query
+/// (`report_prep::epilog_finds`).
+fn epilog_made_loads(
+    args: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+    database: &super::database::BlastpDatabase,
+    held: &crate::report::db_subject::HeldCarry,
+) -> Result<EpilogLoads> {
+    let plans = super::BlastpReport::read_plans(
+        &super::call_setup::requested_reports(args, outputs)?.0,
+        args,
+    );
+    let (reads, words, tables) = super::report_prep::subject_reads(&plans);
+    let writers = super::BlastpReport::found_writers(args, &plans, None);
+    let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
+    let making = super::database::HeldMaking {
+        reads,
+        words,
+        tables,
+        writers: &writers,
+        seen: Default::default(),
+        arrival: &arrival,
+    };
+    epilog_held_loads(database, held, Some(&making))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -2571,14 +2619,15 @@ fn write_round_epilogs(
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
     let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
         Some(side) if !ends.domain_held.hits.is_empty() => {
-            epilog_held_loads(side.database(), ends.domain_held)?.2
+            epilog_held_loads(side.database(), ends.domain_held, None)?.2
         }
         _ => None,
     };
-    let (held_failure, held_arrival, held_made) = match subject_source.database() {
-        _ if domain_failure.is_some() => (domain_failure, None, None),
+    let (held_failure, held_arrival, held_made, made_records) = match subject_source.database() {
+        _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
         Some(database) if !ends.held.hits.is_empty() => {
-            let (call, loads, failure) = epilog_held_loads(database, ends.held)?;
+            let (call, loads, failure, records) =
+                epilog_made_loads(args, outputs, database, ends.held)?;
             let made = loads.made().first().cloned();
             let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {
@@ -2592,13 +2641,13 @@ fn write_round_epilogs(
                             crate::report::db_subject::HeldKey::Key(_) => None,
                         })
                         .collect();
-                    Some(database.held_arrival(made, &hits, None, &Default::default())?)
+                    Some(database.held_arrival(made, &hits, None, &call.held_found)?)
                 }
                 None => None,
             };
-            (failure, arrival, made)
+            (failure, arrival, made, records)
         }
-        _ => (None, None, None),
+        _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
@@ -2664,7 +2713,7 @@ fn write_round_epilogs(
                     super::report_write::write_xml2_round_end(
                         args,
                         (kind, params),
-                        (carry, kept, held_made.as_ref()),
+                        (carry, kept, held_made.as_ref(), &made_records),
                         (
                             held_failure.as_ref(),
                             held_arrival.as_ref().filter(|_| format_index == 0),

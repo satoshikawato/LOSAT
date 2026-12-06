@@ -1142,9 +1142,11 @@ pub(super) fn blastp_xml2_run(
 /// The end of psiblast's XML2 or JSON document of kind `kind` after the last round of its last
 /// query (`PrintEpilog`): the held report of that query's rounds (the state that the rounds'
 /// calls handed on, `carry`, `Xml2Carries`, and the `Search`es that they kept, `kept`,
-/// `HeldCarries::take_kept`, made with the epilog's answers `made` of `-db`'s walk: the domain
-/// sections' `Hit`s write their kept records, which the domain database's walk checked, and none
-/// of the `-db` `Hit`s loads where a domain section's `Hit` threw, `made` `None` with `failure`),
+/// `HeldCarries::take_kept`, made with the epilog's answers `made` of `-db`'s walk and the
+/// records `made_records` that its loads give the `Hit`s where they differ from the kept ones,
+/// `held_report::MadeForms`: the domain sections' `Hit`s write their kept records, which the
+/// domain database's walk checked, and none of the `-db` `Hit`s loads where a domain section's
+/// `Hit` threw, `made` `None` with `failure`),
 /// which fails with `failure` where a `Hit` of it threw there (`HitLoads::held_failure`), then the
 /// document's end, with the
 /// posts of the held report on the run's diagnostics (`write_document_end`). `params` is the
@@ -1155,10 +1157,11 @@ pub(super) fn write_xml2_round_end(
         crate::report::blast_xml2::Xml2Kind,
         crate::report::blast_xml2::Xml2Run,
     ),
-    (carry, kept, made): (
+    (carry, kept, made, made_records): (
         crate::report::blast_xml2::Xml2Carry,
         Vec<crate::algorithm::blastp::held_report::HeldSearch>,
         Option<&crate::report::db_subject::HeldMade>,
+        &[crate::algorithm::blastp::held_report::MadeRecord],
     ),
     (failure, arrival): (
         Option<&crate::ncbi_exception::NcbiException>,
@@ -1192,7 +1195,10 @@ pub(super) fn write_xml2_round_end(
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),
-                (&held_report::KeptRecords(&held_report::NoForms), &kept),
+                (
+                    &held_report::KeptRecords(&held_report::MadeForms(made_records)),
+                    &kept,
+                ),
                 match made {
                     Some(made) => Some((held_report::HeldOf::Db, made)),
                     None if failure.is_some() => None,
@@ -1201,8 +1207,10 @@ pub(super) fn write_xml2_round_end(
                 head.flags,
                 &mut buf,
                 |hit, _, made| {
-                    // The epilog posts no lookups of a made form's names (`HeldRecords::form`).
-                    if made.is_some() && hit.text.is_some() {
+                    // The epilog posts no lookups of a made form's names (`HeldRecords::form`):
+                    // LOSAT does not write the posts of names that ask the taxonomy database
+                    // there; a found query's names (`HeldRecord::Found`) ask nothing.
+                    if made.is_some_and(crate::algorithm::common::database::TaxdbPrinter::asks) {
                         anyhow::bail!(
                             "LOSAT internal error: the held report's Hit of database sequence {} \
                              writes another record at the epilog",

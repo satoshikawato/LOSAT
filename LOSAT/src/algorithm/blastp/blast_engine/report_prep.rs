@@ -1773,6 +1773,39 @@ fn arrival_finds<'p>(
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562
+// NCBI makes the held report at `PrintEpilog`, after the last query's `ResetScopeHistory`: the
+// formatter's scope then holds no query of FASTA input, and the PSSM's query of `-in_pssm`, which
+// psiblast added to it once, outside that loop.
+/// The `Hit`s of the held report that the rounds' epilog makes (`held_in`, `HeldCarry::hits`)
+/// whose Seq-align id the epilog's scope finds as a query: the PSSM's query of `-in_pssm` (`psi`;
+/// `PsiSearch::query_scope`, the scope's one query, and its record; several finds are LOSAT's
+/// refusal, `MadeRecord::of_found`), none for FASTA input. The epilog's report is made at `at` 0
+/// (`HeldMade::at`: the number of its reports).
+pub(super) fn epilog_finds<'p>(
+    psi: Option<&'p crate::algorithm::pssm_search::PsiSearch>,
+    held_in: &[crate::report::db_subject::HeldHit],
+) -> Vec<database::ArrivalFind<'p>> {
+    let Some(psi) = psi else {
+        return Vec::new();
+    };
+    let scope = psi.query_scope();
+    held_in
+        .iter()
+        .enumerate()
+        .filter_map(|(place, hit)| {
+            let found = scope.found(hit.subject.as_deref()?.reported_keys())?;
+            let query = matches!(found, crate::seqid::relation::Found::Query { item: 0, .. })
+                .then(|| crate::report::query_bioseq::QueryRecordRef::of(psi.query()));
+            Some(database::ArrivalFind {
+                at: 0,
+                place,
+                query,
+            })
+        })
+        .collect()
+}
+
 /// The records that the loads of the `Hit`s that the calls before handed on give where the call
 /// makes their report, where they differ from the ones that the calls of their reports wrote, and
 /// those of the queries that the scope there finds for them (`arrival`, `arrival_finds`)
@@ -1913,7 +1946,7 @@ fn call_hit_loads(
 /// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
 /// (`BioseqReads`), the ids that a table prints (`PrintedIds`) and what the tables read of a
 /// holder besides its record (`HolderTables`).
-fn subject_reads(
+pub(super) fn subject_reads(
     format_plans: &[BlastpReport],
 ) -> (
     crate::report::db_subject::BioseqReads,

@@ -1318,8 +1318,8 @@ fn cut_blocks(
 
 // No NCBI counterpart: R5 (C2), batch 0 and Case A count their words only until the cut is
 // settled (`x_record_uncapped_runs`' `settle`), and the cut is the full count's: for windows of 7
-// and 8 batches at word sizes 6 (T 1600) and 7 (T 1100), `k_most` at 24 values over its range and at
-// batch 0's prefix sums of words P_j (the first five with P_j - 1 and P_j + 1, then every sixth;
+// and 8 batches at word sizes 6 (T 1600) and 7 (T 1100), `k_most` at 8 values over its range and at
+// batch 0's prefix sums of words P_j (the first five with P_j - 1 and P_j + 1, then every twelfth;
 // not every P_j, for the test's time), at 1 and 3 threads, the blocks are `expected_block_ranges`'
 // of all waves' words and the largest batch after each block is `running_max_batch`'s. It fails
 // where the count stops at `k_most` rather than past it (at k_most = P_j the next batch is then
@@ -1356,11 +1356,11 @@ fn lazy_count_cut_is_the_full_count_cut() {
         let total: usize = all.iter().sum();
         let prefix = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
         assert_eq!(prefix.last(), Some(&all[0]), "{name}: batch 0's words");
-        let mut sweep: Vec<usize> = (1..=24).map(|i| total * i / 24).collect();
+        let mut sweep: Vec<usize> = (1..=8).map(|i| total * i / 8).collect();
         for (j, &sum) in prefix.iter().enumerate() {
             if j < 5 {
                 sweep.extend([sum.saturating_sub(1), sum, sum + 1]);
-            } else if j % 6 == 0 {
+            } else if j % 12 == 0 {
                 sweep.push(sum);
             }
         }

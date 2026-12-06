@@ -4893,10 +4893,10 @@ pub(crate) fn refuse_display_id_of_a_query(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
 /// The ranks among `ranks` (a query's description table) whose display ids
 /// [`refuse_display_ids_of_queries`] still asks of the scope, where the pairwise report (outfmt 0)
-/// writes a found query's record or title (line RG item X7-3, `report::pairwise::FoundRecords`):
-/// a rank without such a record (`shown`, by rank), or one that `refused` keeps refused (an
-/// anchored table, outfmt 1 to 4, also shows the line, or the subject's loads give another
-/// sequence, line DBID hr2dl D-6). Each written record is checked as a shown title
+/// and the query-anchored formats (outfmt 1 to 4, whose description tables are its) write a found
+/// query's record or title (line RG item X7-3, `report::pairwise::FoundRecords`): a rank without
+/// such a record (`shown`, by rank), or one that `refused` keeps refused (the subject's loads give
+/// another sequence, line DBID hr2dl D-6). Each written record is checked as a shown title
 /// ([`check_shown_parsed_subject`], `protein` for a protein query, `oid_of` a rank's OID: NCBI
 /// crashes on a title of punctuation). The one filter of BLASTP's and BLASTN's.
 pub(crate) fn pairwise_unshown_ranks<R>(

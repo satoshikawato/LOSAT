@@ -801,7 +801,10 @@ OUT_PSSM_NAMES = [
 ]
 # `/proc/net/../fd/1` (the CLI's standard output where V-ABI runs it: `/proc/net/..` is `/proc/self`, and fd 1 is the
 # pipe of `spawnSync`) is not here: NCBI 2.17.0 writes the PSSM to that pipe and completes (status 0), and so do the
-# CLI and LOSAT Web, so it is no failure; `run_start_tests.rs` has its run.
+# CLI and LOSAT Web, so it is no failure. LOSAT Web reads the name as its standard output
+# (`run_files_tests.rs` `a_receiver_reads_an_output_name_as_the_command_line_on_linux`), and a PSSM file of a
+# standard stream is appended to the run's file of that stream (`run_files_tests.rs`
+# `a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream`); no V-ABI case runs it.
 
 
 def out_pssm_names() -> list[dict]:

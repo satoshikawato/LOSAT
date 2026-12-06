@@ -3516,7 +3516,11 @@ impl ScopeWalk {
     /// or another sequence's) and the line by which it was loaded ([`NO_LINE`] where LOSAT does
     /// not know it); `None` where it gives none, or where two walks give two sequences.
     fn load_place(&mut self, subject: &ParsedSubject) -> (HitLoad, Option<(DbSequence, u32)>) {
+        let dbg_cached = subject.id_handle().and_then(|h| self.cached(h));
         let resolved = self.resolve(subject, true);
+        if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+            eprintln!("DBG load {} resolved={:?} cached_before={:?} batch={:?} in_record={} keeps={} other={} clock={} start={}", String::from_utf8_lossy(&subject.alignment_fasta()), resolved, dbg_cached, self.batch, self.in_record, self.keeps_scope, self.other.is_some(), self.ids.clock, self.batch_start);
+        }
         let place = match resolved {
             Some(Resolved::Blob(sequence, _, line)) => Some((sequence, line)),
             _ => None,
@@ -9687,6 +9691,9 @@ impl HitLoads {
             // The `Hit`'s load here gives the holder that the writers write
             // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
             // `BlastpDatabase::check_held_in`).
+            if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+                eprintln!("DBG make_held at={at} hit={hit:?} epilog={} later={} dropped={}", call.epilog, call.later, call.dropped);
+            }
             let exception = match walk.load(subject) {
                 HitLoad::Shown(shown) => {
                     match hit {
@@ -9770,7 +9777,13 @@ impl HitLoads {
             let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
+            if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+                eprintln!("DBG hand_held_on hit={hit:?} dropped={}", call.dropped);
+            }
             let load = made.load(subject);
+            if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+                eprintln!("DBG   -> {load:?}");
+            }
             let exception = match load {
                 HitLoad::Throws => subject.lookup_throws(),
                 _ => None,

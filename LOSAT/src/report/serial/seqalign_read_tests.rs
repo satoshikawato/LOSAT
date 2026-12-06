@@ -630,10 +630,10 @@ fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
 
 // A Dense-seg's starts read back from its pair Dense-seg, as the reader keeps them: `Int4`
 // starts (-1, 0, 2^31 - 1) as their own bits, without a side list; starts past `Int4` (a BLAST
-// archive's subject row: 2^31, 2^32 - 2, 2^32 - 1, 2^32 + 15, 5e9) each at its value, those that
-// 32 bits do not hold through the side list; a list of values (`Value::List`) as the numbers. The
-// cells are made with their exact room (`PairDenseg::of_cells`) and the first segment's strands
-// read in place.
+// archive's subject row: 2^31, 2^32 - 2, 2^32 - 1, 2^32 + 15, 5e9, 2^33 + 5) each at its value,
+// those that 32 bits do not hold through the side list; a list of values (`Value::List`) as the
+// numbers. The cells are made with their exact room (`PairDenseg::of_cells`) and the first
+// segment's strands read in place.
 #[test]
 fn a_pair_dense_seg_reads_a_dense_segs_starts_as_the_reader_keeps_them() {
     use crate::core::subject_pos::NARROW_ESCAPE;
@@ -682,26 +682,33 @@ fn a_pair_dense_seg_reads_a_dense_segs_starts_as_the_reader_keeps_them() {
         P32 + 15,
         20,
         FIVE_E9,
+        30,
+        (1 << 33) + 5,
     ];
-    let mut align = denseg_align(5, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0", "1, 2, 3, 4, 5", "");
+    let mut align = denseg_align(
+        6,
+        "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0",
+        "1, 2, 3, 4, 5, 6",
+        "",
+    );
     *dense_seg_starts(&mut align) = Value::Ints(starts.to_vec());
     let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
     let ds = read[0].pair_dense_seg().unwrap();
-    assert_eq!(ds.numseg(), 5);
+    assert_eq!(ds.numseg(), 6);
     assert_eq!(ds.starts().collect::<Vec<_>>(), starts);
     assert_eq!(
-        (0..10).map(|cell| ds.start(cell)).collect::<Vec<_>>(),
+        (0..12).map(|cell| ds.start(cell)).collect::<Vec<_>>(),
         starts
     );
     assert_eq!(
-        (0..10)
+        (0..12)
             .map(|cell| ds.stored_starts().get(cell))
             .collect::<Vec<_>>(),
         starts
     );
-    assert_eq!(ds.cells.len(), 15);
+    assert_eq!(ds.cells.len(), 18);
     assert_eq!(
-        ds.cells[..10],
+        ds.cells[..12],
         [
             0,
             1 << 31,
@@ -712,11 +719,13 @@ fn a_pair_dense_seg_reads_a_dense_segs_starts_as_the_reader_keeps_them() {
             NARROW_NONE,
             NARROW_ESCAPE,
             20,
+            NARROW_ESCAPE,
+            30,
             NARROW_ESCAPE
         ]
     );
-    assert_eq!(ds.lens(), [1, 2, 3, 4, 5]);
+    assert_eq!(ds.lens(), [1, 2, 3, 4, 5, 6]);
     assert_eq!(ds.strands, [Strand::Plus, Strand::Plus]);
     assert!(!ds.first_minus);
-    assert_eq!(read[0].seq_range(&ds, 1), (1 << 31, FIVE_E9 as u64 + 4));
+    assert_eq!(read[0].seq_range(&ds, 1), (1 << 31, (1 << 33) + 5 + 5));
 }

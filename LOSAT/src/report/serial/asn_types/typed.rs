@@ -121,7 +121,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let read = self.class_members(members, read);
         let pos = self.pop(read)?;
         for member in &members[pos..] {
-            self.expected_member(member)?;
+            self.missing_member(member, false)?;
         }
         self.inp.end_class()
     }
@@ -135,7 +135,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         read: &mut impl FnMut(&mut Self, usize, u16) -> R<()>,
     ) -> R<usize> {
         let mut pos = 0;
-        while let Some(index) = self.member_begin(members, pos)? {
+        while let Some(index) = self.member_begin(members, pos, false)? {
             let member = &members[index];
             debug_assert!(
                 member.flags & DELAYED == 0,
@@ -219,6 +219,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         match self.inp.begin_variant(variants) {
             Ok(index) => {
                 self.set_member(&variants[index]);
+                self.note_resolved(variants[index].ty);
                 Ok(index)
             }
             Err(fail) => {
@@ -264,6 +265,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let Kind::List { element, set, refs } = type_info(ty).kind else {
             unreachable!("{} is a SEQUENCE OF or SET OF", type_info(ty).name())
         };
+        self.note_value(ty);
         self.list_begin(element, set)?;
         let result = self.elements(element, refs, read);
         self.list_end(element, result)
@@ -408,6 +410,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         let list_names = self.names_begin(variants[index].ty)?;
         let (element, set, _) = Self::nest_list(ty, variants, index);
+        self.note_value(variants[index].ty);
         self.list_begin(element, set)?;
         self.nest.push(NestLevel {
             variant: index as u16,

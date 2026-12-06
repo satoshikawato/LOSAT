@@ -1001,3 +1001,215 @@ fn a_bad_char_below_the_first_level_posts_ncbi_s_trace() {
     let trace = "Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.set.release";
     assert_eq!(posts, [bad_char(trace, 0x1, 9, "a\u{1}b")]);
 }
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1606-1646
+// First-level archive OPTIONAL|REF members and refs:true lists accept `:Type` prefixes (matching
+// the expected ASN.1 type, without adding an extra frame to Bad-char traces) and `NULL`, while
+// rejecting wrong `:Type` names, `@N` object references, and `NULL` on mandatory REF members.
+#[test]
+fn first_level_pointers_type_prefixes_and_nulls() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+
+    // `:Type` prefixes across optional/ref members and list elements read identically to plain ONE.
+    let typed = text
+        .replacen(
+            "algorithm-options {\n        {",
+            "algorithm-options {\n        :Blast4-parameter {",
+            1,
+        )
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "id {\n              local str \"Query_1\"",
+            "id {\n              :Seq-id local str \"Query_1\"",
+            1,
+        )
+        .replacen(
+            "descr {\n              user {",
+            "descr {\n              :Seqdesc user {",
+            1,
+        )
+        .replacen("seq-data ncbieaa \"", "seq-data :Seq-data ncbieaa \"", 1)
+        .replacen(
+            "alignments {\n      {",
+            "alignments {\n      :Seq-align {",
+            1,
+        )
+        .replacen("score {\n          {", "score {\n          :Score {", 1)
+        .replacen("id str \"score\",", "id :Object-id str \"score\",", 1);
+    assert_eq!(read_all(typed.as_bytes()).len(), 1);
+
+    // Wrong known `:Type` on a `Seq-entry` list element and `@1` reference fail reading.
+    let wrong_type = text.replacen(
+        "seq-set {\n          seq {",
+        "seq-set {\n          :Bioseq seq {",
+        1,
+    );
+    assert!(read_all(wrong_type.as_bytes()).is_empty());
+    let at_ref = text.replacen("seq-set {\n          seq {", "seq-set {\n          @1,", 1);
+    assert!(read_all(at_ref.as_bytes()).is_empty());
+
+    // Mandatory REF member (`Bioseq.inst`) does not accept `:Seq-inst` or `NULL`.
+    let mandatory_typed = text.replacen("inst {\n", "inst :Seq-inst {\n", 1);
+    assert!(read_all(mandatory_typed.as_bytes()).is_empty());
+
+    // `NULL` on optional REF members (`Bioseq-set.descr`, `format-options`, `Score.id`,
+    // `Bioseq.descr`, `Seq-inst.seq-data`, `algorithm-options`, `results.alignments`) is accepted.
+    let opt_null = br#"Blast4-archive ::= {
+  request {
+    body queue-search {
+      program "blastp",
+      service "rpsblast",
+      queries bioseq-set {
+        descr NULL,
+        seq-set {
+          seq {
+            id { pdb { mol "1ABC", rel NULL } },
+            descr NULL,
+            inst { repr raw, mol aa, length 10, seq-data NULL }
+          }
+        }
+      },
+      subject database "Cdd",
+      algorithm-options NULL,
+      format-options NULL
+    }
+  },
+  results {
+    alignments NULL
+  }
+}
+"#;
+    let archives = read_all(opt_null);
+    assert_eq!(archives.len(), 1);
+    let archive = archives[0].as_ref().unwrap();
+    let RequestBody::QueueSearch(search) = &archive.body else {
+        panic!("queue-search");
+    };
+    assert!(!search.has_algorithm_options);
+    assert!(archive.results.alignments.is_none());
+    assert!(archive.results.masks.is_none());
+
+    // `results.masks` is a plain `SEQUENCE OF` (`OPTIONAL`, not `REF`), so `masks NULL` fails.
+    let masks_null = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "alignments NULL",
+        "alignments NULL,\n    masks NULL",
+        1,
+    );
+    assert!(read_all(masks_null.as_bytes()).is_empty());
+
+    // `PDB-seq-id.rel :Date` also reads cleanly.
+    let pdb_typed = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "rel NULL",
+        "rel :Date str \"2026\"",
+        1,
+    );
+    assert_eq!(read_all(pdb_typed.as_bytes()).len(), 1);
+
+    // `NULL` in `algorithm-options` before MatrixName sets `ParamValue::NullElement`; after both
+    // MatrixName and EvalueThreshold it is ignored.
+    let ao_before = text.replacen(
+        "algorithm-options {\n        {",
+        "algorithm-options {\n        NULL,\n        {",
+        1,
+    );
+    let archives = read_all(ao_before.as_bytes());
+    assert_eq!(archives.len(), 1);
+    let RequestBody::QueueSearch(search) = &archives[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(matches!(search.matrix_name, Some(ParamValue::NullElement)));
+    assert!(matches!(
+        search.evalue_threshold,
+        Some(ParamValue::NullElement)
+    ));
+
+    // `:Type` prefix does not add an extra frame to Bad-char 803.7 trace.
+    let typed_bc = text
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "              title \"",
+            "              :Seqdesc title \"\x01",
+            1,
+        );
+    let (_, posts) = read_with_posts(typed_bc.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].starts_with(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.seq.descr.E.title"
+        ),
+        "{:?}",
+        posts[0]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-252
+// `:Type` of another type than the declared one: NCBI's `ReadPointer` reads the value as that
+// class when its process has built the class, posts what it posts in it and stops at
+// "incompatible member type", and stops at "class not found" otherwise; rpsbproc 0.5.1 ends the
+// input at either (exit status 0). LOSAT keeps NCBI's registry of the classes built so far (the
+// classes of the values read, and of the members read or passed absent), and reads or stops as
+// NCBI does.
+#[test]
+fn pointers_to_a_value_of_another_type() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let descr = |value: &str| {
+        let anchor = "            descr {\n              user {";
+        let with = format!("            descr {{\n              {value},\n              user {{");
+        text.replacen(anchor, &with, 1)
+    };
+    let query = "seq-set.E.seq";
+    let posted = |input: String, trace: &str| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(archives.is_empty(), "{trace}: {archives:?}");
+        assert_eq!(posts.len(), 1, "{trace}: {posts:?}");
+        let head = format!(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.{query}.{trace}\n"
+        );
+        assert!(posts[0].starts_with(&head), "{trace}: {:?}", posts[0]);
+    };
+    let silent = |input: String| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(
+            archives.is_empty() && posts.is_empty(),
+            "{archives:?} {posts:?}"
+        );
+    };
+
+    // A `Seq-id` (the query's id was read before it) where a `Seqdesc` belongs.
+    posted(descr(":Seq-id local str \"a\x01b\""), "descr.E.local.str");
+    silent(descr(":Seq-id local str \"ab\""));
+    // The enclosing `Seq-descr`, and the `Bioseq-set` that holds the query.
+    posted(descr(":Seq-descr { title \"a\x01b\" }"), "descr.E.E.title");
+    posted(
+        descr(":Bioseq-set { release \"a\x01b\" }"),
+        "descr.E.release",
+    );
+    // A name that the archive's types do not reach.
+    silent(descr(":Nope local str \"a\x01b\""));
+    // A `Dbtag`, which no value read so far holds: NCBI's registry has its class once the
+    // `Bioseq-set` that holds the query passed its absent OPTIONAL `coll`.
+    posted(descr(":Dbtag { db \"a\x01b\", tag id 1 }"), "descr.E.db");
+    silent(descr(":Dbtag { db \"ab\", tag id 1 }"));
+
+    // `PDB-seq-id.rel`, a `Date`.
+    let id = |rel: &str| {
+        text.replacen(
+            "            id {\n              local str \"Query_1\"\n            },",
+            &format!("            id {{\n              pdb {{ mol \"1ABC\", rel {rel} }}\n            }},"),
+            1,
+        )
+    };
+    posted(id(":Seq-id local str \"a\x01b\""), "id.E.pdb.rel.local.str");
+    silent(id(":Nope str \"2026\""));
+}

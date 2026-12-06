@@ -58,6 +58,7 @@ fn refusals_of_translated_hits() {
                 segs: Segs::Std(Box::new(StdAlign {
                     query_id,
                     hit_id,
+                    null_hit_id: false,
                     segs: vec![StdPair {
                         query: StdLoc::Int {
                             from,
@@ -76,6 +77,7 @@ fn refusals_of_translated_hits() {
                 bit_score: Some(40.5),
                 num_ident: None,
                 score_of_other_type: None,
+                null_score: false,
             };
             match process_blast_results(&mut entries(), &[align], &data) {
                 Ok(queries) => Ok(queries[0]

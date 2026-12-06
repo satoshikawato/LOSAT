@@ -99,6 +99,7 @@ fn the_ascii_pssm_letters_are_defined_for_ncbistdaa_residues_only() {
         object: file_pssm,
         computed: false,
         valid: true,
+        ascii_refusal: None,
     };
     let error = written_back_refusal(&file, &request(false, true)).unwrap_err();
     assert!(error.to_string().contains("memory it never set"), "{error}");
@@ -176,6 +177,7 @@ fn rounds_input_keeps_the_id_and_refuses_what_ncbi_writes_otherwise() {
             object,
             computed,
             valid: true,
+            ascii_refusal: None,
         }
     };
     let refusal = |input: InPssmRounds| input.refuse_written_back().map(|()| input);
@@ -247,6 +249,22 @@ fn rounds_input_keeps_the_id_and_refuses_what_ncbi_writes_otherwise() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("informationContent"), "{error}");
+    // A query that NCBI's set-up stops at, with a value that NCBI's ASCII PSSM reads before that
+    // error and LOSAT refuses (`InPssmFile::ascii_refusal`; line WQA D48, review r3 M1): the ASCII
+    // PSSM is refused before any file, the ASN.1 PSSM is written back.
+    let at_set_up = || {
+        let mut stopped = file(vec![], false, true);
+        stopped.ascii_refusal = Some("the ASCII PSSM's refusal".to_string());
+        stopped
+    };
+    let error = refusal(rounds_input(at_set_up(), &request(true, true)))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "the ASCII PSSM's refusal");
+    assert!(refusal(rounds_input(at_set_up(), &request(true, false)))
+        .unwrap()
+        .object
+        .is_some());
 }
 
 // The review of PS5b, N1 and S1: a longer `weightedResFreqsPerPos` is read as NCBI's

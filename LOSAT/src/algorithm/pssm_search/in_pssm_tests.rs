@@ -1164,6 +1164,64 @@ fn a_ratios_only_pssm_stops_at_its_scores_on_a_residue_without_a_code() {
     assert!(stop.after_request() && !stop.after_round_files());
 }
 
+// Line WQA D48, review r3 M1: a nucleotide query (`mol` dna) is NCBI's query set-up error, which a
+// PSSM with scores meets after the request and round 1's files (`PssmQueryStop::Setup`), whatever
+// the query's coding, letters or Seq-inst: NCBI's search reads none of them (LOSAT stopped an
+// iupacna coding, missing letters and a virtual Seq-inst at the PSSM's scores before). psiblast's
+// ASCII PSSM of round 1 reads the coding and the letters before that error: LOSAT refuses that
+// file (`InPssmFile::ascii_refusal`), not the run.
+#[test]
+fn a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values() {
+    use crate::algorithm::pssm_search::PssmQueryStop;
+    use crate::report::serial::pssm::SeqInst;
+    let cases: [(fn(&mut SeqInst), Option<&str>); 4] = [
+        (
+            |inst: &mut SeqInst| inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30])),
+            Some("whose Seq-data is iupacna"),
+        ),
+        (
+            |inst: &mut SeqInst| inst.seq_data = None,
+            Some("whose letters are missing"),
+        ),
+        (|inst: &mut SeqInst| inst.repr = ("virtual", 1), None),
+        (|_: &mut SeqInst| {}, None),
+    ];
+    for (change, ascii) in cases {
+        let mut pssm = rnd();
+        let inst = &mut pssm
+            .pssm
+            .query
+            .as_mut()
+            .and_then(SeqEntry::seq_mut)
+            .unwrap()
+            .inst;
+        assert_eq!(inst.mol, ("aa", 3));
+        inst.mol = ("dna", 1);
+        change(inst);
+        let (search, file) = psi_search_and_object(pssm, PssmReader::PSIBLAST).unwrap();
+        assert_eq!(
+            search.stop_before_search(false, true),
+            Some(PssmQueryStop::Setup(StopError::Engine(
+                "Nucleotide Bioseq specified in program which expects protein query".to_string()
+            ))),
+            "{ascii:?}"
+        );
+        assert!(file.valid, "{ascii:?}");
+        match ascii {
+            Some(what) => assert!(
+                file.ascii_refusal.as_deref().is_some_and(|refusal| {
+                    refusal.starts_with(
+                        "an ASCII PSSM (-out_ascii_pssm) before NCBI BLAST+'s query set-up error",
+                    ) && refusal.contains(what)
+                }),
+                "{:?}",
+                file.ascii_refusal
+            ),
+            None => assert_eq!(file.ascii_refusal, None),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:530-547,566-569 (cited at `query_residues`) and c++/src/objtools/align_format/tabular.cpp:996-1022
 // (cited at `recount_shown_identities`): NCBI searches lower-case iupacaa as its capitals and
 // its reports read the Bioseq's own letters (`PsiSearch::bioseq_letters`); a query that NCBI

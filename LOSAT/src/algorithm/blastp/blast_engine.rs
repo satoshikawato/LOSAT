@@ -6769,8 +6769,11 @@ fn psiblast_check_subject_letters(subjects: &[FastaRecord]) -> Result<()> {
 /// Karlin-Altschul parameters, `psiblast_stop_at_invalid_query`), else LOSAT's refusal of a request
 /// whose write NCBI stops in with its exception (`PssmQueryStop::RequestRefused`, exit status 1),
 /// else the PSSM engine's error for the scores of a PSSM of frequency ratios only (or LOSAT's
-/// refusal of scores that the engine does not make, `StopError::Refused`). The first three
-/// write no request (`QueryBatches::stop_batch` cleared); the last stops after the request
+/// refusal of a value that NCBI reads first there, `StopError::Refused`), else the query
+/// set-up's error that `CPsiBlast::Run` starts with (or LOSAT's refusal of a value that only the
+/// search or its reports read), which comes after round 1 wrote the input PSSM's files
+/// (`PssmQueryStop::Setup`, `after_round_files`: `psi_round` writes them first). The first three
+/// write no request (`QueryBatches::stop_batch` cleared); the last two stop after the request
 /// (`stop_batch`: the PSSM query's batch), as NCBI's `SaveSearchStrategy` comes before `CPsiBlast`
 /// (psiblast_app.cpp:340; the local rounds make `CPsiBlast` later, psiblast_app.cpp:239).
 ///

@@ -155,6 +155,22 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
     reader::gap_line_size(line, 0, &mut |_| Ok(())).ok()
 }
 
+/// The whole record's letters before a `-query_loc` cut (`letters`), and, for a query whose ids
+/// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
+/// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which
+/// NCBI's FASTA reader masks for `-lcase_masking` while the scope finds the earlier record's
+/// Bioseq (`FastaRecord::archive_lowercase_runs`). Held behind `Option<Arc<UncutSource>>` on
+/// `RecordSource` so `RecordSource` stays three droppable fields and 48 bytes and drops via
+/// `Arc::drop_slow`, keeping `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct UncutSource {
+    /// The whole record's letters (or, for a repeated query with deflines, the earlier record's).
+    pub letters: Vec<u8>,
+    /// The lower-case runs `[from, to]` of the record's own letters where `letters` holds an
+    /// earlier record's (`None` for every other record).
+    pub own_runs: Option<Vec<(i32, i32)>>,
+}
+
 /// The parts of a record that only the BLAST archive writes.
 ///
 /// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, and the
@@ -163,19 +179,55 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
 pub struct RecordSource {
     /// The defline line as read, with its `>`, without its line end (empty when not kept).
     pub defline: Vec<u8>,
-    /// The record's letters before a cut to a range (`FastaRecord::cut`).
-    pub uncut: Option<Vec<u8>>,
+    /// The record's letters before a cut to a range (`FastaRecord::cut`), and any repeated-query
+    /// own lower-case runs (`UncutSource`).
+    pub uncut: Option<std::sync::Arc<UncutSource>>,
     /// The Seq-ids `-parse_deflines` read (`believed`).
     pub believed: Option<std::sync::Arc<believed::BelievedIds>>,
     /// The start of the letters after a cut to a range, in the record.
-    pub cut_from: usize,
+    pub cut_from: u32,
     /// The length of the record before a cut to a range (0 for a record that no range cut);
-    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. A plain
-    /// `usize` keeps the source in glibc's 80-byte chunks.
-    pub uncut_length: usize,
+    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. 32 bits
+    /// hold every record LOSAT reads (`MAX_RECORD_LETTERS`, NCBI's `TSeqPos`).
+    pub uncut_length: u32,
 }
 
+// A record source stays in glibc's 64-byte chunks (48 bytes and the chunk header) with three
+// droppable fields so `Option<Box<RecordSource>>` drops stay inline in `FastaRecord`.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<RecordSource>() <= 48);
+
 impl RecordSource {
+    /// The whole record's letters kept before a cut (or an earlier record's for a repeated query).
+    #[inline]
+    pub fn uncut_letters(&self) -> Option<&[u8]> {
+        self.uncut.as_deref().map(|uncut| uncut.letters.as_slice())
+    }
+
+    /// The lower-case runs `[from, to]` of the record's own letters where `uncut` holds an
+    /// earlier record's letters (`UncutSource::own_runs`), `None` for every other record.
+    #[inline]
+    pub fn own_runs(&self) -> Option<&[(i32, i32)]> {
+        self.uncut.as_deref()?.own_runs.as_deref()
+    }
+
+    /// Store the whole record's letters (`letters`) without repeated-query own runs.
+    pub fn set_uncut(&mut self, letters: Vec<u8>) {
+        self.uncut = Some(std::sync::Arc::new(UncutSource {
+            letters,
+            own_runs: None,
+        }));
+    }
+
+    /// Store an earlier record's letters (`letters`) together with the repeated query's own
+    /// lower-case runs (`own_runs`).
+    pub fn set_repeat_uncut(&mut self, letters: Vec<u8>, own_runs: Vec<(i32, i32)>) {
+        self.uncut = Some(std::sync::Arc::new(UncutSource {
+            letters,
+            own_runs: Some(own_runs),
+        }));
+    }
+
     /// The source of a part of the record (a chunk of a split query): all of it but the whole
     /// letters, which only the archive's Bioseq of the record reads.
     pub fn without_uncut(&self) -> Box<Self> {
@@ -314,15 +366,15 @@ impl FastaRecord {
             source: self.source.as_ref().map(|source| {
                 Box::new(RecordSource {
                     defline: source.defline.clone(),
-                    uncut: Some(
-                        source
-                            .uncut
-                            .clone()
-                            .unwrap_or_else(|| self.sequence.clone()),
-                    ),
+                    uncut: Some(source.uncut.clone().unwrap_or_else(|| {
+                        std::sync::Arc::new(UncutSource {
+                            letters: self.sequence.clone(),
+                            own_runs: None,
+                        })
+                    })),
                     believed: source.believed.clone(),
-                    cut_from: source.cut_from + from,
-                    uncut_length: source.uncut_length.max(self.sequence.len()),
+                    cut_from: source.cut_from + from as u32,
+                    uncut_length: source.uncut_length.max(self.sequence.len() as u32),
                 })
             }),
         }
@@ -341,8 +393,21 @@ impl FastaRecord {
     pub fn archive_letters(&self) -> &[u8] {
         self.source
             .as_ref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
             .unwrap_or(&self.sequence)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
+    // the record's own lower-case letters)
+    /// The lower-case runs `[from, to]` of the record's own letters (whole record, record
+    /// coordinates), as NCBI's FASTA reader makes the `-lcase_masking` mask that the archive's and
+    /// the search strategy's `LCaseMask` hold: those of `archive_letters`, also for a query whose
+    /// view holds an earlier record's letters (`RecordSource::own_runs`).
+    pub fn archive_lowercase_runs(&self) -> Vec<(i32, i32)> {
+        match self.source.as_ref().and_then(|source| source.own_runs()) {
+            Some(runs) => runs.to_vec(),
+            None => crate::algorithm::common::masks::lowercase_runs(self.archive_letters()),
+        }
     }
 
     /// The record `cut` makes, in place: the letters before `from` and from `to_exclusive` on are
@@ -350,9 +415,14 @@ impl FastaRecord {
     /// keeps its source for outfmt 11 keeps the whole letters there first, as `cut` does.
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize) {
         if let Some(source) = self.source.as_mut() {
-            source.uncut.get_or_insert_with(|| self.sequence.clone());
-            source.uncut_length = source.uncut_length.max(self.sequence.len());
-            source.cut_from += from;
+            source.uncut.get_or_insert_with(|| {
+                std::sync::Arc::new(UncutSource {
+                    letters: self.sequence.clone(),
+                    own_runs: None,
+                })
+            });
+            source.uncut_length = source.uncut_length.max(self.sequence.len() as u32);
+            source.cut_from += from as u32;
         }
         self.sequence.truncate(to_exclusive);
         self.sequence.drain(..from);

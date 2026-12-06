@@ -407,7 +407,7 @@ fn ncbis_unit_test_pssms_are_read_or_refused() {
 // (`PsiSearch::stop_before_search`).
 #[test]
 fn the_request_holds_the_pssm_as_read_and_the_engines_errors_come_in_order() {
-    use crate::algorithm::pssm_search::PssmQueryStop;
+    use crate::algorithm::pssm_search::{PssmQueryStop, ScoresError};
     let read = |name: &str| {
         crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(name)).unwrap()
     };
@@ -433,9 +433,9 @@ fn the_request_holds_the_pssm_as_read_and_the_engines_errors_come_in_order() {
     let (search, file) = psi_search_and_object(as_read.clone(), reader("BLOSUM45", true)).unwrap();
     assert_eq!(*search.request_pssm().unwrap(), as_read);
     assert!(!file.valid);
-    let scores = PssmQueryStop::Scores(
+    let scores = PssmQueryStop::Scores(ScoresError::Engine(
         "Gap existence and extension values of 11 and 1 not supported for BLOSUM45".to_string(),
-    );
+    ));
     assert_eq!(search.stop_before_search(true, true), Some(scores.clone()));
     assert_eq!(search.stop_before_search(false, true), Some(scores));
     assert_eq!(
@@ -517,6 +517,72 @@ fn a_request_that_ncbis_write_stops_in_is_kept_for_the_writer_that_throws_there(
         .is_some_and(|request| !request.throws));
     assert!(search.searches(true, true));
     assert!(search.writes_round_files(true, true));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340 (`SaveSearchStrategy`, then the
+// rounds' `CPsiBlast`, whose `CPsiBlastImpl` computes the scores, psiblast_impl.cpp:58-67)
+// A PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (2^(s/2) of
+// BLOSUM62's row M) is LOSAT's refusal where NCBI computes the scores, after the search strategy's
+// request, not as it is read: with a request that NCBI's stream throws in (NCBI 2.17.0 probes
+// u2.m.s, u2.m.s11 of line WQA D48: status 255, the request's bytes, no round file) the run
+// ends there as NCBI's; with one it writes whole, the refusal follows the request (NCBI does not
+// finish: probe u2.mok.6, no output in 60 s).
+#[test]
+fn a_pssm_without_scaled_scores_is_refused_after_the_request() {
+    use crate::algorithm::pssm_search::{PssmQueryStop, ScoresError};
+    let reader = |strategy| PssmReader {
+        strategy,
+        ..PssmReader::PSIBLAST
+    };
+    let refusal = "a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error) is not supported by LOSAT's PSIBLAST";
+    for (name, throws) in [
+        ("pssm/ps9_xml_dl_ovf_unscaled.xml", true),
+        ("pssm/ps9_xml_dl_id7_unscaled.xml", false),
+    ] {
+        let pssm = crate::blastinput::pssm_text::read_pssm_xml(&fixture(name))
+            .result
+            .unwrap();
+        let (search, file) = psi_search_and_object(pssm.clone(), reader(true))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            !file.valid && file.object.pssm.final_data.is_none(),
+            "{name}"
+        );
+        assert_eq!(
+            search.scores_error,
+            Some(ScoresError::Refused(refusal.to_string())),
+            "{name}"
+        );
+        let stop = search.stop_before_search(true, true).unwrap();
+        assert!(stop.after_request() && !stop.after_round_files(), "{name}");
+        assert_eq!(stop.error().to_string(), refusal, "{name}");
+        // The request holds the PSSM as read; NCBI's stream throws in it or writes it whole.
+        assert!(
+            search
+                .request
+                .as_ref()
+                .is_some_and(|request| *request.pssm == pssm && request.throws == throws),
+            "{name}"
+        );
+        assert!(!search.searches(true, true), "{name}");
+        assert!(!search.writes_round_files(true, true), "{name}");
+        // `-subject` with the strategy: "Remote PSI-BL2SEQ" first; without the strategy, the
+        // refusal alone.
+        assert_eq!(
+            search.stop_before_search(true, false),
+            Some(PssmQueryStop::Bl2seq),
+            "{name}"
+        );
+        let (search, _) = psi_search_and_object(pssm, reader(false)).unwrap();
+        assert!(search.request.is_none(), "{name}");
+        assert_eq!(
+            search.stop_before_search(false, true),
+            Some(PssmQueryStop::Scores(ScoresError::Refused(
+                refusal.to_string()
+            ))),
+            "{name}"
+        );
+    }
 }
 
 // A PSSM of frequency ratios only (the tk PSSM without its scores) gets NCBI's engine's
@@ -1035,8 +1101,10 @@ fn a_ratios_only_pssm_stops_at_its_scores_on_a_residue_without_a_code() {
     .unwrap();
     let search = psi_search_of(pssm).unwrap();
     assert_eq!(
-        search.scores_error.as_deref(),
-        Some("Warning: Invalid residues found at positions 5 ")
+        search.scores_error,
+        Some(ScoresError::Engine(
+            "Warning: Invalid residues found at positions 5 ".to_string()
+        ))
     );
     assert!(search.setup_error.is_none());
     let stop = search.stop_before_search(false, true).unwrap();
@@ -1313,16 +1381,16 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
     };
     let (search, file) = with_length(None).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        search.scores_error.as_deref(),
-        Some(missing_length.as_str())
+        search.scores_error,
+        Some(ScoresError::Engine(missing_length.clone()))
     );
     assert!(search.setup_error.is_none());
     assert!(!file.valid);
     for length in [29, 31, 32, 60, 255, 1000, 65_536] {
         let (search, file) = with_length(Some(length)).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            search.scores_error.as_deref(),
-            Some(RATIOS_COLUMNS_ERROR),
+            search.scores_error,
+            Some(ScoresError::Engine(RATIOS_COLUMNS_ERROR.to_string())),
             "{length}"
         );
         assert!(!file.valid, "{length}");
@@ -1441,7 +1509,9 @@ fn ratios_only_pssm_records_search_gap_costs_and_orders_allx_error_first() {
     .unwrap();
     assert!(!file_allx.valid);
     assert_eq!(
-        search_allx.scores_error.as_deref(),
-        Some(crate::report::query_warnings::INVALID_QUERY_MESSAGE)
+        search_allx.scores_error,
+        Some(ScoresError::Engine(
+            crate::report::query_warnings::INVALID_QUERY_MESSAGE.to_string()
+        ))
     );
 }

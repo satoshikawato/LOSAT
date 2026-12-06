@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::{bail, Result};
 
 use super::rows::QueryPssm;
-use super::{PsiSearch, PssmQueryRequest, PssmStats};
+use super::{PsiSearch, PssmQueryRequest, PssmStats, ScoresError};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::pssm_text::PssmReadError;
 use crate::config::ScoringMatrix;
@@ -742,7 +742,7 @@ pub(crate) fn psi_search_and_object_of(
         invalid_residues
     };
     let (mut scores_error, setup_error) = if ratios_only {
-        (query_error, None)
+        (query_error.map(ScoresError::Engine), None)
     } else {
         (None, query_error)
     };
@@ -923,7 +923,7 @@ pub(crate) fn psi_search_and_object_of(
         ));
     }
     if ratios_length_error {
-        scores_error = Some(RATIOS_COLUMNS_ERROR.to_string());
+        scores_error = Some(ScoresError::Engine(RATIOS_COLUMNS_ERROR.to_string()));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:240-261
     // NCBI only asserts the sizes (its release build reads or writes past the matrix): LOSAT
@@ -1040,8 +1040,9 @@ pub(crate) fn psi_search_and_object_of(
                 computed = Some(gapped);
             }
             // The engine's error, raised by `CPsiBlastImpl`'s constructor after the outfmt 0
-            // prolog and after the search strategy's request (`PsiSearch::stop_before_search`).
-            Err(engine_error) => scores_error = Some(engine_error),
+            // prolog and after the search strategy's request, or LOSAT's refusal there
+            // (`PsiSearch::stop_before_search`).
+            Err(error) => scores_error = Some(error),
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:110-112
@@ -1209,7 +1210,13 @@ pub(crate) fn refuse_annot_defline(search: &PsiSearch, outfmt: i32, program: &st
 /// NCBI's first score-block error (`engine_score_block`: the ungapped invalid-query error for an
 /// all-X query, otherwise the gap-costs error; `CBlastException` "BLAST engine error" when the
 /// search is made); a matrix NCBI does not know or IDENTITY is the options' error that follows the
-/// reading (`validate_protein_options`).
+/// reading (`validate_protein_options`). Frequency ratios from which the engine makes no scaled
+/// scores are LOSAT's refusal (`ScoresError::Refused`): NCBI BLAST+ 2.17.0 does not finish there
+/// (line WQA D48, probe u2.mok.6: no output in 60 s) or stops with an error. Like the engine's
+/// error, the refusal stops the run where `CPsiBlastImpl` computes the scores, after the search
+/// strategy's request (`PsiSearch::stop_before_search`), not as the PSSM is read: a request
+/// whose write NCBI's stream throws in ends the run with NCBI's exception first (probes u2.m.s,
+/// u2.m.s11: status 255, no round file).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:466-485
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:521-578
@@ -1217,7 +1224,8 @@ fn scores_from_freq_ratios(
     letters: &[u8],
     freq_ratios: &[[f64; BLASTAA_SIZE]],
     reader: PssmReader<'_>,
-) -> Result<std::result::Result<(Vec<[i32; BLASTAA_SIZE]>, crate::core::psi::KarlinBlk), String>> {
+) -> Result<std::result::Result<(Vec<[i32; BLASTAA_SIZE]>, crate::core::psi::KarlinBlk), ScoresError>>
+{
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-520
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2783-2790
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3531-3562
@@ -1238,18 +1246,22 @@ fn scores_from_freq_ratios(
         // IDENTITY has no frequency ratios; psiblast and tblastn -in_pssm refuse it in
         // `validate_protein_options` after reading the PSSM.
         Ok((matrix, None)) => {
-            return Ok(Err(format!(
+            return Ok(Err(ScoresError::Engine(format!(
                 "{} is not a supported matrix",
                 matrix.ncbi_name()
-            )));
+            ))));
         }
-        Err(message) => return Ok(Err(message)),
+        Err(message) => return Ok(Err(ScoresError::Engine(message))),
     };
-    crate::core::psi::pssm_from_freq_ratios(&query, freq_ratios, &sbp)
-        .map(Ok)
-        .map_err(|_| {
-            reader.refuse("a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error)")
-        })
+    Ok(
+        crate::core::psi::pssm_from_freq_ratios(&query, freq_ratios, &sbp).map_err(|_| {
+            ScoresError::Refused(
+                reader
+                    .refuse("a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error)")
+                    .to_string(),
+            )
+        }),
+    )
 }
 
 /// `GetScores` or `GetFreqRatios` + the copy of `PsiBlastSetupScoreBlock`:

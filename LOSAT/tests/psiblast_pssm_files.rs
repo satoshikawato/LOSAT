@@ -1449,7 +1449,10 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_file
 // informationContent comes without weightedResFreqsPerPos (`ps9_xml_dl_ovf_info.xml`) or whose
 // query has the letter 0x1C, which NCBIstdaa lacks (`ps9_xml_dl_ovf_undef.xml`); `-out_pssm` and
 // `-outfmt 11` of a PSSM of frequency ratios only (all 0: the engine takes the matrix's scores)
-// without params.rpsdbparams (`ps9_xml_dl_ovf_ratios.xml`). The request throws before round 1
+// without params.rpsdbparams (`ps9_xml_dl_ovf_ratios.xml`). NCBI 2.17.0 (probes u2.m.s, u2.m.s11
+// of I-D48u2): the same with frequency ratios from which NCBI's PSSM engine makes no scaled scores
+// (`ps9_xml_dl_ovf_unscaled.xml`), which LOSAT refuses where NCBI computes the scores, after the
+// request (`ScoresError::Refused`). The request throws before round 1 and before the scores
 // (`PsiSearch::writes_round_files`, `PsiSearch::searches`): every row has the bytes of row
 // `db.xml.ps.dl_ovf.strat` (status 255, the request's 420 bytes, no round file), with `-outfmt 11`
 // NCBI's error archive of tblastn's row `db.xml.tbn.dl_ovf.strat.file11` (the same bytes: the
@@ -1459,7 +1462,7 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_file
 fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_write_back() {
     let (_base, dir, home) = scratch("strat_no_round_files");
     let (file, ascii, asn) = (dir.join("s.asn"), dir.join("a.txt"), dir.join("p.asn"));
-    let rows: [(&str, &[&str], Vec<u8>); 5] = [
+    let rows: [(&str, &[&str], Vec<u8>); 7] = [
         (
             "ps9_xml_dl_ovf_info.xml",
             &["-out_ascii_pssm", path(&ascii)],
@@ -1483,6 +1486,16 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
         (
             "ps9_xml_dl_ovf_ratios.xml",
             &["-outfmt", "11"],
+            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+        ),
+        (
+            "ps9_xml_dl_ovf_unscaled.xml",
+            &["-out_pssm", path(&asn)],
+            ncbi_out("db.xml.ps.dl_ovf.strat"),
+        ),
+        (
+            "ps9_xml_dl_ovf_unscaled.xml",
+            &["-out_pssm", path(&asn), "-outfmt", "11"],
             temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
         ),
     ];
@@ -1515,6 +1528,45 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
         );
         assert_eq!(names(&dir), ["s.asn"], "{pssm} {args:?}");
     }
+}
+
+// NCBI 2.17.0 (probe mok.s of I-D48v, line WQA D48, 2026-12-07; capped at 60 s): the PSSM of
+// `a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_write_back`'s rows
+// `ps9_xml_dl_ovf_unscaled.xml` without the overflow (`ps9_xml_dl_id7_unscaled.xml`): NCBI writes
+// the whole request, then does not finish (its PSSM engine makes no scaled scores of the
+// frequency ratios). LOSAT writes NCBI's request (`db.xml.ps.dl_id7_unscaled.strat.asn`), then
+// refuses the PSSM where NCBI computes the scores (`ScoresError::Refused`), after the outfmt 0
+// prolog (the prolog of row `db.xml.ps.dl_ovf.strat`), status 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_without_scaled_scores_is_refused_after_the_request_ncbi_writes() {
+    let (_base, dir, home) = scratch("strat_unscaled");
+    let file = dir.join("s.asn");
+    let output = losat_psiblast(&home)
+        .args(["-db", "tests/db_search/paja"])
+        .args([
+            "-in_pssm",
+            "tests/fixtures/pssm/ps9_xml_dl_id7_unscaled.xml",
+        ])
+        .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+        .output()
+        .expect("run LOSAT CLI");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error) is not supported by LOSAT's PSIBLAST\n"
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.ps.dl_id7_unscaled.strat.asn")
+    );
+    assert_eq!(names(&dir), ["s.asn"]);
 }
 
 // NCBI 2.17.0 (probe B.full11 of I-D48u, line WQA D48, 2026-12-06: the row of

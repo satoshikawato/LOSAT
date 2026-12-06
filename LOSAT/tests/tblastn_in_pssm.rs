@@ -209,4 +209,46 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
             );
         }
     }
+    // NCBI 2.17.0 (probes tbn.m.s, tbn.mok.s of I-D48v, 2026-12-07; capped at 60 s): a PSSM of
+    // frequency ratios from which NCBI's PSSM engine makes no scaled scores, which LOSAT refuses
+    // where NCBI computes the scores, after the request (`ScoresError::Refused`): with the
+    // overflow the request throws first (the bytes of the first row); without it NCBI writes the
+    // whole request (`db.xml.tbn.dl_id7_unscaled.strat.asn`) and does not finish, and LOSAT's run
+    // ends with its refusal after the prolog and that request, status 1.
+    let unscaled = |pssm: &str| {
+        std::fs::remove_file(&file).ok();
+        losat_tblastn()
+            .args(["-db", "tests/db_search/tslice", "-in_pssm", pssm])
+            .args(["-num_threads", "1", "-export_search_strategy", target])
+            .output()
+            .expect("run LOSAT CLI")
+    };
+    let output = unscaled("tests/fixtures/pssm/ps9_xml_dl_ovf_unscaled.xml");
+    assert_eq!(output.status.code(), Some(255));
+    assert_eq!(
+        output.stdout,
+        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
+    );
+    assert_eq!(
+        output.stderr,
+        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.err"))
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.ps.dl_ovf.strat.asn")
+    );
+    let output = unscaled("tests/fixtures/pssm/ps9_xml_dl_id7_unscaled.xml");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.stdout,
+        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error) is not supported by LOSAT's TBLASTN\n"
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.tbn.dl_id7_unscaled.strat.asn")
+    );
 }

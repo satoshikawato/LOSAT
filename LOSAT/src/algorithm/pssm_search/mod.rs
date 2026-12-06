@@ -103,10 +103,11 @@ pub struct PsiSearch {
     pub(crate) query_ids: Vec<crate::seqid::ParsedSeqId>,
     /// `CPsiBlastValidate::Pssm`'s error (`in_pssm::validation_error`).
     pub(crate) validation_error: Option<String>,
-    /// The PSSM engine's error for the scores of a PSSM of frequency ratios only
-    /// (`PsiBlastComputePssmScores` in `CPsiBlastImpl`'s constructor; `in_pssm::psi_search_and_object`),
-    /// which comes after the search strategy's request (`PssmQueryStop::Scores`).
-    pub(crate) scores_error: Option<String>,
+    /// What stops the scores of a PSSM of frequency ratios only (`PsiBlastComputePssmScores` in
+    /// `CPsiBlastImpl`'s constructor; `in_pssm::psi_search_and_object`): the PSSM engine's error,
+    /// or LOSAT's refusal of a PSSM from which the engine makes no scaled scores. Either comes
+    /// after the search strategy's request (`PssmQueryStop::Scores`).
+    pub(crate) scores_error: Option<ScoresError>,
     /// The error of the query set-up of the PSSM's search (`SetupQueries_OMF`: the query's invalid
     /// residues, `in_pssm::query_residues`), which NCBI raises in `CPsiBlast::Run` after the search
     /// strategy's request and, in psiblast, after round 1's PSSM files (`PssmQueryStop::Setup`). A
@@ -203,6 +204,23 @@ pub(crate) fn pssm_request_written(strategy: bool, database: bool) -> bool {
     strategy && database
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340 (c++/src/app/blast/tblastn_app.cpp:307,324)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:58-67
+/// What stops the scores of a PSSM of frequency ratios only, which `CPsiBlastImpl`'s constructor
+/// computes after `SaveSearchStrategy` wrote the search strategy's request
+/// (`PsiSearch::scores_error`, `PssmQueryStop::Scores`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ScoresError {
+    /// The PSSM engine's error: NCBI's engine error (exit status 3).
+    Engine(String),
+    /// LOSAT's refusal of a PSSM from which NCBI's PSSM engine makes no scaled scores, where
+    /// NCBI does not finish (`in_pssm::scores_from_freq_ratios`; exit status 1). It comes where
+    /// NCBI's run stops making what LOSAT makes, after the request: a request whose write NCBI's
+    /// stream throws in ends the run as NCBI's (NCBI BLAST+ 2.17.0, probes u2.m.s and u2.m.s11 of
+    /// line WQA D48), and one that NCBI writes is written as NCBI writes it.
+    Refused(String),
+}
+
 /// What stops a PSSM query's run before its search, after the outfmt 0 prolog, in NCBI's order
 /// (`PsiSearch::stop_before_search`): the search strategy's request of a run with `-subject`, NCBI's
 /// check of the PSSM, the write of the request (LOSAT's refusal), the PSSM engine's scores, then
@@ -219,10 +237,10 @@ pub(crate) enum PssmQueryStop {
     /// (`PsiSearch::request_refusal`), where `SaveSearchStrategy` starts it: after the prolog
     /// and NCBI's check of the PSSM, before the PSSM engine's scores; no request.
     RequestRefused(String),
-    /// The PSSM engine's error for the scores of a PSSM of frequency ratios only, in
-    /// `CPsiBlastImpl`'s constructor, after `SaveSearchStrategy` wrote the request: the engine
-    /// error, after the request (`after_request`).
-    Scores(String),
+    /// What stops the scores of a PSSM of frequency ratios only (`ScoresError`: the PSSM
+    /// engine's error, or LOSAT's refusal), in `CPsiBlastImpl`'s constructor, after
+    /// `SaveSearchStrategy` wrote the request (`after_request`).
+    Scores(ScoresError),
     /// The error of the query set-up (`PsiSearch::setup_error`), in `CPsiBlast::Run`: the engine
     /// error, after the request and after psiblast's round 1 wrote the input PSSM's files
     /// (`after_round_files`).
@@ -237,9 +255,10 @@ impl PssmQueryStop {
             PssmQueryStop::Bl2seq => {
                 crate::blastinput::app::options_error("Remote PSI-BL2SEQ is not supported")
             }
-            PssmQueryStop::RequestRefused(refusal) => anyhow::anyhow!("{refusal}"),
+            PssmQueryStop::RequestRefused(refusal)
+            | PssmQueryStop::Scores(ScoresError::Refused(refusal)) => anyhow::anyhow!("{refusal}"),
             PssmQueryStop::Invalid(message)
-            | PssmQueryStop::Scores(message)
+            | PssmQueryStop::Scores(ScoresError::Engine(message))
             | PssmQueryStop::Setup(message) => crate::blastinput::app::engine_error(message),
         }
     }
@@ -296,8 +315,9 @@ impl PsiSearch {
     /// it, and `CPsiBlastImpl` without one); then the write of a request that LOSAT refuses
     /// (`request_refusal`, made for a run that writes one); then the PSSM engine's scores of a
     /// PSSM of frequency ratios only, which `CPsiBlastImpl` computes after the request was
-    /// written; then the query set-up that `CPsiBlast::Run` starts with (`setup_error`). `None`
-    /// for a run that searches.
+    /// written (`scores_error`: the engine's error, or LOSAT's refusal of scores that the engine
+    /// does not make); then the query set-up that `CPsiBlast::Run` starts with (`setup_error`).
+    /// `None` for a run that searches.
     pub(crate) fn stop_before_search(
         &self,
         strategy: bool,
@@ -312,8 +332,8 @@ impl PsiSearch {
         if let Some(refusal) = &self.request_refusal {
             return Some(PssmQueryStop::RequestRefused(refusal.clone()));
         }
-        if let Some(message) = &self.scores_error {
-            return Some(PssmQueryStop::Scores(message.clone()));
+        if let Some(error) = &self.scores_error {
+            return Some(PssmQueryStop::Scores(error.clone()));
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-151
         // The search's first step (`CBlastPrelimSearch`'s set-up in `CPsiBlast::Run`) sets the

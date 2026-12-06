@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::Result;
+use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
@@ -2591,17 +2592,19 @@ fn other_query_rows<'r>(
                 .is_some_and(|_| queries[idx].nucleotide != protein),
         })
     };
-    let subjects = [subjects_of(false), subjects_of(true)];
-    let other = |entry: &QueryEntry<'_>| {
-        entry
-            .bioseq()
-            .map(|_| !entry.nucleotide)
-            .filter(|&protein| subjects[usize::from(!protein)])
+    // Whether a subject is of each molecule, asked once, by the first entry of the other one.
+    let mut subjects: [Option<bool>; 2] = [None; 2];
+    let mut other = |entry: &QueryEntry<'_>| {
+        let protein = entry.bioseq().map(|_| !entry.nucleotide)?;
+        let subject_protein = !protein;
+        (*subjects[usize::from(subject_protein)]
+            .get_or_insert_with(|| subjects_of(subject_protein)))
+        .then_some(protein)
     };
     if let Some(protein) = other(query) {
         other_rows.push((SeqKey::Query, protein));
     }
-    let mut seen = HashSet::new();
+    let mut seen = FxHashSet::default();
     for &key in hsp_queries {
         if let SeqKey::Row(row) = key {
             if seen.insert(row) {

@@ -1007,6 +1007,10 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
 const NO_BIOSEQ: u32 = u32::MAX;
 
+/// A query Bioseq's ids in NCBI's query vector and its result's (`QueryEntry::query_id`,
+/// `QueryEntry::result_id`), each with its own keys, as `ScopeBioseqs::new` asks them once.
+type AskedIds<'q> = [Option<(&'q ParsedSeqId, OwnKeys)>; 2];
+
 impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
     /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids`
@@ -1016,17 +1020,24 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// item U1d: `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq
     /// for both, whose names and letters are its own; of any other two Bioseqs of one id the scope
     /// finds the first added (`queries_holding`).
-    /// Each id's own keys are made once, for the lookup and the add; those of the query's ids in
-    /// NCBI's query vector and its result's (`QueryEntry::query_id`, `QueryEntry::result_id`) are
-    /// returned for their lookups after the adds (`new`).
-    fn add_query_bioseq(
+    /// Each id's own keys are made once, for the lookup and the add. Returns the query's ids in
+    /// NCBI's query vector and its result's (`QueryEntry::query_id`, `QueryEntry::result_id`;
+    /// none for a query location) with their own keys, asked once here for their lookups after
+    /// the adds (`new`): the keys that the add made, or made here for an id that a repeated
+    /// Bioseq does not add (64 bytes per query on a 64-bit target, freed when `new` returns).
+    fn add_query_bioseq<'q>(
         query_ids: &mut ScopeIndex,
-        queries: &[QueryEntry<'r>],
+        queries: &'q [QueryEntry<'r>],
         at: usize,
         bioseq: Bioseq<'r>,
-    ) -> [Option<OwnKeys>; 2] {
-        let asked = [queries[at].query_id(), queries[at].result_id()];
-        let mut made = [None; 2];
+    ) -> AskedIds<'q> {
+        let query = &queries[at];
+        let asked = if query.location.is_none() {
+            [query.query_id(), query.result_id()]
+        } else {
+            [None; 2]
+        };
+        let mut made: [Option<OwnKeys>; 2] = [None; 2];
         let mut keep = |id: &ParsedSeqId, own: OwnKeys| {
             for (asked, made) in asked.iter().zip(&mut made) {
                 if asked.is_some_and(|asked| std::ptr::eq(asked, id)) {
@@ -1035,24 +1046,29 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         };
         let mut ids = bioseq.ids();
-        let Some(first) = ids.next() else {
-            return made;
-        };
-        let first_own = OwnKeys::of(first);
-        keep(first, first_own);
-        let repeated = matches!(query_ids.finds_own(&first_own, first),
-            Some(Finds::One(earlier)) if queries[earlier]
-                .bioseq()
-                .is_some_and(|added| added.value().value == bioseq.value().value));
-        if !repeated {
-            query_ids.add_keys(at, first_own.keys(), first);
-            for id in ids {
-                let own = OwnKeys::of(id);
-                keep(id, own);
-                query_ids.add_keys(at, own.keys(), id);
+        if let Some(first) = ids.next() {
+            let first_own = OwnKeys::of(first);
+            keep(first, first_own);
+            let repeated = matches!(query_ids.finds_own(&first_own, first),
+                Some(Finds::One(earlier)) if queries[earlier]
+                    .bioseq()
+                    .is_some_and(|added| added.value().value == bioseq.value().value));
+            if !repeated {
+                query_ids.add_keys(at, first_own.keys(), first);
+                for id in ids {
+                    let own = OwnKeys::of(id);
+                    keep(id, own);
+                    query_ids.add_keys(at, own.keys(), id);
+                }
             }
         }
-        made
+        // An asked id that no add made keys for (of a repeated Bioseq) makes its own.
+        let [query_id, result_id] = asked;
+        let [query_own, result_own] = made;
+        [
+            query_id.map(|id| (id, query_own.unwrap_or_else(|| OwnKeys::of(id)))),
+            result_id.map(|id| (id, result_own.unwrap_or_else(|| OwnKeys::of(id)))),
+        ]
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:202-210
@@ -1067,8 +1083,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let mut query_ids = ScopeIndex::default();
         let mut row_ids = ScopeIndex::default();
         let mut query_of = FxHashMap::default();
-        // The own keys that the adds made of each query's ids that `bioseqs_found` asks.
-        let mut made: Vec<[Option<OwnKeys>; 2]> = vec![[None; 2]; queries.len()];
+        // Each query Bioseq's two ids that `bioseqs_found` asks, with the keys that the adds made.
+        let mut asked: Vec<AskedIds<'_>> = vec![[None; 2]; queries.len()];
         for (at, query) in queries.iter().enumerate() {
             if query.location.is_some() {
                 let sequence = query.scope_sequence();
@@ -1079,7 +1095,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
             match query.bioseq() {
                 Some(bioseq) => {
-                    made[at] = Self::add_query_bioseq(&mut query_ids, queries, at, bioseq);
+                    asked[at] = Self::add_query_bioseq(&mut query_ids, queries, at, bioseq);
                 }
                 None => {
                     for id in &query.located_ids {
@@ -1098,35 +1114,26 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             added_handles: OnceCell::new(),
             bioseqs_found: Vec::new(),
         };
-        // After every add: what the scope finds for each query Bioseq's two ids, by the keys
-        // made above (an id whose Bioseq repeats an earlier one, which adds none, makes its own).
-        let bioseqs_found = queries
-            .iter()
-            .zip(made)
-            .map(|(query, made)| {
-                if query.location.is_some() {
-                    return [NO_BIOSEQ; 2];
+        // After every add: what the scope finds for each query Bioseq's two ids asked above (none
+        // for a query location or a query without its Bioseq in the request).
+        let found = |asked: Option<(&ParsedSeqId, OwnKeys)>| {
+            asked.map_or(NO_BIOSEQ, |(id, own)| {
+                match scope.queries_holding_keys(&own, id) {
+                    Some(Finds::One(at)) => u32::try_from(at).expect("a query index fits in u32"),
+                    _ => NO_BIOSEQ,
                 }
-                let asked = [query.query_id(), query.result_id()];
-                let found = |which: usize| {
-                    asked[which].map_or(NO_BIOSEQ, |id| {
-                        let own = made[which].unwrap_or_else(|| OwnKeys::of(id));
-                        match scope.queries_holding_keys(&own, id) {
-                            Some(Finds::One(at)) => {
-                                u32::try_from(at).expect("a query index fits in u32")
-                            }
-                            _ => NO_BIOSEQ,
-                        }
-                    })
-                };
+            })
+        };
+        let bioseqs_found = asked
+            .into_iter()
+            .map(|asked| match asked {
                 // A Bioseq whose first id is its best id asks the one id once.
-                let first = found(0);
-                match asked {
-                    [Some(query_id), Some(result_id)] if std::ptr::eq(query_id, result_id) => {
-                        [first; 2]
-                    }
-                    _ => [first, found(1)],
+                [Some((query_id, _)), Some((result_id, _))]
+                    if std::ptr::eq(query_id, result_id) =>
+                {
+                    [found(asked[0]); 2]
                 }
+                [query_id, result_id] => [found(query_id), found(result_id)],
             })
             .collect();
         scope.bioseqs_found = bioseqs_found;

@@ -477,25 +477,45 @@ impl TextRun {
         }
     }
 
-    /// Calls `each` with the texts of the run, in order (one buffer, reused).
-    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+    /// The number of texts made (`for_each`, `text`): `len`, but for a run whose numbers would pass
+    /// `i64::MAX`, which stops there.
+    pub fn texts(&self) -> u64 {
         match self {
-            TextRun::One(text) => each(text),
+            TextRun::One(_) => 1,
+            TextRun::Numbered { first, count, .. } => {
+                let end = first.saturating_add(*count);
+                u64::try_from(i128::from(end) - i128::from(*first)).unwrap_or(0)
+            }
+        }
+    }
+
+    /// The text at `index` (below `texts`), made in `buffer` when the run is numbered.
+    pub fn text<'t>(&'t self, index: u64, buffer: &'t mut Vec<u8>) -> &'t [u8] {
+        match self {
+            TextRun::One(text) => text,
             TextRun::Numbered {
                 prefix,
                 first,
-                count,
                 digits,
+                ..
             } => {
                 use std::io::Write;
-                let mut text = Vec::with_capacity(prefix.len() + (*digits).max(20));
-                for number in *first..first.saturating_add(*count) {
-                    text.clear();
-                    text.extend_from_slice(prefix);
-                    write!(text, "{number:0digits$}").expect("a write to a Vec");
-                    each(&text);
-                }
+                // Below `texts`: below `first + count`, which `texts` keeps in i64.
+                let number = i64::try_from(i128::from(*first) + i128::from(index))
+                    .expect("an index below the run's texts");
+                buffer.clear();
+                buffer.extend_from_slice(prefix);
+                write!(buffer, "{number:0digits$}").expect("a write to a Vec");
+                buffer
             }
+        }
+    }
+
+    /// Calls `each` with the texts of the run, in order (one buffer, reused).
+    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+        let mut buffer = Vec::new();
+        for index in 0..self.texts() {
+            each(self.text(index, &mut buffer));
         }
     }
 }

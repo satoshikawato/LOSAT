@@ -3368,14 +3368,6 @@ fn run_in_pool(
     let query_records = query_runs.records;
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     let input = query_runs.input;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
-    // (`s_ReplaceLocalId`)
-    // The query ID of the tabular formats is the title's first word, or the local ID
-    // (`FastaRecord::shown_id`), as BLASTN's.
-    let query_ids: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.shown_id()))
-        .collect();
     let filtered_empty = match &subjects.shown {
         ShownSubjects::Database { database, .. } => database.filtered_empty(),
         ShownSubjects::Fasta { .. } => false,
@@ -3385,7 +3377,6 @@ fn run_in_pool(
         filtered_empty,
         args: &args,
         query_runs,
-        query_ids: &query_ids,
         subjects: &subjects.shown,
         numbers: &subjects.numbers,
         titles: std::cell::RefCell::new(DatabaseTitles::new()),
@@ -5181,7 +5172,6 @@ struct BatchReports<'a> {
     filtered_empty: bool,
     args: &'a TblastxArgs,
     query_runs: &'a QueryRuns<'a>,
-    query_ids: &'a [Arc<[u8]>],
     subjects: &'a ShownSubjects<'a>,
     numbers: &'a SubjectSetNumbers,
     /// `-db`: the stored titles of the batches' reported sequences (`run_in_pool`).
@@ -5285,6 +5275,15 @@ impl BatchReports<'_> {
         // NCBI's view of the queries where a batch holds a query read past its earlier record.
         let repeat_views = self.repeat_views.borrow();
         let queries = &repeat_views.as_deref().unwrap_or(self.query_runs.records)[reported.clone()];
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
+        // (`s_ReplaceLocalId`)
+        // The query ID of the tabular formats is the title's first word, or the local ID
+        // (`FastaRecord::shown_id`), as BLASTN's: that of the query as the reports show it, so a
+        // repeat's view shows its earlier record's (`query_batch::RepeatQuery`, line RG-KB item 7e).
+        let query_ids: Vec<Arc<[u8]>> = queries
+            .iter()
+            .map(|record| Arc::from(record.shown_id()))
+            .collect();
         // The queries' input and ranges, numbered from `first` as `done` (`report_stream`).
         let batch_input;
         let batch_runs;
@@ -5495,7 +5494,7 @@ impl BatchReports<'_> {
                 subjects,
                 subject_letters,
                 database,
-                query_ids: &self.query_ids[reported.clone()],
+                query_ids: &query_ids,
                 query_stats: &done.query_stats,
                 searched: &done.searched,
                 filtered_empty: self.filtered_empty,

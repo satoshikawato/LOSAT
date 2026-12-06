@@ -1,0 +1,3 @@
+# Rows db.kb7e.shown.rb.* (line RG-KB item 7e, review 1, 2026-12-06): rpsblast with -parse_deflines on tests/db_search/kb7e/shown_p.faa (a repeated Seq-id in one query batch) against the profile database tests/db_search/delta/deltatest, as the blastp row db.kb7e.shown.bp.0 (NCBI BLAST+ 2.17.0: `Query= AB000001.1 q one` for the repeat).
+row_id	program	kind	db	query	extra_args	outfmt	rc	stdout_sha256	stdout_bytes	stderr_sha256	covers	files	side_sha256
+db.kb7e.shown.rb.0	rpsblast	ncbi	tests/db_search/delta/deltatest	tests/db_search/kb7e/shown_p.faa	-parse_deflines	0	0	628fca75b6cd21be6748732a36e1d2545ef865eed142c7509e66303b3722a1ce	13118		RG-KB7e review 1 (2026-12-06): rpsblast shows `Query= AB000001.1 q one` for the repeat (blastp driver, same writers)

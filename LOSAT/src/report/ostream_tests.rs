@@ -1448,17 +1448,6 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
     };
     // A file that did not open: the first write, 4,016 bytes and the 80 it leaves (byte 4,096).
     let first = || vec![traced(4016, 80), BufferPiece::new(8904, 0)];
-    let mut diagnostics = Vec::new();
-    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-    let unopened = write_object_file(
-        Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
-        &doc,
-        first,
-        "psiblast",
-        false,
-        &mut posts,
-    );
-    assert_eq!(text(unopened.map(|_| ())), want(4096));
     // A device that takes nothing: the file's buffer holds the first two pieces (8,032 bytes) and
     // writes at the third, inside the byte block (byte 12,128).
     let third = || {
@@ -1470,12 +1459,24 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
             BufferPiece::new(1, 0),
         ]
     };
-    let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", false, &mut posts);
-    assert_eq!(text(opened.map(|_| ())), want(12_128));
-    // A write before NCBI's throw fails as without it.
-    let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", true, &mut posts);
-    assert_eq!(text(thrown.map(|_| ())), want(12_128));
-    drop(posts);
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let unopened = write_object_file(
+            Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+            &doc,
+            first,
+            "psiblast",
+            false,
+            &mut posts,
+        );
+        assert_eq!(text(unopened.map(|_| ())), want(4096));
+        let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", false, &mut posts);
+        assert_eq!(text(opened.map(|_| ())), want(12_128));
+        // A write before NCBI's throw fails as without it.
+        let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", true, &mut posts);
+        assert_eq!(text(thrown.map(|_| ())), want(12_128));
+    }
     assert!(diagnostics.is_empty());
     let side = write_side_document(&mut FailAt(0), &doc, third, true, Some("psiblast"), || None);
     assert_eq!(text(side), want(12_128));
@@ -1493,28 +1494,30 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
     let doc = b"PssmWithParameters ::= {}\n";
     let whole = || vec![BufferPiece::new(doc.len(), 0)];
     let mut diagnostics = Vec::new();
-    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-    let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", false, &mut posts);
-    assert!(!closed.unwrap());
-    drop(posts);
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", false, &mut posts);
+        assert!(!closed.unwrap());
+    }
     assert_eq!(
         diagnostics,
         close_failure_posts("psiblast", doc.len()).concat()
     );
     let mut diagnostics = Vec::new();
-    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-    let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", true, &mut posts);
-    assert!(thrown.unwrap());
-    let unopened = write_object_file(
-        Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
-        doc,
-        Vec::new, // NCBI's stream threw before its first write of its buffer.
-        "psiblast",
-        true,
-        &mut posts,
-    );
-    assert!(unopened.unwrap());
-    drop(posts);
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", true, &mut posts);
+        assert!(thrown.unwrap());
+        let unopened = write_object_file(
+            Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+            doc,
+            Vec::new, // NCBI's stream threw before its first write of its buffer.
+            "psiblast",
+            true,
+            &mut posts,
+        );
+        assert!(unopened.unwrap());
+    }
     assert!(diagnostics.is_empty());
 }
 

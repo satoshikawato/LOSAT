@@ -1199,11 +1199,14 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
 /// buffer (`error at byte N`; the command line's open error has no word of its own), then `BLAST
 /// failed to write output`, exit status 6 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A, and
 /// 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), in the save of a search's PSSM after its
-/// report and in the rounds' files alike. `/dev/full` opens and fails at `Close`: NCBI's chain of
-/// posts, then the write failure. A deltablast run's posts name deltablast.
+/// report and in the rounds' files alike. `/dev/full` opens and fails at `Close`, as on the command
+/// line: NCBI's chain of posts on the run's diagnostics, the run goes on, and its end after its
+/// reports is the write failure (`PssmFiles::end`, `RoundFiles::end`). A deltablast run's posts
+/// name deltablast.
 #[test]
 fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure() {
     use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::archive::RunDiagnostics;
     use crate::report::run_files::{FileReceiver, RunFiles};
     use std::sync::Arc;
 
@@ -1235,12 +1238,7 @@ fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure()
             "Error: (802.5) [{program}] Output stream: error at byte 3: stack is empty: write fault\nBLAST failed to write output\n"
         )
     };
-    let close = || {
-        let chain = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
-        let mut text = crate::wording::internal_names_bytes(&chain).into_owned();
-        text.extend_from_slice(b"BLAST failed to write output\n");
-        String::from_utf8(text).unwrap()
-    };
+    let chain = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
     let write_failure = |error: anyhow::Error, want: &str, name: &str| {
         assert_eq!(caught_text(&error), (6, want.to_string()), "{name}");
     };
@@ -1264,18 +1262,52 @@ fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure()
         "/dev/fd/3",
         "/proc/x.asn",
     ] {
-        let want = match name {
-            "/dev/full" => close(),
-            _ => fault("psiblast"),
-        };
         let mut files = PssmFiles::new(&request(name), "psiblast");
         files.add(0, Some(b"asn".to_vec()), None, None);
-        write_failure(save_all(&mut files).unwrap_err(), &want, name);
         let mut rounds = RoundFiles::new(&request(name), "psiblast");
-        write_failure(rounds.write(asn(), None).unwrap_err(), &want, name);
+        if name == "/dev/full" {
+            let mut diagnostics = Vec::new();
+            for (_, posts) in files.take_read_warnings() {
+                posts.write(&mut diagnostics, None).unwrap();
+            }
+            assert_eq!(diagnostics, chain, "{name}");
+            write_failure(
+                files.end().unwrap_err(),
+                "BLAST failed to write output\n",
+                name,
+            );
+            let mut diagnostics = Vec::new();
+            rounds
+                .write(
+                    asn(),
+                    None,
+                    &mut RunDiagnostics::new(&mut diagnostics, None),
+                )
+                .unwrap();
+            assert_eq!(diagnostics, chain, "{name}");
+            write_failure(
+                rounds.end().unwrap_err(),
+                "BLAST failed to write output\n",
+                name,
+            );
+            continue;
+        }
+        write_failure(save_all(&mut files).unwrap_err(), &fault("psiblast"), name);
+        let mut diagnostics = Vec::new();
+        let error = rounds
+            .write(
+                asn(),
+                None,
+                &mut RunDiagnostics::new(&mut diagnostics, None),
+            )
+            .unwrap_err();
+        write_failure(error, &fault("psiblast"), name);
+        assert!(diagnostics.is_empty(), "{name}");
     }
     let mut rounds = RoundFiles::new(&request("sub/x.asn"), "deltablast");
-    let error = rounds.write(asn(), None).unwrap_err();
+    let error = rounds
+        .write(asn(), None, &mut RunDiagnostics::new(&mut Vec::new(), None))
+        .unwrap_err();
     write_failure(error, &fault("deltablast"), "deltablast");
 }
 
@@ -1343,10 +1375,18 @@ fn a_receivers_ascii_pssm_file_that_fails_ends_with_the_write_failure() {
         save_all(&mut files).unwrap();
         let mut rounds = RoundFiles::new(&request(name), "psiblast");
         rounds
-            .write(None, Some(&InsertedText::whole(b"r1".to_vec())))
+            .write(
+                None,
+                Some(&InsertedText::whole(b"r1".to_vec())),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
+            )
             .unwrap();
         rounds
-            .write(None, Some(&InsertedText::whole(b"r2".to_vec())))
+            .write(
+                None,
+                Some(&InsertedText::whole(b"r2".to_vec())),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
+            )
             .unwrap();
         if fails {
             write_failure(files.end(), name);
@@ -1494,6 +1534,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
                     asn, None,
                 )),
                 Some(&ascii),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
             )
             .unwrap();
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::archive::RunDiagnostics;
 
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
     crate::utils::test_dir::TempDir::unique(&format!("pssm-save-{name}"))
@@ -257,6 +258,7 @@ fn asn_save_outside_the_command_line_ends_an_unopenable_file_with_the_write_fail
         &file,
         AsnText::of(b"PssmWithParameters ::= {}\n", None),
         "psiblast",
+        &mut RunDiagnostics::new(&mut Vec::new(), None),
     )
     .unwrap_err();
     assert_eq!(write_failure_text(error), first_write_fault(26));
@@ -270,9 +272,59 @@ fn asn_save_outside_the_command_line_ends_an_unopenable_file_with_the_write_fail
         &written,
         AsnText::of(b"text\n", None),
         "psiblast",
+        &mut RunDiagnostics::new(&mut Vec::new(), None),
     )
     .unwrap();
     assert_eq!(std::fs::read(&written.path).unwrap(), b"text\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531 (cited at
+// `report::ostream::write_object_file`)
+/// An ASN.1 file whose object stream fails only at its `Close` (`/dev/full`, a text that the
+/// stream's buffer holds whole) gets NCBI's chain of posts on the run's diagnostics in a library
+/// call as on the command line, and the run goes on to end with the write failure after its
+/// reports (`AsciiStream::failure`). Where NCBI's stream throws at the text's end (an element
+/// stated as `NULL`), its throw swallows that failure: nothing is posted, and the throw ends the
+/// run.
+#[cfg(target_os = "linux")]
+#[test]
+fn asn_save_whose_close_fails_posts_ncbis_chain_and_the_run_goes_on() {
+    let full = PssmFile {
+        path: std::path::PathBuf::from("/dev/full"),
+        replaced: true,
+    };
+    let saves = AsciiStream::default();
+    let mut diagnostics = Vec::new();
+    save_asn(
+        &saves,
+        &full,
+        AsnText::of(b"pssm\n", None),
+        "psiblast",
+        &mut RunDiagnostics::new(&mut diagnostics, None),
+    )
+    .unwrap();
+    let chain = crate::report::ostream::close_failure_posts("psiblast", 5).concat();
+    assert_eq!(diagnostics, chain);
+    assert_eq!(
+        write_failure_text(saves.failure().unwrap_err()),
+        "BLAST failed to write output\n"
+    );
+    let saves = AsciiStream::default();
+    let mut diagnostics = Vec::new();
+    let thrown = AsnText {
+        throws: true,
+        ..AsnText::of(b"pssm\n", None)
+    };
+    save_asn(
+        &saves,
+        &full,
+        thrown,
+        "psiblast",
+        &mut RunDiagnostics::new(&mut diagnostics, None),
+    )
+    .unwrap();
+    assert!(diagnostics.is_empty());
+    saves.failure().unwrap();
 }
 
 // A name that ends in a directory by its
@@ -296,6 +348,7 @@ fn a_name_that_ends_in_a_directory_ends_the_run_at_its_open() {
             &file,
             AsnText::of(b"pssm\n", None),
             "psiblast",
+            &mut RunDiagnostics::new(&mut Vec::new(), None),
         )
         .unwrap_err();
         assert_eq!(write_failure_text(error), first_write_fault(5), "{name}");

@@ -1415,7 +1415,8 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
 /// form (`write_fault_post`, one form for all): NCBI's line and the stack's trace, then LOSAT's
 /// write failure (exit status 6). A file that did not open fails at the object stream's first
 /// write (`write_object_file`); one that opened fails where its buffer first writes to the
-/// device, outside the command line (`object_file_failure`) and on it (`side_file_failure`).
+/// device (`object_file_failure`, as a side file's `side_file_failure`). Nothing goes to the run's
+/// diagnostics: the post leaves with the write failure.
 #[test]
 fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
     let mut doc = b"line1\nline2\n".repeat(350);
@@ -1447,11 +1448,15 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
     };
     // A file that did not open: the first write, 4,016 bytes and the 80 it leaves (byte 4,096).
     let first = || vec![traced(4016, 80), BufferPiece::new(8904, 0)];
+    let mut diagnostics = Vec::new();
+    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
     let unopened = write_object_file(
         Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
         &doc,
         first,
         "psiblast",
+        false,
+        &mut posts,
     );
     assert_eq!(text(unopened.map(|_| ())), want(4096));
     // A device that takes nothing: the file's buffer holds the first two pieces (8,032 bytes) and
@@ -1465,10 +1470,52 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
             BufferPiece::new(1, 0),
         ]
     };
-    let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast");
+    let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", false, &mut posts);
     assert_eq!(text(opened.map(|_| ())), want(12_128));
+    // A write before NCBI's throw fails as without it.
+    let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", true, &mut posts);
+    assert_eq!(text(thrown.map(|_| ())), want(12_128));
+    drop(posts);
+    assert!(diagnostics.is_empty());
     let side = write_side_document(&mut FailAt(0), &doc, third, true, Some("psiblast"), || None);
     assert_eq!(text(side), want(12_128));
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531
+/// An object file whose object stream fails only at its `Close`'s flush (a document that its
+/// buffer holds whole) gets NCBI's chain of four posts on the run's diagnostics and the run goes
+/// on (`Ok(false)`), whatever runs it. Where NCBI's
+/// stream throws at the document's end (an element stated as `NULL`), the throw's flush is inside
+/// its `catch (...)` and `Close` does not throw again: a failed open or device that no write of
+/// the buffer before the throw met is swallowed (`Ok(true)`), nothing posted.
+#[test]
+fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it() {
+    let doc = b"PssmWithParameters ::= {}\n";
+    let whole = || vec![BufferPiece::new(doc.len(), 0)];
+    let mut diagnostics = Vec::new();
+    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+    let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", false, &mut posts);
+    assert!(!closed.unwrap());
+    drop(posts);
+    assert_eq!(
+        diagnostics,
+        close_failure_posts("psiblast", doc.len()).concat()
+    );
+    let mut diagnostics = Vec::new();
+    let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+    let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", true, &mut posts);
+    assert!(thrown.unwrap());
+    let unopened = write_object_file(
+        Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+        doc,
+        Vec::new, // NCBI's stream threw before its first write of its buffer.
+        "psiblast",
+        true,
+        &mut posts,
+    );
+    assert!(unopened.unwrap());
+    drop(posts);
+    assert!(diagnostics.is_empty());
 }
 
 #[test]

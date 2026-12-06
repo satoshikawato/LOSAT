@@ -1745,6 +1745,61 @@ fn an_ascii_pssm_file_that_fails_at_the_runs_end_fails_the_call() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+// Line WQA D48 review r1b M1 (2026-12-06): an `-out_pssm` text that the file's buffer holds whole
+// (2,023 bytes; `psiblast_pssm_files.rs`
+// `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on`) fails only at
+// its object stream's `Close`, on `/dev/full`: NCBI's chain of posts goes to the call's
+// diagnostics where the command line's goes to its standard error, the run goes on to its report's
+// end, and the call ends with `BLAST failed to write output` as the command line's ends with exit
+// status 6 (NCBI's with status 0; Owner 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_at_its_close_fails_the_call_after_its_report() {
+    let pssm =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pssm/ps9_xml_bin_dl_ctrl.asnb");
+    let database = engine_tests("db_search/paja");
+    let options = [
+        "-save_pssm_after_last_round",
+        "-evalue",
+        "1e-200",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-in_pssm")
+        .arg(&pssm)
+        .args(["-db", database.as_str(), "-num_threads", "1"])
+        .args(options)
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    let posts = cli
+        .stderr
+        .strip_suffix(b"BLAST failed to write output\n")
+        .expect("the command line's end");
+    let close = b"cannot close output stream\n";
+    assert_eq!(
+        posts.windows(close.len()).filter(|at| at == close).count(),
+        6,
+        "two saves' chains"
+    );
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let inputs = Inputs::pssm_database(&pssm, &database);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let error = run(&search, inputs, &mut [("0", &mut report)], &mut diagnostics)
+        .expect_err("the call fails");
+    assert!(matches!(error, Error::Search(_)), "{error}");
+    assert_eq!(
+        String::from_utf8_lossy(error.message()),
+        "BLAST failed to write output\n"
+    );
+    assert_eq!(report, cli.stdout);
+    assert_eq!(diagnostics, posts);
+}
+
 #[test]
 fn the_writers_of_a_run_receive_the_reports_of_the_collected_run() {
     for case in [&CASES[0], &CASES[1], &CASES[WARNINGS_CASE]] {

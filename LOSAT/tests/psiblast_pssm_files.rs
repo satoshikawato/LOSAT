@@ -1176,3 +1176,106 @@ fn one_round_saves_no_pssm_where_the_first_query_is_found() {
     assert!(stderr.contains("has the Seq-id lcl|Query_1"), "{stderr}");
     assert!(!file.exists(), "{}", file.display());
 }
+
+/// The 2,023-byte PSSM of row db.ps15b.dlpost.last (`-in_pssm` of `ps9_xml_bin_dl_ctrl.asnb`,
+/// two rounds, `-save_pssm_after_last_round`) into `-out_pssm` `target`, with `args`.
+#[cfg(target_os = "linux")]
+fn dlpost_last(target: &str, args: &[&str], home: &Path) -> Output {
+    losat_psiblast(home)
+        .args(["-db", "tests/db_search/paja"])
+        .args(["-in_pssm", "tests/fixtures/pssm/ps9_xml_bin_dl_ctrl.asnb"])
+        .args(["-save_pssm_after_last_round", "-evalue", "1e-200"])
+        .args([
+            "-num_iterations",
+            "2",
+            "-num_threads",
+            "1",
+            "-out_pssm",
+            target,
+        ])
+        .args(args)
+        .output()
+        .expect("run LOSAT CLI")
+}
+
+/// NCBI 2.17.0's frozen standard error of the `-db` row `row_id` (tests/fixtures/db_search), as
+/// NCBI wrote it.
+#[cfg(target_os = "linux")]
+fn ncbi_err(row_id: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/db_search/{row_id}.err")),
+    )
+    .unwrap()
+}
+
+// NCBI 2.17.0 (probe s.full of I-D48r, line WQA D48, 2026-12-06: row db.ps15b.dlpost.last's run
+// with `-out_pssm /dev/full`; the same posts with `-outfmt 6`): a PSSM text that the file's buffer
+// holds whole fails only at its object stream's `Close`. NCBI posts its chain of four errors at
+// each of the run's two saves (round 1's of the input PSSM, before the search's warning, and the
+// last round's) and the run goes on to its report's end with status 0; LOSAT's run goes on as
+// NCBI's and ends after it with `BLAST failed to write output`, status 6 (Owner 「失敗時は exit 6
+// に直す」, 2026-12-05, Q-WQA3=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on() {
+    let (_base, _dir, home) = scratch("close");
+    let err = ncbi_err("db.ps15b.dlpost.last");
+    let chain: &[u8] = b"Error: (802.5) [psiblast] CObjectOStream: error at byte 2023: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) [psiblast] COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) [psiblast] byte 2023: cannot close output stream
+Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialException::eIoError) byte 2023: cannot close output stream
+";
+    let at = err
+        .windows(b"Warning:".len())
+        .position(|bytes| bytes == b"Warning:")
+        .unwrap();
+    let ncbi = [&err[..at], chain, &err[at..], chain].concat();
+    let mut want = temp_support::expected_losat_bytes(ncbi);
+    want.extend_from_slice(b"BLAST failed to write output\n");
+    let output = dlpost_last("/dev/full", &[], &home);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, ncbi_out("db.ps15b.dlpost.last"));
+    assert_eq!(output.stderr, want);
+    let tabular = dlpost_last("/dev/full", &["-outfmt", "6"], &home);
+    assert_eq!(tabular.status.code(), Some(6));
+    assert!(tabular.stdout.is_empty());
+    assert_eq!(tabular.stderr, want);
+}
+
+// NCBI 2.17.0 (probes n.file, n.full, n.nodir of I-D48r, line WQA D48, 2026-12-06; row
+// db.ptr.ps.b_descr_elem_null.asn): `-in_pssm` with an element stated as NULL in the query. NCBI's
+// object stream throws at the element as round 1 writes the input PSSM's file; the flush of its
+// throw is inside its `catch (...)` and its `Close` does not throw again, so a file that fails
+// there (`/dev/full`, a missing directory) changes nothing: the run ends with the throw's posts
+// and status 255 alike, without a write fault.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_at_ncbis_throw_ends_with_the_throw_alone() {
+    let (_base, dir, home) = scratch("thrown");
+    let want = temp_support::expected_losat_bytes(ncbi_err("db.ptr.ps.b_descr_elem_null.asn"));
+    let (file, missing) = (dir.join("f.asn"), dir.join("nodir").join("p.asn"));
+    for target in [path(&file), "/dev/full", path(&missing)] {
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja"])
+            .args(["-in_pssm", "tests/fixtures/pssm/d3b_b_descr_elem_null.asnb"])
+            .args(["-comp_based_stats", "0", "-evalue", "1000", "-outfmt", "6"])
+            .args(["-num_threads", "1", "-out_pssm", target])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty(), "{target}");
+        assert_eq!(output.stderr, want, "{target}");
+    }
+    assert_eq!(names(&dir), ["f.asn"]);
+}

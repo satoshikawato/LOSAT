@@ -490,11 +490,9 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::encoder::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
-        self.report
-            .map_or(Ok(()), |report| report.resolve(pieces, object))
+        self.report.map_or(Ok(()), |report| report.resolve(object))
     }
 }
 
@@ -865,6 +863,18 @@ impl SideFiles for HeldSideFiles {
 
     fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
         self.put(n, report)
+    }
+
+    /// A report written in parts goes to the run's side files as it comes while the run does not
+    /// hold them (no copy of the report); else it is taken whole at its last part (`put`).
+    fn open_parts(&mut self, n: u32) -> Result<crate::report::blast_xml2::framing::SideFileParts> {
+        let mut state = self.state();
+        if state.holding || state.discarded {
+            return Ok(crate::report::blast_xml2::framing::SideFileParts::Whole(
+                Vec::new(),
+            ));
+        }
+        state.files.open_parts(n)
     }
 }
 
@@ -1766,8 +1776,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 query.bioseq_length_with(place.length)
             } as i32;
             let masks = query_masks(batch, qidx, query);
+            let shown_id = queries[label].names().query_id();
             let xml_query = XmlQuery {
-                id: label_text.query_id(queries[label].internal_id.as_bytes()),
+                id: label_text.query_id(&shown_id),
                 title: &label_text.title,
                 len: i32::try_from(queries[label].sequence.len())?,
                 stats: query_stats(batch, qidx, options.gapped, &gapped_karlin),

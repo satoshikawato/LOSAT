@@ -21,7 +21,9 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
-use crate::utils::byte_search::{count_byte, find, find_byte, find_first, find_two_bytes};
+use crate::utils::byte_search::{
+    count_byte, find, find_byte, find_first, find_two_bytes, leading_bytes,
+};
 
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -486,7 +488,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -592,7 +594,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -778,7 +780,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -844,8 +846,9 @@ impl OutBuffer {
 /// objects, followed from the document's bytes as they are made, part after part (`feed_xml`,
 /// `feed_json`): the writes of the buffer to its output so far (`pieces`), each one insertion into
 /// the stream's output, the bytes it has written (`written`), and for JSON the ends of line fed
-/// (`lines`). A part ends between two calls of NCBI's stream (after a tag's `>`, after a JSON `}`
-/// or `]`), and the calls of a part are put one by one (`OutBuffer::xml_markup`, the tokens of
+/// (`lines`). A part ends between two calls of NCBI's stream (after an end tag's `>`, so that each
+/// text of the next part follows its opening tag in that part; after a JSON `}` or `]`), and the
+/// calls of a part are put one by one (`OutBuffer::xml_markup`, the tokens of
 /// `feed_json`; `put` adds a call's bytes at once only where its calls one by one would make no
 /// write, `check_room`), so a document fed in such parts gives the writes of the document fed
 /// whole.
@@ -855,8 +858,6 @@ pub(crate) struct ObjectPieces {
     /// XML: the file header and the root's start tag are still to come, put as one call at the
     /// first feed (`xml_document`).
     root: bool,
-    /// XML: the name of the last opening tag fed, whose text the next part may hold.
-    tag: Vec<u8>,
     /// The ends of line fed.
     lines: u64,
 }
@@ -881,7 +882,6 @@ impl ObjectPieces {
         Self {
             buffer: OutBuffer::new(stream),
             root: false,
-            tag: Vec::new(),
             lines: 0,
         }
     }
@@ -912,7 +912,6 @@ impl ObjectPieces {
         let posts: Vec<usize> = posts[first..].iter().map(|&at| at - skipped).collect();
         xml_calls(
             &mut self.buffer,
-            &mut self.tag,
             &mut self.lines,
             bytes,
             &posts,
@@ -928,14 +927,16 @@ impl ObjectPieces {
     pub(crate) fn feed_json(&mut self, bytes: &[u8]) {
         debug_assert_eq!(self.buffer.stream, Stream::Json);
         let buffer = &mut self.buffer;
+        // Counted here and added at the end, as `xml_calls` counts.
+        let mut lines = 0;
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
                 b'\n' => {
-                    self.lines += 1;
+                    lines += 1;
                     buffer.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     buffer.skip(indent);
                     i += indent;
                 }
@@ -953,6 +954,7 @@ impl ObjectPieces {
                 }
             }
         }
+        self.lines += lines;
     }
 
     /// The document's end (`EndOfWrite`): the buffer writes what it holds.
@@ -1003,7 +1005,6 @@ pub(crate) fn xml_written_at(
     let mut written = Vec::with_capacity(posts.len());
     xml_calls(
         &mut pieces.buffer,
-        &mut pieces.tag,
         &mut pieces.lines,
         document,
         posts,
@@ -1036,14 +1037,14 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
 }
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
-/// at each of `posts` in `written`, until `limit` of them are known. `tag`: the name of the last
-/// opening tag before `document`, then the last in it; `lines` counts its ends of line (every raw
-/// one is markup: the stream writes a string's as `&#xa;`). A call without a post is put without
-/// any (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a
+/// at each of `posts` in `written`, until `limit` of them are known. A part after the first
+/// starts at markup (the part before ended after an end tag, `ObjectPieces`), so each text's
+/// opening tag is in its part; `lines` counts its ends of line (every raw one is markup: the
+/// stream writes a string's as `&#xa;`). A call without a post is put without any
+/// (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a
 /// call checks `limit`.
 fn xml_calls(
     buffer: &mut OutBuffer,
-    tag: &mut Vec<u8>,
     lines: &mut u64,
     document: &[u8],
     posts: &[usize],
@@ -1059,8 +1060,8 @@ fn xml_calls(
     let mut post_at = posts.first().copied().unwrap_or(usize::MAX);
     let mut line_count = 0;
     let mut i = 0;
-    // The last opening tag in `document`, once there is one (else `tag`'s).
-    let mut opened: Option<&[u8]> = None;
+    // The name of the last opening tag.
+    let mut tag: &[u8] = &[];
     while i < document.len() {
         let start = i;
         // The tags (ends of line with their indentation, opening and closing tags).
@@ -1069,13 +1070,13 @@ fn xml_calls(
                 Some(b'\n') => {
                     line_count += 1;
                     i += 1;
-                    i += document[i..].iter().take_while(|&&b| b == b' ').count();
+                    i += leading_bytes(&document[i..], b' ');
                 }
                 Some(b'<') => {
                     let end =
                         find_byte(&document[i..], b'>').map_or(document.len(), |at| i + at + 1);
                     if document.get(i + 1) != Some(&b'/') {
-                        opened = Some(&document[i + 1..end.saturating_sub(1).max(i + 1)]);
+                        tag = &document[i + 1..end.saturating_sub(1).max(i + 1)];
                     }
                     i = end;
                 }
@@ -1085,7 +1086,7 @@ fn xml_calls(
         let text_end = find_byte(&document[i..], b'<').map_or(document.len(), |at| i + at);
         let piece = if text_end == i {
             Piece::Markup
-        } else if is_string(opened.unwrap_or(&tag[..])) {
+        } else if is_string(tag) {
             Piece::Str
         } else {
             Piece::Number
@@ -1111,10 +1112,6 @@ fn xml_calls(
         }
     }
     *lines += line_count;
-    if let Some(opened) = opened {
-        tag.clear();
-        tag.extend_from_slice(opened);
-    }
 }
 
 #[cfg(test)]

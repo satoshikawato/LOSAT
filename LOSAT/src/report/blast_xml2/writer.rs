@@ -211,6 +211,13 @@ impl<'p> ReportParts<'p> {
     fn feed(&mut self, held: &[u8], to: usize, replaced: Vec<XmlPost>) {
         let bytes = &held[self.fed - self.handed..to - self.handed];
         if self.kind.is_xml() {
+            // A part after the first starts at markup: the part before ended after a `Hit`'s end
+            // tag (`HitWrite::drain`), so each text's opening tag is in its part
+            // (`out_buffer::xml_calls` carries no tag from one part to the next).
+            debug_assert!(
+                self.fed == 0 || bytes.first().is_none_or(|b| matches!(b, b'\n' | b'<')),
+                "a part of a report starts after an end tag"
+            );
             let mut posts = std::mem::take(&mut self.waiting);
             posts.extend(replaced);
             let at: Vec<usize> = posts

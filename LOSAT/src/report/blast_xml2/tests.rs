@@ -2736,7 +2736,27 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
         let parts_posts = doc.take_posts();
         assert_eq!(out, whole, "{kind:?}");
         assert_eq!(parts_posts.posts, whole_posts.posts, "{kind:?}");
-        assert_eq!(parts_posts.cuts, whole_posts.cuts, "{kind:?}");
+        assert_eq!(
+            parts_posts.cuts.cut_list(),
+            whole_posts.cuts.cut_list(),
+            "{kind:?}"
+        );
+        // The report in one part keeps no record of NCBI's writes: where its write fails, they
+        // are taken back from its bytes (`ostream::CutCursor::region_failed`: `report_pieces` of
+        // the region). The report in parts records them, the same writes.
+        assert!(whole_posts.cuts.recorded_objects().is_empty(), "{kind:?}");
+        let region = parts_posts
+            .cuts
+            .cut_list()
+            .iter()
+            .find(|&&(_, cut)| cut == crate::report::ostream::Cut::Site(site))
+            .map(|&(at, _)| at)
+            .expect("the report's region");
+        assert_eq!(
+            parts_posts.cuts.recorded_objects(),
+            [(region, &pieces[..], &[][..])],
+            "{kind:?}"
+        );
     }
 }
 

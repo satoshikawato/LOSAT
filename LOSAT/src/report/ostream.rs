@@ -2611,11 +2611,18 @@ pub enum Cut {
 /// The bytes of an object of NCBI's object streams that the buffer holds (a report of outfmt 16
 /// or 15, `Site::Xml2Report`) come with NCBI's writes of the object stream's buffer of them
 /// (`object_pieces`), which decide NCBI's end where their write fails (`CutCursor::region_failed`).
+/// Only a part that starts or ends inside such an object records them
+/// (`Xml2Document::report_part`), so most buffers have none: `objects` is one word, without an
+/// allocation, until the first record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cuts {
     cuts: Vec<(usize, Cut)>,
-    objects: Vec<ObjectBytes>,
+    objects: Option<Box<ObjectRecords>>,
 }
+
+/// The records of `Cuts::object_pieces`, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ObjectRecords(Vec<ObjectBytes>);
 
 /// The bytes `at..end` of a buffer with `Cuts`, of an object of NCBI's object streams from the
 /// start of its region in the buffer (where the buffer declares it, or the buffer's start where it
@@ -2639,6 +2646,12 @@ impl Cuts {
         self.cuts.push((at, cut));
     }
 
+    /// Whether the last cut declares a region at `at` (`Cut::Site`): what is written from `at`
+    /// holds its region's object from the object's start.
+    pub(crate) fn declares_region_at(&self, at: usize) -> bool {
+        matches!(self.cuts.last(), Some(&(cut_at, Cut::Site(_))) if cut_at == at)
+    }
+
     /// Room for `additional` more cuts (one allocation for a document's cuts).
     pub fn reserve(&mut self, additional: usize) {
         self.cuts.reserve(additional);
@@ -2646,10 +2659,11 @@ impl Cuts {
 
     /// The cuts of `other`, after these.
     pub fn extend(&mut self, other: Cuts) {
-        if self.objects.is_empty() {
-            self.objects = other.objects;
-        } else {
-            self.objects.extend(other.objects);
+        if let Some(theirs) = other.objects {
+            match &mut self.objects {
+                Some(ours) => ours.0.extend(theirs.0),
+                None => self.objects = Some(theirs),
+            }
         }
         if self.cuts.is_empty() {
             self.cuts = other.cuts;
@@ -2669,7 +2683,8 @@ impl Cuts {
     /// writes, where the object goes on after the buffer (else none).
     pub(crate) fn object_pieces(&mut self, at: usize, pieces: Vec<BufferPiece>, after: &[u8]) {
         let end = at + pieces.iter().map(|piece| piece.size).sum::<usize>();
-        match self.objects.last_mut() {
+        let objects = &mut self.objects.get_or_insert_with(Box::default).0;
+        match objects.last_mut() {
             Some(object) if object.end == at => {
                 object.end = end;
                 object.pieces.extend(pieces);
@@ -2677,8 +2692,8 @@ impl Cuts {
                 object.after.extend_from_slice(after);
             }
             _ => {
-                debug_assert!(self.objects.last().is_none_or(|object| object.end <= at));
-                self.objects.push(ObjectBytes {
+                debug_assert!(objects.last().is_none_or(|object| object.end <= at));
+                objects.push(ObjectBytes {
                     at,
                     end,
                     pieces,
@@ -2708,6 +2723,25 @@ impl Cuts {
         }
     }
 
+    /// The cuts, in order, without the writes recorded for objects (tests of the writers' units).
+    #[cfg(test)]
+    pub(crate) fn cut_list(&self) -> &[(usize, Cut)] {
+        &self.cuts
+    }
+
+    /// The writes recorded for objects (`object_pieces`): where each object starts, NCBI's writes
+    /// of its bytes and the bytes its buffer kept after them (tests of the writers' units).
+    #[cfg(test)]
+    pub(crate) fn recorded_objects(&self) -> Vec<(usize, &[BufferPiece], &[u8])> {
+        self.objects.as_deref().map_or(Vec::new(), |records| {
+            records
+                .0
+                .iter()
+                .map(|object| (object.at, &object.pieces[..], &object.after[..]))
+                .collect()
+        })
+    }
+
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
@@ -2729,7 +2763,10 @@ impl Cuts {
     pub fn cursor_after(&self, carry: CursorCarry) -> CutCursor<'_> {
         CutCursor {
             cuts: &self.cuts,
-            objects: &self.objects,
+            objects: self
+                .objects
+                .as_deref()
+                .map_or(&[], |records| &records.0[..]),
             next: 0,
             region: (0, carry.site),
             skipping: carry.skipping,
@@ -2973,7 +3010,7 @@ impl CutBuffer {
 
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
-        if self.cuts.cuts.is_empty() && self.cuts.objects.is_empty() {
+        if self.cuts.cuts.is_empty() && self.cuts.objects.is_none() {
             if let Some(ends) = &mut self.write_ends {
                 let result = writer.insert_write_ends(&self.bytes, &ends.deltas);
                 self.bytes.clear();
@@ -2992,7 +3029,7 @@ impl CutBuffer {
             .write(writer, &self.bytes, 0, self.bytes.len());
         self.bytes.clear();
         self.cuts.cuts.clear();
-        self.cuts.objects.clear();
+        self.cuts.objects = None;
         result
     }
 }

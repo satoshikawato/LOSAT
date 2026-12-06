@@ -896,11 +896,12 @@ impl<F: SideFiles> Xml2Document<F> {
     /// with what it holds), and what NCBI posts there (`posts`, at offsets of `bytes`). The
     /// report's `last` part ends with the report's last piece, whose end is the report's
     /// (`end_report`'s flush) and no insertion's. A report written whole is one last part.
-    /// The pieces go with the part's cuts (`ostream::Cuts::object_pieces`), with `after`, the
-    /// report's bytes that NCBI's buffer kept after them (none for the last part): where a write
-    /// of the part fails, they decide NCBI's end. A part of a report of 13 or 14 goes to its side
-    /// file (`begin_report_in_parts`), its posts at the output's place before them, as `write`
-    /// places a side file's.
+    /// The pieces of a part that starts or ends inside the report go with the part's cuts
+    /// (`ostream::Cuts::object_pieces`), with `after`, the report's bytes that NCBI's buffer kept
+    /// after them (none for the last part): where a write of the part fails, they decide NCBI's
+    /// end (a report in one part gives them again from its bytes). A part of a report of 13 or
+    /// 14 goes to its side file (`begin_report_in_parts`), its posts at the output's place before
+    /// them, as `write` places a side file's.
     pub(crate) fn report_part(
         &mut self,
         bytes: &[u8],
@@ -947,6 +948,11 @@ impl<F: SideFiles> Xml2Document<F> {
                 at: base + post.at,
                 ..post
             }));
+        // A report in one part (its region starts at the part, which is its last) keeps no
+        // record: where its write fails, NCBI's writes of it are taken back from its bytes
+        // (`ostream::CutCursor::region_failed`), as for an object a held output replays. Only a
+        // part that starts or ends inside the report has writes its bytes cannot give.
+        let whole = last && self.posts.cuts.declares_region_at(base);
         let end_of_part = base + bytes.len();
         let mut end = base;
         for piece in &pieces {
@@ -960,7 +966,9 @@ impl<F: SideFiles> Xml2Document<F> {
             !last || after.is_empty(),
             "the report's last part keeps nothing"
         );
-        self.posts.cuts.object_pieces(base, pieces, after);
+        if !whole {
+            self.posts.cuts.object_pieces(base, pieces, after);
+        }
         out.extend_from_slice(bytes);
         Ok(())
     }

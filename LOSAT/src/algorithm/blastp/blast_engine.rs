@@ -12160,11 +12160,11 @@ fn prefetch_call<'a>(
         shown_subjects,
         subjects,
     );
-    // The lists before the cut, which the archive reads in the same coordinates. Of PHI-BLAST's,
-    // the archive reads the lists themselves, not the occurrence lists split from them (a copy,
-    // `PhiCall::split_occurrences`). The holders' recount below is not made of them: it replaces
-    // the shown counts only, and the Seq-aligns read the engine's counts, which the recount of
-    // `report_values` kept first (`EngineCounts::keep`).
+    // The lists before the cut, which the archive reads in the same coordinates. A PHI-BLAST
+    // search keeps none (`BlastpArgs::archive_joins`), so the copy is shifted without the split
+    // by pattern occurrence (`PhiCall::split_occurrences`). The holders' recount below is not
+    // made of them: it replaces the shown counts only, and the Seq-aligns read the engine's
+    // counts, which the recount of `report_values` kept first (`EngineCounts::keep`).
     if let Some(uncut) = uncut.as_mut() {
         shift_and_split_hit_lists(
             &mut uncut.hit_lists,

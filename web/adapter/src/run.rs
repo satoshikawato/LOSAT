@@ -1568,10 +1568,11 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
 /// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
 /// separate, the archive after a format that cuts after the round's PSSM sharing its search
-/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One group is one `run_local` call,
-/// and every format of it is written from that search, as the CLI writes it alone: the CLI's
-/// search depends on the hit list size, which `-num_descriptions` and `-num_alignments` (without
-/// `-max_target_seqs`) can make differ between the pairwise format 0 and the tabular formats.
+/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One
+/// group is one `run_local` call, and every format of it is written from that search, as the CLI
+/// writes it alone: the CLI's search depends on the hit list size, which `-num_descriptions` and
+/// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise format 0
+/// and the tabular formats.
 /// Without those options (and with the same `ListCut` for `psiblast`) the keys are equal and the
 /// run is one search of every format. The output of the argv's `-outfmt` has the hit list size of
 /// its number's formats (that of the tabular formats above 4, that of format 0 for 1 to 4), so it

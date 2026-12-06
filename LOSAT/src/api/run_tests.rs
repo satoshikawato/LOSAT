@@ -57,7 +57,9 @@ fn groups_follow_the_hit_list_sizes() {
 // psiblast's archive keeps the uncut lists (`BlastpApp::list_cut`), so these formats take a
 // search of their own, the first requested format's first; but the archive after a format that
 // cuts a copy of the lists after the PSSM shares its search, which keeps the uncut lists for it
-// (LOSAT_X_PSIARCH, `BlastpApp::search_cuts`).
+// (LOSAT_X_PSIARCH, `BlastpApp::search_cuts`) where the options allow it
+// (`BlastpArgs::archive_joins`). The groups of the archive are checked on the switch's state, so
+// the test holds with `LOSAT_X_PSIARCH=0` too (each format's own cut).
 #[test]
 fn groups_follow_the_cuts_of_the_hit_lists() {
     let inputs = Inputs::new(&[], &[]);
@@ -67,11 +69,16 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
             .command(inputs, &DiagTarget::Stderr)
             .unwrap()
     };
+    let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
+    let joined = |on: Vec<Vec<usize>>, off: Vec<Vec<usize>>| if joins { on } else { off };
     let psiblast = command(Program::Psiblast, &[]);
-    assert_eq!(search_groups(&psiblast, &[6, 11]), vec![vec![0, 1]]);
+    assert_eq!(
+        search_groups(&psiblast, &[6, 11]),
+        joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
+    );
     assert_eq!(
         search_groups(&psiblast, &[0, 6, 7, 11]),
-        vec![vec![0, 1, 2, 3]]
+        joined(vec![vec![0, 1, 2, 3]], vec![vec![0, 1, 2], vec![3]])
     );
     assert_eq!(search_groups(&psiblast, &[11, 6]), vec![vec![0], vec![1]]);
     assert_eq!(
@@ -81,18 +88,38 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     assert_eq!(search_groups(&psiblast, &[8, 5]), vec![vec![0], vec![1]]);
     assert_eq!(
         search_groups(&psiblast, &[6, 5, 7, 11, 8, 9, 10]),
-        vec![vec![0, 2, 3, 4, 5, 6], vec![1]]
+        joined(
+            vec![vec![0, 2, 3, 4, 5, 6], vec![1]],
+            vec![vec![0, 2, 4, 5, 6], vec![1], vec![3]]
+        )
     );
     // With the hit list sizes: the tabular formats first, then by cut; the archive joins the
     // tabular format before it.
     let split = command(Program::Psiblast, &["-num_alignments", "1"]);
     assert_eq!(
         search_groups(&split, &[0, 5, 6, 11]),
-        vec![vec![1], vec![2, 3], vec![0]]
+        joined(
+            vec![vec![1], vec![2, 3], vec![0]],
+            vec![vec![1], vec![2], vec![3], vec![0]]
+        )
     );
     assert_eq!(
         search_groups(&split, &[0, 11, 5]),
         vec![vec![1], vec![2], vec![0]]
+    );
+    // The rule's options: the archive keeps its own search beside a second round (its PSSM is
+    // made of the first format's reads), and after the pairwise format 0 with `-line_length`
+    // (its handler's warnings are not the archive's), but joins outfmt 6 with `-line_length`.
+    let rounds = command(Program::Psiblast, &["-num_iterations", "2"]);
+    assert_eq!(search_groups(&rounds, &[6, 11]), vec![vec![0], vec![1]]);
+    let line_length = command(Program::Psiblast, &["-line_length", "80"]);
+    assert_eq!(
+        search_groups(&line_length, &[0, 11]),
+        vec![vec![0], vec![1]]
+    );
+    assert_eq!(
+        search_groups(&line_length, &[6, 11]),
+        joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
     );
     // BLASTP's lists are not cut: one search.
     let blastp = command(Program::Blastp, &[]);
@@ -203,6 +230,140 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
             }
         }
     }
+}
+
+/// Asserts that each report of `run_collect(search, inputs, formats)` for each list of `formats`
+/// is the one of its format alone.
+fn each_report_is_its_formats_alone(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&[&str]],
+    case: &str,
+) {
+    let alone = |outfmt: &str| {
+        run_collect(search, inputs, &[outfmt])
+            .unwrap()
+            .reports
+            .remove(0)
+            .bytes
+    };
+    for &formats in formats {
+        let outcome = run_collect(search, inputs, formats).unwrap();
+        for (report, outfmt) in outcome.reports.iter().zip(formats) {
+            assert!(
+                report.bytes == alone(outfmt),
+                "{case}, {formats:?}: -outfmt {outfmt}"
+            );
+        }
+    }
+}
+
+// The rule of LOSAT_X_PSIARCH (`BlastpArgs::archive_joins`) on each side: the archive after the
+// pairwise format 0 with `-line_length` or `-sorthits` keeps its own search, whose handler writes
+// the option's warning for formats above 4 (review rvP1a H1), and joins outfmt 6 there; at two
+// rounds it keeps its own search (its round 2 is made of its own reads, M1). Each report is the
+// one of its format alone.
+#[test]
+fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
+    let query_name = "tests/fasta/psiblast/ps5_pk.faa";
+    let query = std::fs::read(query_name).unwrap();
+    let cut = ["-inclusion_ethresh", "5", "-max_target_seqs", "2"];
+    for (options, warning) in [
+        (
+            &["-line_length", "80"][..],
+            Some(&b"-line_length is not applicable"[..]),
+        ),
+        (
+            &["-sorthits", "1"],
+            Some(b"-sorthits is ignored for output formats > 4"),
+        ),
+        (&["-num_iterations", "2"], None),
+    ] {
+        let options: Vec<&str> = options.iter().chain(&cut).copied().collect();
+        let search = validate(Program::Psiblast, &options).unwrap();
+        let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+        let inputs =
+            Inputs::database(&records, "tests/db_search/paja").named(query_name, "ignored");
+        if let Some(warning) = warning {
+            let archive = run_collect(&search, inputs, &["11"]).unwrap();
+            assert!(
+                archive.reports[0]
+                    .bytes
+                    .windows(warning.len())
+                    .any(|window| window == warning),
+                "{options:?}: the archive alone saves the handler's warning"
+            );
+        }
+        each_report_is_its_formats_alone(
+            &search,
+            inputs,
+            &[&["0", "11"], &["6", "11"], &["0", "6", "7", "11"]],
+            &format!("{options:?}"),
+        );
+    }
+}
+
+// review rvP1a H2: a psiblast archive of a PSSM round without a database (`-subject`, rounds after
+// the first) is an error; it keeps its own search (`BlastpArgs::archive_joins`: one round only),
+// so the other formats of the call run to their end and write the bytes of their format alone,
+// and the call fails with the archive's error. The case of the rows `ps.subj.it.it3.tk.*`.
+#[test]
+fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
+    let search = validate(Program::Psiblast, &["-num_iterations", "3"]).unwrap();
+    let (query_name, subject_name) = ("tests/fasta/psiblast/tk.faa", "tests/fasta/PajaWSV.faa");
+    let (queries, subjects) = crate::api::read_inputs(
+        &search,
+        &std::fs::read(query_name).unwrap(),
+        &std::fs::read(subject_name).unwrap(),
+    )
+    .unwrap();
+    let inputs = Inputs::new(&queries, &subjects).named(query_name, subject_name);
+    let error = run_collect(&search, inputs, &["11"]).unwrap_err();
+    let six = run_collect(&search, inputs, &["6"])
+        .unwrap()
+        .reports
+        .remove(0)
+        .bytes;
+    let (mut tabular, mut archive, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
+    let joined_error = run(
+        &search,
+        inputs,
+        &mut [("6", &mut tabular), ("11", &mut archive)],
+        &mut diagnostics,
+    )
+    .unwrap_err();
+    assert_eq!(joined_error.to_string(), error.to_string());
+    assert!(tabular == six, "the tabular report is -outfmt 6's alone");
+}
+
+// Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
+// search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
+// format alone.
+#[test]
+fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
+    let options = ["-max_target_seqs", "2", "-num_threads", "2"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let query_name = "tests/fasta/psiblast/q4c_tk_pol.faa";
+    let (queries, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    assert!(queries.len() > 1, "several queries");
+    let inputs = Inputs::database(&queries, "tests/db_search/paja").named(query_name, "ignored");
+    each_report_is_its_formats_alone(
+        &search,
+        inputs,
+        &[&["6", "11"], &["0", "6", "7", "11"]],
+        "two threads",
+    );
+    // The case of the rows `db.ak.ps.phi.ds55.long.*`.
+    let search = validate(Program::Psiblast, &["-max_target_seqs", "1"]).unwrap();
+    let query_name = "tests/db_search/aliaskeys/q_hba_long.faa";
+    let (queries, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    let pattern = std::fs::read("tests/fixtures/phi/gkvg.pat").unwrap();
+    let inputs = Inputs::database(&queries, "tests/db_search/taxfilter/tfp")
+        .named(query_name, "ignored")
+        .phi_pattern(&pattern);
+    each_report_is_its_formats_alone(&search, inputs, &[&["6", "11"]], "-phi_pattern");
 }
 
 // The archive of a BLASTP search with other formats (one search: BLASTP cuts no list) saves the

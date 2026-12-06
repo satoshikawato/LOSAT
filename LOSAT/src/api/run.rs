@@ -618,7 +618,8 @@ pub(crate) fn search_cuts(
 /// results before its PSSM (so its rounds can differ from the other formats'), and psiblast's and
 /// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
 /// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
-/// uncut lists for it (LOSAT_X_PSIARCH). Without the count options the sizes are equal, and
+/// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`).
+/// Without the count options the sizes are equal, and
 /// formats of one cut are one group in the requested order (the first group's first format is the
 /// first requested one). With them the tabular groups go first because the warnings that the formats
 /// share belong to the first search's diagnostics, and the command line writes the tabular

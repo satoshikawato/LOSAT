@@ -8785,6 +8785,13 @@ pub struct HitLoads {
     /// for such subjects ([`HitLoads::own_load`]).
     placed: std::collections::HashMap<usize, bool>,
     unread: std::collections::HashSet<usize>,
+    /// Whether every `Hit` of the call's own held reports at the subject was one whose Seq-align
+    /// id the scope of the arrival that makes its report finds as a query (`true`;
+    /// `CallReads::held_found`, `CallReads::later_found`), or a load read it (`false`): an entry
+    /// only for subjects with such a `Hit`. A `true` one is loaded by no report there
+    /// (`HitLoad::Unread`, [`HitLoads::own_load`]); the reports write the found query's record
+    /// (`held_report::MadeRecord`).
+    made_found: std::collections::HashMap<usize, bool>,
     /// The subjects that a batch's failed prefetch may have loaded (`ReportRead::prefetch_fails`)
     /// and that no report reaches: loaded, but read by no report (`HitLoads::reached`).
     prefetched_only: std::collections::HashSet<usize>,
@@ -9056,7 +9063,7 @@ pub struct HeldCarry {
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
 /// the call's reports, or its place among the `Hit`s that the calls before handed on
 /// ([`CallReads::held_in`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HeldKey {
     Key(usize),
     Carried(usize),
@@ -9860,6 +9867,10 @@ impl HitLoads {
         let found_only = found_keys.into_iter().filter(|key| !read(key)).collect();
         loads.prefetched_only = prefetched_only;
         loads.unread = unread;
+        // A subject that a load of the call read is not one that the reports load nothing of.
+        for (key, every) in &mut loads.made_found {
+            *every &= !loaded.contains(key);
+        }
         loads.found_only = found_only;
         loads.note_read_alone(&reports, &light_reads);
         loads.loader_holds = loads
@@ -10074,7 +10085,9 @@ impl HitLoads {
                     if let HeldKey::Carried(carried) = hit {
                         self.carried[carried] = HitLoad::Unread;
                     }
-                    loaded.extend(keys);
+                    for key in keys {
+                        self.made_found.entry(key).or_insert(true);
+                    }
                     continue;
                 }
                 HeldKey::Key(key) => parsed(key),
@@ -10184,6 +10197,9 @@ impl HitLoads {
                 continue;
             };
             if call.later_found(*hit) {
+                for &key in keys {
+                    self.made_found.entry(key).or_insert(true);
+                }
                 continue;
             }
             let load = made.load(subject);
@@ -10193,6 +10209,9 @@ impl HitLoads {
             };
             thrown = exception.is_some();
             if let HeldKey::Key(key) = *hit {
+                for &copy in keys {
+                    self.made_found.insert(copy, false);
+                }
                 match load {
                     HitLoad::Shown(shown) => {
                         self.shown.insert(key, shown);
@@ -10692,6 +10711,11 @@ impl HitLoads {
                 .filter_map(|(old, placed)| Some((key(old)?, placed)))
                 .collect(),
             unread: self.unread.into_iter().filter_map(&key).collect(),
+            made_found: self
+                .made_found
+                .into_iter()
+                .filter_map(|(old, every)| Some((key(old)?, every)))
+                .collect(),
             prefetched_only: self.prefetched_only.into_iter().filter_map(&key).collect(),
             refused: self.refused,
             mixed: self.mixed.into_iter().filter_map(&key).collect(),
@@ -10766,13 +10790,14 @@ impl HitLoads {
     }
 
     /// What the reports do at the `Hit` of the subject `key` but for another sequence that its
-    /// loads give ([`HitLoads::load`]): a throw, then no load, then a run's refusal, then its own
-    /// record from a place before the lookup where every load gave that (`HitLoad::Placed`,
-    /// [`HitLoads::placed`]), else the lookup's answer.
+    /// loads give ([`HitLoads::load`]): a throw, then no load (also a subject whose every held
+    /// `Hit` the scope where its report is made finds as a query, `HitLoads::made_found`), then
+    /// a run's refusal, then its own record from a place before the lookup where every load gave
+    /// that (`HitLoad::Placed`, [`HitLoads::placed`]), else the lookup's answer.
     fn own_load(&self, key: usize) -> HitLoad {
         if self.throws.contains_key(&key) {
             HitLoad::Throws
-        } else if self.unread.contains(&key) {
+        } else if self.unread.contains(&key) || self.made_found.get(&key) == Some(&true) {
             HitLoad::Unread
         } else if let Some(why) = self.refused {
             HitLoad::Refused(why)

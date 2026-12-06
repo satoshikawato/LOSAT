@@ -98,6 +98,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         subjects: &subjects,
         names: &names,
         made_records: &[],
+        query_dropped: false,
     };
     let call = MadeSearch {
         query: XmlQuery {

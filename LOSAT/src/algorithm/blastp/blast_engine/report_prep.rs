@@ -1045,8 +1045,8 @@ pub(super) fn prefetch_reported_subjects(
             let loaded = made
                 .thrown
                 .map_or(hits.len(), |thrown| thrown.min(hits.len()));
-            // A carried `Hit` that the arrival's scope finds as a query loads nothing
-            // (`CallReads::held_found`).
+            // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
+            // nothing (`CallReads::held_found`).
             arrived.extend(
                 hits.into_iter()
                     .take(loaded)
@@ -1870,7 +1870,7 @@ fn arrival_finds<'p>(
         if finds.iter().any(|find| find.at == at && find.hit == hit) {
             continue;
         }
-        let Some((subject, ordinal)) = titles.parsed_subject(rank) else {
+        let Some((subject, ordinal)) = titles.parsed_with_ordinal(rank) else {
             continue;
         };
         if let Some(query) = scopes.arrival_found(at, &subject) {
@@ -1929,7 +1929,7 @@ fn later_finds(
         return finds;
     };
     for (_, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
-        let Some((subject, _)) = titles.parsed_subject(rank) else {
+        let Some((subject, _)) = titles.parsed_with_ordinal(rank) else {
             continue;
         };
         if scopes.later_found(&subject) {
@@ -1975,12 +1975,12 @@ pub(super) fn epilog_finds<'p>(
         .collect()
 }
 
-/// The records of the queries that the scope where the call makes the report of the `Hit`s that
-/// the calls before handed on finds for them (`arrival`, `arrival_finds`), for the writer
-/// (`held_report::KeptRecords`), after the checks of the loads of those `Hit`s there
-/// (`BlastpDatabase::check_held_in`, which refuses a load that gives another record than the one
-/// that the call of its report wrote, and what LOSAT does not write as NCBI does); none where the
-/// call has no such `Hit`s.
+/// The records of the queries that the scope where the call makes a held report finds for its
+/// `Hit`s (`arrival`, `arrival_finds`: those that the calls before handed on and the call's own),
+/// for the writer (`held_report::KeptRecords`), after the checks of the loads of the carried
+/// `Hit`s there (`BlastpDatabase::check_held_in`, which refuses a load that gives another record
+/// than the one that the call of its report wrote, and what LOSAT does not write as NCBI does);
+/// none where the call has no such `Hit`s.
 fn held_made_records(
     prep: &ReportPrep<'_, '_>,
     (call_reads, hit_loads, arrival): (
@@ -1991,7 +1991,8 @@ fn held_made_records(
     held_of: crate::algorithm::blastp::held_report::HeldOf,
 ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
     let ReportPrep { args, database, .. } = *prep;
-    let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) else {
+    let Some(database) = database.filter(|_| !call_reads.held_in.is_empty() || !arrival.is_empty())
+    else {
         return Ok(Vec::new());
     };
     // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.

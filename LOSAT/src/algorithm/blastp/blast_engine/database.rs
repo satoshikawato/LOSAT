@@ -4980,18 +4980,18 @@ impl ListedTitles<'_> {
         )
     }
 
-    /// The `Hit` of the subject of rank `rank` in a held report that the call hands on
-    /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
-    /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
-    /// `ListedTitles::check_parsed_reports` takes it).
     /// The parsed subject of rank `rank` (`None` without parsed Seq-ids) and its ordinal id, for
     /// the scopes that may find its Seq-align id where a held report is made
     /// (`report_prep::arrival_finds`).
-    pub(super) fn parsed_subject(&self, rank: usize) -> Option<(Arc<ParsedSubject>, u32)> {
+    pub(super) fn parsed_with_ordinal(&self, rank: usize) -> Option<(Arc<ParsedSubject>, u32)> {
         let subject = self.parsed.get(rank).cloned().flatten()?;
         Some((subject, self.listed.ordinals[rank]))
     }
 
+    /// The `Hit` of the subject of rank `rank` in a held report that the call hands on
+    /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
+    /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
+    /// `ListedTitles::check_parsed_reports` takes it).
     pub(super) fn held_hit(
         &self,
         rank: usize,

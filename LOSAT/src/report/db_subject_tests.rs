@@ -5996,6 +5996,100 @@ fn the_epilog_in_the_last_batchs_scope_finds_what_its_prefetch_resolved() {
     assert_eq!(holder(&own[1]), Some(DbSequence::of_unrestricted(1)));
 }
 
+// Line PS, PS15b-7 U9: query 1's held report (T, then S) is made at query 2's arrival, whose scope
+// finds a query for T's Seq-align id (`CallReads::held_found`): T loads nothing there, so nothing
+// loads S's blob, and S's load gives H, whose record NCBI writes for S; T's subject is loaded by no
+// report (`HitLoad::Unread`: the report writes the found query's record). Where that scope finds
+// nothing, T's load loads S's blob and S's load gives S itself (U1).
+#[test]
+fn a_held_hit_that_the_making_scope_finds_loads_nothing() {
+    let subjects = placed_subjects();
+    let h = DbSequence::of_unrestricted(0);
+    let call_loads = |held_found: &[(usize, HeldKey)]| {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            held_found: held_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        let reports = [(0, vec![Some(2), Some(1)]), (1, Vec::new())].map(|(batch, keys)| {
+            (
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(batch),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(keys),
+            )
+        });
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            reports,
+            |key: usize| subjects.get(key),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let found = call_loads(&[(1, HeldKey::Key(2))]);
+    let made = &found.made()[0];
+    assert_eq!(
+        (made.at, &made.hits[..]),
+        (1, &[HeldKey::Key(2), HeldKey::Key(1)][..])
+    );
+    assert!(matches!(
+        made.answers[..],
+        [HitLoad::Unread, HitLoad::Shown(shown)] if shown.holder() == Some(h)
+    ));
+    assert_eq!(found.load(2), HitLoad::Unread);
+    assert!(matches!(found.load(1), HitLoad::Shown(shown) if shown.holder() == Some(h)));
+    let own = call_loads(&[]);
+    assert!(matches!(
+        own.made()[0].answers[..],
+        [HitLoad::Shown(_), HitLoad::Placed]
+    ));
+    assert_eq!(own.load(1), HitLoad::Placed);
+}
+
+// Line PS, PS15b-7 U10: a round's call hands its held report (T, then S) on, and the scope of the
+// arrival that makes it in the later call finds a query for T's Seq-align id
+// (`CallReads::later_found`): the prediction loads nothing of T, so S's load gives H, whose record
+// is written for S (not S's own from a blob that T's load placed), and T's subject is loaded by no
+// report of the call.
+#[test]
+fn a_held_report_handed_on_leaves_out_the_hits_that_the_making_scope_finds() {
+    let subjects = placed_subjects();
+    let h = DbSequence::of_unrestricted(0);
+    let hand_on = |later_found: &[HeldKey]| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            later_found: later_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        let read = ReportRead {
+            one_by_one: true,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(2), Some(1)])],
+            |key: usize| subjects.get(key),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let found = hand_on(&[HeldKey::Key(2)]);
+    assert!(found.made().is_empty());
+    assert_eq!(found.held_out(), &[HeldKey::Key(2), HeldKey::Key(1)]);
+    assert!(matches!(found.load(1), HitLoad::Shown(shown) if shown.holder() == Some(h)));
+    assert_eq!(found.written_holder(1).map(|(holder, _)| holder), Some(h));
+    assert_eq!(found.load(2), HitLoad::Unread);
+    assert_eq!(hand_on(&[]).load(1), HitLoad::Placed);
+}
+
 #[test]
 fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
     // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O

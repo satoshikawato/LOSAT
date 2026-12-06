@@ -1740,3 +1740,269 @@ fn loader_keeps_header_compares_as_x_get_oid() {
     assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
     assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
 }
+
+/// The first Seq-id of `text`, as the loader tests ask for it.
+fn loader_test_id(text: &str) -> crate::seqid::ParsedSeqId {
+    crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+        .clone()
+        .unwrap()
+}
+
+/// The protein databases `names` of `tests/db_search`, opened as one list.
+fn loader_test_db(names: &[&str]) -> SeqDb {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let list: Vec<String> = names
+        .iter()
+        .map(|name| dir.join(name).to_str().unwrap().to_owned())
+        .collect();
+    SeqDb::open(&list.join(" "), SeqType::Protein).unwrap()
+}
+
+/// [`loader_oid`] of `db` for the handle of the Seq-id `text` (`db_subject::loader_seq_id`).
+fn loader_test_answer(
+    db: &SeqDb,
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    text: &str,
+    utf8_posted: bool,
+) -> LoaderOid {
+    let id = loader_test_id(text);
+    let loader_id = crate::report::db_subject::loader_seq_id(&id);
+    loader_oid(db, lookup, &id, &loader_id, utf8_posted).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+/// `loader_oid` where several sequences hold the id (review 36 of line RG item X7-2c, m1):
+/// `x_GetOid` tests the first OID of the lookup (`SeqidToOid`) alone. `ids/pshare_v5`'s `lcl|555`
+/// (OIDs 0 and 1) is OID 0's, which it keeps, with the Bioseq of its definition line.
+#[test]
+fn loader_oid_keeps_the_lookups_first_oid_of_several_holders() {
+    let db = loader_test_db(&["ids/pshare_v5"]);
+    let lookup = db.seqid_lookup().unwrap();
+    assert_eq!(
+        lookup
+            .seqid_to_oids(&loader_test_id("lcl|555"), true)
+            .unwrap(),
+        vec![0, 1]
+    );
+    let answer = loader_test_answer(&db, &lookup, "lcl|555", false);
+    let LoaderOid::Kept(KeptOid {
+        oid: 0,
+        ordinal: 0,
+        header: KeptHeader::Parsed(set, read),
+    }) = &answer
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(set.deflines.len(), 1);
+    assert_eq!(
+        (read.blob, read.bioseq, read.throws),
+        (Some(0), true, false)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-425
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
+/// `loader_oid` and `KeptHeader::into_bioseq` of a sequence without parsed Seq-ids (line RG-KB
+/// item 12i-b, carried into the loader's front end by slice M5 of line RG item X7-2c):
+/// `multidb/pU`'s OID 1 (`ptitle 3 of the protein set`) for `gnl|BL_ORD_ID|1`, whose ordinal id
+/// compares equal. The loader keeps it and builds its Bioseq of its whole set, whose line holds
+/// the id (NCBI BLAST+ 2.17.0 shows it as `BL_ORD_ID:1` with that title for a dropped query of
+/// that id, probe `o1.15` of slice M5), so the dropped query's find serves it.
+#[test]
+fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
+    use crate::report::query_bioseq::{LoaderLoads, ScopeDatabase, Served, DATABASE_SEQUENCE};
+    let db = loader_test_db(&["multidb/pU"]);
+    let lookup = db.seqid_lookup().unwrap();
+    let header = match loader_test_answer(&db, &lookup, "gnl|BL_ORD_ID|1", false) {
+        LoaderOid::Kept(KeptOid {
+            oid: 1,
+            ordinal: 1,
+            header: header @ KeptHeader::Ordinal(_),
+        }) => header,
+        answer => panic!("{answer:?}"),
+    };
+    let id = loader_test_id("gnl|BL_ORD_ID|1");
+    let (set, read) = header.into_bioseq(&db, 1, &id).unwrap();
+    assert_eq!(set.deflines.len(), 1);
+    assert_eq!(set.deflines[0].ids, vec![id.clone()]);
+    assert_eq!(
+        set.deflines[0].title.as_deref(),
+        Some(&b"ptitle 3 of the protein set"[..])
+    );
+    assert_eq!(
+        (read.blob, read.bioseq, read.throws),
+        (Some(1), true, false)
+    );
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(&id, LoaderLoads::of_batches(several_batches))
+                .unwrap(),
+            Served::Kept(1)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+/// `loader_oid` where the lookup's first OID is a sequence that `x_GetOid` does not keep and a
+/// later one holds the id (the layout of cell `s1.lcl.f15` of review 36 of line RG item X7-2c,
+/// m1): the loader tries no other OID. In the list `dlz/pq dlz/pz` (NCBI's `blastdbcmd -entry`
+/// gives the same OIDs for either order), `lcl|QUERY_1` is the key of `pq`'s `gb|QUERY_1|` (OID
+/// 0: makeblastdb writes the accession in upper case) and the upper-case key of `pz`'s
+/// `lcl|Query_1` (OID 4), which compares equal to it (local string ids compare in any letter
+/// case): the lookup gives OID 0 first, which the loader does not keep, so the scope asks its next
+/// loader; in a run of several query batches the dropped query's find is unsure of OID 4
+/// (`ScopeDatabase::serves`). `gb|Query_1|` gives OID 0 too, which the loader keeps, and
+/// `lcl|Query_1` OID 4 alone; `gb|AB000001|` gives `pq`'s `lcl|AB000001` (OID 1) alone, which it
+/// does not keep.
+#[test]
+fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
+    let db = loader_test_db(&["dlz/pq", "dlz/pz"]);
+    let lookup = db.seqid_lookup().unwrap();
+    assert_eq!(
+        lookup
+            .seqid_to_oids(&loader_test_id("lcl|QUERY_1"), true)
+            .unwrap(),
+        vec![0, 4]
+    );
+    let answer = loader_test_answer(&db, &lookup, "lcl|QUERY_1", false);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    for (text, oid) in [("gb|Query_1|", 0), ("lcl|Query_1", 4)] {
+        let answer = loader_test_answer(&db, &lookup, text, false);
+        assert!(
+            matches!(answer, LoaderOid::Kept(KeptOid { oid: kept, .. }) if kept == oid),
+            "{text}: {answer:?}"
+        );
+    }
+    assert_eq!(
+        lookup
+            .seqid_to_oid(&loader_test_id("gb|AB000001|"))
+            .unwrap(),
+        Some(1)
+    );
+    let answer = loader_test_answer(&db, &lookup, "gb|AB000001|", false);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    let answer = loader_test_answer(&db, &lookup, "lcl|Query_9", false);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    let serves = |several_batches: bool| {
+        database
+            .serves(
+                &loader_test_id("lcl|QUERY_1"),
+                LoaderLoads::of_batches(several_batches),
+            )
+            .unwrap()
+    };
+    assert_eq!(serves(false), Served::Nothing);
+    assert_eq!(serves(true), Served::Unsure(Unsure::OtherBatch(4)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:404-416
+/// `loader_oid` where the header of the lookup's first OID holds a UTF8String (review 36 of line
+/// RG item X7-2c, B1): `dlz/u8dom`'s OID 0 (`lcl|Query_1`, whose lookup `gb|Query_1|` gives too).
+/// `GetSeqIDs` posts NCBI's warning before the test of the ids, so the answer is that record while
+/// the run has not posted it, kept or not; once it has, the test's.
+#[test]
+fn loader_oid_answers_the_header_utf8_string_before_the_test() {
+    let db = loader_test_db(&["dlz/u8dom"]);
+    let lookup = db.seqid_lookup().unwrap();
+    let record = crate::seqdb::VolumeRecord::of_one_volume(0);
+    for text in ["lcl|Query_1", "gb|Query_1|"] {
+        let answer = loader_test_answer(&db, &lookup, text, false);
+        assert!(
+            matches!(answer, LoaderOid::HeaderUtf8(at) if at == record),
+            "{text}: {answer:?}"
+        );
+    }
+    let answer = loader_test_answer(&db, &lookup, "lcl|Query_1", true);
+    assert!(
+        matches!(answer, LoaderOid::Kept(KeptOid { oid: 0, .. })),
+        "{answer:?}"
+    );
+    assert_eq!(
+        lookup.seqid_to_oid(&loader_test_id("gb|Query_1|")).unwrap(),
+        Some(0)
+    );
+    let answer = loader_test_answer(&db, &lookup, "gb|Query_1|", true);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    // OID 1 holds no UTF8String.
+    let answer = loader_test_answer(&db, &lookup, "lcl|myprof", false);
+    assert!(
+        matches!(answer, LoaderOid::Kept(KeptOid { oid: 1, .. })),
+        "{answer:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2789
+/// `loader_oid` where the lookup itself reads a header with a UTF8String (review 36b of line RG
+/// item X7-2c, F1): the version check of an accession in a version 4 database (`x_CheckVersions`)
+/// reads each candidate's header, and NCBI posts its warning there whether the lookup then gives
+/// a sequence or not. `tests/blastdbcmd/db/d4` with the title of OID 1 (`XP_800001.1`) made a
+/// UTF8String: `ref|XP_800001.3|`, a version that no sequence holds, answers that record while the
+/// run has not posted the warning, and no sequence once it has; the note is taken either way, and
+/// a note of an earlier lookup is no answer of the next. The dropped query's find
+/// (`ScopeDatabase::serves`) is unsure of it.
+#[cfg(unix)]
+#[test]
+fn loader_oid_answers_the_lookups_own_utf8_string_read() {
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
+    // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
+    let dir = crate::utils::test_dir::d4_with_utf8_title("loader-oid-utf8");
+    let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
+    let lookup = db.seqid_lookup().unwrap();
+    let record = crate::seqdb::VolumeRecord::of_one_volume(1);
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_800001.3|", false);
+    assert!(
+        matches!(answer, LoaderOid::LookupUtf8(at) if at == record),
+        "{answer:?}"
+    );
+    assert!(lookup.take_utf8().is_none());
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_800001.3|", true);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    assert!(lookup.take_utf8().is_none());
+    // A note that an earlier lookup left is not this ask's.
+    assert!(lookup
+        .seqid_to_oid(&loader_test_id("ref|XP_800001.3|"))
+        .unwrap()
+        .is_none());
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_999999.1|", false);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(
+                    &loader_test_id("ref|XP_800001.3|"),
+                    LoaderLoads::of_batches(several_batches)
+                )
+                .unwrap(),
+            Served::Unsure(Unsure::Utf8(record))
+        );
+        assert!(lookup.take_utf8().is_none());
+    }
+}

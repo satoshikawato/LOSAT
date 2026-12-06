@@ -85,6 +85,10 @@ pub(crate) struct BlastpXml<'a> {
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
     pub results: Option<&'a [XmlResult]>,
+    /// What NCBI's scope gives the run's queries that it dropped
+    /// (`ResolvedBlastpArgs::dropped_queries`), read where the document drops the queries
+    /// (`StructuredXml::drops_queries`).
+    pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
@@ -178,6 +182,9 @@ fn write_documents<W: StructuredXml>(
         results.last().map_or(0, |last| last.warned)
     });
     let holds_back = xml.only_xml2 && document.holds_back();
+    // A report made after NCBI's formatter dropped the queries from its scope finds no query for
+    // a subject: its `Hit`s show the database's sequences (`SubjectNameCache::hit`).
+    let drops = document.drops_queries();
     let held_start = match xml.results {
         None => crate::blastinput::query_batch::held_start_of(xml.query_scopes, hit_lists.len()),
         Some(_) => {
@@ -198,14 +205,26 @@ fn write_documents<W: StructuredXml>(
         })
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
-    // title generated (`StructuredXml::drops_queries`).
-    let mut texts = if document.drops_queries() {
+    // title generated (`StructuredXml::drops_queries`), or as the database sequence that the
+    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show.
+    let found_of = |record: &crate::blastinput::fasta_reader::FastaRecord| {
+        drops
+            .then(|| xml.dropped_queries.find(&record.local_id))
+            .flatten()
+    };
+    let dropped_text = |record, warnings: &[String], has_hits| {
+        let mut text = names::dropped_query_text(record, warnings, has_hits);
+        if let Some(found) = found_of(record) {
+            text.title.clone_from(&found.title);
+            text.id = Some(found.id.clone());
+        }
+        text
+    };
+    let mut texts = if drops {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
-            .map(|(q_idx, record)| {
-                names::dropped_query_text(record, &xml.messages[q_idx], has_hits(q_idx))
-            })
+            .map(|(q_idx, record)| dropped_text(record, &xml.messages[q_idx], has_hits(q_idx)))
             .collect()
     } else {
         names::query_texts_with_warning_title(
@@ -253,8 +272,8 @@ fn write_documents<W: StructuredXml>(
             xml.run_queries,
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
-        let text = if document.drops_queries() {
-            names::dropped_query_text(record, &[], true)
+        let text = if drops {
+            dropped_text(record, &[], true)
         } else {
             names::query_text(
                 program,
@@ -302,6 +321,8 @@ fn write_documents<W: StructuredXml>(
     buf.clear();
     // The queries whose warnings are written.
     let mut warned = 0usize;
+    // The query row of an HSP of a dropped query that the scope finds (`DroppedFind::row`).
+    let mut found_row = Vec::new();
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its document (`QueryWarnings`); those of the queries of
         // a PHI-BLAST result's batch before the batch's first result (`XmlResult::warned`).
@@ -374,6 +395,16 @@ fn write_documents<W: StructuredXml>(
                 )
             }
         };
+        let found = found_of(&xml.queries.records[q_idx]);
+        // The query's record as the run checked it where NCBI's formatter dropped it
+        // (`DroppedReport::hit` of each `Hit`); the call's prefetch asked with the whole scope
+        // of the report (`blast_engine::refuse_dropped_hits`).
+        let dropped = crate::report::query_bioseq::DroppedReport {
+            query: drops
+                .then(|| xml.dropped_queries.of(&xml.queries.records[q_idx].local_id))
+                .flatten(),
+            ..Default::default()
+        };
         let query = XmlQuery {
             id: text.query_id(record.local_id.as_bytes()),
             title: &text.title,
@@ -383,6 +414,7 @@ fn write_documents<W: StructuredXml>(
             result: crate::report::blast_xml::ResultSet::of_batch(xml.searched[q_idx]),
             masks: &xml.masks[q_idx],
             joins_held: show.joins_held || xml.follows_query,
+            found: found.is_some(),
         };
         let hit_rows: &[PairwiseHit] = match hit_list {
             Some(_) => rows.query(q_idx)?,
@@ -417,8 +449,12 @@ fn write_documents<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let subject = subjects.get(s_idx, program)?.names()?;
-                let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
+                let (subject, length) = if drops {
+                    subjects.dropped_hit(&dropped, s_idx, program)?
+                } else {
+                    subjects.hit(Some(q_idx), s_idx, program)?
+                };
+                let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
                 posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
@@ -455,6 +491,13 @@ fn write_documents<W: StructuredXml>(
                         let (Some(qrow), Some(srow)) = (&row.query_seq, &row.subject_seq) else {
                             bail!("unimplemented BLASTP report alignment for final HSP");
                         };
+                        let qrow = match found {
+                            Some(found) => {
+                                found.row(qrow.as_bytes(), hsp.q_start - 1, &mut found_row);
+                                &found_row[..]
+                            }
+                            None => qrow.as_bytes(),
+                        };
                         // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                         let (q_end, s_end) = hsp.seqalign_ends();
                         hsps.hsp(&XmlHsp {
@@ -468,7 +511,7 @@ fn write_documents<W: StructuredXml>(
                             query_frame: 0,
                             hit_frame: 0,
                             framed: [false, false],
-                            qrow: qrow.as_bytes(),
+                            qrow,
                             srow: srow.as_bytes(),
                             ops: hsp.gap_info.as_deref(),
                             query_first: hsp.q_start as i32 - 1,

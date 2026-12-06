@@ -8710,7 +8710,11 @@ fn check_batch_found_queries(
     (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
     (start, input_end, ranged, xml): (usize, usize, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
-    batch_scope: &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
+    (batch_scope, scope_first, earlier): (
+        &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
+        usize,
+        &crate::report::query_bioseq::EarlierQueries,
+    ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<Option<anyhow::Error>> {
@@ -8733,7 +8737,27 @@ fn check_batch_found_queries(
             ..crate::report::query_bioseq::QueryRecordRef::of(record)
         }
     }
+    // The scope's span of the batch (`QueryScopes::span_of`). Where it starts before the batch
+    // (the scope of the whole run: outfmt 5 against a database, with the input records held),
+    // the searched queries of the run up to the batch's, so that a later batch finds an earlier
+    // batch's query, as NCBI's scope keeps the queries of the batches before, and not a later
+    // batch's (tblastx's form; `FoundShown` reads a span's holders as far as `record` gives
+    // them).
+    let span = query_scopes.map(|scopes| scopes.span_of(start));
+    let run_searched = match queries {
+        x_query_stream::Queries::Records { searched: run, .. }
+            if span.as_ref().is_some_and(|span| span.start < start) =>
+        {
+            run.get(..start + searched.len())
+        }
+        _ => None,
+    };
     let record = |query: usize| {
+        if let Some(run) = run_searched {
+            let record = run.get(query)?;
+            record.believed()?;
+            return Some(query_ref(record, record.seq().len(), found_letters));
+        }
         // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
         // so read the query length from `batch_lengths` (set before the search); its
         // letters are kept where a report reads them (`x_query_drop::Rule::found_queries`).
@@ -8753,38 +8777,42 @@ fn check_batch_found_queries(
     // letters after the encoding (`x_query_drop`, `reads_query_letters`), and keeps them
     // where a report reads the found query's letters (the fields of the letters; SAM's
     // `SQ` with a database with parsed Seq-ids, `Rule::found_queries`).
+    // A query of the batches before that the loop no longer holds is one that it kept
+    // (`EarlierQueries`, of an outfmt 5 run that reads the records batch by batch).
     let input_records = batch_records.input();
     let found = |subject: &crate::report::db_subject::ParsedSubject,
                  ordinal: u32,
                  ranges: &[std::ops::Range<usize>],
                  need_letters: bool| {
-        crate::report::query_bioseq::found_index(subject, input_records).map_or_else(
-            Default::default,
-            |index| {
-                let length = batch_input_lengths[index];
-                if !need_letters {
-                    return crate::report::query_bioseq::compare_found_length(
-                        length,
-                        crate::report::query_bioseq::found_length(&database.db, ordinal),
-                        ranges,
-                    );
-                }
-                crate::report::query_bioseq::compare_found(
-                    &input_records[index].sequence,
-                    length,
-                    &database.db,
-                    ordinal,
-                    ranges,
-                )
-            },
+        let found = crate::report::query_bioseq::found_index(subject, input_records)
+            .map(|index| (&input_records[index], batch_input_lengths[index]))
+            .or_else(|| earlier.found(subject));
+        let Some((record, length)) = found else {
+            return Default::default();
+        };
+        if !need_letters {
+            return crate::report::query_bioseq::compare_found_length(
+                length,
+                crate::report::query_bioseq::found_length(&database.db, ordinal),
+                ranges,
+            );
+        }
+        crate::report::query_bioseq::compare_found(
+            &record.sequence,
+            length,
+            &database.db,
+            ordinal,
+            ranges,
         )
     };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
-        // The batch's searched queries: the scope's span (`QueryScopes::span_of`).
-        known: start..match query_scopes {
-            Some(scopes) if scopes.span_of(start).end != usize::MAX => start + searched.len(),
-            _ => usize::MAX,
+        // The batch's searched queries in the scope's span; the run's up to the batch's where
+        // `record` reads them (`run_searched`).
+        known: match span {
+            Some(span) if span.end != usize::MAX => start..start + searched.len(),
+            Some(span) if run_searched.is_some() => span.start..usize::MAX,
+            _ => start..usize::MAX,
         },
         record: &record,
         protein: false,
@@ -8804,16 +8832,29 @@ fn check_batch_found_queries(
     // The record of each number of that scope, whose Bioseq the reports write for a
     // sequence that it finds (line RG item X7-2b, `GeneratedQueries::with_records`):
     // whole under `-query_loc`, its length the input length, its letters where kept (as
-    // `found`).
-    let (scope_records, scope_lengths): (&[FastaRecord], Option<&[usize]>) = match queries {
-        x_query_stream::Queries::Records { input, .. } if xml => (&input[..], None),
-        _ => (input_records, Some(batch_input_lengths)),
-    };
+    // `found`). The batch's input records hold the numbers from `scope_first` (the batch's
+    // first input record of the run where the records are read batch by batch: the scope kept
+    // of the batches read, `xml_scope`, or `EarlierQueries::scope_with`); those of the batches
+    // before, which the run no longer holds there, are the records that the loop kept where the
+    // database may hold their ids (`earlier`, line RG item X7-2c, decision XT-X7-2c-3); a record
+    // not kept gives none, so that LOSAT refuses such a find (its reports cannot write that
+    // query) instead of writing another query's record.
+    let (scope_records, scope_lengths, scope_first): (&[FastaRecord], Option<&[usize]>, usize) =
+        match queries {
+            x_query_stream::Queries::Records { input, .. } if xml => (&input[..], None, 0),
+            _ => (input_records, Some(batch_input_lengths), scope_first),
+        };
     let found_record = |item: usize| {
-        let record = scope_records.get(item)?;
-        let length = match scope_lengths {
-            Some(lengths) => *lengths.get(item)?,
-            None => record.seq().len(),
+        let (record, length) = match item.checked_sub(scope_first) {
+            Some(at) => {
+                let record = scope_records.get(at)?;
+                let length = match scope_lengths {
+                    Some(lengths) => *lengths.get(at)?,
+                    None => record.seq().len(),
+                };
+                (record, length)
+            }
+            None => earlier.record(item)?,
         };
         Some(query_ref(record, length, found_letters))
     };
@@ -9089,6 +9130,14 @@ fn run_in_pool(
     // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
     let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
+    // The records of the batches before that such a run against a database keeps for a later
+    // batch's reports, where the database may hold their ids, whether or not it keeps
+    // `xml_scope` (`query_bioseq::EarlierQueries`, line RG item X7-2c, decision XT-X7-2c-3), and
+    // the lookup of the database that decides it (its files with the accession table,
+    // `EarlierQueries::database_lookup`), opened at the end of the run's first batch that another
+    // follows and asked there once whether it may hold a generated id (`EarlierLookup`).
+    let mut earlier = crate::report::query_bioseq::EarlierQueries::default();
+    let earlier_lookup = std::cell::OnceCell::new();
     // A batch is read from the input records (`input_start..input_end`); its searched
     // queries are `start..end` (all of them without `-query_loc`). A batch size counts the
     // whole records, and a record whose range starts past its end is skipped
@@ -9710,7 +9759,11 @@ fn run_in_pool(
         // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
         // reports: every record of the run, so that a later batch's query, which NCBI's kept
         // scope searches as the sequence, is found; or the scope kept of the batches read,
-        // `xml_scope`, where the records are read batch by batch).
+        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
+        // records of the batches before that the database may hold and the batch's,
+        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
+        // records are read batch by batch, the scope numbers them by their input records of the
+        // run.
         let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
             (x_query_stream::Queries::Records { input, .. }, _) if xml => {
                 crate::blastinput::query_batch::index_of_shown_records(
@@ -9718,6 +9771,7 @@ fn run_in_pool(
                 )
             }
             (_, Some(kept)) => kept.clone(),
+            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
@@ -9749,7 +9803,13 @@ fn run_in_pool(
                 (&batch_lengths, &batch_input_lengths),
                 (start, input_end, ranged, xml),
                 query_scopes.as_ref(),
-                &batch_scope,
+                // The scope of a batch read batch by batch numbers the batch's records from its
+                // first.
+                (
+                    &batch_scope,
+                    if keeps_xml_scope { input_start } else { 0 },
+                    &earlier,
+                ),
                 &mut query_bioseqs,
                 args.app().name(),
             ) {
@@ -10187,6 +10247,23 @@ fn run_in_pool(
         // The batch's per-query buffers of the stream are emptied (their allocations stay).
         streamed_warnings.clear();
         streamed_reads.clear();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+        // Where outfmt 5 reads the records batch by batch against a database (`keeps_xml_scope`),
+        // the records of a batch that another follows whose ids the database may hold, for the
+        // later batches' reports of a sequence that the scope finds as one of them
+        // (`query_bioseq::EarlierQueries`; a lookup per id only where the database may hold a
+        // generated id, asked once for the run; none in a run of one batch).
+        if let (true, SubjectSource::Database(database), false) = (keeps_xml_scope, source, last) {
+            let lookup = earlier_lookup.get_or_init(|| {
+                crate::report::query_bioseq::EarlierQueries::database_lookup(&database.db)
+            });
+            earlier.keep_batch(
+                input_start,
+                batch_records.input(),
+                &batch_input_lengths,
+                lookup,
+            );
+        }
         // EXPERIMENT (LOSAT_X_QSTREAM, LOSAT_X_BNQPACK): the batch's records are kept for a later
         // writer (moved when the loop took them out of their store), or dropped.
         if keep {

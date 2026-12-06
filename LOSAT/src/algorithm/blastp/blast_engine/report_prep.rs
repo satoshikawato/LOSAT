@@ -573,6 +573,15 @@ pub(super) struct ReportedPrefetch {
     /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
     /// whose records are its sequences' (`DomainRecords`); `None` where none is.
     pub(super) domain: Option<DomainRecords>,
+    /// The subjects, by rank, that `-db`'s data loader loads for the batch of each call query
+    /// whose XML2 and JSON report NCBI makes after it dropped the query from its scope, by the
+    /// call query, for the check of the query's Seq-id after the search
+    /// (`query_bioseq::DroppedQuery::refuse_loaded`): the batch's loads (`LoadedBefore::subjects`),
+    /// but those that deltablast's `-show_domain_hits` shows from the domain database, whose loader
+    /// loads them (`DomainRecords`). Only the queries whose record holds `-db`'s answer, of the
+    /// calls of `-db` (not a domain section's). This call's loads alone: the check adds those of
+    /// the calls before from the run's record (`ListedTitles::refuse_dropped_loads`).
+    pub(super) dropped_loads: Vec<(usize, Vec<usize>)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -1669,6 +1678,17 @@ pub(super) fn prefetch_reported_subjects(
         ),
         _ => (prefetch_posts, Default::default()),
     };
+    // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1).
+    let dropped_loads = dropped_loads(
+        (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
+        &query_records[..query_records.len().min(hit_lists.len())],
+        batch_ranges,
+        || {
+            loaded(hit_lists.len())
+                .filter(|&(_, rank)| !domain_ref.is_some_and(|domain| domain.has(rank)))
+                .collect()
+        },
+    );
     Ok(ReportedPrefetch {
         subject_reads,
         posts,
@@ -1680,7 +1700,54 @@ pub(super) fn prefetch_reported_subjects(
         title_decodes,
         shown_records,
         domain,
+        dropped_loads,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The loads of each dropped query's batch, whose ids `-db`'s loader answers for the query's
+/// Seq-id before its lookup when the report asks for the query (review 37 of line RG item X7-2c,
+/// F1; `ReportedPrefetch::dropped_loads`): of the call's queries `query_records` (those with hit
+/// lists), those of the run's dropped queries `dropped` (`None` where the call is a domain
+/// section's or has no `-db`) whose record holds `-db`'s answer
+/// (`query_bioseq::DroppedQuery::asks_database`), each with the ranks that its batch (of
+/// `batch_ranges`) loads, of `batch_loads` (`(batch start, rank)` pairs; made only where such a
+/// query is).
+fn dropped_loads(
+    dropped: Option<&crate::report::query_bioseq::DroppedQueries>,
+    query_records: &[FastaRecord],
+    batch_ranges: &[Range<usize>],
+    batch_loads: impl FnOnce() -> Vec<(usize, usize)>,
+) -> Vec<(usize, Vec<usize>)> {
+    let dropped_queries: Vec<usize> = dropped.map_or_else(Vec::new, |dropped| {
+        (0..query_records.len())
+            .filter(|&query| {
+                dropped
+                    .of(&query_records[query].local_id)
+                    .is_some_and(crate::report::query_bioseq::DroppedQuery::asks_database)
+            })
+            .collect()
+    });
+    if dropped_queries.is_empty() {
+        return Vec::new();
+    }
+    let batch_loads = batch_loads();
+    dropped_queries
+        .into_iter()
+        .map(|query| {
+            let number = batch_ranges
+                .iter()
+                .find(|span| span.contains(&query))
+                .map(|span| span.start);
+            let ranks = batch_loads
+                .iter()
+                .filter(|&&(batch, _)| Some(batch) == number)
+                .map(|&(_, rank)| rank)
+                .collect();
+            (query, ranks)
+        })
+        .collect()
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in

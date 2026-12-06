@@ -626,6 +626,20 @@ impl<'r> QueryEntry<'r> {
         self.nucleotide
     }
 
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the query is a protein (`IsProtein`: its
+    /// molecule is `aa`), the one owner of the query's molecule in the rows that read it
+    /// (`CAlnMixSeq::m_IsAA`, as a query row and as a subject, `SubjectSource::found_protein`):
+    /// a query Bioseq's `Seq-inst.mol`, else the sequence's kind (`nucleotide`; a location's
+    /// database sequence has the database's type, which can be of another kind than the program's
+    /// query, line RG item X7-3).
+    pub(super) fn found_protein(&self) -> bool {
+        self.bioseq().map_or(!self.nucleotide, |bioseq| {
+            bioseq.molecule() == crate::report::archive::read::queries::MOL_AA
+        })
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
@@ -1855,8 +1869,7 @@ impl SubjectSource {
     /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
     /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
     /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
-    /// be of another kind than the program's subjects. A query given as a location keeps its
-    /// sequence's kind (`QueryEntry::nucleotide`).
+    /// be of another kind than the program's subjects (a query's: `QueryEntry::found_protein`).
     pub(super) fn found_protein(
         &self,
         subjects: &[Bioseq<'_>],
@@ -1870,7 +1883,7 @@ impl SubjectSource {
                 db.expect("a database subject").seqtype() == SeqType::Protein
             }
             SubjectSource::Bioseq(at) => aa(subjects[at]),
-            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            SubjectSource::Query(at) => queries[at].found_protein(),
         }
     }
 

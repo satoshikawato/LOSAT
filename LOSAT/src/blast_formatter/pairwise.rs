@@ -62,7 +62,7 @@ use crate::report::pairwise::{
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{
-    fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
+    fill_seqid, pair_plus, Denseg, FoundMolecules, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
@@ -2323,7 +2323,10 @@ fn validate_object_hits<'r>(
                 usize::try_from(queries[q].length).unwrap_or(0),
                 check_frees,
                 has_self_hit,
-                &section_found_proteins(&pq.runs, sources, (scope.subjects, scope.queries), db),
+                (
+                    lookups.entry(queries, pq.block).found_protein(),
+                    &section_found_proteins(&pq.runs, sources, (scope.subjects, scope.queries), db),
+                ),
             )?;
             q_hits.clear();
         }
@@ -2549,6 +2552,9 @@ struct QueryArchiveSequences<'a, 'r> {
     /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
     /// (`section_found_proteins`, `ReportSequences::subject_proteins`).
     found: Vec<bool>,
+    /// Whether NCBI's scope finds the query's Bioseq a protein (`QueryEntry::found_protein`,
+    /// `ReportSequences::query_protein`).
+    query_protein: bool,
 }
 
 impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
@@ -2603,6 +2609,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             subject_code: subject_framed.then(|| codes.display(1)).flatten(),
             show_gis,
             found: section_found_proteins(&planned.runs, sources, (subject_bioseqs, queries), db),
+            query_protein: query.found_protein(),
         })
     }
 }
@@ -2784,6 +2791,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         Some(&self.found)
     }
 
+    fn query_protein(&self, q_idx: usize) -> Option<bool> {
+        self.check_query(q_idx);
+        Some(self.query_protein)
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         self.check_query(q_idx);
         out.extend_from_slice(&self.query_label);
@@ -2856,9 +2868,9 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
 /// `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the query whose record
 /// has `query_length` letters. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits
-/// join as the report's; `found` tells whether the Bioseq that NCBI's scope finds for each
-/// subject is a protein (`section_found_proteins`), which the section's merge reads as the report
-/// does (`Hsps::set_subject_proteins`).
+/// join as the report's; `found` tells whether the Bioseqs that NCBI's scope finds for the query
+/// (`QueryEntry::found_protein`) and each subject (`section_found_proteins`) are proteins, which
+/// the section's merge reads as the report does (`Hsps::set_found`).
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -2873,7 +2885,7 @@ fn refuse_anchored_aborts(
     query_length: usize,
     check_frees: bool,
     has_self_hit: bool,
-    found: &[bool],
+    (query_protein, found): (bool, &[bool]),
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
     let is_query = |s_idx: u32| self_runs.get(s_idx as usize).copied().unwrap_or(false);
@@ -2918,7 +2930,10 @@ fn refuse_anchored_aborts(
                 parsed,
                 is_query,
                 query_of,
-                Some(found),
+                FoundMolecules {
+                    query: Some(query_protein),
+                    subjects: Some(found),
+                },
             )
             .map_err(io_error)?
                 == Some(MergeStop::Aborts)

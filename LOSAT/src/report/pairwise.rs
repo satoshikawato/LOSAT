@@ -4484,9 +4484,9 @@ pub(crate) enum SectionRows {
 /// TBLASTX's with `fForceTranslation`, every other program's with `fPreserveRows`): the one
 /// owner, for the searches and blast_formatter's archive, of which section a program's merge
 /// reads. `is_query` tells which subjects are the query's own Bioseq, `query_of` the query row's
-/// Bioseq of each HSP (BLASTN's and BLASTP's), and `found` whether the Bioseq that NCBI's scope
-/// finds for each subject is a protein (`ReportSequences::subject_proteins`, which the section's
-/// merge reads as the report does, `Hsps::set_subject_proteins`).
+/// Bioseq of each HSP (BLASTN's and BLASTP's), and `found` whether the Bioseqs that NCBI's scope
+/// finds for the query and each subject are proteins (`OfQuery::found`, which the section's merge
+/// reads as the report does, `Hsps::set_found`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn anchored_section_stop(
     view: PairwiseView,
@@ -4499,12 +4499,10 @@ pub(crate) fn anchored_section_stop(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool + Copy,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
-    found: Option<&[bool]>,
+    found: super::query_anchored::FoundMolecules<'_>,
 ) -> io::Result<Option<super::query_anchored::MergeStop>> {
     let found = |mut hsps: super::query_anchored::Hsps| {
-        if let Some(found) = found {
-            hsps.set_subject_proteins(found);
-        }
+        hsps.set_found(found);
         hsps
     };
     section_merge_stop(
@@ -5721,7 +5719,10 @@ impl<'a> AnchoredFinds<'a> {
                 parsed,
                 |s_idx| self.is_query(q_idx, s_idx),
                 |_| super::query_anchored::SeqKey::Query,
-                self.proteins(q_idx),
+                super::query_anchored::FoundMolecules {
+                    query: None,
+                    subjects: self.proteins(q_idx),
+                },
             )?;
             if stop == Some(super::query_anchored::MergeStop::Aborts) {
                 return Err(super::query_anchored::aborted_section(
@@ -6675,14 +6676,12 @@ fn write_anchored_section<W: Write>(
         ));
     };
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-    // Each subject's rows take the molecule of the Bioseq that NCBI's scope finds for its Seq-id
-    // (`ReportSequences::subject_proteins`, `CAlnMixSeq::m_IsAA`), read once for the section;
-    // the searches' HSPs keep the program's.
+    // The query's and each subject's rows take the molecule of the Bioseq that NCBI's scope finds
+    // for its Seq-id (`ReportSequences::query_protein`, `subject_proteins`, `CAlnMixSeq::m_IsAA`),
+    // read once for the section; the searches' query keeps the program's.
     let of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
     let mut hsps = hsps_of(sequences);
-    if let Some(found) = of_query.subject_proteins() {
-        hsps.set_subject_proteins(found);
-    }
+    hsps.set_found(of_query.found());
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs
     // as a nucleotide query's (its Bioseq is not a protein), then each merged frame's display
     // throws and is caught; where the merge throws `CAlnException`, LOSAT reproduces it, and where

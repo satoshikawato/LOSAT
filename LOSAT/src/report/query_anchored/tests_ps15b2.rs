@@ -166,6 +166,39 @@ fn widths_follow_each_sequences_molecule() {
 }
 
 #[test]
+fn widths_follow_the_found_query_molecule() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    // blast_formatter's TBLASTN archive whose query location's Seq-id names a nucleotide
+    // database sequence (line RG item X7-3, review8 probe n1/n2): NCBI's scope finds a nucleotide
+    // query, so the mix holds nucleotides only and its rows have no widths (NCBI shows the
+    // subjects' rows as untranslated nucleotides).
+    let mut found = Hsps::of_translated_subjects();
+    found.set_found(FoundMolecules {
+        query: Some(false),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(found, None), Vec::<u32>::new());
+    // The searches' sequences tell nothing (`None`): the program's protein query, 1 and 3.
+    let mut program = Hsps::of_translated_subjects();
+    program.set_found(FoundMolecules::default());
+    assert_eq!(merged_widths(program, None), [1, 3]);
+    // A found query of the program's molecule changes nothing.
+    let mut same = Hsps::of_translated_subjects();
+    same.set_found(FoundMolecules {
+        query: Some(true),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(same, None), [1, 3]);
+    // BLASTX's archive whose query location names a protein database sequence: proteins only.
+    let mut blastx = Hsps::of_translated_query();
+    blastx.set_found(FoundMolecules {
+        query: Some(true),
+        subjects: None,
+    });
+    assert_eq!(merged_widths(blastx, None), Vec::<u32>::new());
+}
+
+#[test]
 fn empty_hsps_write_a_line_feed() {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2095
     // When every aligned subject in a non-empty alignment set has no Bioseq handle,

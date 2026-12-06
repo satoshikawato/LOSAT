@@ -410,6 +410,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         let list_names = self.names_begin(variants[index].ty)?;
         let (element, set, _) = Self::nest_list(ty, variants, index);
+        self.note_value(variants[index].ty);
         self.list_begin(element, set)?;
         self.nest.push(NestLevel {
             variant: index as u16,

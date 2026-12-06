@@ -878,7 +878,7 @@ pub(super) fn print_object(
     // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the Std-seg
     // conversion stay the program's (`translated`).
     let (rows, rows_nucleotide) = object_rows(&planned, &queries, translated, nucleotide, psi_task);
-    validate_object_hits(
+    let other_rows = validate_object_hits(
         &planned,
         &queries,
         &lookups,
@@ -1312,7 +1312,11 @@ pub(super) fn print_object(
         let q_sequences = if view != PairwiseView::Pairwise {
             Some(QueryArchiveSequences::new(
                 (q, block_queries[q]),
-                (&pq.self_runs, &pq.hsp_queries),
+                (
+                    &pq.self_runs,
+                    &pq.hsp_queries,
+                    other_rows_of(&other_rows, q),
+                ),
                 (&queries, &lookups),
                 &subject_bioseqs,
                 &subjects.sources,
@@ -2082,9 +2086,23 @@ fn object_query_reads<'r>(
     Ok(query_reads)
 }
 
+/// The query rows of the other molecule than the subjects' (`other_query_rows`) of each query that
+/// has any, by its index, in the queries' order: asked once, before the object's first byte
+/// (`validate_object_hits`), and read by the writer (`other_rows_of`). None in a report whose
+/// queries and subjects are of one molecule.
+type OtherRows = Vec<(usize, Vec<(SeqKey, bool)>)>;
+
+/// The query rows of the other molecule of the query `q` in `other_rows` (none where it has none).
+fn other_rows_of(other_rows: &OtherRows, q: usize) -> &[(SeqKey, bool)] {
+    other_rows
+        .binary_search_by_key(&q, |&(at, _)| at)
+        .map_or(&[], |at| &other_rows[at].1)
+}
+
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
 /// object's first output byte, dropping temporary buffers after each HSP/query so peak memory
-/// does not scale with the whole object's alignment rows.
+/// does not scale with the whole object's alignment rows. Gives the query rows of the other
+/// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view).
 #[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
@@ -2107,7 +2125,7 @@ fn validate_object_hits<'r>(
     translated: Option<Translated>,
     ungapped: bool,
     matrix: ScoringMatrix,
-) -> Result<()> {
+) -> Result<OtherRows> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`: a read that throws is refused; a query location's database sequence,
     // `QueryEntry::letters`), by `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a
@@ -2135,6 +2153,7 @@ fn validate_object_hits<'r>(
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
+    let mut other_rows_by_query: OtherRows = Vec::new();
 
     for (q, pq) in planned.iter().enumerate() {
         for (i, ((align, &s_idx), &row)) in pq
@@ -2331,9 +2350,12 @@ fn validate_object_hits<'r>(
                 &other_rows,
             )?;
             q_hits.clear();
+            if !other_rows.is_empty() {
+                other_rows_by_query.push((q, other_rows));
+            }
         }
     }
-    Ok(())
+    Ok(other_rows_by_query)
 }
 
 /// Builds `out` with the `PairwiseHit`s for a single query `q` up to `keep_s_idx_end` (skipping
@@ -2501,8 +2523,8 @@ struct QueryArchiveSequences<'a, 'r> {
     /// index of `QueryLookups::entry`).
     rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
     /// The query rows whose Bioseqs are of the other molecule than the subjects', each with
-    /// whether it is a protein (`ReportSequences::other_query_row`).
-    other_rows: Vec<(SeqKey, bool)>,
+    /// whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
+    other_rows: &'a [(SeqKey, bool)],
     queries: &'a [QueryEntry<'r>],
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
     sources: &'a [SubjectSource],
@@ -2538,8 +2560,9 @@ struct QueryArchiveSequences<'a, 'r> {
 /// BLASTN's, a nucleotide sequence against BLASTP's), mixes both kinds (`Hsps::mix_widths`),
 /// whatever the first query's molecule. `query` is the block's query (`SeqKey::Query`),
 /// `hsp_queries` the query rows of its Seq-aligns (`PlannedQuery::hsp_queries`) and `runs` its
-/// subjects (`PlannedQuery::runs`) by their sources. Asked by the writer
-/// (`QueryArchiveSequences::new`) and before the object's first byte (`validate_object_hits`).
+/// subjects (`PlannedQuery::runs`) by their sources. Asked once, before the object's first byte
+/// (`validate_object_hits`), which keeps the rows for the writer (`OtherRows`). A query's
+/// molecule is its entry's (`QueryEntry::nucleotide`, its Bioseq's `bioseq_protein`).
 fn other_query_rows<'r>(
     query: &QueryEntry<'r>,
     hsp_queries: &[SeqKey],
@@ -2565,14 +2588,14 @@ fn other_query_rows<'r>(
             SubjectSource::Bioseq(idx) => protein_bioseq(subject_bioseqs[idx]) == protein,
             SubjectSource::Query(idx) => queries[idx]
                 .bioseq()
-                .is_some_and(|bioseq| protein_bioseq(bioseq) == protein),
+                .is_some_and(|_| queries[idx].nucleotide != protein),
         })
     };
     let subjects = [subjects_of(false), subjects_of(true)];
     let other = |entry: &QueryEntry<'_>| {
         entry
             .bioseq()
-            .map(protein_bioseq)
+            .map(|_| !entry.nucleotide)
             .filter(|&protein| subjects[usize::from(!protein)])
     };
     if let Some(protein) = other(query) {
@@ -2595,7 +2618,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn new(
         (query_idx, query): (usize, &QueryEntry<'r>),
-        (self_runs, hsp_queries): (&'a [bool], &'a [SeqKey]),
+        (self_runs, hsp_queries, other_rows): (&'a [bool], &'a [SeqKey], &'a [(SeqKey, bool)]),
         (queries, lookups): (&'a [QueryEntry<'r>], &QueryLookups<'r>),
         subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
         sources: &'a [SubjectSource],
@@ -2609,14 +2632,6 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     ) -> Result<Self> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
-        let other_rows = other_query_rows(
-            query,
-            hsp_queries,
-            (queries, lookups),
-            (subject_bioseqs, sources, &planned.runs),
-            db,
-            translated,
-        );
         let mut rows = HashMap::new();
         for &key in hsp_queries {
             if let SeqKey::Row(row) = key {

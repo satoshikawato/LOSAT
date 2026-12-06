@@ -226,8 +226,17 @@ struct StaleQuery {
     fasta_id: Vec<u8>,
     len: i32,
     seq_id: Option<ParsedSeqId>,
-    /// The results' query id (`ends_held`).
+    /// The results' query id (`ends_held`, [`StaleQuery::result_id`]) where it is another id than
+    /// `seq_id`; `None` where it is `seq_id` itself (a query Bioseq shown for its own result: one
+    /// copy) or the query has none (`seq_id` stands for it).
     result_id: Option<ParsedSeqId>,
+}
+
+impl StaleQuery {
+    /// The results' query id (`ends_held`).
+    fn result_id(&self) -> Option<&ParsedSeqId> {
+        self.result_id.as_ref().or(self.seq_id.as_ref())
+    }
 }
 
 /// One subject group buffered for a held XML2/JSON query (`m_AccumulatedResults`).
@@ -482,7 +491,7 @@ fn xml_query_identity(bioseq: Bioseq<'_>, protein: bool) -> Result<(Vec<u8>, Vec
 }
 
 /// A query's XML id, title, the FASTA form of its best id and that id (`located_identity`).
-type QueryIdentity = (Vec<u8>, Vec<u8>, Vec<u8>, Option<ParsedSeqId>);
+type QueryIdentity<'q> = (Vec<u8>, Vec<u8>, Vec<u8>, Option<&'q ParsedSeqId>);
 
 /// The XML query id and title (`xml_query_identity`), the FASTA form of the best id and that id
 /// of the query `query`: of its Bioseq (a query Bioseq, the `-subject` Bioseq of a location), of
@@ -493,7 +502,7 @@ type QueryIdentity = (Vec<u8>, Vec<u8>, Vec<u8>, Option<ParsedSeqId>);
 /// of line RG-F3 item 5L).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
-fn located_identity(query: &QueryEntry<'_>, protein: bool) -> Result<QueryIdentity> {
+fn located_identity<'q>(query: &'q QueryEntry<'_>, protein: bool) -> Result<QueryIdentity<'q>> {
     let fasta_of = |best: Option<&ParsedSeqId>| {
         let mut fasta_id = Vec::new();
         if let Some(best) = best {
@@ -503,16 +512,12 @@ fn located_identity(query: &QueryEntry<'_>, protein: bool) -> Result<QueryIdenti
     };
     if let Some(bioseq) = query.bioseq() {
         let (id, title) = xml_query_identity(bioseq, protein)?;
-        return Ok((
-            id,
-            title,
-            fasta_of(bioseq.best_id()),
-            bioseq.best_id().cloned(),
-        ));
+        let best = bioseq.best_id();
+        return Ok((id, title, fasta_of(best), best));
     }
     let best = crate::seqid::rank::find_best(query.scope_ids(), crate::seqid::rank::text_score);
     let fasta_id = fasta_of(best);
-    let seq_id = best.cloned();
+    let seq_id = best;
     let Some((_, subject)) = query.database_sequence() else {
         return Ok((fasta_id.clone(), Vec::new(), fasta_id, seq_id));
     };
@@ -1083,14 +1088,18 @@ impl Document {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2107-2110
             // The results' query id, which NCBI's held XML2/JSON report compares: a location's
-            // Seq-id, a query Bioseq's best id (`q`'s own, not the shown query's).
-            let result_id = query.result_id().cloned().or_else(|| seq_id.clone());
+            // Seq-id, a query Bioseq's best id (`q`'s own, not the shown query's), kept where it is
+            // not the shown query's best id (`StaleQuery::result_id`).
+            let result_id = query
+                .result_id()
+                .filter(|&id| !seq_id.is_some_and(|best| std::ptr::eq(best, id)))
+                .cloned();
             stale.push(StaleQuery {
                 id,
                 title,
                 fasta_id,
                 len,
-                seq_id,
+                seq_id: seq_id.cloned(),
                 result_id,
             });
         }
@@ -1136,7 +1145,7 @@ impl Document {
             // The result after the trim to the hitlist size that precedes the XML2 report.
             let result = ResultSet::trimmed_to(self.head.hitlist, !sets[q_idx].is_empty());
             if holds_back {
-                if ends_held(&self.held_iters, q_stale.result_id.as_ref()) {
+                if ends_held(&self.held_iters, q_stale.result_id()) {
                     flush_held_iters(
                         &mut self.held_iters,
                         &mut self.writer,
@@ -1191,7 +1200,7 @@ impl Document {
                 }
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone(),
-                    result_id: q_stale.result_id.clone(),
+                    result_id: q_stale.result_id().cloned(),
                     id: q_stale.id.clone(),
                     title: q_stale.title.clone(),
                     fasta_id: q_stale.fasta_id.clone(),
@@ -1331,10 +1340,7 @@ impl Document {
 
         for q_idx in 0..self.stale_queries.len() {
             if holds_back {
-                if ends_held(
-                    &self.held_iters,
-                    self.stale_queries[q_idx].result_id.as_ref(),
-                ) {
+                if ends_held(&self.held_iters, self.stale_queries[q_idx].result_id()) {
                     flush_held_iters(
                         &mut self.held_iters,
                         &mut self.writer,
@@ -1348,7 +1354,7 @@ impl Document {
                 let q_stale = &self.stale_queries[q_idx];
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone(),
-                    result_id: q_stale.result_id.clone(),
+                    result_id: q_stale.result_id().cloned(),
                     id: q_stale.id.clone(),
                     title: q_stale.title.clone(),
                     fasta_id: q_stale.fasta_id.clone(),

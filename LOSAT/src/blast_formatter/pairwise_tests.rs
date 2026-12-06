@@ -430,3 +430,22 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
     let (_, title, _) = subject.description_line(true);
     assert_eq!(title.text, b"first");
 }
+
+// The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
+// queries' order): a query that has some reads its own, every other query none.
+#[test]
+fn the_writer_reads_the_other_rows_kept_for_its_query() {
+    let other_rows: OtherRows = vec![
+        (1, vec![(SeqKey::Query, true)]),
+        (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
+    ];
+    for q in [0, 2, 3, 5, 9] {
+        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+    }
+    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(
+        other_rows_of(&other_rows, 4),
+        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
+    );
+    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+}

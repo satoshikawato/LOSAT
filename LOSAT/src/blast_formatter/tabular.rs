@@ -1048,12 +1048,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         match self.query_ids.finds_first_added(id) {
             Some(Finds::Several) => self
                 .added_handles
-                .get_or_init(|| AddedHandles::new(self.query_bioseq_ids()))
-                .finds(id, |at| {
-                    self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
-                }),
+                .get_or_init(|| {
+                    AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
+                })
+                .finds(id, |at| self.query_ids_of(at)),
             found => found,
         }
+    }
+
+    /// The ids of the query Bioseq of the query `at` (none for a query location).
+    fn query_ids_of(&self, at: usize) -> impl Iterator<Item = &'r ParsedSeqId> + '_ {
+        self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
     }
 
     /// The ids of the query Bioseqs of the request, each with its query, in the order of the

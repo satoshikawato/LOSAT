@@ -123,6 +123,28 @@ fn a_hold_keeps_the_files_in_memory_until_the_release_and_writes_them_in_order()
 }
 
 #[test]
+fn a_report_written_in_parts_goes_to_its_file_unless_the_run_holds_or_discarded_it() {
+    // M-F3b S4b review L1: without a hold the parts go to the run's file as NCBI's stream writes
+    // them (`FsSideFiles::open_parts`, whose `Close` hands its chain to the report's posts);
+    // while the run holds its output, or after a discard, the report is taken whole at its last
+    // part (`HeldSideFiles::put`).
+    use crate::report::blast_xml2::framing::SideFileParts;
+    let is_file = |parts: SideFileParts| matches!(parts, SideFileParts::File(_));
+    let dir = work("parts");
+    let (held, mut side) = run(&dir);
+    assert!(is_file(side.open_parts(1).unwrap()));
+    held.hold();
+    assert!(!is_file(side.open_parts(2).unwrap()));
+    held.release().unwrap();
+    assert!(is_file(side.open_parts(3).unwrap()));
+    held.hold();
+    held.discard();
+    assert!(!is_file(side.open_parts(4).unwrap()));
+    drop((held, side));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_discard_leaves_no_side_file_and_an_empty_master() {
     let dir = work("discard");
     let (held, mut side) = run(&dir);

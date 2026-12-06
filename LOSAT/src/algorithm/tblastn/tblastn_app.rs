@@ -20,6 +20,8 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::tabular::SubjectFetch;
 
@@ -206,6 +208,8 @@ fn refused_batch_setup_error(
         expect_value: resolved.evalue,
         max_target_seqs: resolved.hitlist_size,
         query_records: &whole,
+        // The records first in their scope only: no repeat of an earlier record.
+        query_repeats: (None, 0),
         subject_set,
         engine_positives,
         culling_limit: resolved.culling_limit,
@@ -1886,6 +1890,47 @@ impl FirstReads {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-640
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+/// NCBI's view of the run's query records after the reading of `batches` (line RG-KB item 7d): a
+/// query whose set-up NCBI reads past its earlier record in a batch that it searches is an invalid
+/// query of the earlier record's title, and the run searches and reports NCBI's view of the input
+/// records `records` (`query_batch::repeat_views`, cut again as the run cuts its searched queries;
+/// `None` without such a query: nothing is copied). Also `input` with the reader's counts
+/// (`query_batch::repeat_counted_input`): a repeat counts its earlier record's letters, so that the
+/// batches after the reading are the reader's.
+fn reader_views(
+    batches: &QueryBatches,
+    records: &[FastaRecord],
+    input: QueryInput,
+    resolved: &ResolvedTblastnArgs,
+) -> (Option<RepeatViews>, QueryInput) {
+    use crate::blastinput::{query_batch, seq_range};
+    let (scopes, range) = (batches.query_scopes.as_ref(), resolved.query_range.as_ref());
+    let views = query_batch::repeat_views(scopes, records, |query| input.ordinal(query), false);
+    let views = views.map(|records| RepeatViews {
+        cut: range.map(|range| seq_range::cut_queries(&records, range).records),
+        records,
+    });
+    (views, query_batch::repeat_counted_input(scopes, input))
+}
+
+/// NCBI's view of the run's input records (`reader_views`).
+struct RepeatViews {
+    /// The input records as NCBI's set-up and reports hold them.
+    records: Vec<FastaRecord>,
+    /// The searched queries, cut from `records` as the run cuts its searched queries
+    /// (`-query_loc`); `None` without a range: `records` are searched whole.
+    cut: Option<Vec<FastaRecord>>,
+}
+
+impl RepeatViews {
+    /// The searched queries of the views.
+    fn searched(&self) -> std::borrow::Cow<'_, [FastaRecord]> {
+        std::borrow::Cow::Borrowed(self.cut.as_deref().unwrap_or(&self.records))
+    }
+}
+
 /// Under `-parse_deflines`, builds the batch/run query scope tracker for TBLASTN.
 fn tblastn_query_scopes(
     believed_queries: bool,
@@ -1906,7 +1951,7 @@ fn tblastn_query_scopes(
     )
     .map(|scopes| {
         scopes
-            .with_refusal(args.scope_refusal.clone())
+            .with_batch_scope(args.batch_scope.clone())
             .with_query_range(resolved.query_range)
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,
@@ -2034,6 +2079,123 @@ fn first_search_start(
     })
 }
 
+/// The warning of query `index` (`query`) with its messages `messages` (`search`'s warnings): a
+/// PSSM query's label is its Seq-id and the title of NCBI's query source of the PSSM's Bioseq
+/// (`PsiSearch::warning_title`), as psiblast's (`pssm_hooks::pssm_query_warning`). Inlined, so
+/// that the per-query pass is one body.
+#[inline(always)]
+fn query_warning_text(
+    pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    first_query_ordinal: usize,
+    query_input: &QueryInput,
+    index: usize,
+    query: &FastaRecord,
+    messages: &[String],
+) -> Vec<u8> {
+    match pssm {
+        Some(psi) => crate::report::query_warnings::query_warning_with_seq_id(
+            "tblastn",
+            psi.query.warning_id(),
+            psi.warning_title.as_deref().unwrap_or(&psi.query.title),
+            messages,
+        ),
+        None => crate::report::query_warnings::query_warning(
+            "tblastn",
+            first_query_ordinal + query_input.ordinal(index),
+            query,
+            messages,
+        ),
+    }
+}
+
+/// Each query's warnings (`search`'s `QueryWarnings`): the reader's messages of its batch
+/// (`batches.warnings`), then, where the first format writes them (`result_warnings`), its own
+/// (`query_warning_text`), else, where a later format writes them (`later`), its own kept by query
+/// for that format (the second list, `later_lines`, one line per query). A query whose ids repeat
+/// an earlier record's has the messages of its read (`query_warnings::messages_of`) in place of
+/// those of its letters.
+fn own_query_warnings(
+    queries: &[FastaRecord],
+    query_validity: &[bool],
+    query_batch_skipped: &[bool],
+    batches: &QueryBatches,
+    identity_warned: usize,
+    filtered_empty: bool,
+    pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    first_query_ordinal: usize,
+    query_input: &QueryInput,
+    (result_warnings, later): (bool, bool),
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut later_lines: Vec<Vec<u8>> = Vec::new();
+    let mut query_warning_lines: Vec<Vec<u8>> = queries
+        .iter()
+        .zip(query_validity)
+        .enumerate()
+        .map(|(index, (query, valid))| {
+            let mut lines = batches.warnings[index].clone();
+            if !result_warnings && !later {
+                return lines;
+            }
+            let messages = crate::report::query_warnings::query_messages(
+                query.seq(),
+                *valid,
+                index < identity_warned,
+                filtered_empty && !query_batch_skipped[index],
+            );
+            let text = query_warning_text(
+                pssm,
+                first_query_ordinal,
+                query_input,
+                index,
+                query,
+                &messages,
+            );
+            match result_warnings {
+                true => lines.extend(text),
+                false => later_lines.push(text),
+            }
+            lines
+        })
+        .collect();
+    // A query whose ids repeat an earlier record's has the messages of its read
+    // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
+    // line of `later_lines`.
+    if result_warnings || later {
+        let call_queries = query_warning_lines.len();
+        crate::blastinput::query_batch::fix_run_repeats(
+            batches.query_scopes.as_ref(),
+            call_queries,
+            |index, repeat| {
+                let query = &queries[index];
+                let messages = crate::report::query_warnings::messages_of(
+                    query.seq(),
+                    crate::report::query_warnings::QueryRead::Protein,
+                    Some(repeat),
+                    query_validity[index],
+                    index < identity_warned,
+                    filtered_empty && !query_batch_skipped[index],
+                );
+                let text = query_warning_text(
+                    pssm,
+                    first_query_ordinal,
+                    query_input,
+                    index,
+                    query,
+                    &messages,
+                );
+                match result_warnings {
+                    true => {
+                        query_warning_lines[index].truncate(batches.warnings[index].len());
+                        query_warning_lines[index].extend(text);
+                    }
+                    false => later_lines[index] = text,
+                }
+            },
+        );
+    }
+    (query_warning_lines, later_lines)
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2079,20 +2241,6 @@ fn search(
     } = search_settings(&resolved)?;
     // `-in_pssm` (PSI-TBLASTN): the query's PSSM, which the batch's search and reports read.
     let pssm = resolved.pssm.clone();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_memento_priv.hpp:64-74
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289
-    // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
-    // that every query batch reuses: the first batch resets the mode and warns its queries, and
-    // the later batches start in mode 0 without the warning. These are the searched queries of
-    // the first batch.
-    let identity_warned = if identity_cbs_reset {
-        query_input
-            .batches(batch_size)
-            .first()
-            .map_or(0, |batch| batch.searched.end)
-    } else {
-        0
-    };
     // LOSAT's refusals of the masked search (`-db_hard_mask`; series NP, M4b PR 2 and M4b-3c part
     // 2) come where NCBI starts the search, after its checks.
     if let (Some(database), Some(mask)) = (database, resolved.db_mask.as_ref()) {
@@ -2247,9 +2395,8 @@ fn search(
     );
     // LOSAT's refusal of two queries of one scope with one id is the stop of their batch
     // (`QueryBatches::scope_refusal`), after the reports of the batches before unless NCBI stops at
-    // one of them first (line WQA D10 round 4, 2026-11-20): with `-export_search_strategy` the
-    // refusal (no request of the batch: `stop_batch` stays `None`), else NCBI's error of the
-    // batch's set-up where it fails (`refused_batch_setup_error`), else the refusal.
+    // one of them first (line WQA D10 round 4, 2026-11-20), in `refused_batch_error`'s form (with
+    // `-export_search_strategy` the batch's request only where its set-up then fails: `stop_batch`).
     let mut batches = crate::blastinput::query_batch::read_query_batches(
         input_records,
         &searched_queries,
@@ -2281,6 +2428,17 @@ fn search(
             (compo_adjust_mode, scoring),
         )
     });
+    // NCBI's view of the records and the reader's batches after the reading (`reader_views`).
+    let (views, query_input) = reader_views(&batches, input_records, query_input, &resolved);
+    let input_records: &[FastaRecord] = views.as_ref().map_or(input_records, |v| &v.records[..]);
+    let searched_queries = views.as_ref().map_or(searched_queries, |v| v.searched());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_memento_priv.hpp:64-74
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289
+    // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
+    // that every query batch reuses: the first batch resets the mode and warns its queries, and
+    // the later batches start in mode 0 without the warning. These are the searched queries of
+    // the reader's first batch (a repeat counts its earlier record's letters).
+    let identity_warned = batches.identity_warned(identity_cbs_reset);
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.
@@ -2488,6 +2646,7 @@ fn search(
                 expect_value: resolved.evalue,
                 max_target_seqs: resolved.hitlist_size,
                 query_records: &whole_records[range.clone()],
+                query_repeats: (batches.query_scopes.as_ref(), range.start),
                 subject_set,
                 engine_positives,
                 culling_limit: resolved.culling_limit,
@@ -2567,6 +2726,7 @@ fn search(
                             expect_value: resolved.evalue,
                             max_target_seqs: resolved.hitlist_size,
                             query_records: &whole_records[range.clone()],
+                            query_repeats: (batches.query_scopes.as_ref(), range.start),
                             subject_set,
                             engine_positives,
                             culling_limit: resolved.culling_limit,
@@ -2847,7 +3007,6 @@ fn search(
         // (`later_lines`, `Posts::later`, `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
         let later = outputs.keeps_later_query_warnings();
-        let mut later_lines: Vec<Vec<u8>> = Vec::new();
         let filtered_empty = database.is_some_and(|database| database.filtered_empty());
         // The texts of the subjects that the reports of the queries whose batch's prefetch is
         // off read one by one, by query, where the first format places them (`places_reads`).
@@ -2879,45 +3038,18 @@ fn search(
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
         let mut prefetch_posts = Vec::new();
-        let mut query_warning_lines: Vec<Vec<u8>> = queries
-            .iter()
-            .zip(&query_validity)
-            .enumerate()
-            .map(|(index, (query, valid))| {
-                let mut lines = batches.warnings[index].clone();
-                if !result_warnings && !later {
-                    return lines;
-                }
-                let messages = crate::report::query_warnings::query_messages(
-                    query.seq(),
-                    *valid,
-                    index < identity_warned,
-                    filtered_empty && !query_batch_skipped[index],
-                );
-                let text = match pssm.as_deref() {
-                    // A PSSM query's label is its Seq-id and the title of NCBI's query source of
-                    // the PSSM's Bioseq (`PsiSearch::warning_title`), as psiblast's
-                    // (`blastp::blast_engine::pssm_hooks::pssm_query_warning`).
-                    Some(psi) => crate::report::query_warnings::query_warning_with_seq_id(
-                        "tblastn",
-                        psi.query.warning_id(),
-                        psi.warning_title.as_deref().unwrap_or(&psi.query.title),
-                        &messages,
-                    ),
-                    None => crate::report::query_warnings::query_warning(
-                        "tblastn",
-                        args.first_query_ordinal + query_input.ordinal(index),
-                        query,
-                        &messages,
-                    ),
-                };
-                match result_warnings {
-                    true => lines.extend(text),
-                    false => later_lines.push(text),
-                }
-                lines
-            })
-            .collect();
+        let (mut query_warning_lines, mut later_lines) = own_query_warnings(
+            queries,
+            &query_validity,
+            &query_batch_skipped,
+            &batches,
+            identity_warned,
+            filtered_empty,
+            pssm.as_deref(),
+            args.first_query_ordinal,
+            &query_input,
+            (result_warnings, later),
+        );
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.
         let mut batch_spans = spans;

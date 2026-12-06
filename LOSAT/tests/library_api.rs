@@ -3799,12 +3799,17 @@ fn an_ncbi_message_keeps_its_newline() {
 }
 
 /// LOSAT's own refusal is its text without the `Error: ` and the newline that the command line
-/// writes around it (`Error`'s second rule): two query records with one Seq-id under
-/// `-parse_deflines`.
+/// writes around it (`Error`'s second rule): two query records with one name, with and without an
+/// accession, under `-parse_deflines` (a repeat of one Seq-id is searched as NCBI searches it,
+/// line RG-KB item 7d).
 #[test]
 fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
     let records = TempPath::new(temp_path("same_ids.faa"));
-    std::fs::write(&records, ">q1 a\nMKVLAAGIVG\n>q1 b\nMKVLAAGIVG\n").unwrap();
+    std::fs::write(
+        &records,
+        ">gb|AAA00007.1|NAMEA a\nMKVLAAGIVG\n>gb||NAMEA b\nMKVLAAGIVG\n",
+    )
+    .unwrap();
     let (_, subject) = small_inputs(Program::Blastp);
     let words = [
         "-query",

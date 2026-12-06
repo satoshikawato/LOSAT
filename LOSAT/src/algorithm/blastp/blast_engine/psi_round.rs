@@ -21,6 +21,7 @@
 //! are written between the calls, where NCBI writes them, after the report of the round before
 //! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
 
+use std::borrow::Cow;
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -47,7 +48,7 @@ use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::app::CompositionMode;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
 use crate::report::db_subject::ParsedSubject;
@@ -704,6 +705,7 @@ fn round_io(
         extra_result,
         later_subject: false,
         pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
+        scope_letters: None,
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
@@ -2008,6 +2010,16 @@ fn run_queries(
             let mut first_round_ancillary = None;
             let mut first_round_alignments = false;
             let mut last_candidate = None;
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
+            // A query that repeats an earlier record's ids (`RepeatQuery`; psiblast searches one
+            // read within that record's letters) makes its next PSSMs of that record's whole
+            // letters, the Bioseq that the scope finds for the id, whose columns past the query's
+            // interval its search does not read (NCBI BLAST+ 2.17.0, probe 5 of line RG-KB item
+            // 7d: `-num_iterations 2 -outfmt 5`, round 2's kappa is that of the earlier record's
+            // PSSM).
+            let scope_first = QueryScopes::repeat(batches.query_scopes.as_ref(), query)
+                .map(|repeat| &query_records[repeat.first_input]);
             while state.go() {
                 let round = state.number();
                 let outcome = match round_one.take() {
@@ -2064,6 +2076,9 @@ fn run_queries(
                             first_round_ancillary.filter(|_| round >= 2),
                             phi_handle.filter(|_| round > 1),
                         );
+                        io.scope_letters = scope_first
+                            .filter(|_| cdd_query.is_none())
+                            .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several.
                         io.follows_query = round > 1
@@ -2825,26 +2840,32 @@ pub(super) struct SubjectKeys<'a> {
     pub(super) reads: &'a super::database::PssmReads,
 }
 
-impl SubjectKeys<'_> {
+impl<'a> SubjectKeys<'a> {
     /// The letters that the PSSM of the call's query `query` reads by the Seq-align id of subject
     /// `s_idx` (`PssmReads`), in NCBIstdaa: its own are `shown_subjects`' (`None` for no
     /// sequence). A subject whose own letters are missing or empty (no database or `-subject`
     /// record has none) is LOSAT's internal error, not NCBI's warning (review 2 of line DBID
     /// pssmread, L2).
-    pub(super) fn letters(
+    /// The letters are borrowed where they are held already (a database's stored residues, the
+    /// letters that the PSSM reads by an id), so that a long subject is not copied for each of
+    /// its alignments.
+    pub(super) fn letters<'s>(
         &self,
-        shown_subjects: ShownSubjects<'_>,
+        shown_subjects: ShownSubjects<'s>,
         query: usize,
         s_idx: u32,
-    ) -> Result<Option<Vec<u8>>> {
+    ) -> Result<Option<Cow<'s, [u8]>>>
+    where
+        'a: 's,
+    {
         self.reads.letters(query, s_idx, || {
             let letters = match shown_subjects.letters(s_idx as usize) {
                 // A subject's letters are never a query's Bioseq letters; they would read as these.
                 Some(ShownLetters::Ascii(letters) | ShownLetters::Bioseq(letters)) => {
-                    ncbistdaa_letters(letters)
+                    Cow::Owned(ncbistdaa_letters(letters))
                 }
-                Some(ShownLetters::Stored(residues)) => residues.to_vec(),
-                None => Vec::new(),
+                Some(ShownLetters::Stored(residues)) => Cow::Borrowed(residues),
+                None => Cow::Borrowed(&[][..]),
             };
             if letters.is_empty() {
                 bail!("LOSAT internal error: subject {s_idx} of the PSSM has no letters");
@@ -3014,7 +3035,11 @@ fn next_pssm(
         table_gapped,
         args.inclusion_ethresh,
         PssmQueryRecord {
-            letters: io.pssm_letters.as_deref().unwrap_or(&query_letters),
+            letters: io
+                .pssm_letters
+                .as_deref()
+                .or(io.scope_letters.as_deref())
+                .unwrap_or(&query_letters),
             id: &id,
             title: record.title(),
         },

@@ -1903,7 +1903,7 @@ fn write_pairwise(
         num_alignments: report_counts.num_alignments,
         ancillary: None,
     };
-    let queries: Vec<_> = query_records
+    let mut queries: Vec<_> = query_records
         .iter()
         .zip(ungapped_karlin)
         .zip(&parameters.lengths)
@@ -1921,6 +1921,14 @@ fn write_pairwise(
             effective_search_space: length.eff_searchsp,
         })
         .collect();
+    // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
+    // the scope finds (`RepeatQuery`).
+    let call_queries = queries.len();
+    crate::blastinput::query_batch::fix_run_repeats(
+        ranges.query_scopes,
+        call_queries,
+        |q_idx, repeat| queries[q_idx].query_length = repeat.first_length,
+    );
     let query_titles: Vec<Arc<[u8]>> = query_records
         .iter()
         .map(|record| Arc::from(record.query_line().as_ref()))

@@ -11,7 +11,6 @@ use std::ops::Range;
 use anyhow::Result;
 
 use super::args::BlastnArgs;
-use super::coordination::collect_lowercase_masks;
 use super::hsp::BlastnHitList;
 use super::pairwise::shown_query_masks;
 use super::scoring::ContextKarlin;
@@ -321,10 +320,7 @@ fn lcase_mask_intervals(
             .collect();
     }
     let user: Vec<(i32, i32)> = if lcase_masking {
-        collect_lowercase_masks(record.archive_letters())
-            .iter()
-            .map(|mask| (mask.start as i32, mask.end as i32 - 1))
-            .collect()
+        record.archive_lowercase_runs()
     } else {
         Vec::new()
     };
@@ -367,9 +363,10 @@ fn repeat_mask_intervals(
     hits: &[(usize, usize)],
 ) -> Vec<(i32, i32)> {
     let mut all: Vec<(usize, usize)> = if lcase_masking {
-        collect_lowercase_masks(record.archive_letters())
-            .iter()
-            .map(|mask| (mask.start, mask.end - 1))
+        record
+            .archive_lowercase_runs()
+            .into_iter()
+            .map(|(from, to)| (from as usize, to as usize))
             .collect()
     } else {
         Vec::new()

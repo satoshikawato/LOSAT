@@ -1280,7 +1280,7 @@ fn write_pairwise(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported database
 /// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (query, subject

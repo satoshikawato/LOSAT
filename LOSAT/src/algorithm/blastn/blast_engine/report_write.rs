@@ -223,7 +223,7 @@ fn query_rows<'h>(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported
 /// sequences of a database search of the final hit lists `hit_lists` (`report::pairwise::FoundRecords`,

@@ -5272,7 +5272,7 @@ pub(crate) fn found_record(
     Arc::new(record.with_skipped_id(alignment_id))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The record that the pairwise report writes for the subject `subject` whose description line
 /// writes the title of the query `bioseq` that NCBI's scope finds by the subject's display id
 /// (`report::query_bioseq::FoundShown::note_described`), by the rules of that query Bioseq's
@@ -5290,7 +5290,7 @@ pub(crate) fn described_record(
     record
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The records that the pairwise report of a query writes for its subjects whose Bioseq NCBI's
 /// scope of that query finds as a query (line RG item X7-3; `report::query_bioseq::FoundShown`):
@@ -5393,7 +5393,7 @@ impl<'a> FoundRecords<'a> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The reported sequences of a `-db` search as its reports ask which of them NCBI's scope finds
 /// or describes as a query (line RG item X7-3): the finds of the call's queries (`seen`), the
@@ -8237,7 +8237,7 @@ impl BlastxSections<'_> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
     /// The description lines of the subjects `described` in the report of the query `q_idx`
     /// (`subject_labels`, by subject index): borrowed where the scope of that query finds none of

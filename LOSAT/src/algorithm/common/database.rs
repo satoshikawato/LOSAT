@@ -4884,7 +4884,7 @@ pub(crate) fn refuse_display_id_of_a_query(
     ))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The ranks among `ranks` (a query's description table) whose display ids
 /// [`refuse_display_ids_of_queries`] still asks of the scope, where the pairwise report (outfmt 0)
 /// and the query-anchored formats (outfmt 1 to 4, whose description tables are its) write a found

@@ -3238,7 +3238,7 @@ fn source_shown(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's

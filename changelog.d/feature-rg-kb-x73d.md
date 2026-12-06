@@ -13,8 +13,8 @@
   (`Query_N`), BLAST XML and JSON, and the `blast_formatter` `blastx` archive whose nucleotide
   query location names a protein database sequence where an alignment row ends past that sequence.
   Where NCBI itself stops with an error (exit status 255), LOSAT writes NCBI's report up to the
-  description table and then NCBI's error: `tblastx` for a query found at the second place of the
-  description table or later (`Infinite loop detected`), `tblastn` for a protein query whose id is a
+  description table and then NCBI's error: `tblastx` for a query found with an own or weak id and aligned
+  after another database sequence in the query's section (`Infinite loop detected`), `tblastn` for a protein query whose id is a
   RefSeq nucleotide accession (`Start iterator already exists for seq2`), and `blastx` for an
   alignment on a minus frame of the query found in its own report (the same message).
   `blast_formatter` now refuses the query-anchored formats (`-outfmt 1` to `4`) of a `blastx`,

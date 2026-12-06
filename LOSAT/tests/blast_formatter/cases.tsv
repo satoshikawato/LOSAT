@@ -2774,3 +2774,11 @@ kbd4c_tn_n2_1	-archive in/kbd4c_tn_n2.asn -outfmt 1
 kbd4c_tn_n2_2	-archive in/kbd4c_tn_n2.asn -outfmt 2
 kbd4c_tn_n2_3	-archive in/kbd4c_tn_n2.asn -outfmt 3
 kbd4c_tn_n2_4	-archive in/kbd4c_tn_n2.asn -outfmt 4
+# Rows e6_bx_x_0 on (line RG-KB item X7-3 PR-D f1b, review D3 L3, 2026-12-07): the BLASTX twin of the kbd4c_tn rows, from the NCBI BLAST+ 2.17.0 probe of remaining-gaps-20261112/K/kb/ix73/t6a/probe/bx (in/e6_bx_x.asn of agent 6E10's probe: the query is the location 0 to 399 of AB000011.1, whose Seq-id the protein database in/db/e6bxq (133 letters) holds). NCBI writes the report (exit status 0, ncbi/e6_bx_x_*); LOSAT refuses it (refused/e6_bx_x_*.err): the Seq-align's query row of a translated search reaches past the end of the query's sequence there, a known difference for made-up input (RGCUT-1), refused in src/blast_formatter/pairwise.rs. -outfmt 0 (with and without PRE_FETCH_SEQS_LIMIT=0), 1 and 3.
+e6_bx_x_0	-archive in/e6_bx_x.asn -outfmt 0
+e6_bx_x_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_bx_x.asn -outfmt 0
+e6_bx_x_1	-archive in/e6_bx_x.asn -outfmt 1
+e6_bx_x_3	-archive in/e6_bx_x.asn -outfmt 3
+# Rows kbd4c_tn_n1r_1 and kbd4c_tn_n1r_3 (line RG-KB item X7-3 PR-D f1b, review D1 LOW-1, 2026-12-07): in/kbd4c_tn_n1r.asn is in/kbd4c_tn_n1.asn with the query row of its first Seq-align (the lcl|other hit) renamed to lcl|other, so that a translated Seq-align names another sequence than its block's query (only an edited archive has one; NCBI BLAST+ 2.17.0 blast_formatter, run twice with identical bytes under unshare -rn, writes the report without hits, exit status 0: ncbi/kbd4c_tn_n1r_*). LOSAT refuses the query-anchored formats there (refused/kbd4c_tn_n1r_*.err; a known difference for made-up input, RGCUT-1, src/blast_formatter/pairwise.rs).
+kbd4c_tn_n1r_1	-archive in/kbd4c_tn_n1r.asn -outfmt 1
+kbd4c_tn_n1r_3	-archive in/kbd4c_tn_n1r.asn -outfmt 3

@@ -2284,7 +2284,7 @@ impl ListedTitles<'_> {
             .described_query(self.seen_first + query, *self.listed.ordinals.get(rank)?)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// The record of the subject of rank `rank` whose description line in the pairwise report of
     /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
     /// display id (`described_at`): the subject's own record with that title

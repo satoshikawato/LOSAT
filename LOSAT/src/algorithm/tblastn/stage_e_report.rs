@@ -422,7 +422,7 @@ pub(super) fn render(
     // program PSITBLASTN, show no query masks and print the PSSM's gapped Karlin-Altschul values.
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
     // `-show_gis`: the labels of the query-anchored sections (outfmt 1 to 4) and the found
-    // queries' records that outfmt 0 writes (`found_list`).
+    // queries' records (`found_list`, which every report view reads).
     show_gis: bool,
     // The first searched query of each query batch (NCBI's scope of the batch's queries, which
     // the query-anchored formats' refusals read); empty: one batch.
@@ -2099,8 +2099,9 @@ fn write_pairwise(
     // (`pairwise_hits`).
     html: Option<&Arc<crate::report::html_ids::HtmlLinks>>,
     html_masks: Option<&[crate::report::query_anchored::HspMasks]>,
-    // The found queries' records that outfmt 0 writes in their subjects' places (line RG item
-    // X7-3, `report::pairwise::FoundRecords`; the default for the query-anchored sections).
+    // The found queries' records in their subjects' places (line RG item X7-3,
+    // `report::pairwise::FoundRecords`), passed to every view of the report (outfmt 0 and
+    // the query-anchored sections write them; the shown titles of the others are checked).
     found: crate::report::pairwise::FoundRecords<'_>,
 ) -> Result<()> {
     ensure!(

@@ -1082,7 +1082,10 @@ the volumes of an alias by their base names; there `gnl|BL_ORD_ID|6` of `pord_v5
 `ids/nord_q<k>.fna` and `.faa`, and `ids/nord_qall.fna` with the three in reverse order). NCBI looks n up
 plus the first ordinal id of the volume, so its own number finds the sequence, which LOSAT reads as one without
 parsed Seq-ids; another n finds no sequence or another one, which LOSAT refuses in the formats that read the
-Bioseq. No record names `gnl|BL_ORD_ID|0`: makeblastdb stores it with a string tag.
+Bioseq, but another one whose header holds only its own ordinal id (the second of `pord_x` for `gnl|BL_ORD_ID|6`
+through `pord_vx`): NCBI's data loader keeps it and its formatters write its names and letters, the holder that
+LOSAT writes too (line RG-KB item 12i-b, rows `db.id.blastp.ord.alias.6` and `db.kb12i.blastp.pordt.*`). No record
+names `gnl|BL_ORD_ID|0`: makeblastdb stores it with a string tag.
 
 Aliases that restrict a database with parsed Seq-ids by `FIRST_OID` and `LAST_OID` (line DBID ordnum; rows
 `db.id.on.*`): `make_ids.py` writes `ids/pfound_r.pal` (OIDs 1 to 9 of `ids/pfound_v5`), `ids/refuse_r.pal` (OIDs 1
@@ -1944,7 +1947,9 @@ most 9 in BLOSUM62).
   writes the date into the index files, so the committed `.gz` files are the fixtures (a rebuild differs).
   `rps_pam30.aux` is `rps_mini.aux` with `PAM30` and gap costs 9/1 (row `db.rps.rej.matrix`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
-  `db.rpstbn.emptyaux.6`).
+  `db.rpstbn.emptyaux.6`). `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
+  unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
+  `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).
 - `rpscol` (PS15a-1): one profile (`makeprofiledb` of a PSSM whose query id is the local id `Query_1`, an entry that
   NCBI's scope takes for the first query of a run read without `-parse_deflines`; the PSSM is the one of
   `PR/followups/rps_lcl_query_title.md`'s fixture, `tests/fasta/rps/col_qp.faa` the protein of it, `col_qn.fna` its
@@ -2313,7 +2318,10 @@ survey's probes (`T/t3/scripts/gen.py`, a seeded generator, and three hand-made 
   and takes the subject's first row from the HSP with the second copy, which NCBI then shows below it
   (`db.of1.bp.self1.*`, `alnmerger.cpp:499-501`). `selfseg3` is 30 letters, 80 Q and 40 letters: `-seg yes`
   splits its self diagonal into two ungapped HSPs, the second the longer, where NCBI aborts
-  (`db.of1.bp.selfseg3.reject`, PD-LOSAT-NCBI-DEFECTS 1.23).
+  (`db.of1.bp.selfseg3.reject`, PD-LOSAT-NCBI-DEFECTS 1.23). `of1/selfseg3` (`.phr` ... `.psq`) is the database
+  of that record (version 4, `-parse_seqids`): the same abort in a database search (rows
+  `db.x73.bp.own_self.f1-f4.reject` of `../db_search_manifest/blastp.x73.tsv`, line RG-KB item X7-3 PR-C, review
+  C1 M1, 2026-12-05; their prolog is `db.pro.bp.of1_selfseg3db.1-4`).
 - `deflineonly.fa` (a record without letters) and `allx_q3.fa` (an all-X query, then a query): runs that stop
   at their first query batch, which write outfmt 0's prolog (`db.of1.bp.defl.*`, `db.of1.bp.emptydb.*`, the
   empty database `tests/seqdb/db/empty`).
@@ -2354,6 +2362,8 @@ The databases (version 4; `.pjs` deleted). Run from `LOSAT/`:
         -title "database sequences whose display id is a query id" -parse_seqids -blastdb_version 4
     makeblastdb -in tests/db_search/of1/dispref.fa -dbtype prot -out tests/db_search/of1/dispref \
         -title "a database sequence whose display id is not its local id" -parse_seqids -blastdb_version 4
+    makeblastdb -in tests/db_search/of1/selfseg3.fa -dbtype prot -out tests/db_search/of1/selfseg3 \
+        -title "a database sequence that its query finds as its own Bioseq" -parse_seqids -blastdb_version 4
     rm tests/db_search/of1/*.pjs
 
 BLASTN and TBLASTN inputs of the query-anchored rows (rows `db.of1.bn.*` and `db.of1.tn.*`, line RG T3b), in
@@ -2369,6 +2379,12 @@ BLASTN and TBLASTN inputs of the query-anchored rows (rows `db.of1.bn.*` and `db
 - `bself.fa` (copies of a 80-letter stretch: the second with a 5-letter insertion, the third ungapped and
   mutated; `-query_loc 1-80 -subject_loc 81-325 -parse_deflines`, NCBI aborts) and `bselfrc.fa` (a record with an
   inverted repeat and a lower-case run; with itself under `-parse_deflines` its rows of both strands).
+- `bself81` (the database of `bself81.fa`, `bself.fa`'s letters 81-325 under its id `lcl|bself`; version 4,
+  `-parse_seqids`) and `bself81_q.fa` (its letters 1-80): the database twin of the `bself.fa` abort. With
+  `-parse_deflines` NCBI's scope finds the query's own Bioseq for the database sequence; outfmt 0 is a report
+  (`db.x73.bn.own_self.f0` of `../db_search_manifest/blastn.x73.tsv`) and NCBI aborts in outfmt 1 to 4, which
+  LOSAT refuses after its prolog (rows `db.x73.bn.own_self.f1-f4.reject`, line RG-KB item X7-3 PR-C, review C2
+  M1, 2026-12-05; their prolog is `db.pro.bn.of1_bself81db.1-4`).
 - `bnqid.fa` (`lcl|Query_1`) and `bnqgi.fa` (`gi|777|lcl|Query_1`): database sequences named as the first query
   read without `-parse_deflines`, which BLASTN refuses in outfmt 1 to 4 after its prolog
   (`tests/parse_deflines_subject.rs`).
@@ -2390,6 +2406,9 @@ The databases (version 4; `.njs` deleted). Run from `LOSAT/`:
         -title "a nucleotide database sequence under the id of a query" -parse_seqids -blastdb_version 4
     makeblastdb -in tests/db_search/of1/bnqgi.fa -dbtype nucl -out tests/db_search/of1/bnqgi \
         -title "a nucleotide database sequence whose display id is a query id" -parse_seqids -blastdb_version 4
+    makeblastdb -in tests/db_search/of1/bself81.fa -dbtype nucl -out tests/db_search/of1/bself81 \
+        -title "a nucleotide database sequence that its query finds as its own Bioseq" -parse_seqids \
+        -blastdb_version 4
     makeblastdb -in tests/db_search/of1/tns.fa -dbtype nucl -out tests/db_search/of1/tns \
         -title "translated subjects of the query-anchored rows" -blastdb_version 4
     makeblastdb -in tests/db_search/of1/tnsids.fa -dbtype nucl -out tests/db_search/of1/tnsids \
@@ -3449,6 +3468,16 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   which its x_CleanAndCompress reads past the end of, and NCBI crashes; LOSAT's refusal (row `kbx73_bp_t6w_pd_0`,
   `refused/`). tblastn and blastx archives of these titles (NCBI writes the query's title by the rules of the query's
   molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
+- `q_bn_tpe1.fna` (`>tpe|BN000025.1| q own_tpe`, the letters of `../ids/nucl.fna`'s 25 records) and `q_bp_tpg1.faa`
+  (`>tpg|DAA00016.1| q own_tpg`, the letters of that record of `../ids/prot.faa`): rows `db.x73.bn.own_tpe.*` and
+  `db.x73.bp.own_tpg.f0` and `.f1`-`.f4` (outfmts 1 to 4, PR-C review C1, 2026-12-05; `../db_search_manifest/blastn.x73.tsv`, `blastp.x73.tsv`; line RG-KB item X7-3 PR-B, slice
+  b-4u, 2026-12-05, against `../ids/nucl_v5` and `prot_v5`): a database sequence with a third-party id found as the
+  query by its own id; NCBI's heading prefixes the query's title with `TPA: ` (`CDeflineGenerator` of a Bioseq
+  without a Blast-def-line), its description line does not (`fLeavePrefixSuffix`).
+- `q_rp_weak1.faa` (`>ref|XP_000101.1| q weak_unver pos1`, the letters of `../kb12c/qrp_own_gnl_1.faa`): rows
+  `db.x73.rps.weak_unver.mp1d.*` (`../db_search_manifest/rpsblast.x73.tsv`; review B1 of X7-3 PR-B, F3, 2026-12-05,
+  against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
+  the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 
@@ -3534,6 +3563,14 @@ which `x_GetOid` keeps, but NCBI builds its Bioseq from the first line that hold
 does not hold `gi|888`, so the scope asks `-db`'s loader and NCBI writes `-db`'s `gi|888`. `db.dlz.dg2.btd_empty.f6.reject` runs with `BLASTDB=tests/seqdb/taxdb/btd_empty`: NCBI's domain loader has loaded that blob and looked its taxid 9606 up in the empty `taxdb.btd`, where it crashes; LOSAT stops with the taxonomy database's error (PD-LOSAT-NCBI-DEFECTS 1.131). `db.dlz.gxn.f6c` and
 `db.dlz.pg2n.f6c` take `-rpsdb tests/db_search/idlist/dt_sqffn` (an alias with `NSEQ` whose id list NCBI reads at the scope's
 first ask): the domain section reads nothing, and the main report's first ask posts the list's warning once.
+
+Line RG-KB item 12i-b (2026-12-05, review B1). `pbo.faa` has `pz.faa`'s letters under `gnl|BL_ORD_ID|1`, `gnl|BL_ORD_ID|2` and
+`sp|P00002.1|MAIN2` (`makeblastdb -dbtype prot -parse_seqids`, version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`).
+With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`, and `.it2` with `-num_iterations 2`, which warns `Failed to retrieve sequence gnl|BL_ORD_ID|1`), the domain database's lookup of each parsed
+`gnl|BL_ORD_ID|N` gives its sequence N, whose ordinal id compares equal, so NCBI's domain loader keeps it and the reports write
+it in that place (`lcl|AB000001`, 18 letters, for `gnl|BL_ORD_ID|1`; `lcl|Query_2` for `|2`), its letters ending in gaps where
+they end before the alignment's range; `MAIN2` stays `-db`'s. `gnl|BL_ORD_ID|0` is left out: makeblastdb stores the tag `0`
+as a string (`CObject_id::SetStrOrId`, Object_id.cpp:187-198), and NCBI 2.17.0 then writes that subject as `Unknown` and outfmt 0 stops with an `Object_id` choice error.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

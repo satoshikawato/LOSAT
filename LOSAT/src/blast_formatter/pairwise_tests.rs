@@ -234,6 +234,11 @@ fn plan_of(
         aligns: Vec::new(),
         align_s_idx,
         runs,
+        rows: Vec::new(),
+        q: 0,
+        block: 0,
+        self_runs: Vec::new(),
+        hsp_queries: Vec::new(),
         hits,
         joined_aligns,
         end: None,
@@ -245,6 +250,7 @@ fn plan_of(
         table_rows: 0,
         sorted_table: false,
         sources_before: 0,
+        row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
     }
 }

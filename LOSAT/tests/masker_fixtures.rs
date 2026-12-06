@@ -778,7 +778,138 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 61] = [
+const REFUSED_ROWS: [RefusedRow; 90] = [
+    // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
+    // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
+    // is the row's.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_0",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_0h",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_0p0",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_1",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_2",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_3",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_4",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_a_6",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_0",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_0h",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_0p0",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_1",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_2",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_3",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_4",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_unr_c_6",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -825,6 +956,119 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
     },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_0p0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_3",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_0p0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_3",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    // A Seq-align subject of a local id that the database lacks, at -outfmt 6: NCBI asks no
+    // server and throws a null-pointer exception with a stack trace of its own binary.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjlcl_6",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+    },
+    // An SRA Seq-id that neither holds, at -outfmt 7: NCBI follows the null Bioseq handle of the
+    // query (its exception with a stack trace of its own binary), as for a local id.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "loc_sra_c_7",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "x_PrintTabularReport",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // The same archive at -outfmt 11: NCBI follows the null Bioseq handle as for a local id.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "loc_sra_c_11",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetBioseqCore",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // A Seq-align subject of an SRA Seq-id that the database lacks, at -outfmt 6: NCBI asks no
+    // server and throws a null-pointer exception with a stack trace of its own binary.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjsra_6",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+    },
+    // A query location of a general Seq-id of another database than SRA that neither holds:
+    // NCBI asks its servers (no network here).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_ps_gnlx_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
     // A location `gnl|BL_ORD_ID|0` that the database does not hold under that id: NCBI asks its
     // servers; LOSAT names the sequence's definition line, which does not hold it.
     RefusedRow {
@@ -845,7 +1089,7 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
-        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -853,7 +1097,7 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "InsertSubjectScores",
-        losat_err: "qcovs and qcovus of a query location of a local id",
+        losat_err: "qcovs and qcovus of a query location of a local or SRA Seq-id",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -861,7 +1105,7 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetFrame",
-        losat_err: "the query frame on the minus strand of a query location of a local id",
+        losat_err: "the query frame on the minus strand of a query location of a local or SRA Seq-id",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -869,7 +1113,7 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetFrame",
-        losat_err: "the query frame on the minus strand of a query location of a local id",
+        losat_err: "the query frame on the minus strand of a query location of a local or SRA Seq-id",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
@@ -1036,7 +1280,7 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetBioseqCore",
-        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
     // A GenBank, EMBL or DDBJ id that qseqid, sseqid or the sallseqid of a -subject Bioseq shows,
     // of a family that the run also meets under another of these types where LOSAT does not model
@@ -1352,6 +1596,10 @@ impl RefusedRow {
             "FatalMessage" => (
                 "a BLAST archive with a stored message of severity Fatal, ",
                 " is not supported by LOSAT's ",
+            ),
+            "NotInDatabase" => (
+                "the Seq-id '",
+                "' of the BLAST archive is not in the database '",
             ),
             "OutputFormat" => ("output format ", " (it writes "),
             "NotCovered" => ("the ", " not supported by LOSAT's "),
@@ -1988,11 +2236,9 @@ fn blast_formatter_standard_output_failure_aborts() {
             .write(true)
             .open("/dev/full")
             .unwrap();
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         for (what, stdout) in [
             ("/dev/full", Stdio::from(full)),
-            ("a closed pipe", Stdio::from(writer)),
+            ("a closed pipe", crate::closed_pipe::closed_pipe()),
         ] {
             // Out of the fixtures, where an abort may leave a core file.
             let output = command(binary, "blast_formatter", &case)
@@ -2145,11 +2391,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         match stdout {
             "piped" => run.stdout(Stdio::piped()),
             "full" => run.stdout(full()),
-            "closed" => {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
-                run.stdout(writer)
-            }
+            "closed" => run.stdout(crate::closed_pipe::closed_pipe()),
             other => panic!("{name}: standard output {other}"),
         };
         match stderr {

@@ -102,6 +102,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
@@ -164,6 +165,9 @@ pub(super) struct Store {
     parts: Option<Mutex<PartsLeft>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
+    /// Line RG-KB item 7d: under `-parse_deflines`, the earlier records of repeated ids that a
+    /// later batch reads (`with_earlier`, `earlier_records`); `None` elsewhere.
+    earlier: Option<EarlierRecords<'static, FastaRecord>>,
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): the parts with records the loop has not taken, each with the
@@ -247,6 +251,7 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
+            earlier: None,
         }
     }
 
@@ -302,7 +307,42 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
+            earlier: None,
         }
+    }
+
+    /// Line RG-KB item 7d: the store whose earlier records of repeated ids a later batch reads
+    /// are `earlier` (`run`: read again from a regular query file, `x_query_stream::QueryFileAgain`;
+    /// else kept as the loop takes them, those that `query_batch::repeated_earlier` lists), `None`
+    /// without `-parse_deflines`.
+    pub(super) fn with_earlier(
+        mut self,
+        earlier: Option<EarlierRecords<'static, FastaRecord>>,
+    ) -> Self {
+        self.earlier = earlier;
+        self
+    }
+
+    /// Line RG-KB item 7d: the records `wanted` (ascending and distinct) of batches the loop has
+    /// taken, for the queries of a later batch whose ids repeat theirs (the loop dropped their
+    /// letters after their batch's encoding): kept, or read again from the query file, whose
+    /// record of another length than the first reading's is not the record (the file changed).
+    /// `None` where the store has no earlier records.
+    pub(super) fn earlier_records(
+        &self,
+        wanted: &[usize],
+    ) -> Option<anyhow::Result<Vec<Option<FastaRecord>>>> {
+        let earlier = self.earlier.as_ref()?;
+        let lengths = self.lengths();
+        Some(earlier.records(wanted).map(|records| {
+            records
+                .into_iter()
+                .zip(wanted)
+                .map(|(record, &input)| {
+                    record.filter(|record| lengths.get(input) == Some(&record.sequence.len()))
+                })
+                .collect()
+        }))
     }
 
     /// The query input (every record searched whole).
@@ -349,30 +389,47 @@ impl Store {
         range: std::ops::Range<usize>,
         pool: &SearchPool<'_>,
     ) -> anyhow::Result<Vec<FastaRecord>> {
-        if let Some(parts) = &self.parts {
+        let total = self.lengths().len();
+        let batch = if let Some(parts) = &self.parts {
             let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-            return parts.take(range, self.lengths().len(), pool);
+            parts.take(range.clone(), total, pool)?
+        } else {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            let Left {
+                records,
+                packed,
+                taken,
+            } = &mut *left;
+            anyhow::ensure!(
+                range.start == *taken && range.len() <= records.len(),
+                "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
+            );
+            *taken = range.end;
+            let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
+            let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
+            while packed.front().is_some_and(|(index, _)| *index < range.end) {
+                let (index, store) = packed.pop_front().expect("a front");
+                stores.resize_with(range.len(), || None);
+                stores[index - range.start] = Some(store);
+            }
+            drop(left);
+            unpack(&mut batch, stores, pool);
+            batch
+        };
+        // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
+        // before the loop drops their letters; none in a run without repeated ids or on the last
+        // batch (no later batch can ask for them).
+        if range.end < total {
+            if let Some(earlier) = self
+                .earlier
+                .as_ref()
+                .filter(|earlier| !earlier.keeps_named_only())
+            {
+                for (index, record) in batch.iter().enumerate() {
+                    earlier.keep(range.start + index, false, || Some(record.clone()));
+                }
+            }
         }
-        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        let Left {
-            records,
-            packed,
-            taken,
-        } = &mut *left;
-        anyhow::ensure!(
-            range.start == *taken && range.len() <= records.len(),
-            "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
-        );
-        *taken = range.end;
-        let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
-        let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
-        while packed.front().is_some_and(|(index, _)| *index < range.end) {
-            let (index, store) = packed.pop_front().expect("a front");
-            stores.resize_with(range.len(), || None);
-            stores[index - range.start] = Some(store);
-        }
-        drop(left);
-        unpack(&mut batch, stores, pool);
         Ok(batch)
     }
 
@@ -709,6 +766,28 @@ fn counted_id(id: &str, id_prefix: &str, n: usize) -> bool {
             && digits.bytes().all(|byte| byte.is_ascii_digit())
             && digits.parse::<usize>() == Ok(n)
     })
+}
+
+/// Line RG-KB item 7d: the input records (from 0) across `parts` whose `-parse_deflines` ids a
+/// later record repeats (`query_batch::repeated_earlier_ids`), without unpacking any letters.
+pub(super) fn repeated_earlier_in_parts(parts: &[Part]) -> Vec<usize> {
+    let total: usize = parts.iter().map(Part::len).sum();
+    let iter = parts
+        .iter()
+        .scan(0usize, |first, part| {
+            let base = *first;
+            *first += part.len();
+            Some((base, part))
+        })
+        .flat_map(|(base, part)| {
+            part.special.iter().filter_map(move |(at, _, source)| {
+                source
+                    .as_deref()
+                    .and_then(|source| source.believed.as_deref())
+                    .map(|believed| (base + *at, believed))
+            })
+        });
+    crate::blastinput::query_batch::repeated_earlier_ids(iter, total)
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): `x_read_queries_packed` into parts of at most `PART_BYTES` bytes

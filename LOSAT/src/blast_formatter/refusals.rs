@@ -101,9 +101,16 @@ pub(crate) enum Refusal {
     /// The database of an archive (its name) that NCBI's database reader does not open with the
     /// archive's taxid list: NCBI's blast_formatter then asks NCBI's servers for its sequences.
     Database(String),
-    /// An id of an archive's Seq-align, or of a row's query, that the archive's database (its
-    /// name), opened here, does not hold: NCBI's scope then asks NCBI's servers for the sequence.
-    NotInDatabase(String),
+    /// A Seq-id of the archive (a subject of its Seq-aligns, or a row's query id, which
+    /// `tabular::database_sequence` looks up) that its database (the name), opened here, does not
+    /// hold, the id in FASTA form: NCBI's scope then asks NCBI's servers for its sequence, or for a
+    /// local or SRA Seq-id (`no_server`, `tabular::asks_no_server`; a subject's) asks no server
+    /// and finds no sequence.
+    NotInDatabase {
+        database: String,
+        id: String,
+        no_server: bool,
+    },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
@@ -136,8 +143,8 @@ pub(crate) enum Refusal {
     /// 11) refuses by name
     /// (decisions F3-13 and F3-19 of line RG, O9; the archive formats of `-outfmt 11`, PR 6b):
     /// translated programs in pairwise/query-anchored formats, queries given as locations (in
-    /// pairwise formats, in tabular formats when neither the database nor the subjects hold them
-    /// (a local id's rows, which NCBI writes without the query's sequence, among them), and in
+    /// pairwise, query-anchored and tabular formats when neither the database nor the subjects
+    /// hold one whose id is neither a local nor an SRA Seq-id, and in
     /// tabular and archive formats when their definition line is repaired or taxonomy lookups
     /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
@@ -148,9 +155,10 @@ pub(crate) enum Refusal {
     /// (`archive::setup_subjects`): what it holds.
     SubjectSetup(String),
     /// `-outfmt 11` of an archive whose queries are a `seq-loc-list` with a location whose Seq-id,
-    /// not a local id, neither the archive's database nor its `-subject` sequences hold: NCBI's
-    /// scope then asks NCBI's servers for it (`tabular::Located::Elsewhere`; the queries that
-    /// they hold are written as NCBI writes them; such a local id is `Refusal::Undecided`).
+    /// neither a local nor an SRA Seq-id, neither the archive's database nor its `-subject`
+    /// sequences hold: NCBI's scope then asks NCBI's servers for it
+    /// (`tabular::Located::Elsewhere`; the queries that they hold are written as NCBI writes
+    /// them; such a local or SRA Seq-id is `Refusal::Undecided`).
     SeqLocQuery,
 }
 
@@ -169,10 +177,24 @@ impl Refusal {
                  then asks NCBI's servers for its sequences, which is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::NotInDatabase(name) => format!(
-                "a sequence id of the BLAST archive that its database '{name}' does not hold; \
-                 NCBI BLAST+ then asks NCBI's servers for the sequence, which is not supported by \
+            Refusal::NotInDatabase {
+                database,
+                id,
+                no_server: false,
+            } => format!(
+                "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
+                 NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by \
                  LOSAT's {}",
+                super::PROGRAM
+            ),
+            Refusal::NotInDatabase {
+                database,
+                id,
+                no_server: true,
+            } => format!(
+                "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
+                 for a local or SRA Seq-id NCBI BLAST+ asks no server and then finds no \
+                 sequence, which is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::Undecided(what) => format!(
@@ -246,7 +268,12 @@ impl Refusal {
             Refusal::Rid => "`-rid`".to_string(),
             Refusal::OutputFormat(number) => format!("`{number}`"),
             Refusal::Database(_) => "cannot be opened".to_string(),
-            Refusal::NotInDatabase(_) => "does not hold".to_string(),
+            Refusal::NotInDatabase {
+                no_server: false, ..
+            } => "does not hold".to_string(),
+            Refusal::NotInDatabase {
+                no_server: true, ..
+            } => "asks no server".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
@@ -300,7 +327,16 @@ pub(crate) fn documented() -> Vec<Refusal> {
     refusals.extend(NCBI_FORMATS.into_iter().filter_map(output_format));
     refusals.extend([
         Refusal::Database(String::new()),
-        Refusal::NotInDatabase(String::new()),
+        Refusal::NotInDatabase {
+            database: String::new(),
+            id: String::new(),
+            no_server: false,
+        },
+        Refusal::NotInDatabase {
+            database: String::new(),
+            id: String::new(),
+            no_server: true,
+        },
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,

@@ -104,6 +104,9 @@ pub(crate) fn write_phi_round_report(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
+    // The found queries' records in their subjects' places (`pairwise::FoundRecords`), as
+    // psiblast's other rounds (`psiblast_round::write_psiblast_round_report`).
+    found: super::super::FoundRecords<'_>,
 ) -> io::Result<()> {
     let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
@@ -117,6 +120,7 @@ pub(crate) fn write_phi_round_report(
         parsed_subjects,
         subject_sources,
         loads,
+        found,
         round: ReportRound {
             number: 1,
             found_before: None,
@@ -199,7 +203,7 @@ pub(crate) fn write_phi_round_report(
                 None,
                 |s_idx| sections.label(group, s_idx),
                 &mut place,
-                sections.html_rows(),
+                sections.html_rows(&sections.parsed_of(group)),
                 None,
             )?,
             None => write_empty_table(writer, report.num_descriptions)?,

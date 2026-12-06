@@ -1,5 +1,7 @@
 # Product Decision: a platform's libm and the last digit of a full-precision value
 
+New entries go into `PD-LOSAT-PLATFORM-LIBM.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-PLATFORM-LIBM`
 - Version: 1.2 (2026-11-20, Owner: the WASI clause of 1.1 is retired)
 - Date: 2026-10-25 (1.0, macOS: Owner, release board question 2, option (a); for v0.2.0);

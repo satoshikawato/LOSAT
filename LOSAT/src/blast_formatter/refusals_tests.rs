@@ -54,10 +54,27 @@ fn the_texts_are_losat_s() {
          NCBI's servers for its sequences, which is not supported by LOSAT's BLAST_FORMATTER"
     );
     assert_eq!(
-        Refusal::NotInDatabase("nt".to_string()).reason(),
-        "a sequence id of the BLAST archive that its database 'nt' does not hold; NCBI BLAST+ \
-         then asks NCBI's servers for the sequence, which is not supported by LOSAT's \
-         BLAST_FORMATTER"
+        Refusal::NotInDatabase {
+            database: "in/db/s3gb".to_string(),
+            id: "gb|U00096.3|".to_string(),
+            no_server: false,
+        }
+        .reason(),
+        "the Seq-id 'gb|U00096.3|' of the BLAST archive is not in the database 'in/db/s3gb'; \
+         NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by \
+         LOSAT's BLAST_FORMATTER"
+    );
+    // A local or SRA Seq-id: NCBI's scope asks no server and finds no sequence.
+    assert_eq!(
+        Refusal::NotInDatabase {
+            database: "in/db/s3gb".to_string(),
+            id: "lcl|nowhere".to_string(),
+            no_server: true,
+        }
+        .reason(),
+        "the Seq-id 'lcl|nowhere' of the BLAST archive is not in the database 'in/db/s3gb'; for \
+         a local or SRA Seq-id NCBI BLAST+ asks no server and then finds no sequence, which is \
+         not supported by LOSAT's BLAST_FORMATTER"
     );
     // A refusal travels as an error to `catch_all`, which writes its reason.
     let error: anyhow::Error = Refusal::FatalMessage.into();

@@ -165,3 +165,38 @@ fn the_loop_takes_its_batches_with_their_letters() {
     }
     assert!(held.take(9..10, &serial).is_err());
 }
+
+// `Store::from_parts` with `Keep::Listed` keeps only repeated earlier records from earlier
+// batches (`repeated_earlier_in_parts`) and returns them to later batches via `earlier_records`.
+#[test]
+fn parts_store_keeps_repeated_earlier_records_across_batches() {
+    use crate::blastinput::earlier_records::{EarlierRecords, Keep};
+    let fasta = concat!(
+        ">q1 first title\nACGTACGTACGTACGT\n",
+        ">q2 unique title\nTTTTGGGGCCCCAAAA\n",
+        ">q3 third title\nGCTAGCTAGCTAGCTA\n",
+        ">q1 repeat in batch 2\nAAAA\n",
+        ">q3 repeat in batch 2\nCCCC\n",
+    );
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let (expected, _) = read_all(fasta.as_bytes(), config);
+    let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+    let (parts, _) = read_parts_of(&mut source, config.id_prefix, 64);
+    let listed = repeated_earlier_in_parts(&parts);
+    assert_eq!(listed, vec![0, 2]);
+    let store = Store::from_parts(parts, config.id_prefix, false)
+        .with_earlier(Some(EarlierRecords::held(Keep::Listed(listed))));
+    let serial = SearchPool::x_serial();
+    let batch1 = store.take(0..3, &serial).expect("batch 1");
+    assert_eq!(batch1, expected[0..3]);
+    let batch2 = store.take(3..5, &serial).expect("batch 2");
+    assert_eq!(batch2, expected[3..5]);
+    // Records 0 and 2 were kept when batch 1 was taken; unique record 1 was not kept.
+    let found = store
+        .earlier_records(&[0, 1, 2])
+        .expect("earlier enabled")
+        .expect("ok");
+    assert_eq!(found[0].as_ref(), Some(&expected[0]));
+    assert!(found[1].is_none());
+    assert_eq!(found[2].as_ref(), Some(&expected[2]));
+}

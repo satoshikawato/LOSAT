@@ -95,6 +95,14 @@ fn row_segments(columns: usize) -> usize {
     CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1))
 }
 
+/// The rows `u` of a segment of the record's first form (checkpoints alone, every column in one
+/// strip) in a window of `rows` query positions and `columns` subject positions:
+/// `ceil(rows / row_segments(columns))`, at least 1.
+// No NCBI counterpart: the spacing of the record's checkpoints.
+fn unit_rows(rows: usize, columns: usize) -> usize {
+    rows.div_ceil(row_segments(columns)).max(1)
+}
+
 /// The bytes of the record's words and tile bests (`ScanRecord::words`, `ScanRecord::bests`) of a
 /// window of `rows` query positions and `columns` subject positions in tiles of `step` rows by
 /// `strip` subject positions (both at least 1): its checkpoints' coded columns, its cuts with the
@@ -142,17 +150,18 @@ fn record_bytes(rows: usize, columns: usize, step: usize, strip: usize) -> u64 {
 /// grows with the window, a list header for each strip of each checkpoint
 /// (`ScanRecord::escapes`), is at most the first form's: `k'` strips by
 /// `ceil(ceil(rows / u) / k') - 1` checkpoints, fewer than `ceil(rows / u)` lists in all, so at
-/// most the first form's `ceil(rows / u) - 1`. A thread keeps the largest words, the most tile
-/// bests and the most headers of its windows (`ScanRecord`), each at its largest as the first
-/// form kept its checkpoints, segment bests and headers: at most what the first form's record
-/// kept for them and 12 bytes for each strip past the first of its widest window.
+/// most the first form's `ceil(rows / u) - 1`. The record reserves the first form's checkpoints
+/// for its words and lists before they grow (`ScanRecord::resize_tiles`), so a thread's words and
+/// lists take exactly the first form's capacities, through the same allocations, and are never
+/// longer; its tile bests are in use at most 12 bytes more for each strip past the first of its
+/// widest window, in capacity under twice the most tile bests of its windows (or 4).
 ///
 /// At most two tilings where `12 * rows <= 16384` (`k = 1` and `ceil(columns / 16384)`) and at
 /// most `ceil(columns / 16384)` in any window, sized once a window (`ScanRecord::resize`). Every
 /// tiling gives the values of the scan of every row (`recorded_scan`).
 // No NCBI counterpart: the spacing of the record's checkpoints and cuts.
 fn tile_shape(rows: usize, columns: usize) -> (usize, usize) {
-    let unit = rows.div_ceil(row_segments(columns)).max(1);
+    let unit = unit_rows(rows, columns);
     let widest = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
     let fewest = columns.div_ceil(widest).max(2);
     let most = columns.div_ceil(CHECKPOINT_VALUES);
@@ -311,29 +320,38 @@ impl CodedColumn {
 /// windows (`finish`): the buffers only grow. The tile bests have their buffer (`bests`), as the
 /// first form's segment bests had theirs; the coded columns, the cuts and the strips' top edges
 /// share one buffer of 4-byte words (`words`), so that the thread keeps the largest of its
-/// windows' words, not the coded columns of one window beside the cuts of another. A window of
-/// one strip (every window of at most 16,384 columns or of 1 row, and others where `tile_shape`
-/// takes the first form) sizes exactly the first form's buffers in the first form's order (tile
-/// bests, coded columns, lists). `tile_shape` keeps the words of every window at most the first
-/// form's coded columns, its tile bests at most `strips - 1` more than the first form's segments
-/// and its list headers at most the first form's, so that the thread keeps at most what the first
-/// form kept for the same windows: checkpoints of at most `6 + ceil(16384 / C)` columns coded in 4
-/// bytes (below `28 * C + 65,536` bytes for C columns, up to 28 bytes a column), a segment best of
-/// 12 bytes for each of at most `7 + ceil(16384 / C)` segments (196,692 bytes for 1-column windows,
-/// under 7 KB from 30 columns) and a list header of 24 bytes for each checkpoint (at most 393,360
-/// bytes, under 14 KB from 30 columns), each at its largest over the windows. A query of at most
-/// 1,364 positions against a subject of more than 114,688 (at least 8 strips: one segment, no
-/// checkpoint) keeps under 1 byte a column, its cuts and tile bests; with their list headers,
-/// 34,350 x 34,350 (titin's length): 4 segments of 8,588 rows by 2 strips, 824,644 bytes (the
-/// first form 962,064); 400 x 1,201,040: 1 segment by 74 strips of 16,231 positions (the last
-/// 16,177), 351,580 bytes (the first form 33,629,384, 28 bytes a column); one thread through
-/// 34,350 x 25,000 and 34,350 x 26,000: 724,468 bytes (the first form 728,264). Per thread
-/// besides: 12 bytes for each strip past the first of its widest window (the tile bests of a
-/// window beyond the first form's segments, where its tile bests are the thread's most); 8 bytes a
-/// column kept whole, whose capacity the kept-whole lists keep from earlier windows where columns
-/// did not fit (columns fit in 4 bytes unless scores and gap costs are far beyond NCBI's accepted
-/// ones, or, at a strip's first column, which is coded from 0, where its score passes 32,767: an
-/// alignment of about 6,500 near-identical residues or more, at most 6 columns a window).
+/// windows' words, not the coded columns of one window beside the cuts of another. `tile_shape`
+/// keeps the words of every window at most the first form's coded columns, its list headers at
+/// most the first form's and its tile bests at most `strips - 1` more than the first form's
+/// segments. The words and the lists take the first form's capacities before they grow
+/// (`resize_tiles`): a thread's words and lists never take more capacity than the first form's
+/// coded columns and lists for the same windows, through the same allocations, checkpoints of at
+/// most `6 + ceil(16384 / C)` columns coded in 4 bytes (below `28 * C + 65,536` bytes for C
+/// columns, up to 28 bytes a column) and a list header of 24 bytes for each checkpoint (at most
+/// 393,360 bytes, under 14 KB from 30 columns), each at its largest over the windows, of which a
+/// window of several strips writes only its own words and lists. Its tile bests are in use at
+/// most 12 bytes more than the first form's segment bests (12 bytes for each of at most
+/// `7 + ceil(16384 / C)` segments: 196,692 bytes for 1-column windows, under 7 KB from 30 columns)
+/// for each strip past the first of its widest window (the tile bests of a window beyond the
+/// first form's segments, where its tile bests are the thread's most); in capacity under twice the
+/// most tile bests of its windows (or 4), against at least the most segment bests in the first
+/// form: at most 12 bytes more for each of those and 24 for each strip past the first of its
+/// widest window (under 7 KB and 24 bytes a strip from 30 columns). A window of one strip (every
+/// window of at most 16,384 columns or of 1 row, and others where `tile_shape` takes the first
+/// form) sizes exactly the first form's buffers in the first form's order (tile bests, coded
+/// columns, lists), so a thread of such windows makes exactly the first form's allocations. A
+/// query of at most 1,364 positions against a subject of more than 114,688 (at least 8 strips: one
+/// segment, no checkpoint) writes under 1 byte a column, its cuts and tile bests; in use, with
+/// their list headers, 34,350 x 34,350 (titin's length): 4 segments of 8,588 rows by 2 strips,
+/// 824,644 bytes (the first form 962,064); 400 x 1,201,040: 1 segment by 74 strips of 16,231
+/// positions (the last 16,177), 351,580 bytes (the first form 33,629,384, 28 bytes a column); one
+/// thread through 34,350 x 25,000 and 34,350 x 26,000: 724,468 bytes (the first form 728,264; both
+/// allocate 1,400,264 bytes, the words doubling at the second window). Per thread besides: 8
+/// bytes a column kept whole, whose capacity the kept-whole lists keep from earlier windows where
+/// columns did not fit (columns fit in 4 bytes unless scores and gap costs are far beyond NCBI's
+/// accepted ones, or, at a strip's first column, which is coded from 0, where its score passes
+/// 32,767: an alignment of about 6,500 near-identical residues or more, at most 6 columns a
+/// window).
 /// Besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
 // the scan compute only the tiles a new forbidden range can change, with the same values.
@@ -395,7 +413,14 @@ impl ScanRecord {
     /// grow and keep the values of earlier windows: a scan of every tile then writes each tile
     /// best, each checkpoint and each cut of the window before any read of it. The buffers grow in
     /// the first form's order, tile bests, words, lists, so that a window of one strip, whose
-    /// words are its checkpoints alone, sizes them as the first form did.
+    /// words are its checkpoints alone, sizes them as the first form did. Before the words and the
+    /// lists grow, the record reserves the first form's checkpoints for them (`first` of them:
+    /// `first * columns` words, `first` lists), which the words and the lists of `tile_shape`'s
+    /// tiles never pass: a `Vec` grows from its capacity and the length asked alone (to the larger
+    /// of twice the capacity and that length, at least 4, where the length passes the capacity),
+    /// so the words and the lists reallocate exactly where the first form's coded columns and lists
+    /// did, to the same capacities, in every window of every thread, and their own growth then
+    /// fits.
     fn resize_tiles(&mut self, rows: usize, columns: usize, step: usize, strip: usize) {
         debug_assert!(
             i32::try_from(rows).is_ok() && i32::try_from(columns).is_ok(),
@@ -413,8 +438,13 @@ impl ScanRecord {
         let checkpoints = segments.saturating_sub(1);
         self.cuts_at = checkpoints * columns;
         self.tops_at = self.cuts_at + strips.saturating_sub(1) * rows * 3;
+        let first = rows.saturating_sub(1) / unit_rows(rows, columns);
+        self.words
+            .reserve((first * columns).saturating_sub(self.words.len()));
         grow(&mut self.words, self.tops_at + strips.saturating_sub(1), 0);
         let lists = checkpoints * strips;
+        self.escapes
+            .reserve(first.saturating_sub(self.escapes.len()));
         if self.escapes.len() < lists {
             self.escapes.resize_with(lists, Vec::new);
         }

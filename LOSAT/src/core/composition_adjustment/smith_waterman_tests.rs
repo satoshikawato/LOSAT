@@ -1674,25 +1674,45 @@ fn a_thread_keeps_no_more_than_the_first_form_over_its_windows() {
     assert_eq!(thread(&[(34_350, 25_000), (2, 175_000)]), (700_000, 132));
 }
 
+/// The record of checkpoints alone (the record's first form), as the scan kept it before its
+/// tiles: its segment bests, its coded columns and its lists, each grown at a window's first scan
+/// to the window's (and kept for the thread's later windows).
+#[derive(Default)]
+struct FirstForm {
+    bests: Vec<TileBest>,
+    codes: Vec<u32>,
+    lists: Vec<Vec<SwGapInfo>>,
+}
+
+impl FirstForm {
+    /// Sizes the record for a window of `rows` by `columns`, as the scan did before its tiles.
+    fn resize(&mut self, rows: usize, columns: usize) {
+        let segments = rows.div_ceil(first_form_step(rows, columns));
+        let checkpoints = segments.saturating_sub(1);
+        if self.bests.len() < segments {
+            self.bests.resize(segments, TileBest::default());
+        }
+        if self.codes.len() < checkpoints * columns {
+            self.codes.resize(checkpoints * columns, 0);
+        }
+        if self.lists.len() < checkpoints {
+            self.lists.resize_with(checkpoints, Vec::new);
+        }
+    }
+}
+
 // A thread whose windows are all of one strip (every window of at most 16,384 columns or of 1
 // row, and others where `tile_shape` takes the first form) keeps exactly the buffers of the first
-// form, the record of checkpoints alone that the scan kept before its tiles: its segment bests, its
-// coded columns and its lists, grown in this order at each window's first scan
-// (`ScanRecord::resize_tiles`), and nothing else. After every window the lengths and capacities
-// are the first form's, so the record makes the same allocations of the same sizes. The windows of
+// form (`FirstForm`): its segment bests, its coded columns and its lists, grown at each window's
+// first scan (`ScanRecord::resize_tiles`), and nothing else. After every window the lengths and
+// capacities are the first form's, so the record makes allocations of the same sizes (the order of
+// the three buffers' growth is the code's, not asserted here). The windows of
 // a tblastn search (190 x 379, then 190 x 380: one buffer of coded columns and tile bests grew from
 // 71,828 to 143,656 bytes, where the first form's coded columns grew from 71,252 to 142,504 bytes
 // beside 576 bytes of segment bests), each window of a blastp search that lengthened a buffer of
 // the first form, and random threads of up to 8 windows.
 #[test]
 fn a_thread_of_one_strip_windows_keeps_the_first_forms_buffers() {
-    /// The record of checkpoints alone, as the scan kept it before its tiles.
-    #[derive(Default)]
-    struct FirstForm {
-        bests: Vec<TileBest>,
-        codes: Vec<u32>,
-        lists: Vec<Vec<SwGapInfo>>,
-    }
     let window = |random: &mut XorShift| match random.below(4) {
         0 => (random.below(2) as usize, random.below(1_201_041) as usize),
         1 => [(34_350, 20_000), (34_350, 25_000), (100_000, 20_000)][random.below(3) as usize],
@@ -1730,19 +1750,7 @@ fn a_thread_of_one_strip_windows_keeps_the_first_forms_buffers() {
         let (mut record, mut first) = (ScanRecord::default(), FirstForm::default());
         for &(rows, columns) in windows {
             record.resize(rows, columns);
-            let segments = rows.div_ceil(first_form_step(rows, columns));
-            let codes = segments.saturating_sub(1) * columns;
-            if first.bests.len() < segments {
-                first.bests.resize(segments, TileBest::default());
-            }
-            if first.codes.len() < codes {
-                first.codes.resize(codes, 0);
-            }
-            if first.lists.len() < segments.saturating_sub(1) {
-                first
-                    .lists
-                    .resize_with(segments.saturating_sub(1), Vec::new);
-            }
+            first.resize(rows, columns);
             let context = format!("{windows:?}: {rows} x {columns}");
             assert!(record.strips <= 1, "{context}");
             assert_eq!(
@@ -1754,6 +1762,77 @@ fn a_thread_of_one_strip_windows_keeps_the_first_forms_buffers() {
         }
         if windows == named[0] {
             assert_eq!((record.words.len(), record.bests.len()), (47 * 380, 48));
+        }
+    }
+}
+
+// A thread's record through windows of several strips and of one (`tile_shape`'s tiles) keeps
+// the first form's capacities of the coded columns and of the lists after every window: it
+// reserves them before its words and lists grow (`ScanRecord::resize_tiles`), and its words and
+// lists are never longer, so they reallocate where the first form's did, to the same capacities.
+// Without the reserve, a 5,000-position query against 16,385 positions in 2 strips (64,156 words,
+// where the first form kept 114,695 coded columns) and then against 7,250 in one strip (65,250
+// words) doubled its words to 128,312 (513,248 bytes, the first form's 458,780), and so did 3,000
+// x 16,385 then 3,000 x 6,500, 20,000 x 16,385 then 20,000 x 13,750 and titin x titin then 50,000
+// x 30,000. Its tile bests take a capacity under twice the most tile bests of its windows (or 4),
+// less than the first form's but for 12 bytes for each of its most segment bests and 24 for each
+// strip past the first of its widest window. Then random threads of 2 to 5 windows, one query in
+// most of them (up to 6,000 or 40,000 positions), against subjects of up to 16,384, 16,385 to
+// 80,000 or up to 200,000 positions.
+#[test]
+fn a_thread_keeps_the_first_forms_capacities_of_words_and_lists() {
+    let named: [&[(usize, usize)]; 6] = [
+        &[(5_000, 16_385), (5_000, 7_250)],
+        &[(3_000, 16_385), (3_000, 6_500)],
+        &[(20_000, 16_385), (20_000, 13_750)],
+        &[(34_350, 34_350), (50_000, 30_000)],
+        &[(34_350, 25_000), (34_350, 26_000)],
+        &[
+            (400, 1_201_040),
+            (400, 16_384),
+            (34_350, 25_000),
+            (2, 175_000),
+        ],
+    ];
+    let mut random = XorShift(0x0b2b_7e5d_0000_0014);
+    let mut between = |low: u64, high: u64| (low + random.below(high - low + 1)) as usize;
+    let threads: Vec<Vec<(usize, usize)>> = (0..128)
+        .map(|_| {
+            let longest = [6_000, 40_000][between(0, 1)];
+            let query = between(1, longest);
+            (0..between(2, 5))
+                .map(|_| {
+                    let rows = [query, query, between(1, 40_000)][between(0, 2)];
+                    let (low, high) = [(1, 16_384), (16_385, 80_000), (1, 200_000)][between(0, 2)];
+                    (rows, between(low, high))
+                })
+                .collect()
+        })
+        .collect();
+    for windows in named.into_iter().chain(threads.iter().map(Vec::as_slice)) {
+        let (mut record, mut first) = (ScanRecord::default(), FirstForm::default());
+        let mut widest = 1;
+        for &(rows, columns) in windows {
+            record.resize(rows, columns);
+            first.resize(rows, columns);
+            widest = widest.max(record.strips);
+            let context = format!("{windows:?}: {rows} x {columns}");
+            assert_eq!(
+                (record.words.capacity(), record.escapes.capacity()),
+                (first.codes.capacity(), first.lists.capacity()),
+                "{context}"
+            );
+            assert!(record.words.len() <= first.codes.len(), "{context}");
+            assert!(record.escapes.len() <= first.lists.len(), "{context}");
+            let bests = record.bests.capacity();
+            assert!(bests <= 4 || bests < 2 * record.bests.len(), "{context}");
+            assert!(
+                bests <= first.bests.capacity()
+                    || bests < first.bests.capacity() + first.bests.len() + 2 * (widest - 1),
+                "{context}: {bests} tile bests, the first form {}",
+                first.bests.capacity()
+            );
+            record.finish();
         }
     }
 }

@@ -6852,7 +6852,7 @@ impl ParsedSubject {
             }
             out
         };
-        let listed_accession = match find_best(&listed, text_score) {
+        let listed_accession = match find_best(listed.iter(), text_score) {
             Some(ParsedSeqId::Local(_)) => None,
             best => Some(label_of(best)),
         };

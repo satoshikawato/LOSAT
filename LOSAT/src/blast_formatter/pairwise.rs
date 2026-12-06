@@ -1081,6 +1081,10 @@ pub(super) fn print_object(
         }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
+        let sorted_table = sort.sorts()
+            && table_runs
+            && num_descriptions > 0
+            && !aligns.iter().any(|align| align.is_global());
         let mut sorted_placeholders = Vec::new();
         if !sorted_failures.is_empty()
             || !range_failures.is_empty()
@@ -1096,7 +1100,7 @@ pub(super) fn print_object(
                 sort,
                 translated == Some(Translated::Tblastx),
                 (
-                    formatting.counts.num_descriptions,
+                    if sorted_table { num_descriptions } else { 0 },
                     formatting.counts.num_alignments,
                 ),
             )? {
@@ -1142,10 +1146,6 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
-        let sorted_table = sort.sorts()
-            && table_runs
-            && num_descriptions > 0
-            && !aligns.iter().any(|align| align.is_global());
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,
@@ -4247,7 +4247,8 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 /// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
 /// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
 /// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort
-/// gives the table its values, `ReadAlign::table_hsp_num`), and the alignment display converts
+/// gives the table its values, `ReadAlign::table_hsp_num`; 0 where the query has no table,
+/// `PlannedQuery::sorted_table`), and the alignment display converts
 /// those of its first `num_alignments` without reading their ranges, in the sorted order (NCBI
 /// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
 /// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
@@ -4458,7 +4459,15 @@ fn unconverted_hit(
     values: Option<&SortValues>,
 ) -> PairwiseHit {
     let values = match values {
-        Some(v) => *v,
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+        // The table reads a placeholder's `seq_` scores as any Seq-align's, without its segments
+        // (`sorted_conversions` refused the scores of the runs' firsts that do not read).
+        Some(v) => {
+            if let (Some(sink), Ok((_, table))) = (context.table, align.table_checked_scores()) {
+                sink.take(table);
+            }
+            *v
+        }
         None => {
             let mut v = SortValues::default();
             let scores = match context.table {

@@ -2251,6 +2251,13 @@ refused_pw_disc_gi_in_run_sorthsps1	-archive in/disc_gi_in_run.asn -sorthsps 1
 refused_pw_disc_gi_then_bad	-archive in/disc_gi_then_bad.asn
 pw0_disc_real_then_bad	-archive in/disc_real_then_bad.asn
 refused_pw_gi_then_bad	-archive in/gi_then_bad.asn
+# Rows from pw0_d43_mo_std on (line WQA item D43, ad-WQA-44, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mk_mo.py from in/bn.asn with blastn's matrix-only scoring (MatchReward 0, MismatchPenalty 0: NCBI writes no description table): in/d43_mo_std.asn, its Seq-align's Dense-seg written as a Std-seg; in/d43_mo_std_broken.asn, that Std-seg doubled with the query id Query_9 (CreateDensegFromStdseg throws). With -sorthits or -sorthsps the sort reads no range of it and no table runs: only the alignment display converts it (its error after the query's Length= line; none with -num_alignments 0).
+pw0_d43_mo_std	-archive in/d43_mo_std.asn
+pw0_d43_mo_std_sorthits1	-archive in/d43_mo_std.asn -sorthits 1
+pw0_d43_mo_std_broken	-archive in/d43_mo_std_broken.asn
+pw0_d43_mo_std_broken_sorthits1	-archive in/d43_mo_std_broken.asn -sorthits 1
+pw0_d43_mo_std_broken_sorthsps1	-archive in/d43_mo_std_broken.asn -sorthsps 1
+pw0_d43_mo_std_broken_sorthits1_na0	-archive in/d43_mo_std_broken.asn -sorthits 1 -num_alignments 0
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

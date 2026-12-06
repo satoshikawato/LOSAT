@@ -1,0 +1,15 @@
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/blastn -query tests/fasta/strategy/allx_bn.fna -db tests/db_search/arch_snucl -outfmt 11 -out seeds/archive.asn
++ ARCHIVE_FORMAT=bin timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/blastn -query tests/fasta/strategy/allx_bn.fna -db tests/db_search/arch_snucl -outfmt 11 -out seeds/archive.ber
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/blastn -query tests/fasta/strategy/allx_bn.fna -db tests/db_search/arch_snucl -export_search_strategy seeds/strategy_blastn.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/blastp -query tests/fasta/strategy/allx_bp.faa -db tests/db_search/arch_sprot -export_search_strategy seeds/strategy_blastp.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/blastx -query tests/fasta/strategy/allx_bx.fna -db tests/db_search/arch_sprot -export_search_strategy seeds/strategy_blastx.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/tblastn -query tests/fasta/strategy/allx_tbn.faa -db tests/db_search/arch_tbn_snucl -export_search_strategy seeds/strategy_tblastn.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/tblastx -query tests/fasta/strategy/allx_tbx.fna -db tests/db_search/arch_tbx_snucl -export_search_strategy seeds/strategy_tblastx.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/psiblast -query tests/fasta/strategy/allx_bp.faa -db tests/db_search/arch_sprot -export_search_strategy seeds/strategy_psiblast.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/rpsblast -query tests/db_search/delta/q_serpin.faa -db tests/db_search/delta/prof_rps -export_search_strategy seeds/strategy_rpsblast.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $NCBI/rpstblastn -query tests/fasta/strategy/allx_bx.fna -db tests/db_search/delta/prof_rps -export_search_strategy seeds/strategy_rpstblastn.asn
++ timeout 60 unshare -cn prlimit --as=8589934592 -- $BIOCONDA/deltablast -query tests/db_search/delta/q_serpin.faa -db tests/db_search/delta/dbs -rpsdb tests/db_search/delta/deltatest -export_search_strategy seeds/strategy_deltablast.asn
++ cp tests/fixtures/rpsbproc/arch/one.asn seeds/rpsblast_archive.asn
++ cp tests/fixtures/rpsbproc/arch/bin.asn seeds/rpsblast_archive.ber
++ cp tests/fixtures/asn1/e1.asn seeds/entry.asn
++ zcat tests/fixtures/asn1/makeblastdb/in/e1.asnb.gz > seeds/entry.ber

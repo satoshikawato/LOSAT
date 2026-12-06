@@ -532,7 +532,7 @@ fn serial_object_of(
         .and_then(|()| ostream.ncbi_flush())
     {
         Err(error) if is_undecided_report_write_failure(&error) => {
-            ostream.resolve_object(pieces, object)?
+            ostream.resolve_object(&mut HeldPieces { pieces, object })?
         }
         written => written?,
     }
@@ -663,7 +663,12 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
     let error = stream.write_all(&archive).unwrap_err();
     assert!(is_undecided_report_write_failure(&error));
     // `Close` writes the first piece and what it left again, and that write fails too.
-    stream.resolve_object(&pieces, &archive).unwrap();
+    stream
+        .resolve_object(&mut HeldPieces {
+            pieces: &pieces,
+            object: &archive,
+        })
+        .unwrap();
     stream.site(Site::Report).unwrap();
     // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
@@ -1123,7 +1128,12 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
         out.site(Site::Xml2Report { json: true }).unwrap();
         let error = std::io::Write::write_all(&mut out, &object).unwrap_err();
         assert!(is_undecided_report_write_failure(&error), "xml2 write");
-        let error = out.resolve_object(&pieces, &object).unwrap_err();
+        let error = out
+            .resolve_object(&mut HeldPieces {
+                pieces: &pieces,
+                object: &object,
+            })
+            .unwrap_err();
         drop(out);
         assert_eq!(native(stream.finish(Err(error.into()))).0, -6);
         assert!(lock(&posts).is_empty());
@@ -1140,7 +1150,12 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
         let mut untied = NcbiOstream::report(stream_of(&mut stream));
         untied.site(Site::Xml2Report { json: true }).unwrap();
         let _ = std::io::Write::write_all(&mut untied, &object);
-        let error = untied.resolve_object(&pieces, &object).unwrap_err();
+        let error = untied
+            .resolve_object(&mut HeldPieces {
+                pieces: &pieces,
+                object: &object,
+            })
+            .unwrap_err();
         assert!(is_caught_report_write_failure(&error));
         let post_text = String::from_utf8(lock(&posts).clone()).unwrap();
         assert_eq!(
@@ -1170,7 +1185,12 @@ fn an_error_archive_written_again_at_its_close_lands_or_posts_its_write_fault() 
         err_stream.site(Site::Serial).unwrap();
         let error = std::io::Write::write_all(&mut err_stream, &archive).unwrap_err();
         assert!(is_undecided_report_write_failure(&error));
-        err_stream.resolve_object(&pieces, &archive).unwrap();
+        err_stream
+            .resolve_object(&mut HeldPieces {
+                pieces: &pieces,
+                object: &archive,
+            })
+            .unwrap();
         err_stream.site(Site::Report).unwrap();
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
         // NCBI's text in LOSAT's words (`crate::wording::losat_text`).

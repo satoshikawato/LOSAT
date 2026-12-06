@@ -1092,28 +1092,24 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let ids: Vec<(
-            &str,
-            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        )> = queries
+        let ids: Vec<&str> = queries
             .iter()
-            .map(|query| (query.internal_id.as_str(), query.believed()))
+            .map(|query| query.internal_id.as_str())
             .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
+        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
             &ids,
             batches
                 .iter()
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_display_ids_of_queries(
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
             0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            (parsed, &[]),
+            parsed,
             |rank| reported.oid(rank as usize),
-            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-            scopes.generated(),
+            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }

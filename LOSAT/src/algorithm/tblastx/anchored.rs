@@ -239,14 +239,13 @@ pub(crate) fn refuse_pairwise_reports(
         run.queries,
         run.archive_spans.to_vec(),
     );
-    crate::algorithm::common::database::refuse_display_ids_of_queries(
+    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
         0..run.queries.len(),
         reported_ranks,
         described,
-        (&reported.parsed, &[]),
+        &reported.parsed,
         oid_of,
-        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-        scopes.generated(),
+        (run.query_scopes, &scopes),
         program,
     )
 }

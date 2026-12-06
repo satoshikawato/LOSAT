@@ -1863,6 +1863,7 @@ fn run_queries(
             records: query_records,
             start: input_start,
             end: input_end,
+            skipped: &query_input.skipped,
             in_pssm: args.psi_search.as_deref(),
             // The query of the batch's last report: the batch's last query (psiblast's batches are
             // of one query); with rounds, the first query's, whose later rounds (below) end a

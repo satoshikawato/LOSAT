@@ -749,14 +749,16 @@ pub(super) fn render(
                     batch_starts,
                 )
             });
-            crate::algorithm::common::database::refuse_display_ids_of_queries(
+            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
                 0..query_records.len(),
                 reported_ranks,
                 |q_idx| Ok(described(view, q_idx)),
-                (parsed, &[]),
+                parsed,
                 oid_of,
-                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
-                batches.generated(),
+                (
+                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                    &*batches,
+                ),
                 program,
             )?;
         }

@@ -103,22 +103,30 @@ fn x_archpack() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_ARCHPACK"))
 }
 
-// No NCBI counterpart: a counter (with the `xstats` feature) of the letters that
-// `pack_nucleotides_by_four` and `pack_ncbi4na_by_table` packed, for the line at exit; it changes
-// no value.
-static X_ARCHPACK_LETTERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// No NCBI counterpart: counters (with the `xstats` feature) of the letters that
+// `pack_nucleotides_by_four` packed four a byte (`ncbi2na`) and of those that
+// `pack_ncbi4na_by_table` packed two a byte (`ncbi4na`), for the line at exit; they change no
+// value.
+static X_ARCHPACK_NCBI2NA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_ARCHPACK_NCBI4NA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// LOSAT_X_ARCHPACK: with LOSAT_X_STATS, the `[X_STATS] ARCHPACK letters=N` line at exit (only when
-/// N is not zero): the letters that `pack_nucleotides_by_four` and `pack_ncbi4na_by_table` packed,
-/// none with `LOSAT_X_ARCHPACK=0`.
-// No NCBI counterpart: prints a counter; it does not change any value NCBI computes.
+/// LOSAT_X_ARCHPACK: with LOSAT_X_STATS, the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line at exit
+/// (only when a count is not zero): the letters that `pack_nucleotides_by_four` packed four a byte
+/// and those that `pack_ncbi4na_by_table` packed two a byte, none with `LOSAT_X_ARCHPACK=0`. The
+/// search programs print it; blast_formatter's run ends before the exit reports
+/// (`cli::main_entry`), so its loader's `pack_ncbi4na` is shown by a unit test
+/// (`the_default_packs_by_four_and_through_the_table`).
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_archpack_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
         return;
     }
-    let letters = X_ARCHPACK_LETTERS.load(std::sync::atomic::Ordering::Relaxed);
-    if letters > 0 {
-        crate::report::ostream::diag_line!("[X_STATS] ARCHPACK letters={letters}");
+    let ncbi2na = X_ARCHPACK_NCBI2NA.load(std::sync::atomic::Ordering::Relaxed);
+    let ncbi4na = X_ARCHPACK_NCBI4NA.load(std::sync::atomic::Ordering::Relaxed);
+    if ncbi2na > 0 || ncbi4na > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] ARCHPACK ncbi2na={ncbi2na} ncbi4na={ncbi4na}"
+        );
     }
 }
 
@@ -165,7 +173,7 @@ fn pack_nucleotides_by_four(letters: &[u8]) -> (bool, Vec<u8>) {
     {
         return (false, pack_ncbi4na_by_table(letters));
     }
-    crate::utils::xstats::add(&X_ARCHPACK_LETTERS, letters.len() as u64);
+    crate::utils::xstats::add(&X_ARCHPACK_NCBI2NA, letters.len() as u64);
     let (fours, rest) = letters.as_chunks::<4>();
     let mut packed = Vec::with_capacity(letters.len().div_ceil(4));
     packed.extend(fours.iter().map(|&four| ncbi2na_byte(four)));
@@ -210,7 +218,7 @@ pub fn pack_ncbi4na(letters: &[u8]) -> Vec<u8> {
 
 /// `pack_ncbi4na` through `NCBI4NA_CODES`, two codes a byte.
 fn pack_ncbi4na_by_table(letters: &[u8]) -> Vec<u8> {
-    crate::utils::xstats::add(&X_ARCHPACK_LETTERS, letters.len() as u64);
+    crate::utils::xstats::add(&X_ARCHPACK_NCBI4NA, letters.len() as u64);
     let code = |letter: u8| NCBI4NA_CODES[usize::from(letter)];
     let (pairs, rest) = letters.as_chunks::<2>();
     let mut packed = Vec::with_capacity(letters.len().div_ceil(2));

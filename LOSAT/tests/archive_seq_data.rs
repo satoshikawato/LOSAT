@@ -10,8 +10,9 @@
 //! not depend on the switch: BLASTN and TBLASTX with `-subject`, whose queries and subjects are
 //! all Bioseqs of the archive, of lengths 1 to 9 around each group of four letters and longer, in
 //! upper and lower case (`-lcase_masking`), with ambiguity codes. With the `xstats` feature
-//! (`cargo test --all-features`) the `[X_STATS] ARCHPACK letters=N` line shows that the default
-//! packs the letters by four and by the table (N above 0) and `=0` does not (no line).
+//! (`cargo test --all-features`) the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line shows that the
+//! default packs the letters of the `ncbi2na` records four a byte (N above 0) and those of the
+//! `ncbi4na` records through the table (M above 0), and that `=0` does neither (no line).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -50,12 +51,17 @@ fn losat(args: &[&str], switches: &[(&str, &str)]) -> Output {
         .expect("run LOSAT")
 }
 
-/// The count of the `[X_STATS] ARCHPACK letters=N` line of `stderr`; 0 when it has none.
-fn archpack_letters(stderr: &[u8]) -> u64 {
+/// The counts (`ncbi2na`, `ncbi4na`) of the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line of
+/// `stderr`; (0, 0) when it has none.
+fn archpack_counts(stderr: &[u8]) -> (u64, u64) {
+    let count = |word: &str| word.parse::<u64>().expect("a count");
     String::from_utf8_lossy(stderr)
         .lines()
-        .find_map(|line| line.strip_prefix("[X_STATS] ARCHPACK letters="))
-        .map_or(0, |count| count.parse().expect("a count"))
+        .find_map(|line| line.strip_prefix("[X_STATS] ARCHPACK ncbi2na="))
+        .map_or((0, 0), |rest| {
+            let (ncbi2na, ncbi4na) = rest.split_once(" ncbi4na=").expect("the ncbi4na count");
+            (count(ncbi2na), count(ncbi4na))
+        })
 }
 
 /// Letters of A, C, G and T from a fixed sequence (xorshift), `length` of them.
@@ -155,13 +161,21 @@ fn the_archive_does_not_depend_on_the_switch() {
             "{program}: the strategy file differs"
         );
         if cfg!(feature = "xstats") {
-            let letters_on = archpack_letters(&losat(&args_on, &[STATS]).stderr);
-            let letters_off = archpack_letters(&losat(&args_off, &[STATS, OFF]).stderr);
+            let (ncbi2na, ncbi4na) = archpack_counts(&losat(&args_on, &[STATS]).stderr);
             assert!(
-                letters_on > 0,
+                ncbi2na > 0,
                 "{program}: the default packed no letter by four"
             );
-            assert_eq!(letters_off, 0, "{program}: =0 packed letters by four");
+            assert!(
+                ncbi4na > 0,
+                "{program}: the default packed no letter through the table"
+            );
+            let counts_off = archpack_counts(&losat(&args_off, &[STATS, OFF]).stderr);
+            assert_eq!(
+                counts_off,
+                (0, 0),
+                "{program}: =0 packed by four or the table"
+            );
         }
     }
 }

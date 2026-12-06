@@ -3299,33 +3299,46 @@ Rebuilding less:
   same AB / C5 loop ratios (x0.932 / 0.892 / 0.869, x0.917 / 0.892 / 0.877), A1 by default x0.933 / 0.904 / 0.862,
   M1 / D1 by default 0.96-1.01, `-db` loop n16 x0.904, and the defaults with slots (G2, MB, C5, AD, AB at 8 / 16 /
   32 threads) 0.96-1.01.
-- `LOSAT_X_ARCHPACK=1` (every nucleotide Bioseq that LOSAT writes: the queries and the `-subject` subjects of the
-  BLAST archive, outfmt 11, of BLASTN, BLASTX, TBLASTN, TBLASTX and RPSTBLASTN; the same Bioseqs of the search
-  strategy file, `-export_search_strategy`, at any outfmt; and blast_formatter's outfmt 11 Bioseqs of the query
-  locations that a database holds, `blast_formatter/loader_bioseq.rs`; speed; in the strict set from the pull
+- `LOSAT_X_ARCHPACK=1` (the nucleotide Bioseqs of the BLAST archive, the search strategy file and blast_formatter's
+  located queries: the queries and the `-subject` subjects of the BLAST archive, outfmt 11, of BLASTN, BLASTX,
+  TBLASTN, TBLASTX and RPSTBLASTN; the same Bioseqs of the search strategy file, `-export_search_strategy`, at any
+  outfmt; and blast_formatter's outfmt 11 Bioseqs of the query locations that a database holds,
+  `blast_formatter/loader_bioseq.rs`; not blastdbcmd's Bioseqs, which copy the database's stored bytes, nor the
+  Bioseqs of an archive that blast_formatter writes again as it read them; speed; in the strict set from the pull
   request that added it, 2026-12-05; `=0` runs the previous path: one letter at a time, as on dev before it; always
   on, no rule on sizes, threads or options; `report/archive/bioseq.rs` `pack_nucleotides_by_four`,
   `pack_ncbi4na_by_table`): the `Seq-data` of a nucleotide Bioseq tested every letter for A, C, G or T through a
-  `match` on its upper case and then packed it with a division and a shift per letter into a zeroed vector
-  (`ncbi4na` likewise), about 57 instructions a letter. Now one pass tests the letters without a branch (bit 5
-  cleared, four compares), and a sequence of A, C, G and T only (`ncbi2na`) is packed four letters a byte from the
-  little-endian word of the four (bits 1-2 XOR bits 2-3 of each letter are its code, one multiply gathers the four
-  codes); a sequence with any other letter (`ncbi4na`: N, the other IUPAC codes, `-`) is packed two letters a byte
-  through a 256-entry table. The test pass reads every letter where the old one stopped at the first letter that
-  is not A, C, G or T, so a long sequence whose first letters hold an N reads its letters once more than before.
-  The same bytes for every input (unit test `the_packing_by_four_gives_the_packing_by_letter`: every byte at every
-  place of lengths 1 to 9, random sequences; `tests/archive_seq_data.rs` compares the archives and the strategy
-  files of BLASTN and TBLASTX with `=0`'s, and with the `xstats` feature the `[X_STATS] ARCHPACK letters=N` line,
-  the letters packed by four or by the table, is above 0 by default and absent with `=0`). Gain: writing an
-  archive takes fewer instructions, the more so the more of the run the archive is. Evidence, line WUX-3a, release
-  builds of dev d0499698ea with and without the change, 1 thread (the archive and the strategy file are written by
-  one thread): callgrind Ir, BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects, outfmt 11
-  1,984,371,431 -> 1,901,207,980 (x0.958; the archive's part, outfmt 11 minus outfmt 6, 478.5 M -> 395.3 M,
-  x0.826); outfmt 6 unchanged (+4,472); `=0` 1,984,490,714. ws `perf stat` instructions, medians of 3, outfmt 11:
-  BLASTN `-ungapped` x0.934, BLASTN with N, R, Y, K and lower case x0.937, the 10,000 queries x0.958, a BLASTN pair
-  x0.958, `-parse_deflines` x0.982, TBLASTN `-subject` x0.994, TBLASTX `-subject` x0.996; the searches that write
-  no nucleotide Bioseq (BLASTP, PSI-BLAST, `-db` TBLASTN) 1.000 within the spread between runs of one binary. Max
-  RSS of the 10,000-query run 89,156 -> 88,316 KiB (local, max of 3).
+  `match` on its upper case and then packed it with a division and a shift per letter into a zeroed vector (`ncbi4na`
+  likewise), about 57 instructions a letter. Now one pass tests the letters without a branch (bit 5 cleared, four
+  compares), and a sequence of A, C, G and T only (`ncbi2na`) is packed four letters a byte from the little-endian
+  word of the four (bits 1-2 XOR bits 2-3 of each letter are its code, one multiply gathers the four codes); a
+  sequence with any other letter (`ncbi4na`: N, the other IUPAC codes, `-`) is packed two letters a byte through a
+  256-entry table. The test pass reads every letter where the old one stopped at the first letter that is not A, C, G
+  or T, so a long sequence whose first letters hold an N reads its letters once more than before; even then the whole
+  is faster (the 2 Mbp ncbi4na record below, x0.670). The same bytes for every input (unit test
+  `the_packing_by_four_gives_the_packing_by_letter`: every byte at every place of lengths 1 to 9, random sequences;
+  `tests/archive_seq_data.rs` compares the archives and the strategy files of BLASTN and TBLASTX with `=0`'s, and with
+  the `xstats` feature the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line, the letters packed four a byte and those
+  packed through the table, shows both above 0 by default and is absent with `=0`; blast_formatter's run ends before
+  the exit reports and prints no such line, so the unit test `the_default_packs_by_four_and_through_the_table` shows
+  its loader's `pack_ncbi4na` going through the table). Gain: searches that write long nucleotide sequences into the
+  archive or the strategy file take less time, up to about half with a multi-Mbp `-subject`; small searches and those
+  that write no nucleotide Bioseq take the same time; memory does not change. Evidence, line WUX-3a, release builds of
+  dev d0499698ea with and without the change, 1 thread (the archive and the strategy file are written by one thread).
+  ws wall time, medians of 11 interleaved runs, pinned (node 0), dev / head / head with `=0`, outfmt 11 unless named:
+  BLASTN with a 5,000,001-letter genome `-subject` 0.101 / 0.052 / 0.101 s (x0.515), the same at outfmt 6 with
+  `-export_search_strategy` 0.121 / 0.063 / 0.120 s (x0.519), TBLASTN with that genome 0.125 / 0.074 / 0.125 s
+  (x0.589), TBLASTX with it 0.417 / 0.364 / 0.419 s (x0.873), BLASTN with a 2,000,003-letter ncbi4na subject (an N at
+  letter 5, N runs, an IUPAC code every ~1 kbp) 0.070 / 0.047 / 0.070 s (x0.670), the 10,000 queries x 100 letters vs
+  203 subjects 0.309 / 0.286 / 0.305 s (x0.926), and at outfmt 6 with `-export_search_strategy` 0.330 / 0.307 / 0.330
+  s (x0.931); small BLASTN `-subject` runs, BLASTX `-subject`, RPSTBLASTN and `-db` BLASTN with `-lcase_masking`
+  0.97-1.02 within dev's own spread. `perf stat` instructions of the same runs: head below dev in all 13 cases
+  (x0.528-x0.9998), `=0` equal to dev (x1.0000-1.0003). Max RSS (GNU time) head = dev in 11 of 13; BLASTN genome +4
+  KiB and its outfmt 6 strategy run 22,640 -> 23,236 KiB are levels that all three arms take from run to run; RssAnon
+  and RssFile of `-db` BLASTN `-lcase_masking` (/proc peaks) equal in all three arms. callgrind Ir, the 10,000
+  queries, outfmt 11 1,984,371,431 -> 1,901,207,980 (x0.958; the archive's part, outfmt 11 minus outfmt 6, 478.5 M ->
+  395.3 M, x0.826); outfmt 6 unchanged (+4,472); `=0` 1,984,490,714. The searches that write no nucleotide Bioseq
+  (BLASTP, PSI-BLAST, `-db` TBLASTN) 1.000 in instructions within the spread between runs of one binary.
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,
   2026-10-19, on by default; acts only with two or more threads on a pool (native, or Wasm with threads)) the pairwise
   report (outfmt 0) of BLASTN (every task, `-subject` and `-db`), TBLASTX and BLASTP is formatted on the search's pool

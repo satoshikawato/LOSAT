@@ -80,3 +80,39 @@ fn the_packing_by_four_gives_the_packing_by_letter() {
         }
     }
 }
+
+/// LOSAT_X_ARCHPACK, with the `xstats` feature: by default `pack_nucleotides` packs a sequence of
+/// A, C, G and T four letters a byte and one with an N through the table, and `pack_ncbi4na`
+/// (blast_formatter's loader, whose run prints no exit line) through the table; with `=0` none of
+/// them does. The counters only grow, so tests that pack at the same time cannot make a count fall
+/// short, and the long sequences keep their letters from making up for a missing one.
+#[cfg(feature = "xstats")]
+#[test]
+fn the_default_packs_by_four_and_through_the_table() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let length = 1 << 16;
+    let acgt = b"ACGT".repeat(length / 4);
+    let mut with_n = acgt.clone();
+    with_n[length / 2] = b'N';
+    let cases: [(&str, &AtomicU64, &dyn Fn()); 3] = [
+        ("pack_nucleotides, A C G T", &X_ARCHPACK_NCBI2NA, &|| {
+            pack_nucleotides(&acgt);
+        }),
+        ("pack_nucleotides, an N", &X_ARCHPACK_NCBI4NA, &|| {
+            pack_nucleotides(&with_n);
+        }),
+        ("pack_ncbi4na", &X_ARCHPACK_NCBI4NA, &|| {
+            pack_ncbi4na(&acgt);
+        }),
+    ];
+    for (name, counter, pack) in cases {
+        let before = counter.load(Relaxed);
+        pack();
+        let added = counter.load(Relaxed) - before;
+        if x_archpack() {
+            assert!(added >= length as u64, "{name}: {added}");
+        } else {
+            assert_eq!(added, 0, "{name}");
+        }
+    }
+}

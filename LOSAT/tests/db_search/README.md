@@ -3451,8 +3451,10 @@ blastx, tblastn and tblastx; formats `0`, `5`, `7` and `15`), frozen from NCBI B
 query file holds `>gb|AB000001.1|ref|<acc>_000001.1| q one` then `>ref|<acc>_000001.1| q two` with the same letters
 (`NP` for the protein queries, `NM` for the nucleotide ones): NCBI's scope finds the first record's Bioseq for the
 second's Seq-id, so the second is shown as `Query= AB000001.1 q one` and with the query id `AB000001.1` (psiblast, which
-reads each query in a scope of its own, only in outfmt 5); the tabular rows of the second carry `AB000001.1` too
-(`db.kb7e.shown.tx.7`).
+reads each query in a batch of its own and whose formatter empties the scope after each batch, only in outfmt 5 and with
+`-subject`, where the scope spans the run); the tabular rows of the second carry `AB000001.1` too
+(`db.kb7e.shown.tx.7`). Rows `db.kb7e.shown.rb.0` (rpsblast), `.rt.5` (rpstblastn), `.bs.0` (blastp `-subject`) and
+`.ss.0` (psiblast `-subject`, `Query= AB000001.1 q one`) cover the programs and the form that the first ten rows leave out.
 
 - `shown_p.faa`: the protein pair (letters of `../delta/dbs.faa`'s `s1`), against `../delta/dbs` (blastp, psiblast);
   `shown_p3.faa`: the pair and a third query `lcl|q3` (`s2`), so the repeat is not the batch's last (deltablast,

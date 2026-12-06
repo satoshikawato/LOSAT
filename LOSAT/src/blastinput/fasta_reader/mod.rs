@@ -519,6 +519,7 @@ impl<'a> RecordNames<'a> {
     pub fn query_id(self) -> Cow<'a, [u8]> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
+
     /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
     pub fn warning_id(self) -> &'a [u8] {
         match self.believed {

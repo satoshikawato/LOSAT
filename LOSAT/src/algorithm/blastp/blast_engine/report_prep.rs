@@ -981,7 +981,9 @@ pub(super) fn prefetch_reported_subjects(
             made.hits.iter().filter_map(held_hit).collect();
         held_arrivals.push(database.held_arrival(made, &hits)?);
         if reports.psi_round.is_some() && !epilog {
-            let loaded = made.thrown.map_or(hits.len(), |thrown| thrown.min(hits.len()));
+            let loaded = made
+                .thrown
+                .map_or(hits.len(), |thrown| thrown.min(hits.len()));
             arrived.extend(hits.into_iter().take(loaded));
         }
         Ok(())

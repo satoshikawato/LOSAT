@@ -2483,6 +2483,29 @@ fn x_sized_on<S, T: Copy + Default>(mut vector: Vec<T>, n: usize, slack: bool) -
     vector
 }
 
+// No NCBI counterpart: memory only (RG-X 3a R5, F3); it changes no value NCBI computes.
+// `vector` emptied, with room for `n` hits, for a fill that writes each of them before any is read
+// and then sets the length (the one-wave block's partition, `x_finish_block_one_wave`): nothing is
+// written here, so the pages are faulted where the parallel fill writes them, not one by one on
+// this thread. One short of room is replaced by one of `n` entries, or with `slack` of `n + n / 4`
+// (`Vec::with_capacity`: glibc maps a large one as calloc would, `X_MAPPED_BYTES`). In the tests
+// the room holds -1 (no hit of a test is at that query offset), so that a slot the fill skips
+// fails the table equality.
+fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Vec<i32> {
+    vector.clear();
+    if vector.capacity() < n {
+        drop(vector);
+        vector = Vec::with_capacity(if slack { n + n / 4 } else { n });
+    }
+    #[cfg(test)]
+    {
+        vector
+            .spare_capacity_mut()
+            .fill(std::mem::MaybeUninit::new(-1));
+    }
+    vector
+}
+
 // No NCBI counterpart: buffer reuse (LOSAT_X_BXCLUTPOOL); NCBI frees the vectors.
 /// Keeps the vectors of a flat `table` for the next pooled build (the table is left empty), if a set
 /// is lent ([`XFlatPool`]); otherwise the table keeps them.
@@ -2507,7 +2530,8 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
 
 // No NCBI counterpart: main-thread buffer sizing for two-phase build-ahead (`x_lookup_ahead.rs`)
 // so `hits` growth below `X_MAPPED_BYTES` stays on the main thread's heap rather than trapping
-// freed buffers in Rayon worker glibc arenas.
+// freed buffers in Rayon worker glibc arenas. Room only, as `x_room_on` (RG-X 3a R5, F3): the
+// build sizes the hits it fills, so no page is faulted here.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -2517,16 +2541,7 @@ pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: u
         return;
     }
     table.hits = Vec::new();
-    let cap = next_hits.saturating_add(next_hits / 4);
-    if cap.saturating_mul(std::mem::size_of::<i32>()) >= X_MAPPED_BYTES {
-        let mut fresh = vec![0i32; cap];
-        fresh.truncate(next_hits);
-        table.hits = fresh;
-    } else {
-        let mut fresh = Vec::with_capacity(cap);
-        fresh.resize(next_hits, 0);
-        table.hits = fresh;
-    }
+    table.hits = Vec::with_capacity(next_hits.saturating_add(next_hits / 4));
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.

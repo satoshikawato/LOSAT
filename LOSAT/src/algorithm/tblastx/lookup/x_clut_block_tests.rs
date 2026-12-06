@@ -723,6 +723,33 @@ fn bp_build_compressed_block_rebases_carry_and_reuses_spare_and_pool() {
     }
 }
 
+// No NCBI counterpart: memory only (RG-X 3a R5, F3 T5). `x_room_on` writes no hit: a vector with
+// room is kept (the same buffer, emptied), one short of room is replaced by one of `n` entries or,
+// with slack, `n + n / 4`; in the tests its room holds -1, so a slot that the one-wave partition
+// skips fails the table equality of the block tests (a reused buffer's old values or zeros could
+// match the fresh build's).
+#[test]
+fn hits_room_is_kept_or_made_without_writing_a_hit() {
+    let poisoned = |room: &mut Vec<i32>| {
+        room.is_empty()
+            && room
+                .spare_capacity_mut()
+                .iter()
+                // SAFETY: `x_room_on` wrote -1 over the whole room in the tests.
+                .all(|slot| unsafe { slot.assume_init() } == -1)
+    };
+    let mut kept = Vec::with_capacity(1000);
+    kept.extend_from_slice(&[5; 600]);
+    let at = kept.as_ptr();
+    let mut room = x_room_on(kept, 900, true);
+    assert_eq!(room.as_ptr(), at, "a vector with room is kept");
+    assert!(room.capacity() >= 1000 && poisoned(&mut room));
+    let mut grown = x_room_on(vec![5; 10], 1000, true);
+    assert!(grown.capacity() >= 1250 && poisoned(&mut grown));
+    let mut exact = x_room_on(Vec::new(), 1000, false);
+    assert!(exact.capacity() >= 1000 && poisoned(&mut exact));
+}
+
 // No NCBI counterpart: Wave 0's records of each batch (the words of the last letters of wave 0),
 // what the in-build cut counted before it counted all waves.
 fn wave0_words<S: CompressedScores>(

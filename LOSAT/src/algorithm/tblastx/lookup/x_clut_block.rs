@@ -1281,16 +1281,26 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
     } else {
         0
     };
+    // `hits` is empty with room for `total` (`x_room_on`): the partition writes each slot once.
+    assert!(
+        hits.is_empty() && hits.capacity() >= total,
+        "one-wave hits: no room for the partition"
+    );
     let ((nonempty_count, longest_chain), firsts) = XBucketPasses::with_gang(parts, |passes| {
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,
             res.run_count,
             buckets,
-            XSlotsOut(hits.as_mut_ptr()),
+            XSlotsOut(hits.spare_capacity_mut().as_mut_ptr().cast::<i32>()),
             keep_first_max,
             passes,
             &empty_record_pool,
         );
+        // The buckets' ranges tile `0..total` (prefix sums of the counted entries).
+        debug_assert_eq!(bucket_starts[buckets] as usize, total);
+        // SAFETY: the partition wrote every slot in `0..total` (one per recorded entry, at its
+        // bucket's cursor), and `total <= hits.capacity()` (asserted above).
+        unsafe { hits.set_len(total) };
         let stats = x_buckets_fill_wave::<true>(
             backbone_size,
             0,
@@ -1394,7 +1404,7 @@ fn x_buckets_block_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK
     let hits = if res.too_large {
         kept_hits
     } else {
-        x_sized_on::<S, _>(kept_hits, res.total_appends, hits_slack)
+        x_room_on(kept_hits, res.total_appends, hits_slack)
     };
     x_finish_block_one_wave::<S, BLOCK>(header, res, fill, parts, starts, hits, pv)
 }
@@ -1963,12 +1973,7 @@ pub(crate) fn x_bp_compressed_block_finish(
         if fill.spare.is_some() && kept.hits.capacity() != 0 && kept.hits.capacity() >= total {
             X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
         }
-        let hits_slack = fill.pooled || fill.spare.is_some();
-        let hits = if matrix == ScoringMatrix::Blosum62 {
-            x_sized_on::<Blosum62Compressed, _>(kept.hits, total, hits_slack)
-        } else {
-            x_sized_on::<ScoringMatrix, _>(kept.hits, total, hits_slack)
-        };
+        let hits = x_room_on(kept.hits, total, fill.pooled || fill.spare.is_some());
         let pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
         (hits, pv)
     } else {

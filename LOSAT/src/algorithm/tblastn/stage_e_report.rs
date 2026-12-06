@@ -631,17 +631,11 @@ pub(super) fn render(
         .collect();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
     // The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
-    // `report::pairwise::ReportedFinds`), where a view that writes them is written
-    // (`query_bioseq::view_reads_found`: outfmt 0): the rows of such a pair read that query's
-    // letters (`pairwise_hits`), and outfmt 0 writes its record in the subject's place
-    // (`found_list`); the query-anchored formats refuse those sequences (below).
-    let reads_found = |view: crate::report::pairwise::PairwiseView| {
-        crate::report::query_bioseq::view_reads_found(
-            crate::blastinput::app::Program::Tblastn,
-            view,
-        )
-    };
-    let finds = if pairwise_views.iter().any(|&view| reads_found(view)) {
+    // `report::pairwise::ReportedFinds`), where a pairwise format (outfmt 0 to 4) is written: the
+    // rows of such a pair read that query's letters (`pairwise_hits`), and the reports write its
+    // record in the subject's place (`found_list`), the query-anchored sections its Bioseq
+    // (`anchored::AnchoredSequences`).
+    let finds = if !pairwise_views.is_empty() {
         shown.reported_finds()
     } else {
         crate::report::pairwise::ReportedFinds::default()
@@ -675,7 +669,7 @@ pub(super) fn render(
         None
     };
     // The found queries' records by (query, rank), ascending (`ReportedFinds::records`, of a
-    // protein query's), which outfmt 0 writes; empty where the scope finds and describes none,
+    // protein query's), which outfmt 0 to 4 write; empty where the scope finds and describes none,
     // which costs one test.
     let found_list = finds.records(
         hitlists.iter().enumerate().flat_map(|(q_idx, hitlist)| {
@@ -690,13 +684,7 @@ pub(super) fn render(
         show_gis,
         true,
     );
-    let found_of = |view: crate::report::pairwise::PairwiseView| {
-        if reads_found(view) {
-            crate::report::pairwise::FoundRecords::new(&found_list)
-        } else {
-            crate::report::pairwise::FoundRecords::default()
-        }
-    };
+    let found = crate::report::pairwise::FoundRecords::new(&found_list);
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
@@ -705,8 +693,8 @@ pub(super) fn render(
     // (outfmt 0 to 4, `common::database::refuse_described_lines`, line RG-KB item 12 review 1),
     // and of a reported database sequence whose display id NCBI's scope finds as a query of its
     // batch (`common::database::refuse_display_ids_of_queries`, as BLASTN's, line RG T3b and
-    // item X7-1): NCBI shows the query's title in its description line, which outfmt 0 writes
-    // (`found_of`, line RG item X7-3) and the query-anchored formats refuse. The Seq-align ids
+    // item X7-1): NCBI shows the query's title in its description line, which the reports write
+    // (`found`, line RG item X7-3). The Seq-align ids
     // are checked per batch (`report::query_bioseq::check`).
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
@@ -808,7 +796,6 @@ pub(super) fn render(
                     batch_starts,
                 )
             });
-            let found = found_of(view);
             crate::algorithm::common::database::refuse_display_ids_of_queries(
                 0..query_records.len(),
                 reported_ranks,
@@ -817,12 +804,11 @@ pub(super) fn render(
                     if found.is_empty() {
                         return Ok(ranks);
                     }
-                    // Outfmt 0 writes the found query's record or title in a subject's place
-                    // (`found_of`, line RG item X7-3), checked here as a shown title
+                    // The reports write the found query's record or title in a subject's place
+                    // (`found`, line RG item X7-3), checked here as a shown title
                     // (`check_shown_parsed_subject`, as BLASTX's and BLASTP's; the records are
                     // a protein query's); a sequence whose record is a holder's stays refused
                     // (`ReportedFinds::holds_other`, line DBID hr2dl D-6, as every program's).
-                    // The query-anchored formats keep the refusal (`found_of`: none).
                     crate::algorithm::common::database::pairwise_unshown_ranks(
                         ranks,
                         |rank| finds.holds_other(rank as usize),
@@ -867,10 +853,48 @@ pub(super) fn render(
                 })
                 .collect(),
             code: crate::algorithm::tblastx::report::DisplayCode::new(&code),
+            found: crate::report::pairwise::AnchoredFinds::new(
+                query_records.len(),
+                found,
+                finds,
+                false,
+            ),
         })
     } else {
         None
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    // Before the report's first byte, a query whose own Bioseq NCBI's scope finds for a reported
+    // sequence that its section aligns (line RG item X7-3): its merge keeps that sequence's rows
+    // on the query's (`fPreserveRows`) and NCBI BLAST+ aborts on some
+    // (`pairwise::AnchoredFinds::refuse_aborts`, blast_formatter's too; one that throws is written
+    // by the section, NCBI's prefix and then its exception), at each query-anchored format.
+    // Asked only where the scope finds a reported sequence, so an ordinary run asks nothing.
+    if let (Some(sequences), Some(rows)) = (
+        anchored
+            .as_ref()
+            .filter(|sequences| !sequences.found.is_empty()),
+        pairwise_hits.as_deref(),
+    ) {
+        let titles: Vec<Arc<[u8]>> = subject_records
+            .iter()
+            .map(|record| Arc::from(record.title()))
+            .collect();
+        for &view in &pairwise_views {
+            if view == crate::report::pairwise::PairwiseView::Pairwise {
+                continue;
+            }
+            sequences.found.refuse_aborts(
+                view,
+                formatting.report_sort(),
+                report_counts.num_alignments,
+                |_| crate::report::pairwise::SectionRows::Tblastn,
+                (rows, &titles, shown.parsed_subjects()),
+                |q_idx| query_records[q_idx].believed(),
+                program,
+            )?;
+        }
+    }
     // The warnings of each query are written before its report, once, with the first
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // diagnostics at every format.
@@ -1052,7 +1076,7 @@ pub(super) fn render(
                         anchored.as_ref(),
                         tabular.html.as_ref(),
                         html_masks.as_deref(),
-                        found_of(view),
+                        found,
                     )?
                 }
                 // BLAST XML: one document per run, a header before the first query and a

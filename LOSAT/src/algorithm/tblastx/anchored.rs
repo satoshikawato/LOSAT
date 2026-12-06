@@ -14,6 +14,9 @@
 //!   as outfmt 0's rows show them), which a group's query row shows where they have its frame.
 //!   The subjects' masks have no frame (`CSeqLocInfo::eFrameNotSet`), and a subject's row of
 //!   width 3 has one, so NCBI shows none of them (`query_anchored::prepare_rows`): none are read.
+//! - Found queries: a database sequence whose Bioseq NCBI's scope finds as a query (line RG item
+//!   X7-3) reads that query's Bioseq, its letters, length, molecule and record
+//!   (`report::pairwise::AnchoredFinds`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548,1579-1584
 //! (`CBlastFormat::PrintOneResultSet`, formats 0 to 4)
@@ -45,19 +48,27 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_masks: Vec<Vec<Mask>>,
     pub(crate) query_code: DisplayCode,
     pub(crate) db_code: DisplayCode,
+    /// The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
+    /// `report::pairwise::AnchoredFinds`): their records, found Bioseqs and molecules.
+    pub(crate) found: crate::report::pairwise::AnchoredFinds<'a>,
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`, as BLASTN's): its HSPs with the query are one `CAlnMixSeq` of
-    /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence with the
-    /// query's id is refused before the reports (`refuse_pairwise_reports`).
+    /// both rows (`query_anchored::aln_mix`, `fForceTranslation`); a database sequence for which
+    /// the scope of the query finds the query's own Bioseq (`AnchoredFinds::is_query`, line RG
+    /// item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        matches!(self.names, SeqalignSubjects::Records { .. })
-            && match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                (Some(query), Some(subject)) => subject_is_query_record(query, subject),
-                _ => false,
+        match self.names {
+            SeqalignSubjects::Records { .. } => {
+                match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
+                    (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                    _ => false,
+                }
             }
+            SeqalignSubjects::Database { .. } => self.found.is_query(q_idx, s_idx),
+        }
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
@@ -70,7 +81,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    /// The subject's letters, or those of the query Bioseq that the scope of the query finds for
+    /// it (`AnchoredFinds::letters`, line RG item X7-3).
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+        if self.found.letters(q_idx, s_idx, from, to, out) {
+            return;
+        }
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let length = self.subject_letters.length(s_idx);
@@ -83,7 +99,20 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    /// The length of the query Bioseq that the scope of the query finds for the subject
+    /// (`AnchoredFinds::size`), whose rows can read past its end.
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+        self.found.size(q_idx, s_idx)
+    }
+
+    fn subject_proteins(&self, q_idx: usize) -> Option<&[bool]> {
+        self.found.proteins(q_idx)
+    }
+
+    /// The found query's record where the scope of the query finds one (`FoundRecords`, line RG
+    /// item X7-3), else the sequence's parsed Seq-ids, else its OID (`database_label`); a
+    /// `-subject` record's own Seq-ids.
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.names {
             SeqalignSubjects::Database {
@@ -92,7 +121,10 @@ impl ReportSequences for AnchoredSequences<'_> {
                 parsed,
                 ..
             } => database_label(
-                parsed.get(rank).and_then(Option::as_deref),
+                self.found
+                    .record(q_idx, s_idx)
+                    .map(std::sync::Arc::as_ref)
+                    .or_else(|| parsed.get(rank).and_then(Option::as_deref)),
                 oids.oid(ordinals[rank]),
                 out,
             ),
@@ -137,10 +169,9 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
 /// (`common::database::refuse_display_ids_of_queries`, as BLASTN's, TBLASTN's and BLASTX's;
 /// line RG item X7-1; the Seq-align ids are checked per batch, `report::query_bioseq::check`):
-/// NCBI shows the query's title in its description line; outfmt 0 writes the record of the query
-/// that the scope finds or describes in that sequence's place (`found`, line RG item X7-3,
-/// `report::pairwise::FoundRecords`; the default for the query-anchored formats, which stay
-/// refused), so only its other sequences are asked (`common::database::pairwise_unshown_ranks`;
+/// NCBI shows the query's title in its description line; the pairwise formats write the record of
+/// the query that the scope finds or describes in that sequence's place (`found`, line RG item
+/// X7-3, `report::pairwise::FoundRecords`), so only its other sequences are asked (`common::database::pairwise_unshown_ranks`;
 /// one whose record is a holder's, `report::pairwise::ReportedFinds::holds_other`, stays refused,
 /// line DBID hr2dl D-6). With the stream of `report_stream` a call is one query batch (NCBI's
 /// scope is the batch's), so the refusal of a generated id comes after the
@@ -249,7 +280,7 @@ pub(crate) fn refuse_pairwise_reports(
         0..run.queries.len(),
         reported_ranks,
         |q_idx| {
-            // Outfmt 0 writes the found query's record or title in the sequence's place
+            // The reports write the found query's record or title in the sequence's place
             // (`found`), checked here as a shown title (`check_shown_parsed_subject`, as BLASTX's):
             // no taxid of its own is fetched (a query's record, or the sequence's, whose heading
             // `check_pairwise_parsed` checked with the database's taxonomy).

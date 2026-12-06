@@ -70,6 +70,8 @@ pub struct FoundQuery {
     /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
     /// one per found query cost every later allocation of a found-heavy run).
     letters: Box<[u8]>,
+    /// Whether the Bioseq is a protein ([`FoundBioseq::protein`]).
+    protein: bool,
 }
 
 impl FoundBioseq {
@@ -95,6 +97,7 @@ impl FoundBioseq {
             all_ids: ids,
             length: record.length,
             letters: bioseq_letters(record.letters),
+            protein: believed.named_molecule.unwrap_or(protein),
         };
         Some(ShownBioseq {
             record: Arc::new(subject),
@@ -140,6 +143,7 @@ impl FoundBioseq {
                 protein,
             )],
             letters: bioseq_letters(record.letters),
+            protein,
         };
         ShownBioseq {
             record: Arc::new(ParsedSubject::of_record(&ids, record.title)),
@@ -182,6 +186,16 @@ impl FoundBioseq {
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
     pub fn letters(&self) -> &[u8] {
         &self.source.letters
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:547-562
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    /// Whether the Bioseq is a protein (`Seq-inst.mol`, which `CAlnMixSeq::m_IsAA` reads in the
+    /// query-anchored formats): the molecule that the FASTA reader's `xSetSeqMol` took from the
+    /// accession of the record's ids where one names it (`BelievedIds::named_molecule`), else the
+    /// program's queries' (a TBLASTN query with an `NM_` accession is a nucleotide Bioseq).
+    pub fn protein(&self) -> bool {
+        self.source.protein
     }
 }
 

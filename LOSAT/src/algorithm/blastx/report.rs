@@ -1032,16 +1032,8 @@ fn write_pairwise(
         .expect("a pairwise report is outfmt 0 to 4");
     // The records that the pairwise report (outfmt 0) and the query-anchored formats (outfmt 1
     // to 4) write in the places of the reported sequences whose Bioseq NCBI's scope finds as a
-    // query (line RG item X7-3, `found_records`), where the view writes them
-    // (`query_bioseq::view_reads_found`).
-    let found_list = if crate::report::query_bioseq::view_reads_found(
-        crate::blastinput::app::Program::Blastx,
-        view,
-    ) {
-        found_records(shown, hits, options.show_gis)
-    } else {
-        Vec::new()
-    };
+    // query (line RG item X7-3, `found_records`).
+    let found_list = found_records(shown, hits, options.show_gis);
     let found = crate::report::pairwise::FoundRecords::new(&found_list);
     // Before any byte of the batch's report (the prolog and the earlier batches, which come
     // before, are NCBI's own prefix), the refusals of what the description lines show
@@ -1205,13 +1197,7 @@ fn write_pairwise(
             code: crate::algorithm::tblastx::report::DisplayCode::new(
                 &crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode),
             ),
-            found,
-            finds,
-            found_proteins: super::anchored::AnchoredSequences::found_proteins(
-                queries.len(),
-                found_list.iter().map(|&(pair, _)| pair),
-                finds,
-            ),
+            found: crate::report::pairwise::AnchoredFinds::new(queries.len(), found, finds, true),
         }
     });
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
@@ -1221,34 +1207,17 @@ fn write_pairwise(
     // (`pairwise::anchored_section_stop`, blast_formatter's too; one that throws first is written
     // by the section, NCBI's prefix and then its exception). Asked only where the scope finds a
     // reported sequence (`found`), so an ordinary run asks nothing.
-    if let (Some(sequences), ShownSubjects::Database { reported, .. }) =
-        (anchored.as_ref().filter(|_| !found.is_empty()), shown)
+    if let (Some(sequences), ShownSubjects::Database { reported, .. }) = (anchored.as_ref(), shown)
     {
-        use crate::report::query_anchored::ReportSequences;
-        for (q_idx, query) in queries.iter().enumerate() {
-            if !sequences.has_own_find(q_idx) {
-                continue;
-            }
-            let stop = crate::report::pairwise::anchored_section_stop(
-                view,
-                options.report_sort(),
-                options.num_alignments as usize,
-                q_idx,
-                crate::report::pairwise::SectionRows::Blastx,
-                hits,
-                reported.stored_titles(),
-                reported.parsed(),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                |_| crate::report::query_anchored::SeqKey::Query,
-                sequences.subject_proteins(q_idx),
-            )?;
-            if stop == Some(crate::report::query_anchored::MergeStop::Aborts) {
-                return Err(crate::report::query_anchored::aborted_section(
-                    query.believed(),
-                    options.app.name(),
-                ));
-            }
-        }
+        sequences.found.refuse_aborts(
+            view,
+            options.report_sort(),
+            options.num_alignments as usize,
+            |_| crate::report::pairwise::SectionRows::Blastx,
+            (hits, reported.stored_titles(), reported.parsed()),
+            |q_idx| queries[q_idx].believed(),
+            options.app.name(),
+        )?;
     }
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
     // reports' order of the queries; the table's K elsewhere.

@@ -9108,58 +9108,25 @@ pub(crate) fn generate_asn_bioseq_title(
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
-    let is_seg = repr == seq_repr::SEG;
-    let is_delta = repr == seq_repr::DELTA;
-    let is_virtual = repr == seq_repr::VIRTUAL;
-    let is_map = repr == seq_repr::MAP;
-    let topo = match inst.member(member::seq_inst::TOPOLOGY.index()) {
-        Some(Value::Enum(v)) => *v,
-        _ => topology::LINEAR,
-    };
-
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
-    let sid = classify_seq_ids_full(ids, is_virtual, &mut |w| {
-        post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
-    });
-
-    let mut inp = DeflineInput {
-        is_na,
-        is_aa,
-        topology: topo,
-        length,
-        is_seg,
-        is_delta,
-        is_virtual,
-        is_map,
-        is_nc: sid.is_nc,
-        is_nm: sid.is_nm,
-        is_nr: sid.is_nr,
-        is_nz: sid.is_nz,
-        is_wp: sid.is_wp,
-        third_party: sid.third_party,
-        wgs_master: sid.wgs_master,
-        tsa_master: sid.tsa_master,
-        general_str: sid.general_str,
-        general_id: sid.general_id,
-        is_pdb: sid.is_pdb,
-        pdb_chain_id: sid.pdb_chain_id,
-        pdb_chain: sid.pdb_chain,
-        is_patent: sid.is_patent,
-        patent_sequence: sid.patent_sequence,
-        patent_country: sid.patent_country,
-        patent_number: sid.patent_number,
-        ..DeflineInput::default()
-    };
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
-    // through its reference (its loop needs the comments, so it ends at the last): one stated as
-    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    inp.has_autodef = match scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)
-    {
-        Ok(has_autodef) => has_autodef,
+    let shape = BioseqShape {
+        is_aa,
+        is_na,
+        repr,
+        length,
+    };
+    let inp = match asn_defline_input(
+        ids,
+        bio_descr,
+        ancestors,
+        inst,
+        shape,
+        may_have_autodef,
+        &mut posts,
+    ) {
+        Ok(inp) => inp,
         Err(()) => {
             let muted = crate::ncbi_exception::main_diag_failbit();
             if muted {
@@ -9170,17 +9137,6 @@ pub(crate) fn generate_asn_bioseq_title(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
-
-    if is_map {
-        if let Some(enz) = extract_map_r_enzyme(inst) {
-            inp.r_enzyme = enz;
-        }
-    }
-    inp.use_pdb_compound_for_defline =
-        compute_use_pdb_compound(inp.is_pdb, inp.is_na, inp.length, inp.comment);
-    if is_delta {
-        inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
-    }
 
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
@@ -9296,6 +9252,138 @@ pub(crate) fn generate_asn_bioseq_title(
             )))
         }
     }
+}
+
+/// What `generate_asn_bioseq_title` and `generate_lone_bioseq_title` read of a Bioseq's `inst`:
+/// its molecule (`is_aa`, `is_na`), `repr` and length.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BioseqShape {
+    pub(crate) is_aa: bool,
+    pub(crate) is_na: bool,
+    pub(crate) repr: i32,
+    pub(crate) length: u64,
+}
+
+impl BioseqShape {
+    /// The shape of the `inst` value `inst` (`Seq-inst.mol`: 3 aa; 1 dna, 2 rna, 4 na), its
+    /// length `length` (`Seq-inst.length`, which the caller has read).
+    pub(crate) fn of_inst(inst: &Value, length: u64) -> Self {
+        let mol = match inst.member(member::seq_inst::MOL.index()) {
+            Some(Value::Enum(v)) => *v,
+            _ => 0,
+        };
+        BioseqShape {
+            is_aa: mol == 3,
+            is_na: matches!(mol, 1 | 2 | 4),
+            repr: match inst.member(member::seq_inst::REPR.index()) {
+                Some(Value::Enum(v)) => *v,
+                _ => 0,
+            },
+            length,
+        }
+    }
+}
+
+/// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq: its Seq-ids `ids` (each warning of
+/// the accession guide in `posts`), its descriptors `bio_descr` and those of its sets
+/// `ancestors`, and its `inst`; `Err(())` where a descriptor is stated as NULL.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1150
+fn asn_defline_input<'a>(
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
+    shape: BioseqShape,
+    may_have_autodef: bool,
+    posts: &mut Vec<Vec<u8>>,
+) -> Result<DeflineInput<'a>, ()> {
+    let BioseqShape {
+        is_aa,
+        is_na,
+        repr,
+        length,
+    } = shape;
+    let is_seg = repr == seq_repr::SEG;
+
+    let is_delta = repr == seq_repr::DELTA;
+    let is_virtual = repr == seq_repr::VIRTUAL;
+    let is_map = repr == seq_repr::MAP;
+    let topo = match inst.member(member::seq_inst::TOPOLOGY.index()) {
+        Some(Value::Enum(v)) => *v,
+        _ => topology::LINEAR,
+    };
+    let sid = classify_seq_ids_full(ids, is_virtual, &mut |w| {
+        post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
+    });
+
+    let mut inp = DeflineInput {
+        is_na,
+        is_aa,
+        topology: topo,
+        length,
+        is_seg,
+        is_delta,
+        is_virtual,
+        is_map,
+        is_nc: sid.is_nc,
+        is_nm: sid.is_nm,
+        is_nr: sid.is_nr,
+        is_nz: sid.is_nz,
+        is_wp: sid.is_wp,
+        third_party: sid.third_party,
+        wgs_master: sid.wgs_master,
+        tsa_master: sid.tsa_master,
+        general_str: sid.general_str,
+        general_id: sid.general_id,
+        is_pdb: sid.is_pdb,
+        pdb_chain_id: sid.pdb_chain_id,
+        pdb_chain: sid.pdb_chain,
+        is_patent: sid.is_patent,
+        patent_sequence: sid.patent_sequence,
+        patent_country: sid.patent_country,
+        patent_number: sid.patent_number,
+        ..DeflineInput::default()
+    };
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
+    // through its reference (its loop needs the comments, so it ends at the last): one stated as
+    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)?;
+
+    if is_map {
+        if let Some(enz) = extract_map_r_enzyme(inst) {
+            inp.r_enzyme = enz;
+        }
+    }
+    inp.use_pdb_compound_for_defline =
+        compute_use_pdb_compound(inp.is_pdb, inp.is_na, inp.length, inp.comment);
+    if is_delta {
+        inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
+    }
+    Ok(inp)
+}
+
+/// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds alone (no sets, so no
+/// ancestor descriptors) and whose titles read no feature (`generate_asn_bioseq_title` without
+/// a feature index), with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`): the
+/// formatters' title of a Bioseq of a request (`report::defline::BioseqTitles`). The accession
+/// guide's warnings are not written, as the formatters' other titles write none
+/// (`report::defline::bioseq_facts`). `Err(())` where a descriptor is stated as NULL.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
+pub(crate) fn generate_lone_bioseq_title(
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    inst: &Value,
+    shape: BioseqShape,
+    leave_prefix_suffix: bool,
+) -> Result<Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>, ()> {
+    let mut posts = Vec::new();
+    let mut inp = asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts)?;
+    inp.leave_prefix_suffix = leave_prefix_suffix;
+    Ok(generate_defline_core(&inp, None))
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

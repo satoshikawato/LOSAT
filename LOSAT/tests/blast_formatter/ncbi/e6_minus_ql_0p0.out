@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/e6rc.fa
+           4 sequences; 1,400 total letters
+
+
+
+Query= AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000099.1 s1 reverse complement                                      518     4e-151
+
+
+>AB000099.1 s1 reverse complement
+Length=400
+
+ Score = 518 bits (280),  Expect = 4e-151
+ Identities = 280/280 (100%), Gaps = 0/280 (0%)
+ Strand=Plus/Minus
+
+Query  21   AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  80
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  380  AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  321
+
+Query  81   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  140
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  320  AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  261
+
+Query  141  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA  200
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  260  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA  201
+
+Query  201  AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGT  260
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  200  AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGT  141
+
+Query  261  GGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGC  300
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  140  GGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGC  101
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 362336
+
+
+  Database: in/e6rc.fa
+    Posted date:  Nov 30, 2026  8:40 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

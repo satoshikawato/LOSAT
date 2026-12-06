@@ -568,15 +568,28 @@ fn write_xml_of<const PHI: bool>(
             if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 return Vec::new();
             }
-            let mut messages = crate::report::query_warnings::query_messages(
-                crate::algorithm::psiblast::rounds::searched_letters(
-                    reports.psi_round,
-                    record.seq(),
-                ),
-                query_valid[q_idx],
-                reports.x_queries_before + q_idx < reports.identity_warned,
-                filtered_empty && !query_batch_skipped[q_idx],
+            // A deltablast round searched the query of its PSSM's Bioseq (`searched_letters`).
+            let seq = crate::algorithm::psiblast::rounds::searched_letters(
+                reports.psi_round,
+                record.seq(),
             );
+            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            let mut messages = match reports.query_scopes {
+                None => crate::report::query_warnings::query_messages(
+                    seq,
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+                Some(scopes) => scopes.query_messages(
+                    seq,
+                    q_idx,
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+            };
             // A PSSM search's (psiblast `-in_pssm`, a later round): those of
             // `PsiBlastSetupScoreBlock` too, as its warning line (`pssm_query_warning`).
             if let Some(psi) = args.psi_search.as_deref() {
@@ -1565,6 +1578,14 @@ pub(super) fn write_pairwise(
             batch_skipped: query_batch_skipped[q_idx],
         })
         .collect();
+    // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
+    // the scope finds (`RepeatQuery`).
+    let call_queries = pairwise_queries.len();
+    crate::blastinput::query_batch::fix_call_repeats(
+        reports.query_scopes,
+        call_queries,
+        |q_idx, repeat| pairwise_queries[q_idx].query_length = repeat.first_length,
+    );
     let mut pairwise_report = BlastpPairwiseReport {
         version: crate::wording::REPORT_VERSION.to_string(),
         database_name: crate::report::pairwise::scan_mode_definition_bytes(subject_input_label),
@@ -2057,6 +2078,19 @@ pub(super) fn write_custom_tabular(
         args.report_program().to_uppercase(),
         crate::wording::REPORT_VERSION
     );
+    // Without `-query_loc`, the lengths that the rows show in a call with a query whose ids
+    // repeat an earlier record of another length (`query_batch::shown_lengths`); `None` in a call
+    // without one.
+    let repeat_lengths = match ranges.query_input.range_length {
+        Some(_) => None,
+        None => {
+            match crate::blastinput::query_batch::shown_lengths(reports.query_scopes, query_lengths)
+            {
+                std::borrow::Cow::Borrowed(_) => None,
+                std::borrow::Cow::Owned(shown) => Some(shown),
+            }
+        }
+    };
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
@@ -2071,6 +2105,7 @@ pub(super) fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: ranges.query_input.range_length,
+        repeat_lengths: repeat_lengths.as_deref(),
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -2097,11 +2132,19 @@ pub(super) fn write_custom_tabular(
     // Outfmt 18, the organism report: the `Query=` block shows the query record's
     // length, also with `-query_loc` (as outfmt 0's, `pairwise_queries`).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
-        let record_lengths: Vec<usize> = query_lengths
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+        let mut record_lengths: Vec<usize> = query_lengths
             .iter()
             .enumerate()
             .map(|(q_idx, &length)| ranges.query_input.placements.length(q_idx, length))
             .collect();
+        // A query whose ids repeat an earlier record's shows that record's length (`RepeatQuery`).
+        let call_queries = record_lengths.len();
+        crate::blastinput::query_batch::fix_call_repeats(
+            reports.query_scopes,
+            call_queries,
+            |q_idx, repeat| record_lengths[q_idx] = repeat.first_length,
+        );
         // PHI-BLAST: each batch's caption, then the report of each occurrence.
         if let Some(phi) = phi.as_ref() {
             let batches = phi_tax_batches(phi);
@@ -2211,6 +2254,9 @@ pub(super) fn write_custom_tabular(
                 .iter()
                 .map(|&q_idx| query_lengths[q_idx])
                 .collect();
+            let occurrence_repeat_lengths: Option<Vec<_>> = repeat_lengths
+                .as_deref()
+                .map(|shown| result_queries.iter().map(|&q_idx| shown[q_idx]).collect());
             let unsearched = vec![unsearched; results];
             let last = batch_index + 1 == phi.call.batches.len();
             // A reported sequence that the scope finds as the query shows the query in the
@@ -2225,6 +2271,7 @@ pub(super) fn write_custom_tabular(
                 query_records: &records,
                 query_titles: &titles,
                 searched_lengths: &lengths,
+                repeat_lengths: occurrence_repeat_lengths.as_deref(),
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),

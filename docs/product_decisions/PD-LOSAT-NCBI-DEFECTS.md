@@ -1,5 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
+New entries go into `PD-LOSAT-NCBI-DEFECTS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
 - Version: 1.157
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);

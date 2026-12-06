@@ -5345,12 +5345,12 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
-    pub(super) fn letters(
-        &self,
+    pub(super) fn letters<'s>(
+        &'s self,
         query: usize,
         s_idx: u32,
-        own: impl FnOnce() -> Result<Vec<u8>>,
-    ) -> Result<Option<Vec<u8>>> {
+        own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
+    ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
         let held = self
             .held
             .get()
@@ -5358,7 +5358,7 @@ impl PssmReads {
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read
                 .as_deref()
-                .map(|between| between[1..between.len() - 1].to_vec())),
+                .map(|between| std::borrow::Cow::Borrowed(&between[1..between.len() - 1]))),
             None => own().map(Some),
         }
     }

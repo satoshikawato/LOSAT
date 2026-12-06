@@ -26,9 +26,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
-    read_bioseq, read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
+    read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -166,6 +166,34 @@ fn unread_letters(end: LetterEnd) -> anyhow::Error {
     }
 }
 
+/// Where `PrintOneResultSet` throws for a query whose Seq-id NCBI's scope does not resolve.
+const UNRESOLVED_QUERY_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
+    file: "src/algo/blast/format/blast_format.cpp",
+    line: 1485,
+    kind: "CException::eUnknown",
+    function: Some("BLASTFORMAT::ncbi::CBlastFormat::PrintOneResultSet"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+/// The message of `PrintOneResultSet` for the block's query `query`, a location that no place
+/// holds (`QueryEntry::unresolved`): the FASTA label of its Seq-id (`AsFastaString`). NCBI posts
+/// it as an error, then throws it.
+fn unresolved_message(query: &QueryEntry<'_>) -> Vec<u8> {
+    let mut message = b"Failed to resolve SeqId: ".to_vec();
+    if let Some(id) = query.located_ids().first() {
+        crate::seqid::label::fasta(id, &mut message);
+    }
+    message
+}
+
+/// The exception of `PrintOneResultSet` for the block's query `query` that NCBI's scope does not
+/// resolve (`unresolved_message`), which ends the report before the block's first byte.
+fn unresolved_block(query: &QueryEntry<'_>) -> anyhow::Error {
+    let exception =
+        crate::ncbi_exception::NcbiException::new(UNRESOLVED_QUERY_SITE, unresolved_message(query));
+    crate::cli::NativeError::exception(&exception).into()
+}
+
 /// A stop of a Seq-align's read as the run's error: NCBI's where it stops there, else the
 /// refusal of the form.
 fn read_stop(stop: ReadStop) -> anyhow::Error {
@@ -244,9 +272,11 @@ impl<'a> MaskIdCheck<'a> {
 /// of `runs` is the source index (`Subjects::sources`) for that query-local subject index `s_idx`.
 /// `aligns` holds each 32-byte `ReadAlign` resolved once in the plan pass and `align_s_idx` holds
 /// its query-local `s_idx`.
-/// `query_id` is the query's Seq-id in its first Seq-align and each entry of `run_ids` the
-/// subject's in the first Seq-align of that run: the rows' Seq-ids, which `x_FillLocList` compares
-/// with the masks' (`query_masks`, `row_pairs`, `ReportSequences::subject_seq_id`).
+/// `query_id` is the Seq-id of the query's masks (a query location's own id, else the query's
+/// Seq-id in its first Seq-align), each entry of `run_ids` the subject's in the first Seq-align of
+/// that run and each of `row_ids` a row's query id in the first Seq-align of that row's query: the
+/// rows' Seq-ids, which `x_FillLocList` compares with the masks' (`query_masks`, `row_pairs`,
+/// `ReportSequences::subject_seq_id`, `ReportSequences::row_seq_id`).
 /// Past the first `hits` entries (one per run, the hit ranks), `runs` and `run_ids` hold the
 /// `-subject` Bioseqs shown in a run's hit that are not its first Seq-align's (`joined_aligns`):
 /// each is its own subject, as the search's `-subject` records are (`db_subject::joins_in_hit`).
@@ -254,6 +284,17 @@ struct PlannedQuery<'a> {
     aligns: Vec<ReadAlign<'a>>,
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
+    /// The query of each Seq-align (`ScopeBioseqs::row_query`, an index of `QueryLookups::entry`),
+    /// whose letters its alignment shows; the block's own for an archive of query Bioseqs.
+    rows: Vec<usize>,
+    /// The query's index and its block's query (`QueryLookups::block_query`).
+    q: usize,
+    block: usize,
+    /// Each run's subject is the block query's own sequence (`ReportSequences::subject_is_query`).
+    self_runs: Vec<bool>,
+    /// The sequence of each Seq-align's query row as `CAlnMix` tells it apart
+    /// (`ReportSequences::hsp_query`): the block's query, a subject's (its run), or another.
+    hsp_queries: Vec<SeqKey>,
     /// The runs (hits) among `runs`.
     hits: usize,
     /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
@@ -277,6 +318,7 @@ struct PlannedQuery<'a> {
     sorted_placeholders: Vec<(usize, SortValues)>,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
+    row_ids: HashMap<usize, &'a ParsedSeqId>,
     mask_mismatch: bool,
 }
 
@@ -407,14 +449,9 @@ pub(super) fn print_object(
         return Err(refused(UNCOVERED_PROGRAM));
     }
     let translated = Translated::of(options.program);
-    if matches!(request.queries, Queries::SeqLocList(_)) {
-        return Err(refused(
-            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
-        ));
-    }
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
-    }
+    // Queries given as locations: the sequences that NCBI's scope gives for them (the database's
+    // or the `-subject` Bioseqs').
+    let located = matches!(request.queries, Queries::SeqLocList(_));
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
     if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
         return Err(refused(
@@ -457,12 +494,7 @@ pub(super) fn print_object(
         return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
-    let queries: Vec<QueryEntry<'_>> = request
-        .queries
-        .bioseqs()
-        .into_iter()
-        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
-        .collect();
+    let queries = super::tabular::object_queries(inputs, request, PAIRWISE_FORMATS)?;
     let subject_bioseqs = request.subject.bioseqs();
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -491,13 +523,36 @@ pub(super) fn print_object(
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
     // Seq-align whose Seq-ids do not read (`ids_stop`): the report ends in that query's, after
     // the queries before it.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+    // Each block's query is the sequence that NCBI's scope gives for the result set's Seq-id
+    // (`QueryLookups::block_query`: a query location's through the scope, after the loads before
+    // it), each Seq-align's query the one it gives for the Seq-align's query id
+    // (`ScopeBioseqs::row_query`), as in the tabular formats. A block whose location no place
+    // holds ends the report before its first byte (`unresolved_block`).
+    let scope_inputs = ScopeInputs {
+        format: PAIRWISE_FORMATS,
+        ..inputs.scope()
+    };
+    let mut lookups = QueryLookups::new();
+    let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
-    let mut stopped: Option<(usize, anyhow::Error)> = None;
+    // The query whose report ends the object, its error, and whether its `Query=` lines come
+    // before the error.
+    let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
     'queries: for (q, set) in sets.iter().enumerate() {
+        let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
+        blocks.push(block);
+        let block_query = lookups.entry(&queries, block);
+        if !block_query.found() {
+            stopped = Some((q, unresolved_block(block_query), false));
+            break 'queries;
+        }
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
-        let (mut first_query_id, mut run_ids) = (None, Vec::new());
+        let mut rows: Vec<usize> = Vec::new();
+        let (mut first_query_id, mut run_ids) = (queries[q].location(), Vec::new());
+        let mut row_ids = HashMap::new();
         let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
@@ -548,21 +603,38 @@ pub(super) fn print_object(
                     ))
                 }
                 Err(stop) => {
-                    stopped = Some((q, ids_stop(stop, read_by_table)?));
+                    stopped = Some((q, ids_stop(stop, read_by_table)?, true));
                     break 'queries;
                 }
             };
-            // The query's Bioseq, or the earlier one equal to it that the scope finds for both.
-            if !scope.query_matches_bioseq(query_id, q) {
+            let row = if located {
+                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
+                // A row's query id Matches its block's location id (the split of the results):
+                // an id that NCBI asks no server for (local, or of the database SRA) only as
+                // itself, which finds the block's own query; another id that no place holds goes
+                // to NCBI's servers, which `row_query` refuses. So a row's
+                // query is a sequence that the scope gives.
+                if !lookups.entry(&queries, row).found() {
+                    return Err(anyhow::anyhow!(
+                        "LOSAT internal error in blast_formatter: a Seq-align's query id names \
+                         a location that no place holds, another than its block's"
+                    ));
+                }
+                row
+            } else if !scope.query_matches_bioseq(query_id, q) {
+                // Neither the query's Bioseq nor the earlier one equal to it that the scope finds
+                // for both.
                 return Err(refused(
                     "a query id that names another query Bioseq of the request, or none, or \
                      several",
                 ));
-            }
+            } else {
+                q
+            };
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
-                    stopped = Some((q, ids_stop(stop, read_by_table)?));
+                    stopped = Some((q, ids_stop(stop, read_by_table)?, true));
                     break 'queries;
                 }
             };
@@ -570,7 +642,7 @@ pub(super) fn print_object(
                 matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
             if !same_hit {
                 if let Some(stop) = unconverted.take() {
-                    stopped = Some((q, super::archive::stop_error(stop)));
+                    stopped = Some((q, super::archive::stop_error(stop), true));
                     break 'queries;
                 }
             }
@@ -674,6 +746,8 @@ pub(super) fn print_object(
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
+            row_ids.entry(row).or_insert(query_id);
+            rows.push(row);
         }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
@@ -711,7 +785,7 @@ pub(super) fn print_object(
             }
         }
         if let Some(stop) = unconverted {
-            stopped = Some((q, super::archive::stop_error(stop)));
+            stopped = Some((q, super::archive::stop_error(stop), true));
             break 'queries;
         }
         let unread_from = if sort.sorts() {
@@ -729,6 +803,11 @@ pub(super) fn print_object(
             aligns,
             align_s_idx,
             runs,
+            rows,
+            q,
+            block,
+            self_runs: Vec::new(),
+            hsp_queries: Vec::new(),
             hits,
             joined_aligns,
             end,
@@ -736,6 +815,7 @@ pub(super) fn print_object(
             sorted_placeholders,
             query_id: first_query_id,
             run_ids,
+            row_ids,
             mask_mismatch: mask_check.mismatch,
         });
         // NCBI's display throws in this query's report: no later query's is made.
@@ -743,6 +823,15 @@ pub(super) fn print_object(
             break 'queries;
         }
     }
+    // The sequences of the rows by their Bioseqs, once every subject of the object is known.
+    identify_row_sequences(&mut planned, &queries, &lookups, &subjects, &scope);
+    // The query of each block as the report shows it (its `Query=` lines), by query index.
+    let block_queries: Vec<&QueryEntry<'_>> = (0..queries.len())
+        .map(|q| match blocks.get(q) {
+            Some(&at) => lookups.entry(&queries, at),
+            None => &queries[q],
+        })
+        .collect();
 
     // The values of each source as the writers show them, checked as the search programs check
     // the subjects that their reports show.
@@ -752,7 +841,6 @@ pub(super) fn print_object(
         inputs.believe,
         inputs.database.is_some(),
         false,
-        query_sets_taxon(&request.queries),
         inputs.formats(),
     )?;
     let db = inputs.database.map(|(_, db)| db);
@@ -770,38 +858,8 @@ pub(super) fn print_object(
             formatting.show_gis,
         )?);
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
-    // Every subject of a query may print a description line (a superset of those that the
-    // counts show: the refusal is the same); checked once per unique subject source.
-    {
-        let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
-            shown.iter().map(|source| source.parsed.clone()).collect();
-        let reported = |q: usize| -> Vec<u32> {
-            let mut found = planned[q].runs[..planned[q].hits].to_vec();
-            found.dedup();
-            found
-        };
-        match db {
-            Some(db) => refuse_described_lines(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                |_| HitLoad::Loaded,
-                |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
-                protein_subjects,
-                PROGRAM,
-            )?,
-            None => refuse_described_records(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                protein_subjects,
-                PROGRAM,
-            )?,
-        }
-    }
+    // Every subject of a query may print a description line: checked once per subject source.
+    refuse_description_lines(&planned, &shown, db, protein_subjects)?;
     refuse_writer_groups(&planned, &shown)?;
 
     // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule); the
@@ -831,6 +889,7 @@ pub(super) fn print_object(
     validate_object_hits(
         &planned,
         &queries,
+        &lookups,
         &subject_bioseqs,
         &subjects.sources,
         &shown,
@@ -855,6 +914,7 @@ pub(super) fn print_object(
         prefetched_subjects,
         &planned,
         &queries,
+        &lookups,
         &subjects.sources,
         &shown,
         &scope,
@@ -898,7 +958,7 @@ pub(super) fn print_object(
         section: None,
         unconverted: None,
     };
-    let query_titles: Vec<Arc<[u8]>> = queries
+    let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
         .map(|query| Arc::from(query.title.as_slice()))
         .collect();
@@ -914,30 +974,8 @@ pub(super) fn print_object(
         psi_task,
         matches!(options.program, EProgram::PsiBlast | EProgram::DeltaBlast),
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:131-154
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-552
-    // The database as it is now, or the `-subject` Bioseqs (`FillScanModeBlastDbInfo`: their
-    // number and their total length cast to an `int`, no name).
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:363-370,402-416
-    // The formatter's database lines carry the archive's filtering algorithm (`Masked using:`),
-    // which `opened_database` found in every name's database.
-    let filtering = options.db_filtering_algorithm_id.filter(|&id| id != -1);
-    let database: Option<PairwiseDatabase> = match (db, filtering) {
-        (Some(db), Some(id)) => {
-            let shown = db
-                .name_mask_details(id)
-                .map_err(|_| refused("a filtering algorithm that the database does not hold"))?;
-            Some(pairwise_database_masked(db, Some(&shown)))
-        }
-        (db, _) => db.map(pairwise_database),
-    };
-    let (num_sequences, total_letters) = {
-        let total: i64 = subject_bioseqs
-            .iter()
-            .map(|bioseq| bioseq.length().unwrap_or(0))
-            .fold(0i64, i64::wrapping_add);
-        (subject_bioseqs.len() as i64, i64::from(total as i32))
-    };
+    let (database, num_sequences, total_letters) =
+        database_lines(db, options.db_filtering_algorithm_id, &subject_bioseqs)?;
     let counts = &formatting.counts;
 
     let cell = SinkCell::new(sink);
@@ -995,7 +1033,7 @@ pub(super) fn print_object(
         ancillary: Some(Box::new(ancillary)),
     });
     let blastn_queries: Vec<BlastnPairwiseQuery> = if nucleotide {
-        queries
+        block_queries
             .iter()
             .map(|query| BlastnPairwiseQuery {
                 query_name: query.title.clone(),
@@ -1031,7 +1069,7 @@ pub(super) fn print_object(
     };
     let blastp_queries: Vec<BlastpPairwiseQuery> =
         if !nucleotide || matches!(rows, Some(Translated::Blastx | Translated::Tblastn)) {
-            queries
+            block_queries
                 .iter()
                 .map(|query| BlastpPairwiseQuery {
                     // BLASTX's writer reads its `Query=` text here, the others by query index.
@@ -1069,7 +1107,7 @@ pub(super) fn print_object(
             sum_stats: values.sum_statistics,
         });
     let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
-        queries
+        block_queries
             .iter()
             .map(|query| TblastxPairwiseQuery {
                 query_name: query.title.clone(),
@@ -1127,7 +1165,7 @@ pub(super) fn print_object(
     }
 
     let write_end = match &stopped {
-        Some((q, _)) => *q,
+        Some((q, _, _)) => *q,
         None => planned.len(),
     };
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
@@ -1215,30 +1253,7 @@ pub(super) fn print_object(
             std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
         }
         if let Some(links) = &links {
-            let shown_ref = &shown;
-            config.html = Some(
-                crate::report::html_ids::HtmlReport::new(
-                    links,
-                    db.into_iter().flat_map(|db| {
-                        pq.runs
-                            .iter()
-                            .map(move |&at| shown_ref[at as usize].oid.unwrap_or_else(|| db.oid(0)))
-                    }),
-                )
-                // A Bioseq's local id `Subject_N` (NCBI's anchor and id link) is the search's.
-                .with_record_ids(
-                    pq.runs
-                        .iter()
-                        .map(|&at| {
-                            shown_ref[at as usize]
-                                .parsed
-                                .as_deref()
-                                .filter(|subject| subject.shown_as_record())
-                                .map(|subject| subject.alignment_id().clone())
-                        })
-                        .collect(),
-                ),
-            );
+            config.html = Some(html_report(links, db, &pq.runs, &shown));
         }
 
         // The alignment display's exception at the query's first Seq-align that does not convert
@@ -1248,9 +1263,9 @@ pub(super) fn print_object(
             .as_ref()
             .map(|(_, exception)| Box::new(exception.clone()));
         build_query_hits(
-            q,
             pq,
             &queries,
+            &lookups,
             &subjects.sources,
             &shown,
             &scope,
@@ -1304,8 +1319,9 @@ pub(super) fn print_object(
         let epilog = stopped.is_none() && q + 1 == write_end;
         let q_sequences = if view != PairwiseView::Pairwise {
             Some(QueryArchiveSequences::new(
-                q,
-                &queries,
+                (q, block_queries[q]),
+                (&pq.self_runs, &pq.hsp_queries),
+                (&queries, &lookups),
                 &subject_bioseqs,
                 &subjects.sources,
                 pq,
@@ -1364,21 +1380,183 @@ pub(super) fn print_object(
         q_hits.clear();
     }
 
-    let Some((q, error)) = stopped else {
+    let Some((q, error, preamble)) = stopped else {
         return Ok(());
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // psiblast's result sets start with their round's heading.
+    let section = psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number));
+    if !preamble {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1486
+        // The queries before, the query's heading, then the post of the query that the scope
+        // does not resolve.
+        crate::report::pairwise::write_section_heading(&mut out, section)
+            .and_then(|()| out.flush())
+            .map_err(|error| cell.error_of(error))?;
+        cell.sink
+            .borrow_mut()
+            .post(&crate::ncbi_exception::post_line(
+                crate::ncbi_exception::Severity::Error,
+                None,
+                Some(""),
+                &unresolved_message(block_queries[q]),
+            ));
+        return Err(error);
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494
     // The queries before, then the start of the report of the query whose Seq-align throws.
     crate::report::pairwise::write_query_preamble(
         &mut out,
-        psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number)),
-        &queries[q].title,
-        usize::try_from(queries[q].length).unwrap_or(0),
+        section,
+        &block_queries[q].title,
+        usize::try_from(block_queries[q].length).unwrap_or(0),
         config.html.is_some(),
     )
     .and_then(|()| out.flush())
     .map_err(|error| cell.error_of(error))?;
     Err(error)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// The sequences of the rows of each planned query by their Bioseqs (`x_IdentifyAlnMixSeq`), once
+/// every subject of the object is known: whether each run's subject is the block query's
+/// sequence (`PlannedQuery::self_runs`), and the key of each Seq-align's query row
+/// (`PlannedQuery::hsp_queries`).
+fn identify_row_sequences(
+    planned: &mut [PlannedQuery<'_>],
+    queries: &[QueryEntry<'_>],
+    lookups: &QueryLookups<'_>,
+    subjects: &Subjects<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+) {
+    for pq in planned {
+        let block_query = lookups.entry(queries, pq.block);
+        let run_of = |query: &QueryEntry<'_>| {
+            pq.runs
+                .iter()
+                .position(|&at| subjects.sources[at as usize].is_sequence_of(scope, query))
+        };
+        pq.self_runs = pq
+            .runs
+            .iter()
+            .map(|&at| subjects.sources[at as usize].is_sequence_of(scope, block_query))
+            .collect();
+        pq.hsp_queries = pq
+            .rows
+            .iter()
+            .map(|&row| {
+                let query = lookups.entry(queries, row);
+                if row == pq.block || query.is_sequence_of(block_query) {
+                    SeqKey::Query
+                } else if let Some(run) = run_of(query) {
+                    SeqKey::Subject(u32::try_from(run).expect("a run index of u32 runs"))
+                } else {
+                    SeqKey::Row(u32::try_from(row).expect("a row query index below the Seq-aligns"))
+                }
+            })
+            .collect();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
+/// Every subject of a query may print a description line (a superset of those that the counts
+/// show: the refusal is the same); checked once per unique subject source (`shown`).
+fn refuse_description_lines(
+    planned: &[PlannedQuery<'_>],
+    shown: &[SourceShown],
+    db: Option<&crate::seqdb::SeqDb>,
+    protein_subjects: bool,
+) -> Result<()> {
+    let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
+        shown.iter().map(|source| source.parsed.clone()).collect();
+    let reported = |q: usize| -> Vec<u32> {
+        let mut found = planned[q].runs[..planned[q].hits].to_vec();
+        found.dedup();
+        found
+    };
+    match db {
+        Some(db) => refuse_described_lines(
+            planned.len(),
+            reported,
+            |q| Ok(reported(q)),
+            &source_parsed,
+            |_| HitLoad::Loaded,
+            |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
+            protein_subjects,
+            PROGRAM,
+        )?,
+        None => refuse_described_records(
+            planned.len(),
+            reported,
+            |q| Ok(reported(q)),
+            &source_parsed,
+            protein_subjects,
+            PROGRAM,
+        )?,
+    }
+    Ok(())
+}
+
+/// The HTML links of a query's report: the OIDs of its runs' database subjects, and the local id
+/// `Subject_N` of each run's Bioseq that the search names (NCBI's anchor and id link).
+fn html_report(
+    links: &Arc<crate::report::html_ids::HtmlLinks>,
+    db: Option<&crate::seqdb::SeqDb>,
+    runs: &[u32],
+    shown: &[SourceShown],
+) -> crate::report::html_ids::HtmlReport {
+    crate::report::html_ids::HtmlReport::new(
+        links,
+        db.into_iter().flat_map(|db| {
+            runs.iter()
+                .map(move |&at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)))
+        }),
+    )
+    // A Bioseq's local id `Subject_N` (NCBI's anchor and id link) is the search's.
+    .with_record_ids(
+        runs.iter()
+            .map(|&at| {
+                shown[at as usize]
+                    .parsed
+                    .as_deref()
+                    .filter(|subject| subject.shown_as_record())
+                    .map(|subject| subject.alignment_id().clone())
+            })
+            .collect(),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:131-154
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-552
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:363-370,402-416
+/// The report's database lines: the database as it is now (`None` for `-subject` Bioseqs), with
+/// the archive's filtering algorithm (`Masked using:`), which `opened_database` found in every
+/// name's database; and the number of sequences and letters that the report shows of the
+/// `-subject` Bioseqs (`FillScanModeBlastDbInfo`: their number and their total length cast to
+/// an `int`, no name).
+fn database_lines(
+    db: Option<&crate::seqdb::SeqDb>,
+    filtering_id: Option<i32>,
+    subject_bioseqs: &[crate::report::archive::read::request::Bioseq<'_>],
+) -> Result<(Option<PairwiseDatabase>, i64, i64)> {
+    let filtering = filtering_id.filter(|&id| id != -1);
+    let database: Option<PairwiseDatabase> = match (db, filtering) {
+        (Some(db), Some(id)) => {
+            let shown = db
+                .name_mask_details(id)
+                .map_err(|_| refused("a filtering algorithm that the database does not hold"))?;
+            Some(pairwise_database_masked(db, Some(&shown)))
+        }
+        (db, _) => db.map(pairwise_database),
+    };
+    let (num_sequences, total_letters) = {
+        let total: i64 = subject_bioseqs
+            .iter()
+            .map(|bioseq| bioseq.length().unwrap_or(0))
+            .fold(0i64, i64::wrapping_add);
+        (subject_bioseqs.len() as i64, i64::from(total as i32))
+    };
+    Ok((database, num_sequences, total_letters))
 }
 
 /// Writes the object's prolog (the program's: `write_blastn_pairwise_prolog`,
@@ -1831,6 +2009,7 @@ fn object_query_reads<'r>(
     prefetched_subjects: usize,
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
+    lookups: &QueryLookups<'r>,
     sources: &[SubjectSource],
     shown: &[SourceShown],
     scope: &ScopeBioseqs<'_, 'r>,
@@ -1856,11 +2035,11 @@ fn object_query_reads<'r>(
     );
     let mut loaded = vec![false; sources.len()];
     let mut hits = Vec::new();
-    for (q, pq) in planned.iter().enumerate() {
+    for pq in planned {
         build_query_hits(
-            q,
             pq,
             queries,
+            lookups,
             sources,
             shown,
             scope,
@@ -1918,6 +2097,7 @@ fn object_query_reads<'r>(
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
+    lookups: &QueryLookups<'r>,
     subject_bioseqs: &[crate::report::archive::read::request::Bioseq<'r>],
     sources: &[SubjectSource],
     shown: &[SourceShown],
@@ -1936,32 +2116,42 @@ fn validate_object_hits<'r>(
     ungapped: bool,
     matrix: ScoringMatrix,
 ) -> Result<()> {
-    // The request's Bioseqs that the rows read, each checked whole once before its first row
-    // (`read_bioseq_map`: a read that throws is refused), by `(kind, index)`: 0 a query, 1 a
+    // The sequences that the rows read, each checked whole once before its first row
+    // (`read_bioseq_map`: a read that throws is refused; a query location's database sequence,
+    // `QueryEntry::letters`), by `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a
     // `-subject` Bioseq.
+    let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut read_bioseqs: HashSet<(u8, usize)> = HashSet::new();
     let mut check_read = |key: (u8, usize)| -> Result<()> {
         if !read_bioseqs.insert(key) {
             return Ok(());
         }
         let (bioseq, what) = match key {
-            (0, at) => (
-                queries[at].bioseq().expect("a query Bioseq"),
-                "a query Bioseq",
-            ),
+            (0, at) => match lookups.entry(queries, at).letters(db) {
+                Some(Ok(QueryLetters::Bioseq(bioseq))) => (bioseq, "a query Bioseq"),
+                Some(Ok(QueryLetters::Database(_))) => return Ok(()),
+                Some(Err(error)) => return Err(db_err(error)),
+                // A location that no place holds ends the report at its block.
+                None => return Ok(()),
+            },
             (_, at) => (subject_bioseqs[at], "a -subject Bioseq"),
         };
         read_bioseq_map(bioseq, what)
             .map(drop)
             .map_err(unread_letters)
     };
-    let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
-        for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
+        for (i, ((align, &s_idx), &row)) in pq
+            .aligns
+            .iter()
+            .zip(&pq.align_s_idx)
+            .zip(&pq.rows)
+            .enumerate()
+        {
             // The Seq-aligns from the first that does not convert are never converted (under a
             // sort, those of `sorted_placeholders`).
             if pq.never_converted(i).is_some() {
@@ -1998,7 +2188,7 @@ fn validate_object_hits<'r>(
                 continue;
             }
             let range = row_extent(&ds, 1);
-            check_read((0, q))?;
+            check_read((0, row))?;
             match *source {
                 SubjectSource::Bioseq(at) => check_read((1, at))?,
                 SubjectSource::Query(at) => check_read((0, at))?,
@@ -2032,8 +2222,9 @@ fn validate_object_hits<'r>(
                     }
                 }
             }
+            // The HSP's query is the row's (`build_query_hits`).
             let lengths = [
-                usize::try_from(queries[q].length).unwrap_or(0),
+                usize::try_from(lookups.entry(queries, row).length).unwrap_or(0),
                 shown[source_at].length,
             ];
             let core = hsp_core(align, &ds, rows_nucleotide, translated, lengths, scratch)
@@ -2051,7 +2242,7 @@ fn validate_object_hits<'r>(
                         scope,
                         inputs,
                         source,
-                        (q, &scope.queries[q]),
+                        (row, lookups.entry(queries, row)),
                     )
                     .map_err(unread_letters)?;
                 for row in [0usize, 1] {
@@ -2067,17 +2258,20 @@ fn validate_object_hits<'r>(
     if view != PairwiseView::Pairwise {
         // Query-anchored reports read every query Bioseq's letters (including queries without
         // hits).
+        // The query of each block (`QueryLookups::block`): its own for a query Bioseq.
         for q in 0..queries.len() {
-            check_read((0, q))?;
+            check_read((0, planned.get(q).map_or(q, |pq| pq.block)))?;
         }
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
-            let has_self_hit = pq
-                .runs
-                .iter()
-                .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
+            // A section with a sequence on both rows (`query_anchored::ncbi_aborts`).
+            let has_self_hit = pq.self_runs.contains(&true)
+                || pq
+                    .hsp_queries
+                    .iter()
+                    .any(|query| matches!(query, SeqKey::Subject(_)));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
             if !has_self_hit && !check_frees {
                 continue;
@@ -2091,9 +2285,9 @@ fn validate_object_hits<'r>(
             q_run_parsed.clear();
             q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
             build_query_hits(
-                q,
                 pq,
                 queries,
+                lookups,
                 sources,
                 shown,
                 scope,
@@ -2112,8 +2306,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                &pq.runs,
-                sources,
+                (&pq.self_runs, &pq.hsp_queries),
                 &q_hits,
                 &q_subject_titles,
                 &q_run_parsed,
@@ -2133,9 +2326,9 @@ fn validate_object_hits<'r>(
 /// read sequences through `ReportSequences`, and for description-only subjects in outfmt 0).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
-    q: usize,
     pq: &PlannedQuery<'_>,
     queries: &[QueryEntry<'r>],
+    lookups: &QueryLookups<'r>,
     sources: &[SubjectSource],
     shown: &[SourceShown],
     scope: &ScopeBioseqs<'_, 'r>,
@@ -2154,15 +2347,19 @@ fn build_query_hits<'r>(
         .align_s_idx
         .partition_point(|&s_idx| (s_idx as usize) < keep_s_idx_end);
     out.reserve(keep_count);
-    let query_length = usize::try_from(queries[q].length).unwrap_or(0);
+    // The query index of the hits is the block's (the writers' query `q`).
+    let q = pq.q;
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
-    for (i, (align, &rank)) in pq
+    for (i, ((align, &rank), &row)) in pq
         .aligns
         .iter()
         .zip(&pq.align_s_idx)
+        .zip(&pq.rows)
         .take(keep_count)
         .enumerate()
     {
+        let query = lookups.entry(queries, row);
+        let query_length = usize::try_from(query.length).unwrap_or(0);
         // The HSP is its own subject's (letters, title, length: `PlannedQuery::subject_of`), the
         // writer shows it in the hit `rank` (`db_subject::rank_joins_in_hit`).
         let s_idx = pq.subject_of(i);
@@ -2215,7 +2412,7 @@ fn build_query_hits<'r>(
                     scope,
                     inputs,
                     source,
-                    (q, &scope.queries[q]),
+                    (row, query),
                 )
                 .map_err(unread_letters)?;
             pairwise_hit(
@@ -2279,13 +2476,22 @@ struct QueryArchiveSequences<'a, 'r> {
     query_idx: usize,
     query_letters: Vec<u8>,
     query_label: Vec<u8>,
+    /// Each run's subject is the block query's own sequence (`PlannedQuery::self_runs`).
+    self_runs: &'a [bool],
+    /// The sequence of each HSP's query row, by its index in the query's hits (one hit per
+    /// Seq-align, `PlannedQuery::hsp_queries`).
+    hsp_queries: &'a [SeqKey],
+    /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
+    /// index of `QueryLookups::entry`).
+    rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
     queries: &'a [QueryEntry<'r>],
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
     sources: &'a [SubjectSource],
     q_runs: &'a [u32],
-    /// The rows' Seq-ids (`PlannedQuery::query_id`, `run_ids`).
+    /// The rows' Seq-ids (`PlannedQuery::query_id`, `run_ids`, `row_ids`).
     query_id: Option<&'a ParsedSeqId>,
     run_ids: &'a [&'a ParsedSeqId],
+    row_ids: &'a HashMap<usize, &'a ParsedSeqId>,
     shown: &'a [SourceShown],
     db: Option<&'a crate::seqdb::SeqDb>,
     cache: std::sync::Mutex<AnchoredSubjectCache>,
@@ -2307,8 +2513,9 @@ struct QueryArchiveSequences<'a, 'r> {
 impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        query_idx: usize,
-        queries: &'a [QueryEntry<'r>],
+        (query_idx, query): (usize, &QueryEntry<'r>),
+        (self_runs, hsp_queries): (&'a [bool], &'a [SeqKey]),
+        (queries, lookups): (&'a [QueryEntry<'r>], &QueryLookups<'r>),
         subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
         sources: &'a [SubjectSource],
         planned: &'a PlannedQuery<'_>,
@@ -2321,21 +2528,30 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     ) -> Result<Self> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         let subject_framed = matches!(translated, Some(Translated::Tblastn | Translated::Tblastx));
-        let query_bioseq = queries[query_idx].bioseq().expect("a query Bioseq");
-        let query_letters = read_bioseq(query_bioseq, "a query Bioseq").map_err(unread_letters)?;
-        let query_ids: Vec<ParsedSeqId> = query_bioseq.ids().cloned().collect();
-        let mut query_label = Vec::new();
-        fill_seqid(&query_ids, show_gis, &mut query_label);
+        let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
+        let mut rows = HashMap::new();
+        for &key in hsp_queries {
+            if let SeqKey::Row(row) = key {
+                if let std::collections::hash_map::Entry::Vacant(vacant) = rows.entry(row) {
+                    let entry = lookups.entry(queries, row as usize);
+                    vacant.insert(anchored_query_sequence(entry, db, show_gis)?);
+                }
+            }
+        }
         Ok(Self {
             query_idx,
             query_letters,
             query_label,
+            self_runs,
+            hsp_queries,
+            rows,
             queries,
             subject_bioseqs,
             sources,
             q_runs: &planned.runs,
             query_id: planned.query_id,
             run_ids: &planned.run_ids,
+            row_ids: &planned.row_ids,
             shown,
             db,
             cache: std::sync::Mutex::new(AnchoredSubjectCache::default()),
@@ -2347,6 +2563,33 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             show_gis,
         })
     }
+}
+
+/// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
+/// the request (or the `-subject` Bioseq of a query location), or a query location's database
+/// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
+/// loader gives).
+fn anchored_query_sequence(
+    query: &QueryEntry<'_>,
+    db: Option<&crate::seqdb::SeqDb>,
+    show_gis: bool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) = match query.letters(db) {
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => (
+            read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
+            bioseq.ids().cloned().collect(),
+        ),
+        Some(Ok(QueryLetters::Database(letters))) => (letters, query.located_ids().to_vec()),
+        Some(Err(error)) => {
+            return Err(crate::algorithm::common::database::database_error(
+                error, PROGRAM,
+            ))
+        }
+        None => unreachable!("a query row's sequence that NCBI's scope gives"),
+    };
+    let mut label = Vec::new();
+    fill_seqid(&ids, show_gis, &mut label);
+    Ok((letters, label))
 }
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
@@ -2372,9 +2615,24 @@ impl QueryArchiveSequences<'_, '_> {
 impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         self.check_query(q_idx);
-        self.q_runs.get(s_idx as usize).is_some_and(|&at| {
-            matches!(self.sources[at as usize], SubjectSource::Query(q) if q == self.query_idx)
-        })
+        self.self_runs.get(s_idx as usize).copied().unwrap_or(false)
+    }
+
+    fn hsp_query(&self, q_idx: usize, hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+        self.check_query(q_idx);
+        self.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query)
+    }
+
+    fn row_letters(&self, row: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+        if let Some((letters, _)) = self.rows.get(&row) {
+            push_letters(letters, 0, from, to, out);
+        }
+    }
+
+    fn row_label(&self, row: u32, out: &mut Vec<u8>) {
+        if let Some((_, label)) = self.rows.get(&row) {
+            out.extend_from_slice(label);
+        }
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
@@ -2509,6 +2767,10 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
         crate::report::seqid::SeqId::Db(self.run_ids[s_idx as usize])
     }
+
+    fn row_seq_id(&self, row: u32) -> crate::report::seqid::SeqId<'_> {
+        crate::report::seqid::SeqId::Db(self.row_ids[&(row as usize)])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
@@ -2523,8 +2785,7 @@ fn refuse_anchored_aborts(
     sort: crate::report::hit_sort::ReportSort,
     num_alignments: usize,
     q: usize,
-    q_runs: &[u32],
-    sources: &[SubjectSource],
+    (self_runs, hsp_queries): (&[bool], &[SeqKey]),
     hits: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
@@ -2533,11 +2794,8 @@ fn refuse_anchored_aborts(
     has_self_hit: bool,
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
-    let is_query = |s_idx: u32| {
-        q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
-        )
-    };
+    let is_query = |s_idx: u32| self_runs.get(s_idx as usize).copied().unwrap_or(false);
+    let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     let aborts = if !has_self_hit {
         false
     } else if nucleotide {
@@ -2550,7 +2808,7 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query),
+            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query, query_of),
         )
         .map_err(io_error)?
     } else {
@@ -2563,6 +2821,7 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
+            query_of,
         )
         .map_err(io_error)?
     };

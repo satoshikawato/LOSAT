@@ -1,5 +1,7 @@
 # Product Decision: database search (`-db`)
 
+New entries go into `PD-LOSAT-DATABASE-SEARCH.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-DATABASE-SEARCH`
 - Version: 1.3
 - Date: 2026-11-02 (version 1.0: 2026-10-12; 1.1: 2026-10-13; 1.2: 2026-11-01, several databases

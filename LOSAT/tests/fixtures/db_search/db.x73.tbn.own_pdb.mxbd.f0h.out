@@ -1,0 +1,92 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+<b>Query=</b> 9KC3_A q own_pdb holder
+
+Length=120
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.141    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 216720
+
+
+<b>Query=</b> kcz2 q own_pdb reporter
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for 9KC3_A" href="https://www.ncbi.nlm.nih.gov/nucleotide/9KC3_A?report=genbank&log$=nucltop&blast_rank=1&RID=" >9KC3_A </a>q own_pdb holder                                               <a href=#9KC3_A>255</a>     1e-92
+
+
+><a title="Show report for 9KC3_A" href="https://www.ncbi.nlm.nih.gov/nucleotide/9KC3_A?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >9KC3_A</a><a name=9KC3_A></a> q own_pdb holder
+Length=120
+
+ Score = 255 bits (651),  Expect = 1e-92, Method: Compositional matrix adjust.
+ Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  60
+                                                                        
+Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX--------------------  180
+
+Query  61   QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  120
+                                                                        
+Sbjct  181  ------------------------------------------------------------  360
+
+
+
+Lambda      K        H        a         alpha
+   0.329    0.137    0.499    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

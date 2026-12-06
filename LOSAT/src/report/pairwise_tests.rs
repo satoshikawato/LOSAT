@@ -1931,6 +1931,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             query_validity: &[true],
             query_batch_skipped: &[false],
             parsed_subjects: &[],
+            found: FoundRecords::default(),
             subject_sources: &[],
             report: &report,
             database: None,

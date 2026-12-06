@@ -288,7 +288,8 @@ pub fn iteration_cut_before_hits(
         true,
     )
     .is_ok_and(|text| {
-        us_ascii_stream_throws(text.query_id(local_id)) || us_ascii_stream_throws(&text.title)
+        let shown_id = crate::blastinput::fasta_reader::query_id_of(local_id, believed);
+        us_ascii_stream_throws(text.query_id(&shown_id)) || us_ascii_stream_throws(&text.title)
     })
 }
 

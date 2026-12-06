@@ -487,7 +487,6 @@ scope	LOSAT/src/report/query_bioseq.rs	query_index_new	2	1	feature/rg-xt-x72c (X
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	1	feature/rg-xt-x72c (X7-2c, round fixF12c): DroppedHit::refuse calls refuse_id_of_a_held_query for that answer of DroppedReport::hit (c++/src/algo/blast/format/blastxml2_format.cpp:411-416)
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	3	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507); feature/rg-xt-x72c (X7-2c, round fixF12b): DroppedReport::hit reads a reported sequence's own keys (`reported_keys().own`) to tie it to a dropped query whose Seq-loc id it holds in another letter case, whose Seq-id handle NCBI's scope shares, so the report's `Hit` is the catch's (c++/src/objects/seq/seq_id_tree.hpp:767, c++/src/algo/blast/format/blastxml2_format.cpp:411-416; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
-scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
 scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
 scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	

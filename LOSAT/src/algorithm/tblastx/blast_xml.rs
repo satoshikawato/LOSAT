@@ -394,8 +394,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         }
         // The query whose id, title and length the result shows (`XmlShow::label`).
         let label = show.label.unwrap_or(q_idx);
+        let shown_id = queries[label].names().query_id();
         let xml_query = XmlQuery {
-            id: texts[label].query_id(queries[label].local_id.as_bytes()),
+            id: texts[label].query_id(&shown_id),
             title: &texts[label].title,
             len: i32::try_from(queries[label].seq().len())?,
             stats: query_stats(&run.query_stats[q_idx], run.numbers),

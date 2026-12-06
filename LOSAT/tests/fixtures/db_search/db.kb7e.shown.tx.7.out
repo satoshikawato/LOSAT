@@ -1,0 +1,17 @@
+# TBLASTX 2.17.0+
+# Query: AB000001.1 q one
+# Database: tests/db_search/xslice
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+AB000001.1	m_plus	100.000	33	0	0	99	1	1099	1001	2.40e-21	85.4
+AB000001.1	m_plus	100.000	33	0	0	2	100	1002	1100	4.54e-21	84.5
+AB000001.1	m_plus	100.000	33	0	0	100	2	1100	1002	8.57e-21	83.5
+# TBLASTX 2.17.0+
+# Query: AB000001.1 q one
+# Database: tests/db_search/xslice
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+AB000001.1	m_plus	100.000	33	0	0	99	1	1099	1001	2.40e-21	85.4
+AB000001.1	m_plus	100.000	33	0	0	2	100	1002	1100	4.54e-21	84.5
+AB000001.1	m_plus	100.000	33	0	0	100	2	1100	1002	8.57e-21	83.5
+# BLAST processed 2 queries

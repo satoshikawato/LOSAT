@@ -2382,6 +2382,11 @@ pub(crate) enum Unsure {
     /// warning there, whether the loader then serves a sequence or not (review 36 of line RG item
     /// X7-2c, B1, cells `u1.gb.f15`, `u2.lcl.f15`; review 36b, F1). LOSAT does not post it there.
     Utf8(crate::seqdb::VolumeRecord),
+    /// `x_GetOid` keeps this sequence, and whether NCBI's scope takes its Bioseq for the id the
+    /// Seq-id handles that the run holds besides its own decide
+    /// (`seqid::relation::LoadedFind::Unsure`, `common::database::ScopeBioseq::sure`; line RG-KB
+    /// item 12i-c).
+    KeptFind(u32),
     /// After the search: the loads of the dropped query's batch load this sequence, which holds an
     /// id of the Seq-id's handle and is not the one that the loader's lookup gives for it
     /// (`ScopeDatabase::loaded_holder`): the load registers its ids (`RegisterIds`), which
@@ -2465,9 +2470,10 @@ impl ScopeDatabase<'_, '_> {
     /// batches, and both loaders of deltablast's `-show_domain_hits`), LOSAT is unsure where
     /// another sequence holds an id of the id's handle (`other_holder`); `-db`'s loads in a run of
     /// one batch are known after the search alone, which asks them then (`loaded_holder`). LOSAT
-    /// is unsure too where the lookup fails, and where the loader's lookup reads a header that
-    /// posts NCBI's warning of a UTF8String (`Unsure::Utf8`). `Err`: the read of a sequence's
-    /// header fails.
+    /// is unsure too where the lookup fails, where the loader's lookup reads a header that posts
+    /// NCBI's warning of a UTF8String (`Unsure::Utf8`), and where the rest of the run's handles
+    /// decide whether the scope takes the kept sequence for the id (`Unsure::KeptFind`). `Err`:
+    /// the read of a sequence's header fails.
     pub(crate) fn serves(
         &self,
         id: &crate::seqid::ParsedSeqId,
@@ -2529,6 +2535,13 @@ impl ScopeDatabase<'_, '_> {
                 let (_, read) = kept
                     .header
                     .into_bioseq(self.seqdb, kept.ordinal, &loader_id)?;
+                // A `pir` or `prf` accession alone of up to 4 letters then digits whose Bioseq's
+                // line holds that name alone: the rest of the run's handles decide whether the
+                // scope takes the kept sequence for the id (`LoadedFind::Unsure`, line RG-KB
+                // item 12i-c).
+                let Some(read) = read.sure() else {
+                    return Ok(Served::Unsure(Unsure::KeptFind(kept.oid)));
+                };
                 (lookup, (read.bioseq || read.throws).then_some(kept.oid))
             }
         };
@@ -2667,6 +2680,11 @@ impl ScopeDatabase<'_, '_> {
                 );
             }
             Unsure::LookupFails => format!("a {sequence} (the lookup of the id fails)"),
+            // The words of that answer are those of every refusal of it (`UNSURE_FIND`).
+            Unsure::KeptFind(oid) => format!(
+                "the {sequence} {oid}, {}",
+                crate::seqid::relation::UNSURE_FIND
+            ),
             Unsure::OtherBatch(oid) => format!(
                 "the {sequence} {oid}, which holds the id or one that differs from it in letter \
                  case alone, in a run of {batches} query batches (NCBI BLAST+ can take that \

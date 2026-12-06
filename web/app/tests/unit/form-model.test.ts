@@ -14,13 +14,12 @@ import { REFUSAL_ID } from '../../src/ui/refusal';
 function makeDraft() {
   const engine = new FakeEngine();
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: { open: async () => undefined },
     checker: new FakeInputChecker(),
     digest: async () => '0'.repeat(64),
     newToken: () => crypto.randomUUID(),
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const draft = new SearchDraft({
     engine,

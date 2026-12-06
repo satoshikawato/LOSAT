@@ -3275,6 +3275,62 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
     }
 }
 
+/// A dropped query whose Seq-id is a `pir` accession alone of up to 4 letters then digits
+/// (`found_dropped_query`, line RG-KB item 12i-c): `x_GetOid` keeps the sequence of `kb12ic/aA`
+/// (`lcl|AB12|gb||AB12 ^A pir|AB12`), whose Bioseq is that of its local form's line, which holds
+/// the name alone (`gb||AB12`): NCBI's scope takes it for the id or not by the rest of the run's
+/// handles (`LoadedFind::Unsure`), so LOSAT refuses the query (`Unsure::KeptFind`), with one batch
+/// or several, in the words of every refusal of that answer (`UNSURE_FIND`). `kb12ic/aB`
+/// (`pir|AB12` alone) gives its sequence for the id.
+#[test]
+fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
+    let name_alone = open_protein_db("kb12ic/aA");
+    let lookup = name_alone.seqid_lookup().unwrap();
+    let databases = [ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &name_alone,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    }];
+    for several_batches in [false, true] {
+        assert_eq!(
+            databases[0]
+                .serves(&id("pir|AB12|"), LoaderLoads::of_batches(several_batches))
+                .unwrap(),
+            Served::Unsure(Unsure::KeptFind(0))
+        );
+    }
+    for batches in [1, 3] {
+        let refusal = found_dropped_query(&id("pir|AB12|"), None, &databases, batches, "psiblast")
+            .unwrap_err()
+            .to_string();
+        let words = format!(
+            "the query pir|AB12| has the Seq-id of the database sequence 0, {}: ",
+            crate::seqid::relation::UNSURE_FIND
+        );
+        assert!(refusal.starts_with(&words), "{refusal}");
+        assert!(
+            refusal.ends_with("not supported by LOSAT's psiblast"),
+            "{refusal}"
+        );
+    }
+    let own = open_protein_db("kb12ic/aB");
+    let lookup = own.seqid_lookup().unwrap();
+    let databases = [ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &own,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    }];
+    assert_eq!(
+        found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
+            .map_err(|error| error.to_string()),
+        Ok(Some((0, 0)))
+    );
+}
+
 /// A dropped query whose id a database sequence holds in another letter case alone
 /// (`found_dropped_query` with `batches`, line RG item X7-2c, round fixF12): with one searched
 /// batch the query is not found (`Ok(None)`: the report shows it by its Seq-loc id, the catch's

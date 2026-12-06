@@ -3997,6 +3997,7 @@ impl<'a> HeaderReader<'a> {
         ordinal: u32,
     ) -> crate::report::db_subject::ScopeResolution {
         use crate::report::db_subject::{FoundInstead, GivenBuild, ScopeResolution};
+        use crate::seqid::relation::LoadedFind;
         let giim = matches!(subject.alignment_id(), crate::seqid::ParsedSeqId::Giim(_));
         let mut resolution = ScopeResolution::default();
         if giim && !self.db.is_version5() {
@@ -4069,15 +4070,20 @@ impl<'a> HeaderReader<'a> {
                             // prefetch off its formats catch the throw with that sequence's
                             // length (`given_length`); where the line it builds the Bioseq of
                             // holds the id, it is a holder; else the scope gets no Bioseq for
-                            // the id (`GivenBuild::Null`). A header that does not read stays
-                            // `Unread`.
+                            // the id (`GivenBuild::Null`), or one that the rest of the run's
+                            // handles decide (`GivenBuild::Unsure`, refused). A header that does
+                            // not read stays `Unread`.
                             resolution.gives_build = match other_bioseq(&set, other, subject) {
                                 Some(read) if read.throws => match self.given_length(other) {
                                     Ok(length) => GivenBuild::Throws(length),
                                     Err(error) => return failed(resolution, error),
                                 },
-                                Some(read) if read.bioseq => GivenBuild::Bioseq,
-                                Some(_) | None => GivenBuild::Null,
+                                Some(read) => match read.bioseq {
+                                    LoadedFind::Found => GivenBuild::Bioseq,
+                                    LoadedFind::NotFound => GivenBuild::Null,
+                                    LoadedFind::Unsure => GivenBuild::Unsure,
+                                },
+                                None => GivenBuild::Null,
                             };
                         }
                         Some(FoundInstead::Sequence(sequence))
@@ -13875,9 +13881,12 @@ pub(crate) fn defline_set_taxids(set: &crate::seqid::DeflineSet) -> Vec<i32> {
 }
 
 /// What NCBI's scope gets by the Seq-align id of a database sequence with parsed Seq-ids
-/// ([`scope_bioseq`]).
+/// ([`scope_bioseq`]). `Gets` answers whether it gets the Bioseq of `blob`: the three-way
+/// `seqid::relation::LoadedFind` of a sequence's load ([`kept_bioseq`], [`other_bioseq`]), whose
+/// `Unsure` every reader matches (refused, line RG-KB item 12i-c), and `bool` once that is
+/// refused ([`ScopeBioseq::sure`], [`scope_bioseq`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScopeBioseq {
+pub(crate) struct ScopeBioseq<Gets = bool> {
     /// The sequence, by ordinal id, whose blob NCBI's data loader reads for the id: the subject's
     /// own where the lookup gives it first (or the same record), another sequence that the lookup
     /// gives first where `x_GetOid` keeps it (one of its ids compares equal to the Seq-align id,
@@ -13888,8 +13897,12 @@ pub(crate) struct ScopeBioseq {
     /// `GetBioseqNoData`'s filter keeps holds the Seq-align id (the Bioseq's ids are that
     /// line's): the subject's own line an id that compares equal to it
     /// (`ParsedSubject::bioseq_holds_alignment_id`), another sequence's an id by whose handle the
-    /// scope finds it (`seqid::relation::scope_finds`, `kept_bioseq`). Else a null handle.
-    pub(crate) bioseq: bool,
+    /// scope finds it (`seqid::relation::loaded_find`, `kept_bioseq`). Else a null handle. Of a
+    /// load, a third answer: the one or the other by the Seq-id handles that the run holds
+    /// besides that sequence's own, which LOSAT does not know (`LoadedFind::Unsure`: a `pir` or
+    /// `prf` accession alone of up to 4 letters then digits and a line that holds that name
+    /// alone).
+    pub(crate) bioseq: Gets,
     /// Whether `GetBioseqNoData`'s filter keeps no definition line of `blob` (no line holds an id
     /// that `s_SeqDB_SeqIdIn` takes for the Seq-align id or its local form): it throws a
     /// `CSeqDBException` (`oid headers do not contain target gi/seq_id`) before the taxonomy of
@@ -13910,6 +13923,25 @@ impl ScopeBioseq {
     }
 }
 
+impl ScopeBioseq<crate::seqid::relation::LoadedFind> {
+    /// The read with the answer whether the scope gets the Bioseq; `None` where the rest of the
+    /// run's handles decide it (`LoadedFind::Unsure`), which the caller refuses
+    /// (`seqid::relation::UNSURE_FIND`).
+    pub(crate) fn sure(self) -> Option<ScopeBioseq> {
+        use crate::seqid::relation::LoadedFind;
+        let bioseq = match self.bioseq {
+            LoadedFind::Found => true,
+            LoadedFind::NotFound => false,
+            LoadedFind::Unsure => return None,
+        };
+        Some(ScopeBioseq {
+            blob: self.blob,
+            bioseq,
+            throws: self.throws,
+        })
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1340-1372 and
 // 1437-1439
 // NCBI's scope gets a Seq-align id's Bioseq from the data loader (`x_GetOid`, cited at
@@ -13926,7 +13958,9 @@ impl ScopeBioseq {
 /// giim id, which NCBI's handles never take again, reads its own blob and gets no Bioseq): the one
 /// producer of psiblast's PSSM reads (`ListedTitles::pssm_reads`) and of the prefetch's handles
 /// ([`prefetch_gets_no_bioseq`], [`prefetch_reads`]). A subject whose definition line the
-/// formatters do not find (`unfetchable`) is read by the scope as any other.
+/// formatters do not find (`unfetchable`) is read by the scope as any other. LOSAT's refusal where
+/// the scope gets another sequence's Bioseq or not by the rest of the run's handles
+/// (`LoadedFind::Unsure`, [`ScopeBioseq::sure`]), so that every caller reads a sure answer.
 pub(crate) fn scope_bioseq(
     db: &SeqDb,
     ordinal: u32,
@@ -13944,7 +13978,16 @@ pub(crate) fn scope_bioseq(
             let set = db
                 .defline_set(other.ordinal())
                 .map_err(|error| database_error(error, program))?;
-            Ok(other_bioseq(&set, other.ordinal(), subject).unwrap_or(none))
+            match other_bioseq(&set, other.ordinal(), subject) {
+                None => Ok(none),
+                Some(read) => read.sure().ok_or_else(|| {
+                    parsed_refusal(
+                        db.oid(ordinal),
+                        &subject.scope_unsure_reason(*other),
+                        program,
+                    )
+                }),
+            }
         }
         Some(FoundInstead::Nothing | FoundInstead::ThrowsOnId(_) | FoundInstead::Failed(_)) => {
             Ok(none)
@@ -13970,12 +14013,13 @@ pub(crate) fn scope_bioseq(
 }
 
 /// [`scope_bioseq`] of the sequence `other`, of the definition lines `set`, that the lookup of
-/// the Seq-align id of `subject` gives first: `None` where `x_GetOid` does not keep it.
+/// the Seq-align id of `subject` gives first ([`kept_bioseq`]): `None` where `x_GetOid` does not
+/// keep it.
 pub(crate) fn other_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
     subject: &crate::report::db_subject::ParsedSubject,
-) -> Option<ScopeBioseq> {
+) -> Option<ScopeBioseq<crate::seqid::relation::LoadedFind>> {
     let id = subject.loader_id();
     loader_keeps(set, &id).then(|| kept_bioseq(set, other, &id))
 }
@@ -13983,13 +14027,15 @@ pub(crate) fn other_bioseq(
 /// [`ScopeBioseq`] of the sequence `other`, of the definition lines `set`, that `x_GetOid` keeps
 /// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
 /// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds an id
-/// by whose handle the scope finds `id` (`seqid::relation::scope_finds`); `GetBioseqNoData`
-/// throws where no line holds `id` or its local form.
+/// by whose handle the scope finds `id`, with the handles of every id of `set`, which the load
+/// registers (`seqid::relation::loaded_find`; `LoadedFind::Unsure` where the rest of the run's
+/// handles decide, which every reader matches); `GetBioseqNoData` throws where no line holds `id`
+/// or its local form.
 fn kept_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
     id: &crate::seqid::ParsedSeqId,
-) -> ScopeBioseq {
+) -> ScopeBioseq<crate::seqid::relation::LoadedFind> {
     let kept = set.bioseq_defline(id);
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481 and 3552-3572
@@ -13998,13 +14044,11 @@ fn kept_bioseq(
     // chain compares equal to `pdb|1ABC|AB`, but a PDB handle matches only those of its own
     // molecule and chain, so the Bioseq of `pdb|1ABC|AB` is not found for it and NCBI writes no
     // sequence (`Unknown`, "no longer exists in database"; line RG-KB item 12i).
+    use crate::seqid::relation::LoadedFind;
     ScopeBioseq {
         blob: Some(other),
-        bioseq: kept.is_some_and(|line| {
-            set.deflines[line]
-                .ids
-                .iter()
-                .any(|held| crate::seqid::relation::scope_finds(held, id))
+        bioseq: kept.map_or(LoadedFind::NotFound, |line| {
+            crate::seqid::relation::loaded_find(&set.deflines[line].ids, || set.ids(), id)
         }),
         throws: kept.is_none(),
     }
@@ -14089,8 +14133,11 @@ pub(crate) struct KeptOid {
 #[derive(Debug)]
 pub(crate) enum KeptHeader {
     /// Parsed Seq-ids: its definition lines, and what the scope gets of its load for the handle's
-    /// Seq-id ([`kept_bioseq`]).
-    Parsed(crate::seqid::DeflineSet, ScopeBioseq),
+    /// Seq-id ([`kept_bioseq`], whose `LoadedFind::Unsure` each caller refuses).
+    Parsed(
+        crate::seqid::DeflineSet,
+        ScopeBioseq<crate::seqid::relation::LoadedFind>,
+    ),
     /// No parsed Seq-ids (`gnl|BL_ORD_ID|n`): its definition lines.
     Ordinal(Vec<crate::seqdb::OrdinalDefline>),
 }
@@ -14107,14 +14154,21 @@ impl KeptHeader {
     /// item 12i-b; rows `db.dlz.pbo.*`). The one reader of that Bioseq for the loader's callers:
     /// deltablast's domain loader for a subject with parsed Seq-ids
     /// (`ListedTitles::loader_shown`) and the dropped query's find
-    /// (`report::query_bioseq::ScopeDatabase::serves`). `Err`: the read of the ordinal header's
-    /// set fails.
+    /// (`report::query_bioseq::ScopeDatabase::serves`), each of which refuses the answer that
+    /// the rest of the run's handles decide (`LoadedFind::Unsure`, line RG-KB item 12i-c).
+    /// `Err`: the read of the ordinal header's set fails.
     pub(crate) fn into_bioseq(
         self,
         db: &SeqDb,
         ordinal: u32,
         loader_id: &crate::seqid::ParsedSeqId,
-    ) -> Result<(crate::seqid::DeflineSet, ScopeBioseq), SeqDbError> {
+    ) -> Result<
+        (
+            crate::seqid::DeflineSet,
+            ScopeBioseq<crate::seqid::relation::LoadedFind>,
+        ),
+        SeqDbError,
+    > {
         match self {
             KeptHeader::Parsed(set, read) => Ok((set, read)),
             KeptHeader::Ordinal(_) => {

@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "g5",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "g5.faa",
+  "number-of-letters": 37,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T22:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 381,
+  "bytes-to-cache": 128,
+  "files": [
+    "g5.phr",
+    "g5.pin",
+    "g5.pog",
+    "g5.psd",
+    "g5.psi",
+    "g5.psq"
+  ]
+}

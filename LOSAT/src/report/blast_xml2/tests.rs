@@ -2406,7 +2406,7 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
 
 #[test]
 fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
-    // The stack rebuilt from the bytes (`json::written_stack`): the members and the variant closed
+    // The stack rebuilt from the bytes (`json::WrittenScan`): the members and the variant closed
     // before the value leave no frame, a string's quote, colon and brackets open none, and nested
     // containers give a container and an element frame each.
     let mut out = Vec::new();
@@ -2441,4 +2441,54 @@ fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
         thrown.exception().text(),
         b"line 13: invalid double: infinite ( at Doc.lists.[].[].[].[].value)"
     );
+}
+
+/// The stack that the scanning encoder rebuilds from the bytes it hands on
+/// (`JsonEncoder::scanning`, `json::WrittenScan`), each byte handed on by itself (so the bytes are
+/// split at every place: inside a string, between an escape and its byte, between a key's quote
+/// and its colon), is the one rebuilt from all the bytes at the throw: the same throw (its
+/// position, line and frames), after bytes that precede the document.
+#[test]
+fn the_json_streams_stack_is_rebuilt_from_bytes_handed_on_one_at_a_time() {
+    let steps: &[fn(&mut JsonEncoder<'_>)] = &[
+        |enc| enc.begin_document("Doc"),
+        |enc| enc.begin_sequence("Doc"),
+        |enc| enc.member("done-list", 0),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.visible_str(b"a\\\": [{x"),
+        |enc| enc.end_list(),
+        |enc| enc.end_member(),
+        |enc| enc.member("done-choice", 1),
+        |enc| enc.variant("Choice", "inner", 0),
+        |enc| enc.int(1),
+        |enc| enc.end_variant(),
+        |enc| enc.end_member(),
+        |enc| enc.member("lists", 2),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.int(0),
+        |enc| enc.element(),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.begin_sequence("Item"),
+        |enc| enc.member("value", 0),
+        |enc| enc.real(f64::INFINITY),
+    ];
+    let mut whole = b"before\n".to_vec();
+    let mut enc = JsonEncoder::new(&mut whole);
+    for step in steps {
+        step(&mut enc);
+    }
+    let want = enc.take_thrown().expect("the stream threw");
+    assert_eq!(want.trace, "Doc.lists.E.E.value");
+    let mut out = b"before\n".to_vec();
+    let mut enc = JsonEncoder::scanning(&mut out);
+    for step in steps {
+        step(&mut enc);
+        while !enc.held().is_empty() {
+            enc.drop_held(1);
+        }
+    }
+    assert_eq!(enc.take_thrown(), Some(want));
 }

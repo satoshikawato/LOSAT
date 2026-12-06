@@ -70,7 +70,7 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::row_extent;
-use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
+use crate::report::tabular_seqalign::GeneticCodes;
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
@@ -231,9 +231,8 @@ struct StaleQuery {
 struct HeldHit<'n> {
     names: Cow<'n, SubjectNames>,
     slen: i32,
-    /// Each HSP with the range of its edit operations in `ops`.
-    hsps: Vec<(OwnedHsp, Range<usize>)>,
-    ops: Vec<GapEditOp>,
+    /// The range of its HSPs in its query's `HitData::hsps`.
+    hsps: Range<usize>,
     /// The exception that the HSP after `hsps` raised (`CaughtException`), raised again where
     /// the report writes that HSP; the query's later hits are not made.
     thrown: Option<crate::ncbi_exception::NcbiException>,
@@ -250,7 +249,6 @@ impl HeldHit<'_> {
             names: Cow::Owned(self.names.into_owned()),
             slen: self.slen,
             hsps: self.hsps,
-            ops: self.ops,
             thrown: self.thrown,
             load_lines: self.load_lines,
             tax_note: self.tax_note,
@@ -262,6 +260,28 @@ impl HeldHit<'_> {
     /// ends there (`HspMaker::fill_hits`).
     fn throws(&self) -> bool {
         self.thrown.is_some() || self.names.lookup_throws.is_some()
+    }
+}
+
+/// What the `Hit`s of one query's report hold (`HspMaker::fill_hits`), in three buffers for all of
+/// them: no buffer of its own per `Hit` or per row. A report written at once (`write_held`) hands
+/// them back emptied (`Document::hit_data`), so that the next query's `Hit`s reuse them.
+#[derive(Default)]
+struct HitData {
+    hsps: Vec<OwnedHsp>,
+    /// The edit operations of the HSPs (`OwnedHsp::ops`).
+    ops: Vec<GapEditOp>,
+    /// The letters of the HSPs' rows (`OwnedHsp::qrow`, `OwnedHsp::srow`).
+    rows: Vec<u8>,
+}
+
+impl HitData {
+    /// The buffers emptied, their room kept.
+    fn cleared(mut self) -> Self {
+        self.hsps.clear();
+        self.ops.clear();
+        self.rows.clear();
+        self
     }
 }
 
@@ -280,6 +300,8 @@ struct HeldIter<'n> {
     masks: Vec<QueryMask>,
     result: ResultSet,
     hits: Vec<HeldHit<'n>>,
+    /// The HSPs and rows of `hits`.
+    data: HitData,
 }
 
 /// Static parameters captured from object 1 that stay fixed for every object of the archive
@@ -391,6 +413,8 @@ pub(super) struct Document {
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
+    /// The buffers of the `Hit`s of the query written now (`HitData`), kept from query to query.
+    hit_data: HitData,
 }
 
 /// Inputs to open a structured document at object 1.
@@ -639,6 +663,7 @@ impl Document {
             added_query_counts: Vec::new(),
             held_iters: Vec::new(),
             buf,
+            hit_data: HitData::default(),
         })
     }
 
@@ -924,6 +949,7 @@ impl Document {
             letters: LetterCache::new(inputs.formats()),
             map_bufs: MapBuffers::default(),
             made,
+            scratch: HitData::default(),
         };
         let mut tax_printer = taxdb_notes.printer();
         let holds_back = self.writer.holds_back();
@@ -961,6 +987,7 @@ impl Document {
                             diag,
                         )?;
                     }
+                    let mut data = HitData::default();
                     let hits = maker.fill_hits(
                         groups,
                         q_idx,
@@ -968,6 +995,7 @@ impl Document {
                         &mut tax_printer,
                         None,
                         false,
+                        &mut data,
                     )?;
                     self.held_iters.push(HeldIter {
                         seq_id: q_stale.seq_id.clone(),
@@ -979,11 +1007,13 @@ impl Document {
                         masks: q_masks,
                         result,
                         hits: hits.into_iter().map(HeldHit::into_owned).collect(),
+                        data,
                     });
                     continue;
                 }
                 let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
                 self.head.report_data()?;
+                let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
                     groups,
                     q_idx,
@@ -991,6 +1021,7 @@ impl Document {
                     &mut tax_printer,
                     Some(&mut first_load),
                     conflicted,
+                    &mut data,
                 )?;
                 let iter = HeldIter {
                     seq_id: q_stale.seq_id.clone(),
@@ -1002,13 +1033,14 @@ impl Document {
                     masks: q_masks,
                     result,
                     hits,
+                    data,
                 };
                 let place = HeldPlace {
                     joins_held: false,
                     conflicted,
                 };
                 let run = self.head.xml_run();
-                write_held(
+                self.hit_data = write_held(
                     iter,
                     place,
                     &run,
@@ -1148,6 +1180,7 @@ impl Document {
                     // An Error object's result has no alignments: the trim keeps its empty set.
                     result: ResultSet::Searched,
                     hits: Vec::new(),
+                    data: HitData::default(),
                 });
                 continue;
             }
@@ -1397,7 +1430,7 @@ struct HeldPlace {
 /// NCBI's object stream has written of the report after each `Hit` goes to `output` at once
 /// (`HitSink::drain`), so that the report's bytes are not held whole; a report whose making threw
 /// (`HeldHit::throws`: NCBI writes nothing of it) is decided before its first byte and written
-/// whole.
+/// whole. Returns the buffers of its `Hit`s emptied (`HitData::cleared`), for the next query's.
 fn write_held(
     iter: HeldIter<'_>,
     place: HeldPlace,
@@ -1406,7 +1439,7 @@ fn write_held(
     buf: &mut Vec<u8>,
     output: &mut Output<'_>,
     diag: &mut Diag,
-) -> Result<()> {
+) -> Result<HitData> {
     let conflicted = place.conflicted;
     let HeldIter {
         id,
@@ -1417,6 +1450,7 @@ fn write_held(
         masks,
         result,
         mut hits,
+        data,
         ..
     } = iter;
     let xml_query = XmlQuery {
@@ -1463,8 +1497,8 @@ fn write_held(
                 hit.unloaded = true;
             }
             sink.hit(&hit, |hsp_sink| {
-                for (owned, ops) in &h.hsps {
-                    hsp_sink.hsp(&owned.as_xml_hsp(&h.ops[ops.clone()]))?;
+                for owned in &data.hsps[h.hsps.clone()] {
+                    hsp_sink.hsp(&owned.as_xml_hsp(&data))?;
                 }
                 match &h.thrown {
                     Some(exception) => Err(CaughtException(exception.clone()).into()),
@@ -1491,7 +1525,8 @@ fn write_held(
         hit_posts.caught(post);
     }
     hit_posts.document(doc_posts);
-    flush_report_end(buf, &hit_posts, 0, serial_end, &mut carry, output, diag)
+    flush_report_end(buf, &hit_posts, 0, serial_end, &mut carry, output, diag)?;
+    Ok(data.cleared())
 }
 
 /// Converts archive `MaskRange` values into `QueryMask` records (each of its frame: 0 for a
@@ -1658,6 +1693,8 @@ struct HspMaker<'p, 'b, 'r> {
     letters: LetterCache<'r>,
     map_bufs: MapBuffers,
     made: MadeMaps,
+    /// The rows and edit operations of the HSP that `write_group_hsps` writes.
+    scratch: HitData,
 }
 
 impl<'r> HspMaker<'_, '_, 'r> {
@@ -1733,9 +1770,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
         taxonomy: &mut TaxdbPrinter<'_>,
         mut first_load: Option<&mut Option<&SeqDb>>,
         conflicted: bool,
+        data: &mut HitData,
     ) -> Result<Vec<HeldHit<'n>>> {
         let mut hits = Vec::with_capacity(groups.len());
-        let mut ops = Vec::new();
         for (src_idx, aligns, own) in groups {
             let source = object.subjects.sources.get(*src_idx);
             let own = own_sources(own, &object.subjects.sources, object.lengths);
@@ -1755,11 +1792,11 @@ impl<'r> HspMaker<'_, '_, 'r> {
             taxonomy.at_names(&names, &mut tax_note)?;
             let lookup_throws = names.lookup_throws.is_some();
             let reads = !names.unloaded && !lookup_throws && !conflicted;
+            let start = data.hsps.len();
             let mut hit = HeldHit {
                 names,
                 slen,
-                hsps: Vec::new(),
-                ops: Vec::new(),
+                hsps: start..start,
                 thrown: None,
                 load_lines,
                 tax_note,
@@ -1773,7 +1810,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
                     object.na(self.scope, q_idx, *src_idx),
                     &own,
                     &mut hit,
-                    &mut ops,
+                    data,
                 )?;
             }
             let ends = hit.throws();
@@ -1785,8 +1822,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         Ok(hits)
     }
 
-    /// Collects the HSPs of one subject group into `hit` (`HeldHit::hsps`, their edit operations
-    /// in `HeldHit::ops`, made in `ops`), up to the one whose letters raise NCBI's exception that
+    /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of `hit`),
+    /// up to the one whose letters raise NCBI's exception that
     /// the report catches (`CaughtException`, kept as `HeldHit::thrown`); of the subject `source`
     /// (`na`, and `HeldHit::slen`: `group_hsp`; a Seq-align of `own` of its own subject and its
     /// declared length), or with `None` (a Bioseq that NCBI's scope does not get,
@@ -1799,41 +1836,42 @@ impl<'r> HspMaker<'_, '_, 'r> {
         na: [bool; 2],
         own: &[(usize, &SubjectSource, i32)],
         hit: &mut HeldHit<'_>,
-        ops: &mut Vec<GapEditOp>,
+        data: &mut HitData,
     ) -> Result<()> {
-        hit.hsps.reserve(aligns.len());
         let Some(source) = source else {
             for align in aligns {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
-                hit.hsps.push((
-                    OwnedHsp::unaligned(HspScores {
-                        score: raw_score,
-                        bit_score: scores.bit_score,
-                        evalue: scores.evalue,
-                        alignment_identities: scores.int_num_ident().map_err(read_stop)?,
-                    }),
-                    0..0,
-                ));
+                data.hsps.push(OwnedHsp::unaligned(HspScores {
+                    score: raw_score,
+                    bit_score: scores.bit_score,
+                    evalue: scores.evalue,
+                    alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+                }));
+                hit.hsps.end = data.hsps.len();
             }
             return Ok(());
         };
         for (at, align) in aligns.iter().enumerate() {
-            ops.clear();
+            let (rows, ops) = (data.rows.len(), data.ops.len());
             let (source, slen) = own_source(own, at).unwrap_or((source, hit.slen));
-            match self.group_hsp(align, q_idx, source, na, slen, ops) {
+            match self.group_hsp(align, q_idx, source, na, slen, data) {
                 Ok(hsp) => {
-                    let start = hit.ops.len();
-                    hit.ops.extend_from_slice(ops);
-                    hit.hsps.push((hsp, start..hit.ops.len()));
+                    data.hsps.push(hsp);
+                    hit.hsps.end = data.hsps.len();
                 }
-                Err(error) => match error.downcast::<CaughtException>() {
-                    Ok(CaughtException(exception)) => {
-                        hit.thrown = Some(exception);
-                        return Ok(());
+                Err(error) => {
+                    // What the HSP that threw made is not kept.
+                    data.rows.truncate(rows);
+                    data.ops.truncate(ops);
+                    match error.downcast::<CaughtException>() {
+                        Ok(CaughtException(exception)) => {
+                            hit.thrown = Some(exception);
+                            return Ok(());
+                        }
+                        Err(error) => return Err(error),
                     }
-                    Err(error) => return Err(error),
-                },
+                }
             }
         }
         Ok(())
@@ -1869,12 +1907,15 @@ impl<'r> HspMaker<'_, '_, 'r> {
             }
             return Ok(());
         };
-        let mut ops = Vec::new();
+        // Each HSP's rows and edit operations in one store, emptied for the next.
+        let mut data = std::mem::take(&mut self.scratch);
         for (at, align) in aligns.iter().enumerate() {
+            data = data.cleared();
             let (source, slen) = own_source(own, at).unwrap_or((source, slen));
-            let hsp = self.group_hsp(align, q_idx, source, na, slen, &mut ops)?;
-            hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
+            let hsp = self.group_hsp(align, q_idx, source, na, slen, &mut data)?;
+            hsp_sink.hsp(&hsp.as_xml_hsp(&data))?;
         }
+        self.scratch = data;
         Ok(())
     }
 
@@ -1884,7 +1925,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
     /// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
     /// report (`letter_failure`). `na`: whether the query and the subject are nucleotide
     /// sequences (`IsNa`); `slen`: the subject's length that its `Hit` read (`hit_subject`), the
-    /// declared one where no map was made then.
+    /// declared one where no map was made then. Its rows' letters and edit operations go to
+    /// `data` (`HitData::rows`, `HitData::ops`).
     fn group_hsp(
         &mut self,
         align: &ReadAlign<'r>,
@@ -1892,7 +1934,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         source: &SubjectSource,
         na: [bool; 2],
         slen: i32,
-        ops: &mut Vec<GapEditOp>,
+        data: &mut HitData,
     ) -> Result<OwnedHsp> {
         let both_na = na[0] && na[1];
         let scores = align.scores().map_err(read_stop)?;
@@ -1980,15 +2022,22 @@ impl<'r> HspMaker<'_, '_, 'r> {
             evalue: scores.evalue,
             alignment_identities: scores.int_num_ident().map_err(read_stop)?,
         };
-        ops.clear();
+        // `GetWholeAlnSeqString` of the query row, then of the subject row.
+        let mut row_into = |row: usize| {
+            let start = data.rows.len();
+            aln.aln_letters_into(row, &row_letters, &mut data.rows)
+                .map(|()| start..data.rows.len())
+                .map_err(|error| row_string_end(&error, row, &self.codes))
+        };
+        let qrow = row_into(0)?;
+        let srow = row_into(1)?;
         let mut hsp = build_xml_hsp(
             &ds,
             &aln,
             scores,
             both_na && !translated,
-            &row_letters,
-            &self.codes,
-            (align.variant() != "dendiag").then_some(ops),
+            [qrow, srow],
+            (align.variant() != "dendiag").then_some(&mut data.ops),
         )?;
         if translated {
             hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
@@ -1997,7 +2046,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
     }
 }
 
-/// Owned row buffers + scalar fields of one `XmlHsp`.
+/// The fields of one `XmlHsp`, its rows and edit operations at ranges of its `HitData`.
 struct OwnedHsp {
     score: i32,
     bit_score: f64,
@@ -2009,9 +2058,12 @@ struct OwnedHsp {
     query_frame: i32,
     hit_frame: i32,
     framed: [bool; 2],
-    qrow: Vec<u8>,
-    srow: Vec<u8>,
-    has_ops: bool,
+    /// The letters of the query row in `HitData::rows`.
+    qrow: Range<usize>,
+    /// The letters of the subject row in `HitData::rows`.
+    srow: Range<usize>,
+    /// Its edit operations in `HitData::ops`; `None` where it writes none (`XmlHsp::ops`).
+    ops: Option<Range<usize>>,
     query_first: i32,
     query_step: i32,
     blastn: bool,
@@ -2034,9 +2086,9 @@ impl OwnedHsp {
             query_frame: 0,
             hit_frame: 0,
             framed: [false, false],
-            qrow: Vec::new(),
-            srow: Vec::new(),
-            has_ops: false,
+            qrow: 0..0,
+            srow: 0..0,
+            ops: None,
             query_first: 0,
             query_step: 1,
             blastn: false,
@@ -2081,7 +2133,7 @@ impl OwnedHsp {
         }
     }
 
-    fn as_xml_hsp<'a>(&'a self, ops: &'a [GapEditOp]) -> XmlHsp<'a> {
+    fn as_xml_hsp<'a>(&'a self, data: &'a HitData) -> XmlHsp<'a> {
         XmlHsp {
             score: self.score,
             bit_score: self.bit_score,
@@ -2093,9 +2145,9 @@ impl OwnedHsp {
             query_frame: self.query_frame,
             hit_frame: self.hit_frame,
             framed: self.framed,
-            qrow: &self.qrow,
-            srow: &self.srow,
-            ops: self.has_ops.then_some(ops),
+            qrow: &data.rows[self.qrow.clone()],
+            srow: &data.rows[self.srow.clone()],
+            ops: self.ops.clone().map(|ops| &data.ops[ops]),
             query_first: self.query_first,
             query_step: self.query_step,
             blastn: self.blastn,
@@ -2113,9 +2165,10 @@ struct HspScores {
     alignment_identities: i32,
 }
 
-/// Builds one `OwnedHsp` from `PairDenseg`, applying NCBI's XML reverse rule (`first_minus`);
-/// with `ops` (an empty buffer; `None` for a Dense-diag, which writes no edit operations) the
-/// Dense-seg's edit operations.
+/// Builds one `OwnedHsp` from `PairDenseg`, applying NCBI's XML reverse rule (`first_minus`), of
+/// the rows whose letters are at `rows` (query, subject: `OwnedHsp::qrow`, `srow`); with `ops`
+/// (`None` for a Dense-diag, which writes no edit operations) the Dense-seg's edit operations,
+/// added to it (`OwnedHsp::ops`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:213-241
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:198-235
 fn build_xml_hsp(
@@ -2123,8 +2176,7 @@ fn build_xml_hsp(
     aln: &AlnMap<'_>,
     scores: HspScores,
     blastn: bool,
-    letters: &RowLetters<'_>,
-    codes: &GeneticCodes,
+    rows: [Range<usize>; 2],
     ops: Option<&mut Vec<GapEditOp>>,
 ) -> Result<OwnedHsp> {
     let HspScores {
@@ -2133,14 +2185,7 @@ fn build_xml_hsp(
         evalue,
         alignment_identities,
     } = scores;
-    let qrow = aln
-        .whole_aln_seq_string(0, 0, letters)
-        .map(|s| s.buffer)
-        .map_err(|error| row_string_end(&error, 0, codes))?;
-    let srow = aln
-        .whole_aln_seq_string(1, 0, letters)
-        .map(|s| s.buffer)
-        .map_err(|error| row_string_end(&error, 1, codes))?;
+    let [qrow, srow] = rows;
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
@@ -2165,23 +2210,14 @@ fn build_xml_hsp(
         (0, 0)
     };
 
-    let has_ops = ops.is_some();
-    if let Some(ops) = ops {
-        let segs = ds.lens.len();
-        for idx in 0..segs {
-            let seg = if ds.first_minus { segs - 1 - idx } else { idx };
-            let len = ds.lens[seg];
-            let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
-                (true, true) => GapEditOp::Sub(len),
-                (false, true) => GapEditOp::Del(len),
-                (true, false) => GapEditOp::Ins(len),
-                (false, false) => {
-                    return Err(refused("a Dense-seg segment without letters in either row"));
-                }
-            };
-            ops.push(op);
+    let ops = match ops {
+        None => None,
+        Some(ops) => {
+            let start = ops.len();
+            push_edit_ops(ds, ops)?;
+            Some(start..ops.len())
         }
-    }
+    };
 
     Ok(OwnedHsp {
         score,
@@ -2196,12 +2232,32 @@ fn build_xml_hsp(
         framed: [false, false],
         qrow,
         srow,
-        has_ops,
+        ops,
         query_first: aln.seq_start(0) as i32,
         query_step: 1,
         blastn,
         alignment_identities,
     })
+}
+
+/// The edit operations of the Dense-seg `ds` (in the order of NCBI's XML reverse rule,
+/// `first_minus`), added to `ops`.
+fn push_edit_ops(ds: &PairDenseg, ops: &mut Vec<GapEditOp>) -> Result<()> {
+    let segs = ds.lens.len();
+    for idx in 0..segs {
+        let seg = if ds.first_minus { segs - 1 - idx } else { idx };
+        let len = ds.lens[seg];
+        let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
+            (true, true) => GapEditOp::Sub(len),
+            (false, true) => GapEditOp::Del(len),
+            (true, false) => GapEditOp::Ins(len),
+            (false, false) => {
+                return Err(refused("a Dense-seg segment without letters in either row"));
+            }
+        };
+        ops.push(op);
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904

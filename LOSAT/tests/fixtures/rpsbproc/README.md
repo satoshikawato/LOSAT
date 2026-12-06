@@ -452,3 +452,10 @@ value of another kind ends the run with exit status 3 and NCBI's invalid choice 
   28 convert to the byte 0xff, and the `DefLine` ends the run.
 - `defline_int_gap.asn`: an `int` `DefLine` on a query whose `seq-data` is `gap`: rpsbproc converts `gap` data to no
   residues without an error, so the `DefLine` ends the run (without such an error, LOSAT refuses a `gap` query).
+- `defline_int_before_descr_null.asn`: the descriptors are a title, a `source` whose organism gives a taxon id, a
+  `CFastaReader` object with an `int` `DefLine`, then `NULL`. rpsbproc reads every descriptor of a local-id query in
+  order for its `DefLine`, and the `int` one ends the run before the `NULL`.
+- `refuse_descr_null_before_defline_int.asn` and `refuse_descr_null_before_taxid_local.asn` (`refused/`): the query of
+  `defline_int_before_descr_null.asn` with the `NULL` before the `CFastaReader` object, and without the `source`
+  (rpsbproc's search for a taxon id reaches the `NULL` before the `DefLine`). NCBI stops on the `NULL` with a NULL
+  pointer stack trace (refused by LOSAT).

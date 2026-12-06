@@ -96,7 +96,7 @@ fn exception(stop: Stop) -> (&'static str, u32, &'static str, String) {
 /// `NULL` pointers in the archive's grammar): rpsbproc's own cases, not NCBI's writer's layout.
 /// (The whole `fixtures/rpsbproc/root/` directory holds synthetic root/bad-char/syntax-error
 /// inputs for rpsbproc and is skipped below alongside `arch/bad`.)
-const EDITED: [&str; 21] = [
+const EDITED: [&str; 24] = [
     "fixtures/rpsbproc/arch/q_nodata.asn",
     "fixtures/rpsbproc/arch/mfirst_delta.asn",
     "fixtures/rpsbproc/arch/first_level_type_prefixes.asn",
@@ -118,6 +118,9 @@ const EDITED: [&str; 21] = [
     "fixtures/rpsbproc/arch/refuse_field_null.asn",
     "fixtures/rpsbproc/arch/refuse_descr_null_before_taxid.asn",
     "fixtures/rpsbproc/arch/refuse_descr_null_before_title.asn",
+    "fixtures/rpsbproc/arch/defline_int_before_descr_null.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_defline_int.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_taxid_local.asn",
 ];
 
 /// The archives of blast_formatter's rows that are broken or edited by hand on purpose

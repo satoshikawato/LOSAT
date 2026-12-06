@@ -8130,6 +8130,234 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(!records_find_each_other([Some(&emb_y), None].into_iter()));
 }
 
+// Line DBID s7dl (the Owner's P4 kind K2 of 2026-12-06): a run whose `-subject` records find no
+// other (`records_find_each_other`) and whose archive lists each as itself keeps none of its
+// calls' reads (`reads_refusable` false, blastp's `RunRecords::refusable`), which no refusal could
+// need. Over the records of the refusal tests above and accessions with a version alone (each
+// record, pair and, of a few, triple): every refusal of `refuse_weak_reads` (one batch, whose
+// reports and PSSM read up to two records each, by each lookup, after each set of records of an
+// earlier call, before or after the run's first archive) and of `refuse_weak_records` (each set
+// of records with hits) comes from a run whose reads can be refused. The exact pair check finds
+// each set that the store of one record a key (`refuse_weak_among`, the earlier check, which
+// `x_query_block_plan` keeps from the block search) found, and the pair that it missed: `gb|X|`
+// with `emb|X.2|`, which finds `gb|X.1|` of a record held before it.
+#[test]
+fn a_run_whose_records_find_no_other_refuses_no_read() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use ParsedSeqId::{Ddbj, Embl, Genbank, Pir, Tpg};
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let textseq = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId,
+                   accession: Option<&str>,
+                   name: Option<&str>,
+                   version: Option<i32>| {
+        kind(crate::seqid::model::TextseqId {
+            accession: accession.map(|text| text.as_bytes().to_vec()),
+            name: name.map(|text| text.as_bytes().to_vec()),
+            version,
+            ..Default::default()
+        })
+    };
+    let pool: Vec<BelievedIds> = [
+        vec![textseq(Embl, None, Some("LOCUSY"), None)],
+        vec![textseq(Genbank, None, Some("LOCUSY"), None)],
+        vec![textseq(Ddbj, None, Some("locusy"), None)],
+        vec![textseq(Genbank, None, Some("MIDDLE"), None)],
+        vec![textseq(Embl, Some("AB000001"), Some("LOCUSY"), Some(1))],
+        vec![textseq(Genbank, Some("AB000002"), Some("LOCUSY"), Some(1))],
+        vec![textseq(Genbank, Some("CCC00020"), None, Some(1))],
+        vec![textseq(Genbank, Some("CCC00020"), None, None)],
+        vec![textseq(Genbank, Some("CCC00020"), None, Some(2))],
+        vec![textseq(Embl, Some("CCC00020"), None, Some(2))],
+        vec![textseq(Tpg, Some("CCC00020"), None, Some(2))],
+        vec![textseq(Genbank, Some("AB000001"), Some("LOCN"), Some(1))],
+        vec![textseq(Genbank, Some("AB000003"), Some("LOCN"), Some(1))],
+        vec![textseq(Genbank, None, Some("LOCN"), None)],
+        vec![
+            text_id("lcl|AB12"),
+            textseq(Genbank, None, Some("AB12"), None),
+        ],
+        vec![text_id("pir|AB12|")],
+        vec![text_id("gb|AB34|NAMEX")],
+        vec![textseq(Pir, Some("ABCD"), None, None)],
+        vec![textseq(Pir, None, Some("ABCD"), None)],
+        vec![textseq(Genbank, Some("AB000000"), None, Some(1))],
+        vec![textseq(Genbank, Some("AB000001"), None, Some(1))],
+        // `gb|XY000010|` with `emb|XY000010.2|` (21), and `gb|XY000010.1|` (22).
+        vec![
+            textseq(Genbank, Some("XY000010"), None, None),
+            textseq(Embl, Some("XY000010"), None, Some(2)),
+        ],
+        vec![textseq(Genbank, Some("XY000010"), None, Some(1))],
+    ]
+    .into_iter()
+    .map(believed)
+    .collect();
+    // The pool's records and one without parsed ids (the last).
+    let entries: Vec<Option<&BelievedIds>> = pool.iter().map(Some).chain([None]).collect();
+    // Each sequence of up to two of `n` records.
+    let sequences = |n: usize| {
+        let mut sequences = vec![vec![]];
+        for first in 0..n {
+            sequences.push(vec![first]);
+            sequences.extend((0..n).map(|second| vec![first, second]));
+        }
+        sequences
+    };
+    let lookups = [
+        (None, true),
+        (Some(RecordLookups::PrefetchOff), true),
+        (Some(RecordLookups::PrefetchOffSorted), true),
+        (Some(RecordLookups::Archive), true),
+        (Some(RecordLookups::Archive), false),
+    ];
+    // The sets that cannot be refused, and the refusals of `refuse_weak_reads`.
+    let (mut quiet, mut refusals) = (0usize, 0usize);
+    // A set's refusals: of every input where `whole` (each record and pair), else (triples) only
+    // where its run's reads cannot be refused, with fewer earlier calls.
+    let mut check = |set: &[usize], whole: bool| {
+        let records: Vec<_> = set.iter().map(|&entry| entries[entry]).collect();
+        let listing = archive_listed(&records);
+        // The run's fact where it writes the archive (`listing`) and where it does not.
+        let refusable = reads_refusable(records.iter().copied(), &listing);
+        let finds = records_find_each_other(records.iter().copied());
+        assert_eq!(
+            reads_refusable(records.iter().copied(), ArchiveListing::own()),
+            finds
+        );
+        let fact = |lookups: Option<RecordLookups>| match lookups {
+            Some(RecordLookups::Archive) => refusable,
+            _ => finds,
+        };
+        quiet += usize::from(!refusable);
+        let n = records.len();
+        let old = refuse_weak_records(&records, |_| true, RecordLookups::PrefetchOff, "blastp");
+        assert!(old.is_ok() || finds, "{set:?}");
+        for with_hits in 0..1usize << n {
+            for lookups in [
+                RecordLookups::PrefetchOff,
+                RecordLookups::PrefetchOffSorted,
+                RecordLookups::Archive,
+            ] {
+                let refused = refuse_weak_records(
+                    &records,
+                    |index| (with_hits >> index) & 1 == 1,
+                    lookups,
+                    "blastp",
+                )
+                .is_err();
+                assert!(
+                    !refused || fact(Some(lookups)),
+                    "{set:?} {with_hits} {lookups:?}"
+                );
+            }
+        }
+        if !whole && refusable {
+            return;
+        }
+        let earlier_sets: Vec<usize> = if whole {
+            (0..1usize << n).collect()
+        } else {
+            vec![0, 1, 1 << (n - 1)]
+        };
+        let sequences = sequences(n);
+        for &(lookups, archive_written) in &lookups {
+            for &earlier_set in &earlier_sets {
+                for one_by_one in [false, true] {
+                    for reads in &sequences {
+                        for pssm in &sequences {
+                            let mut earlier = RecordHits::default();
+                            earlier.add((0..n).filter(|index| (earlier_set >> index) & 1 == 1));
+                            let refused = refuse_weak_reads(
+                                &records,
+                                lookups,
+                                if lookups == Some(RecordLookups::Archive) {
+                                    &listing
+                                } else {
+                                    ArchiveListing::own()
+                                },
+                                archive_written,
+                                &mut earlier,
+                                [(
+                                    one_by_one,
+                                    SeqAlignReads::of_report(reads.iter().copied()),
+                                    pssm.iter().copied(),
+                                )],
+                                "deltablast",
+                            )
+                            .is_err();
+                            refusals += usize::from(refused);
+                            assert!(
+                                !refused || fact(lookups),
+                                "{set:?} {lookups:?} {archive_written} {earlier_set} {reads:?} {pssm:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    };
+    for first in 0..entries.len() {
+        check(&[first], true);
+        for second in 0..entries.len() {
+            check(&[first, second], true);
+        }
+    }
+    // Triples of versions of one accession and of one name with accessions, which find none.
+    let few = [4, 5, 6, 8, 9, 11, entries.len() - 1];
+    for &first in &few {
+        for &second in &few {
+            for &third in &few {
+                check(&[first, second, third], false);
+            }
+        }
+    }
+    assert!(quiet > 0 && refusals > 0, "{quiet} {refusals}");
+    // The earlier check over every triple: the exact one finds each set that it found.
+    for first in 0..entries.len() {
+        for second in 0..entries.len() {
+            for third in 0..entries.len() {
+                let records = [entries[first], entries[second], entries[third]];
+                if refuse_weak_records(&records, |_| true, RecordLookups::PrefetchOff, "blastp")
+                    .is_err()
+                {
+                    assert!(
+                        records_find_each_other(records.iter().copied()),
+                        "{first} {second} {third}"
+                    );
+                }
+            }
+        }
+    }
+    // The pair that the earlier check missed in this order (its key's one record is the first,
+    // which finds it itself): `gb|XY000010.1|` held by an earlier call, then `gb|XY000010|` with
+    // `emb|XY000010.2|` read one by one.
+    let records = [entries[21], entries[22]];
+    assert!(refuse_weak_records(&records, |_| true, RecordLookups::PrefetchOff, "blastp").is_ok());
+    assert!(records_find_each_other(records.iter().copied()));
+    assert!(records_find_each_other(
+        [entries[22], entries[21]].into_iter()
+    ));
+    let mut earlier = RecordHits::default();
+    earlier.add([1]);
+    assert!(refuse_weak_reads(
+        &records,
+        Some(RecordLookups::PrefetchOff),
+        ArchiveListing::own(),
+        true,
+        &mut earlier,
+        [(true, SeqAlignReads::of_report([0]), std::iter::empty())],
+        "blastp",
+    )
+    .is_err());
+}
+
 // Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/`): deltablast's round 1
 // of a `-subject` set has one result for each query and subject, each a call of LOSAT's with its
 // one subject in the run's indices, whose batch prefetches or reads one by one as the whole query

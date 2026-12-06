@@ -3263,11 +3263,15 @@ pub(super) struct FormatReads {
     batches: crate::algorithm::common::database::FormatBatches,
 }
 
+// Its steps are out of line (`#[inline(never)]`): a call makes the reads only where its run's
+// reads can be refused (`BlastpReports::records_reads`), and `report_values`, which every call
+// runs, keeps none of their code (line DBID s7dl, the Owner's P4 kind K2 of 2026-12-06).
 impl FormatReads {
     /// The loads of the prefetch of each query's batch of `hit_lists` before the formatter's cut
     /// (`RecordReads::prefetched`), by the call's batches `call` and, where a later format of the
     /// prefetch formats `formats` (the call's, in order) answers otherwise at the limit `limit`,
     /// by the batches that `batches_of` makes for that format.
+    #[inline(never)]
     pub(super) fn of(
         hit_lists: &[Option<BlastpHitList>],
         call: &BatchPrefetch,
@@ -3289,6 +3293,7 @@ impl FormatReads {
     }
 
     /// Each reads' `RecordReads::add_pssm_reads` (the same reads, whatever the batches).
+    #[inline(never)]
     pub(super) fn add_pssm_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
@@ -3302,6 +3307,7 @@ impl FormatReads {
 
     /// Each reads' `RecordReads::add_report_reads` of the rows `rows`, the first's by the call's
     /// batches `call`.
+    #[inline(never)]
     pub(super) fn add_report_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
@@ -3327,6 +3333,7 @@ impl FormatReads {
     }
 
     /// `RecordReads::numbered_from` of each reads.
+    #[inline(never)]
     pub(super) fn numbered_from(mut self, first_subject: usize) -> Self {
         self.first = self.first.numbered_from(first_subject);
         self.other = self.other.map(|reads| reads.numbered_from(first_subject));

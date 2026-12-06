@@ -387,8 +387,8 @@ fn multi_format_library_secondary_xml2_shares_open_and_refuses_collision() {
 /// by one (`PRE_FETCH_SEQS_LIMIT=0`; BLASTP, BLASTN and TBLASTX) and with a batch per query
 /// (`BATCH_SIZE=1`); and NCBI's posts of the titles that each batch's Seq-aligns read (`803.7`,
 /// rows `db.tchar.*.11`), which the archive alone makes too, after the Seq-annots (`[8, 11]`,
-/// `[9, 11]`, `[12, 11]`; BLASTP and TBLASTN: review AP1 H-A). The first format's report and the
-/// diagnostics are those of the first format alone.
+/// `[9, 11]`, `[12, 11]`; the five programs: reviews AP1 H-A, AP2 L-C). The first format's report
+/// and the diagnostics are those of the first format alone.
 #[test]
 fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
     run_multi_format_child("archive_offset", "offset_last_past_end", &[]);
@@ -780,12 +780,18 @@ fn multi_format_taxdb_child() {
             }
         }
         "archive_titles" => {
-            // Rows `db.tchar.blastp.11` and `db.tchar.tblastn.11`: two queries, one batch, whose
-            // Seq-aligns read titles that post (`803.7`) in every format that writes them.
+            // Rows `db.tchar.*.11` of the five programs: two queries, one batch, whose Seq-aligns
+            // read titles that post (`803.7`) in every format that writes them.
             let tchar = db_dir.join("tchar");
-            let query = fs::read(tchar.join("tc_q2.faa")).unwrap();
-            for (program, db_name) in [(Program::Blastp, "tc_p"), (Program::Tblastn, "tc_n")] {
+            for (program, db_name, query_name) in [
+                (Program::Blastp, "tc_p", "tc_q2.faa"),
+                (Program::Blastn, "tc_n", "tc_q2.fna"),
+                (Program::Tblastn, "tc_n", "tc_q2.faa"),
+                (Program::Tblastx, "tc_n", "tc_q2.fna"),
+                (Program::Blastx, "tc_p", "tc_q2.fna"),
+            ] {
                 let db = tchar.join(db_name);
+                let query = fs::read(tchar.join(query_name)).unwrap();
                 for first in ["8", "9", "12"] {
                     let (alone, single_first) = assert_archive_after(program, &db, &query, first);
                     let title = "Blast-def-line-set.E.title";

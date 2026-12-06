@@ -555,9 +555,9 @@ pub(super) struct ReportedPrefetch {
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
     pub(super) subject_reads: SubjectReads,
     /// NCBI's posts of the titles that each batch's Seq-aligns read (with those of its prefetch's
-    /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`), by the batch's
-    /// first query, which go before the batch's prefetch posts (`posts`): the BLAST archive's
-    /// too, not the first format's own (`query_warnings::query_posts`).
+    /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`, a call of one format
+    /// only), by the batch's first query, which go before the batch's prefetch posts (`posts`):
+    /// the BLAST archive's too, not the first format's own (`query_warnings::query_posts`).
     pub(super) title_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
     /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.

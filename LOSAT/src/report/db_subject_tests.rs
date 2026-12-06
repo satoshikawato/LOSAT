@@ -2064,6 +2064,13 @@ fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
     assert_eq!(loads.made()[0].hits[0], HeldKey::Carried(0));
     assert_eq!(loads.carried(0), shown(Some(2), ShownBy::Order));
     assert_eq!(loads.load(2), refused);
+    // A holder's writer reads a carried `Hit` by its place: its load where the report is made,
+    // and nothing of the call's prefetches, tables, description lines or anchored rows.
+    let reads = loads.holder_reads(HeldKey::Carried(0));
+    assert_eq!(reads.load, loads.carried(0));
+    assert!(reads.prefetched.is_empty() && !reads.read_alone);
+    assert_eq!((reads.anchored_row, reads.described_line), (None, None));
+    assert_eq!(loads.holder_reads(HeldKey::Key(2)).load, refused);
     // The `Hit` handed on (S2) is the one that the call's X gives.
     let loads = walk(&[1], &next(vec![carried(&s2, 2)]));
     assert_eq!(loads.load(1), shown(Some(2), ShownBy::Order));

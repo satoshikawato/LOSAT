@@ -2527,7 +2527,8 @@ fn epilog_held_loads(
         held_in: held.hits.clone(),
         ..Default::default()
     };
-    let loads = database.held_loads((0, None), 0, (held.run, &call));
+    // The epilog's loads go into no record: its walk's order is not kept.
+    let (loads, _) = database.held_loads((0, None), 0, (held.run, &call));
     database.check_held_in(&call.held_in, &loads, None)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure))
@@ -2591,7 +2592,7 @@ fn write_round_epilogs(
                             crate::report::db_subject::HeldKey::Key(_) => None,
                         })
                         .collect();
-                    Some(database.held_arrival(made, &hits, None)?)
+                    Some(database.held_arrival(made, &hits)?)
                 }
                 None => None,
             };

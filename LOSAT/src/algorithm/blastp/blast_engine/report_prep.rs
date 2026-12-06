@@ -965,9 +965,11 @@ pub(super) fn prefetch_reported_subjects(
         }
     };
     // The texts of the loads of a held report that the call makes (`HitLoads::made`), where NCBI
-    // makes it; on psiblast's rounds, which hand the run's record of loads from call to call, its
-    // loads are the record of the arrival's batch (`ListedTitles::note_loaded`).
+    // makes it; on psiblast's and deltablast's rounds, which hand the run's record of loads from
+    // call to call, the loads made at an arrival (not at the epilog) go into the call's note
+    // (`arrived`, `BlastpDatabase::note_call_loads`), up to the `Hit` whose load throws.
     let mut held_arrivals: Vec<crate::report::blast_xml2::HeldArrival> = Vec::new();
+    let mut arrived: Vec<crate::report::db_subject::HeldHit> = Vec::new();
     let mut arrive = |made: &crate::report::db_subject::HeldMade, epilog: bool| -> Result<()> {
         let Some(database) = database.filter(|_| held_reads) else {
             return Ok(());
@@ -977,12 +979,11 @@ pub(super) fn prefetch_reported_subjects(
         }
         let hits: Vec<crate::report::db_subject::HeldHit> =
             made.hits.iter().filter_map(held_hit).collect();
-        let batch = reports.psi_round.filter(|_| !epilog).and_then(|_| {
-            batch_prefetch
-                .report_read(made.at, ranges.batch_base())
-                .batch
-        });
-        held_arrivals.push(database.held_arrival(made, &hits, batch)?);
+        held_arrivals.push(database.held_arrival(made, &hits)?);
+        if reports.psi_round.is_some() && !epilog {
+            let loaded = made.thrown.map_or(hits.len(), |thrown| thrown.min(hits.len()));
+            arrived.extend(hits.into_iter().take(loaded));
+        }
         Ok(())
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
@@ -1019,8 +1020,8 @@ pub(super) fn prefetch_reported_subjects(
         }),
         batch_prefetch.limit(),
     );
-    // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for psiblast's record of the round,
-    // below.
+    // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for the record of psiblast's and
+    // deltablast's call, below.
     let walk = walk.filter(|_| reports.psi_round.is_some());
     // The PSSMs, whose reads come after the round's reports (`make_pssms`); a read that LOSAT
     // does not make as NCBI is refused after the reports' refusals, below.
@@ -1147,7 +1148,7 @@ pub(super) fn prefetch_reported_subjects(
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
     // that psiblast's PSSM includes (`PssmReads::one_by_one`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
-    // prefetch of the run can stop (`ListedTitles::note_loaded`).
+    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`).
     let hit_loads_ref = &hit_loads;
     let domain_ref = domain.as_ref();
     let loaded = |start: usize| {
@@ -1526,35 +1527,44 @@ pub(super) fn prefetch_reported_subjects(
                 crate::algorithm::common::database::batch_loads_error(loading.get(), error)
             })?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
-        // Every round prefetches into the one scope of the query's batch, which the formatter
-        // resets after the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one
-        // BLAST database data loader of the run, which keeps every Seq-id it registered
-        // (`RegisterIds`, cited at `shared::stop_lookup_unsure`).
-        // psiblast's round of a query is a call of its own: the run's record of what its prefetch
-        // (the traceback hit lists, `psiblast_prefetched`), or where it is off its reports and its
-        // PSSM's reads, loaded (`loaded`), for the stop of a later round's or query's prefetch
-        // (`shared::TaxdbRun::note_loaded`, on the database that the rounds share). The call
-        // reaches here where its prefetch did not stop.
-        // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
-        // read that a holder answers loads the holder's blob, whose lines register again: review
-        // 1 of line DBID hr-3, H1) are the walk's (`HitLoads::held_loads`).
-        // The walk's `m_Ids` tells the record the order of the round's loads, and goes with it.
-        if reports.psi_round.is_some() {
-            titles.note_loaded(
-                database,
-                ranges.batch_base(),
-                || loaded(hit_lists.len()).map(|(_, rank)| rank),
-                (&hit_loads.held_loads(0..hit_lists.len()), walk),
-            );
-        } else {
-            drop(walk);
-        }
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
     for made in hit_loads.made() {
         arrive(made, made.at >= reported_lists.len())?;
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
+    // Every round prefetches into the one scope of the query's batch, which the formatter
+    // resets after the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one
+    // BLAST database data loader of the run, which keeps every Seq-id it registered
+    // (`RegisterIds`, cited at `shared::stop_lookup_unsure`).
+    // psiblast's round of a query, and deltablast's call of a query or round, is a call of its
+    // own: the run's record of what its prefetch (the traceback hit lists, `psiblast_prefetched`),
+    // or where it is off its reports and its PSSM's reads, loaded (`loaded`), and what the held
+    // report that the calls before handed on loaded at its arrival (`arrived`), for the stop of a
+    // later round's or query's prefetch and the walks after it (`shared::TaxdbRun::note_loaded`,
+    // on the database that the rounds share). The call reaches here where its prefetch did not
+    // stop.
+    // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
+    // read that a holder answers loads the holder's blob, whose lines register again: review
+    // 1 of line DBID hr-3, H1) are the walk's (`HitLoads::held_loads`).
+    // The walk's `m_Ids` tells the record the order of all the call's loads, and goes with it:
+    // one note, so that a sequence that a held report's `Hit` loads and that holds another's id
+    // registers it in the walk's order, as the next calls' copies of the walk have it.
+    match database.filter(|_| reports.psi_round.is_some()) {
+        Some(database) => database.note_call_loads(
+            ranges.batch_base(),
+            (
+                || {
+                    listed_titles.as_ref().into_iter().flat_map(|titles| {
+                        titles.noted_subjects(|| loaded(hit_lists.len()).map(|(_, rank)| rank))
+                    })
+                },
+                &arrived,
+            ),
+            (&hit_loads.held_loads(0..hit_lists.len()), walk),
+        ),
+        None => drop(walk),
     }
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those
@@ -1751,13 +1761,10 @@ fn call_hit_loads(
         // A call without listed subjects still makes the held report that the calls before
         // handed on, at its first arrival.
         None => match database {
-            Some(database) if !call_reads.held_in.is_empty() => (
-                database.held_loads(
-                    (ranges.batch_base(), Some(batch_prefetch)),
-                    reported_lists.len(),
-                    (after_throw, call_reads),
-                ),
-                None,
+            Some(database) if !call_reads.held_in.is_empty() => database.held_loads(
+                (ranges.batch_base(), Some(batch_prefetch)),
+                reported_lists.len(),
+                (after_throw, call_reads),
             ),
             _ => Default::default(),
         },

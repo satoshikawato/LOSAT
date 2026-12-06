@@ -179,7 +179,8 @@ impl BlastpDatabase {
     /// `reports` reports read as `prefetch` says, numbered from `batch_base`), or of the rounds'
     /// epilog (no report, no prefetch): only the `Hit`s of the held report that the calls before
     /// handed on (`CallReads::held_in`) load, at the call's first arrival or at the epilog, after
-    /// the loads of the calls before on this database.
+    /// the loads of the calls before on this database; with the walk's order of those loads for
+    /// the call's record (`HitLoads::of_noted`, `BlastpDatabase::note_call_loads`).
     pub(super) fn held_loads(
         &self,
         (batch_base, prefetch): (usize, Option<&shared::BatchPrefetch>),
@@ -188,14 +189,14 @@ impl BlastpDatabase {
             crate::report::db_subject::FormatThrow,
             &crate::report::db_subject::CallReads,
         ),
-    ) -> HitLoads {
+    ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
         let read = |query: usize| {
             prefetch.map_or_else(
                 || crate::report::db_subject::ReportRead::from(false),
                 |prefetch| prefetch.report_read(query, batch_base),
             )
         };
-        HitLoads::of_call(
+        HitLoads::of_noted(
             self.taxdb
                 .loads_before(prefetch.and_then(|_| read(0).batch)),
             run,
@@ -217,13 +218,13 @@ impl BlastpDatabase {
     /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
     /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the
     /// one whose load throws (`made.thrown`), and the first that asks the taxonomy database opens
-    /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The loads are the run's
-    /// record of the arrival's batch `batch` (`shared::TaxdbRun::note_loaded`; none at the epilog).
+    /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The run's record takes
+    /// those loads with the call's own, in the order of the call's walk
+    /// (`BlastpDatabase::note_call_loads`).
     pub(super) fn held_arrival(
         &self,
         made: &crate::report::db_subject::HeldMade,
         hits: &[crate::report::db_subject::HeldHit],
-        batch: Option<usize>,
     ) -> Result<crate::report::blast_xml2::HeldArrival> {
         let made_hits = &hits[..made
             .thrown
@@ -242,26 +243,45 @@ impl BlastpDatabase {
             self.program,
         )?;
         let opening = self.taxdb.take_rows_opening(self.program);
-        if let Some(batch) = batch {
-            let loaded = &made_hits[..made
-                .thrown
-                .map_or(made_hits.len(), |thrown| thrown.min(made_hits.len()))];
-            self.taxdb.note_loaded_with(
-                batch,
-                || {
-                    loaded.iter().map(|hit| {
-                        shared::PrefetchSubject::unflipped(hit.ordinal, hit.subject.as_deref())
-                    })
-                },
-                (&[], None),
-            );
-        }
         Ok(crate::report::blast_xml2::HeldArrival {
             at: made.at,
             reads,
             opening,
             thrown: made.thrown,
         })
+    }
+
+    /// The run's record of what NCBI's BLAST database data loader loaded for a call of
+    /// psiblast's or deltablast's rounds (`shared::TaxdbRun::note_loaded_with`), for the stop of
+    /// a later round's or query's prefetch and the walks of the later calls and of the epilog:
+    /// its own subjects (`own`, `ListedTitles::noted_subjects`) and the subjects of the held
+    /// report's `Hit`s that it made at an arrival (`arrived`, each loaded once), as one note of
+    /// the call's batch `batch`, with the call's walk's loads that NCBI's places answered with
+    /// another sequence (`held`, `HitLoads::held_loads`) and the walk's order of all of them
+    /// (`order`, `HitLoads::of_noted`): it tells which sequence registered an id last, also where
+    /// a sequence that the held report loads holds another's id.
+    pub(super) fn note_call_loads<'s, I: IntoIterator<Item = shared::PrefetchSubject<'s>>>(
+        &self,
+        batch: usize,
+        (own, arrived): (impl FnOnce() -> I, &'s [crate::report::db_subject::HeldHit]),
+        (held, order): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkIds>,
+        ),
+    ) {
+        self.taxdb.note_loaded_with(
+            batch,
+            || {
+                let mut noted = rustc_hash::FxHashSet::default();
+                own()
+                    .into_iter()
+                    .chain(arrived.iter().map(|hit| {
+                        shared::PrefetchSubject::unflipped(hit.ordinal, hit.subject.as_deref())
+                    }))
+                    .filter(move |subject| arrived.is_empty() || noted.insert(subject.ordinal))
+            },
+            (held, order),
+        );
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
@@ -3550,30 +3570,18 @@ impl ListedTitles<'_> {
         )
     }
 
-    /// The run's record of the subjects of ranks `ranks` that NCBI's BLAST database data loader
-    /// loaded for a call's batches (`shared::TaxdbRun::note_loaded`): psiblast's round of a query,
-    /// a call of its own, for the stop of a later round's or query's prefetch; `batch`: the query
-    /// batch of the loads (the
-    /// round's query, `TaxdbRun::note_loaded`); `held` and `order`: the round's walk's
-    /// (`TaxdbRun::note_loaded_with`).
-    pub(super) fn note_loaded<I: IntoIterator<Item = usize>>(
+    /// The subjects of ranks `ranks` that NCBI's BLAST database data loader loaded for a call's
+    /// batches, as the run's record takes them (`BlastpDatabase::note_call_loads`): none where no
+    /// subject has parsed Seq-ids (`ranks` is not asked then).
+    pub(super) fn noted_subjects<I: IntoIterator<Item = usize>>(
         &self,
-        database: &BlastpDatabase,
-        batch: usize,
         ranks: impl FnOnce() -> I,
-        (held, order): (
-            &[&crate::report::db_subject::HeldLoad],
-            Option<crate::report::db_subject::WalkIds>,
-        ),
-    ) {
-        if self.parsed.is_empty() {
-            return;
-        }
-        database.taxdb.note_loaded_with(
-            batch,
-            || ranks().into_iter().map(|rank| self.prefetch_subject(rank)),
-            (held, order),
-        );
+    ) -> impl Iterator<Item = shared::PrefetchSubject<'_>> {
+        (!self.parsed.is_empty())
+            .then(ranks)
+            .into_iter()
+            .flatten()
+            .map(|rank| self.prefetch_subject(rank))
     }
 
     /// The subjects of ranks `ranks` of psiblast's traceback hit lists as NCBI's prefetch reads

@@ -3700,16 +3700,6 @@ pub(super) fn report_values<'a>(
     }
     // Whether this call makes a PSSM: `-out_pssm`'s, or a round's for the next round.
     let pssm_made = args.psi_pssm.is_some() || next_aligns.is_some();
-    let pssm_making = psi_round::PssmMaking {
-        files: psiblast_aligns,
-        next: next_aligns,
-        shown_subjects,
-        listed_ordinals: listed_subjects
-            .as_ref()
-            .map(|listed| listed.ordinals.as_slice()),
-        parsed,
-        made: pssm_made,
-    };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
     // A PSSM reads its subjects from the lists as they stand here (XML's cut, the others' not
     // yet), after the reports, which read them after the cut. It reaches a file where it is
@@ -3724,6 +3714,16 @@ pub(super) fn report_values<'a>(
                 .is_some();
         record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
     }
+    let pssm_making = psi_round::PssmMaking {
+        files: psiblast_aligns,
+        next: next_aligns,
+        shown_subjects,
+        listed_ordinals: listed_subjects
+            .as_ref()
+            .map(|listed| listed.ordinals.as_slice()),
+        parsed,
+        made: pssm_made,
+    };
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
@@ -3762,6 +3762,17 @@ pub(super) fn report_values<'a>(
         ),
         searched_other_letters,
     );
+    // The reads by the run's subject indices (`DeltaResult::first_subject`).
+    let record_reads = record_reads.map(|mut reads| {
+        let first_subject = setup
+            .reports
+            .delta_result
+            .map_or(0, |result| result.first_subject);
+        // The reads leave their box to be numbered (by value) and go back into it.
+        let record_reads = std::mem::take(&mut *reads);
+        *reads = record_reads.numbered_from(first_subject);
+        reads
+    });
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -3776,16 +3787,7 @@ pub(super) fn report_values<'a>(
         pssm_making,
         psi_found_before,
         psiblast_hits_found,
-        record_reads: record_reads.map(|mut reads| {
-            let first_subject = setup
-                .reports
-                .delta_result
-                .map_or(0, |result| result.first_subject);
-            // The reads leave their box to be numbered (by value) and go back into it.
-            let record_reads = std::mem::take(&mut *reads);
-            *reads = record_reads.numbered_from(first_subject);
-            reads
-        }),
+        record_reads,
         engine_counts,
     })
 }

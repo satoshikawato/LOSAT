@@ -211,7 +211,7 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
     }
     // NCBI 2.17.0 (probes tbn.m.s, tbn.mok.s of I-D48v, 2026-12-07; capped at 60 s): a PSSM of
     // frequency ratios from which NCBI's PSSM engine makes no scaled scores, which LOSAT refuses
-    // where NCBI computes the scores, after the request (`ScoresError::Refused`): with the
+    // where NCBI computes the scores, after the request (`StopError::Refused`): with the
     // overflow the request throws first (the bytes of the first row); without it NCBI writes the
     // whole request (`db.xml.tbn.dl_id7_unscaled.strat.asn`) and does not finish, and LOSAT's run
     // ends with its refusal after the prolog and that request, status 1.

@@ -407,7 +407,7 @@ fn ncbis_unit_test_pssms_are_read_or_refused() {
 // (`PsiSearch::stop_before_search`).
 #[test]
 fn the_request_holds_the_pssm_as_read_and_the_engines_errors_come_in_order() {
-    use crate::algorithm::pssm_search::{PssmQueryStop, ScoresError};
+    use crate::algorithm::pssm_search::{PssmQueryStop, StopError};
     let read = |name: &str| {
         crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(name)).unwrap()
     };
@@ -433,7 +433,7 @@ fn the_request_holds_the_pssm_as_read_and_the_engines_errors_come_in_order() {
     let (search, file) = psi_search_and_object(as_read.clone(), reader("BLOSUM45", true)).unwrap();
     assert_eq!(*search.request_pssm().unwrap(), as_read);
     assert!(!file.valid);
-    let scores = PssmQueryStop::Scores(ScoresError::Engine(
+    let scores = PssmQueryStop::Scores(StopError::Engine(
         "Gap existence and extension values of 11 and 1 not supported for BLOSUM45".to_string(),
     ));
     assert_eq!(search.stop_before_search(true, true), Some(scores.clone()));
@@ -529,7 +529,7 @@ fn a_request_that_ncbis_write_stops_in_is_kept_for_the_writer_that_throws_there(
 // finish: probe u2.mok.6, no output in 60 s).
 #[test]
 fn a_pssm_without_scaled_scores_is_refused_after_the_request() {
-    use crate::algorithm::pssm_search::{PssmQueryStop, ScoresError};
+    use crate::algorithm::pssm_search::{PssmQueryStop, StopError};
     let reader = |strategy| PssmReader {
         strategy,
         ..PssmReader::PSIBLAST
@@ -550,7 +550,7 @@ fn a_pssm_without_scaled_scores_is_refused_after_the_request() {
         );
         assert_eq!(
             search.scores_error,
-            Some(ScoresError::Refused(refusal.to_string())),
+            Some(StopError::Refused(refusal.to_string())),
             "{name}"
         );
         let stop = search.stop_before_search(true, true).unwrap();
@@ -577,7 +577,7 @@ fn a_pssm_without_scaled_scores_is_refused_after_the_request() {
         assert!(search.request.is_none(), "{name}");
         assert_eq!(
             search.stop_before_search(false, true),
-            Some(PssmQueryStop::Scores(ScoresError::Refused(
+            Some(PssmQueryStop::Scores(StopError::Refused(
                 refusal.to_string()
             ))),
             "{name}"
@@ -1028,8 +1028,10 @@ fn a_residue_without_a_code_stops_the_search_at_its_set_up() {
     for search in cases {
         let search = search.unwrap();
         assert_eq!(
-            search.setup_error.as_deref(),
-            Some("Warning: Invalid residues found at positions 26 ")
+            search.setup_error,
+            Some(StopError::Engine(
+                "Warning: Invalid residues found at positions 26 ".to_string()
+            ))
         );
         assert!(search.validation_error.is_none() && search.scores_error.is_none());
         let stop = search.stop_before_search(false, true).unwrap();
@@ -1045,11 +1047,12 @@ fn a_residue_without_a_code_stops_the_search_at_its_set_up() {
     }
     let all = rnd_with_query(|letters, _| SeqData::Iupacaa(vec![b'#'; letters.len()])).unwrap();
     assert_eq!(
-        all.setup_error.as_deref(),
-        Some(
+        all.setup_error,
+        Some(StopError::Engine(
             "Warning: Invalid residues found at positions 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, \
                  11, 12, 13, 14, 15, 16, 17, 18, 19,... (only first 20 shown) "
-        )
+                .to_string()
+        ))
     );
 }
 
@@ -1086,8 +1089,10 @@ fn a_stop_letter_and_a_gap_residue_are_searched() {
         rnd_with_query(|letters, _| SeqData::Ncbieaa(put(put(letters, 26, b'-'), 3, b'#')))
             .unwrap();
     assert_eq!(
-        stopped.setup_error.as_deref(),
-        Some("Warning: Invalid residues found at positions 3 ")
+        stopped.setup_error,
+        Some(StopError::Engine(
+            "Warning: Invalid residues found at positions 3 ".to_string()
+        ))
     );
 }
 
@@ -1102,7 +1107,7 @@ fn a_ratios_only_pssm_stops_at_its_scores_on_a_residue_without_a_code() {
     let search = psi_search_of(pssm).unwrap();
     assert_eq!(
         search.scores_error,
-        Some(ScoresError::Engine(
+        Some(StopError::Engine(
             "Warning: Invalid residues found at positions 5 ".to_string()
         ))
     );
@@ -1130,8 +1135,10 @@ fn lower_case_iupacaa_is_searched_as_capitals_and_shown_as_it_is() {
         rnd_with_query(|letters, _| SeqData::Iupacaa(put(letters.to_ascii_lowercase(), 3, b'*')))
             .unwrap();
     assert_eq!(
-        stopped.setup_error.as_deref(),
-        Some("Warning: Invalid residues found at positions 3 ")
+        stopped.setup_error,
+        Some(StopError::Engine(
+            "Warning: Invalid residues found at positions 3 ".to_string()
+        ))
     );
 }
 
@@ -1382,7 +1389,7 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
     let (search, file) = with_length(None).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         search.scores_error,
-        Some(ScoresError::Engine(missing_length.clone()))
+        Some(StopError::Engine(missing_length.clone()))
     );
     assert!(search.setup_error.is_none());
     assert!(!file.valid);
@@ -1390,7 +1397,7 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
         let (search, file) = with_length(Some(length)).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             search.scores_error,
-            Some(ScoresError::Engine(RATIOS_COLUMNS_ERROR.to_string())),
+            Some(StopError::Engine(RATIOS_COLUMNS_ERROR.to_string())),
             "{length}"
         );
         assert!(!file.valid, "{length}");
@@ -1447,8 +1454,8 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
             psi_search_and_object(scored, reader).unwrap_or_else(|error| panic!("{error}"));
         assert!(search.scores_error.is_none(), "{}", reader.program);
         assert_eq!(
-            search.setup_error.as_deref(),
-            Some(missing_length.as_str()),
+            search.setup_error,
+            Some(StopError::Engine(missing_length.clone())),
             "{}",
             reader.program
         );
@@ -1510,7 +1517,7 @@ fn ratios_only_pssm_records_search_gap_costs_and_orders_allx_error_first() {
     assert!(!file_allx.valid);
     assert_eq!(
         search_allx.scores_error,
-        Some(ScoresError::Engine(
+        Some(StopError::Engine(
             crate::report::query_warnings::INVALID_QUERY_MESSAGE.to_string()
         ))
     );

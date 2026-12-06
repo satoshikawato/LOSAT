@@ -1452,7 +1452,7 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_file
 // without params.rpsdbparams (`ps9_xml_dl_ovf_ratios.xml`). NCBI 2.17.0 (probes u2.m.s, u2.m.s11
 // of I-D48u2): the same with frequency ratios from which NCBI's PSSM engine makes no scaled scores
 // (`ps9_xml_dl_ovf_unscaled.xml`), which LOSAT refuses where NCBI computes the scores, after the
-// request (`ScoresError::Refused`). The request throws before round 1 and before the scores
+// request (`StopError::Refused`). The request throws before round 1 and before the scores
 // (`PsiSearch::writes_round_files`, `PsiSearch::searches`): every row has the bytes of row
 // `db.xml.ps.dl_ovf.strat` (status 255, the request's 420 bytes, no round file), with `-outfmt 11`
 // NCBI's error archive of tblastn's row `db.xml.tbn.dl_ovf.strat.file11` (the same bytes: the
@@ -1535,7 +1535,7 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
 // `ps9_xml_dl_ovf_unscaled.xml` without the overflow (`ps9_xml_dl_id7_unscaled.xml`): NCBI writes
 // the whole request, then does not finish (its PSSM engine makes no scaled scores of the
 // frequency ratios). LOSAT writes NCBI's request (`db.xml.ps.dl_id7_unscaled.strat.asn`), then
-// refuses the PSSM where NCBI computes the scores (`ScoresError::Refused`), after the outfmt 0
+// refuses the PSSM where NCBI computes the scores (`StopError::Refused`), after the outfmt 0
 // prolog (the prolog of row `db.xml.ps.dl_ovf.strat`), status 1.
 #[cfg(target_os = "linux")]
 #[test]

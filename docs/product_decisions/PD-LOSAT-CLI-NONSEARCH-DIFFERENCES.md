@@ -1,5 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
+New entries go into `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
 - Version: 1.56 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day

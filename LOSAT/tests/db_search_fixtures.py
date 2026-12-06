@@ -1870,7 +1870,8 @@ def freeze_threads(row: dict[str, str], ncbi_bin: Path, env: dict[str, str], thr
         if problem is not None:
             raise ThreadRunProblem(f"{row_id}: {problem}, which is no expectation; a row keeps NCBI's -num_threads 1 bytes "
                              f"at more threads only with a part ' | {ONE_THREAD_RECORD}' of its covers cell (an "
-                             "NCBI-defect exception, which docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md must list; "
+                             "NCBI-defect exception, which docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md or a fragment in its "
+                             "PD-LOSAT-NCBI-DEFECTS.d/ must list; "
                              "LOSAT/tests/db_search_manifest/README.md)")
         if IGNORED_THREADS in got.err:
             raise SystemExit(f"{row_id}: NCBI ignores -num_threads, but the row is no `subject:` row "

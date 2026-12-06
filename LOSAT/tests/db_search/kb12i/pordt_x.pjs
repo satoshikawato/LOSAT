@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pordt_x",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pord_x.faa",
+  "number-of-letters": 660,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T09:34:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 50395,
+  "bytes-to-cache": 784,
+  "files": [
+    "pordt_x.pdb",
+    "pordt_x.phr",
+    "pordt_x.pin",
+    "pordt_x.pog",
+    "pordt_x.pos",
+    "pordt_x.pot",
+    "pordt_x.psq",
+    "pordt_x.ptf",
+    "pordt_x.pto"
+  ]
+}

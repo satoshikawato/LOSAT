@@ -7,6 +7,7 @@
 //! (`blast_engine.rs` `psiblast_pssms`).
 
 use crate::wording::OPTIONS_ERROR;
+use std::borrow::Cow;
 
 use anyhow::Result;
 
@@ -575,14 +576,14 @@ pub(crate) struct QueryPssm {
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn query_pssm(
+pub(crate) fn query_pssm<'s>(
     request: &PssmRequest,
     scoring: PssmScoring<'_>,
     gapped: KarlinBlk,
     inclusion_ethresh: f64,
     query: PssmQueryRecord<'_>,
     alignments: &[PssmAlignment<'_>],
-    subject: &dyn Fn(u32) -> Result<Option<Vec<u8>>>,
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
     key: &dyn Fn(u32) -> SetKey,
     ancillary: PssmAncillary,
     unread: &mut Vec<u32>,
@@ -922,10 +923,10 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // not shown to come first:
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1390-1395,3089-3101 and 3095-3102
 /// `app`: psiblast, or deltablast in its rounds after the first (the refusal's names).
-fn input_msa(
+fn input_msa<'s>(
     query: &[u8],
     alignments: &[PssmAlignment<'_>],
-    subject: &dyn Fn(u32) -> Result<Option<Vec<u8>>>,
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
     key: &dyn Fn(u32) -> SetKey,
     inclusion_ethresh: f64,
     unread: &mut Vec<u32>,

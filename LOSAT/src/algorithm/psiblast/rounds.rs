@@ -290,6 +290,10 @@ pub(crate) struct PsiRoundIo {
     /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
     /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
     pub(crate) pssm_letters: Option<Vec<u8>>,
+    /// psiblast's query that repeats an earlier record's ids (`query_batch::RepeatQuery`): that
+    /// record's whole letters (the Bioseq of the scope), of which its next PSSMs are made where
+    /// `pssm_letters` is `None`; its rounds search the record's (`searched_letters`).
+    pub(crate) scope_letters: Option<Vec<u8>>,
     /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
     /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).

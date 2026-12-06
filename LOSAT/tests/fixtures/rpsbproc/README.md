@@ -392,10 +392,10 @@ on the compare rows below (2026-11-26), run as above:
 
 NCBI's text ASN.1 reader takes, where the grammar holds a pointer, `NULL` or a value with a `:Type` prefix. The prefix
 may name the declared type or another one. A value of another type is read as that type when NCBI's process has built
-that class by then (a class of a value read before in the run, or the type of a member read, or of an absent OPTIONAL
-reference member passed, before it): its posts (803.7 for a bad byte) are made, and the archive's reading ends there.
-Another type ends the reading without a message. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1 binary
-and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as above:
+that class by then (a class of a value read before in the run, or the type of a member read or skipped, or of an absent
+OPTIONAL reference member passed, before it): its posts (803.7 for a bad byte) are made, and the archive's reading ends
+there. Another type ends the reading without a message. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1
+binary and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as above:
 
 - `first_level_type_prefixes.asn`: `:Type` prefixes with the declared types (`:Seq-entry`, `:Seq-id`, `:Seqdesc`,
   `:User-field`, ...).

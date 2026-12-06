@@ -1224,19 +1224,24 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert!(!narrower.shows_shown(), "{finds:?}");
     }
     // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1), TBLASTX's too
-    // (d-2); TBLASTN's keeps the refusal until its slice.
-    for program in [Program::Blastx, Program::Tblastx] {
+    // (d-2), and TBLASTN's (d-3); their query-anchored formats keep the refusal.
+    for program in [Program::Blastx, Program::Tblastx, Program::Tblastn] {
         let lifted = pairwise(program, WrittenFinds::All);
         assert_eq!(lifted.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
         assert!(lifted.shows_shown(), "{program:?}");
         assert!(lifted.describes_found(), "{program:?}");
+        let anchored = writers(
+            program,
+            vec![FoundWriter::Anchored],
+            WrittenFinds::All,
+            SearchReads::None,
+        );
+        assert_eq!(
+            anchored.finds_of(&FoundWriter::Anchored),
+            WrittenFinds::Refused,
+            "{program:?}"
+        );
     }
-    let tblastn = pairwise(Program::Tblastn, WrittenFinds::All);
-    assert_eq!(
-        tblastn.finds_of(&FoundWriter::Pairwise),
-        WrittenFinds::Refused
-    );
-    assert!(!tblastn.shows_shown());
     // The structured reports keep LOSAT's refusal (X7-2c).
     assert_eq!(
         blastp.finds_of(&FoundWriter::Structured),

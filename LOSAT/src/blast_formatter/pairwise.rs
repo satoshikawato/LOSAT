@@ -1808,6 +1808,7 @@ fn write_query_range(
             &vec![false; shown],
             subject_titles,
             run_parsed,
+            crate::report::pairwise::FoundRecords::default(),
             subject_sources,
             blastp_report,
             database,

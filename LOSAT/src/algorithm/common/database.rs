@@ -11423,9 +11423,8 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default; BLASTX's, whose reports note them in their own walk,
-    /// `ReportedSubjects::seen_of`, line RG item X7-3; and TBLASTN's, whose found subjects are
-    /// refused, X7-4).
+    /// the default; BLASTX's and TBLASTN's, whose reports note them in their own walk,
+    /// `ReportedSubjects::seen_of` and `ShownSubjects::reported_finds`, line RG item X7-3).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,

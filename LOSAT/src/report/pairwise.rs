@@ -7134,6 +7134,9 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     query_batch_skipped: &[bool],
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3;
+    // the default writes the subjects' own).
+    found: FoundRecords<'_>,
     subject_sources: &[super::defline::SourceTaxname],
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -7187,6 +7190,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             query_validity,
             query_batch_skipped,
             parsed_subjects,
+            found,
             subject_sources,
             report,
             database,
@@ -7222,6 +7226,8 @@ struct TblastnSections<'a> {
     query_validity: &'a [bool],
     query_batch_skipped: &'a [bool],
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    /// The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3).
+    found: FoundRecords<'a>,
     /// What NCBI makes an empty stored title of, by subject (`stored_source`).
     subject_sources: &'a [super::defline::SourceTaxname],
     report: &'a BlastpPairwiseReport,
@@ -7321,8 +7327,9 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // (`write_blastn_description_table`): the subject's highest bit score and that HSP's
         // E-value, and the title of the subject (`CDeflineGenerator`), for the first
         // `m_NumDescriptions` subjects. The titles are those of the records read (by
-        // subject index), as BLASTN's and TBLASTX's. It reads the ranges of every HSP of each
-        // described subject first, as BLASTX's (`described_row_range`).
+        // subject index), as BLASTN's and TBLASTX's, a found query's in its subject's place (line
+        // RG item X7-3, `FoundRecords`). It reads the ranges of every HSP of each described
+        // subject first, as BLASTX's (`described_row_range`).
         let descriptions = group.described(self.report.num_descriptions);
         let rows_throw = described_row_range(remaps, descriptions, grouped)
             .map(EmptyRowsStop::RowRange)
@@ -7342,7 +7349,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             order.len() <= self.report.num_descriptions,
             grouped,
             &group.subject_titles,
-            self.parsed_subjects,
+            &self.found.parsed_of(self.parsed_subjects, q_idx),
             self.subject_sources,
             self.report.show_linked_set_size,
             false,
@@ -7395,8 +7402,12 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
-        // parsed Seq-ids.
-        let (parsed, sources) = (self.parsed_subjects, self.subject_sources);
+        // parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
+        // `FoundRecords`).
+        let parsed = self
+            .found
+            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let (parsed, sources) = (&parsed[..], self.subject_sources);
         let database = self.database.is_some();
         let hits = &group.subject_hits[&s_idx];
         let stop = part

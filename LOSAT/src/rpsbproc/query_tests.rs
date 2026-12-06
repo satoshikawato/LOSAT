@@ -227,6 +227,47 @@ fn gap_data_is_refused_after_ncbis_errors() {
     );
 }
 
+// A `NULL` `Seqdesc` (`Query::descr_null`, `Query::defline_error`, cited at `fill_sequence`): one
+// that the title or the taxid scan reaches is refused before the title for any query; a later one
+// is reached by `ObtainUserDeflineFromBioseq` only, for a local-id query, in document order with
+// the failures of the `CFastaReader` objects (an `int` `DefLine` before it throws `GetStr`).
+#[test]
+fn a_null_seqdesc_is_refused_where_ncbi_reaches_it() {
+    let query = |local: bool, descr_null, defline_error| Query {
+        ids: vec![if local {
+            ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))
+        } else {
+            ParsedSeqId::Gi(5)
+        }],
+        title: Some(b"q".to_vec()),
+        mol: 3,
+        length: Some(4),
+        seq_data: Some(("ncbieaa", b"MKAL".to_vec())),
+        descr_null,
+        defline_error,
+        ..Query::default()
+    };
+    let outcome = |mut query: Query| match fill_sequence(&mut query) {
+        Ok(_) => "processed".to_string(),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => message,
+    };
+    let refused = "a query Bioseq that reaches a NULL Seqdesc in Bioseq.descr (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc";
+    let int = Some(DeflineError::NonString("int"));
+    let null = Some(DeflineError::NullSeqdesc);
+    for local in [true, false] {
+        assert_eq!(outcome(query(local, Some(true), int)), refused);
+    }
+    assert_eq!(
+        outcome(query(true, Some(false), int)),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+    );
+    assert_eq!(outcome(query(true, Some(false), null)), refused);
+    assert_eq!(outcome(query(false, Some(false), null)), "processed");
+}
+
 // `SeqDataTo1LtrSeq` of the nucleotide encodings (biodata_core.cpp:149-197 and the
 // `CSeqportUtil` tables, cited at `one_letter`): NCBI2na 4 bases per byte from the high
 // bits, NCBI4na 2 (code 0 is `N`), NCBI8na 1 (codes from 16 the byte 0xff), IUPACna as it

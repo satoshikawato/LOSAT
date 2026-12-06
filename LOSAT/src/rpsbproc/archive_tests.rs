@@ -1326,3 +1326,62 @@ fn non_string_cfasta_defline_produces_ncbi_choice_selection_for_all_variants() {
         Err(ProcessError::Unsupported(_))
     ));
 }
+
+// `ObtainUserDeflineFromBioseq` (biodata_core.cpp:497-530, cited at `fill_sequence`) walks every
+// descriptor of a local-id query in order, so a `NULL` `Seqdesc` takes its place among the
+// failures of the `CFastaReader` objects (`Query::defline_error`): the first one decides. A `NULL`
+// before the first title or before the first source with a taxid is reached by the scans before
+// that walk too (`Query::descr_null` is `Some(true)`).
+#[test]
+fn a_null_seqdesc_takes_its_place_in_the_defline_order() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let start = text.find("            descr {\n").unwrap() + "            descr {\n".len();
+    let end = start
+        + text[start..]
+            .find("\n            },\n            inst {")
+            .unwrap();
+    let read = |items: &[&str]| -> (Option<DeflineError>, Option<bool>) {
+        let descr = items
+            .iter()
+            .map(|item| format!("              {item}"))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let input = format!("{}{descr}{}", &text[..start], &text[end..]);
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1, "{items:?}");
+        let RequestBody::QueueSearch(search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &search.queries else {
+            panic!("bioseq-set");
+        };
+        let SeqEntry::Seq(query) = &entries[0] else {
+            panic!("seq");
+        };
+        (query.defline_error, query.descr_null)
+    };
+    let title = "title \"q\"";
+    let source = "source { org { db { { db \"taxon\", tag id 9606 } } } }";
+    let int = "user { type str \"CFastaReader\", data { { label str \"DefLine\", data int 7 } } }";
+    let (int_first, null_first) = (
+        Some(DeflineError::NonString("int")),
+        Some(DeflineError::NullSeqdesc),
+    );
+
+    // After the title and the source with a taxid: only the DefLine walk reaches the `NULL`.
+    assert_eq!(
+        read(&[title, source, int, "NULL"]),
+        (int_first, Some(false))
+    );
+    assert_eq!(
+        read(&[title, source, "NULL", int]),
+        (null_first, Some(false))
+    );
+    // Before the title, or with no source that gives a taxid.
+    assert_eq!(
+        read(&["NULL", int, title, source]),
+        (null_first, Some(true))
+    );
+    assert_eq!(read(&[title, int, "NULL"]), (int_first, Some(true)));
+    assert_eq!(read(&[title, source, int]), (int_first, None));
+}

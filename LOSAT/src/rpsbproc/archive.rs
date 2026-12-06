@@ -147,8 +147,8 @@ pub(crate) enum AnnotTitle {
     NullElement(&'static str),
 }
 
-/// The first failure encountered inside a query's `CFastaReader` `User-object`s
-/// (`ObtainUserDeflineFromBioseq`).
+/// The first failure that `ObtainUserDeflineFromBioseq` meets as it walks a query's descriptors
+/// in order, and the `User-field`s of each `CFastaReader` `User-object` among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeflineError {
     /// A `DefLine` field whose `User-field.data` holds a non-string variant, by ASN.1 variant
@@ -156,6 +156,8 @@ pub(crate) enum DeflineError {
     NonString(&'static str),
     /// A `NULL` `User-field` element (NCBI dereferences it with a stack trace).
     NullField,
+    /// A `NULL` `Seqdesc` element of `Bioseq.descr` (NCBI dereferences it with a stack trace).
+    NullSeqdesc,
 }
 
 /// A query `Bioseq`, with what `FillSequenceFromBioseq` takes from it.
@@ -164,9 +166,9 @@ pub(crate) struct Query {
     pub(crate) ids: Vec<ParsedSeqId>,
     /// The first `title` descriptor.
     pub(crate) title: Option<Vec<u8>>,
-    /// The first failure, in document order, inside the query's `CFastaReader` `User-object`s (a
-    /// non-string `DefLine` field or a `NULL` `User-field` element), met by
-    /// `ObtainUserDeflineFromBioseq` when the query has a local id.
+    /// The first failure, in document order, that `ObtainUserDeflineFromBioseq` meets when the
+    /// query has a local id: a `NULL` `Seqdesc` in `Bioseq.descr`, or a `NULL` `User-field`
+    /// element or a non-string `DefLine` field of a `CFastaReader` `User-object`.
     pub(crate) defline_error: Option<DeflineError>,
     /// What `GetDescrTitleFromBioseq` takes from `annot` when `title` is `None`.
     pub(crate) annot_title: AnnotTitle,
@@ -184,9 +186,10 @@ pub(crate) struct Query {
     /// Whether `Bioseq.descr` holds a `NULL` `Seqdesc` (`Some`), and whether the first one comes
     /// before the first `title` or before the first `source` whose `org` gives a non-zero taxid
     /// (`true`): NCBI dereferences each descriptor up to the first title
-    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), and every
-    /// descriptor of a query with a local id (`ObtainUserDeflineFromBioseq`), so a `NULL` after
-    /// both is reached only for such a query.
+    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), so such a `NULL`
+    /// is reached for any query. A `NULL` after both is reached only by
+    /// `ObtainUserDeflineFromBioseq`, for a query with a local id, and only when no failure comes
+    /// before it in document order (`defline_error`).
     pub(crate) descr_null: Option<bool>,
     /// A `NULL` `Delta-seq` element inside `inst.ext delta` (NCBI dereferences it in
     /// `Get1LetterSeqData` when `inst.seq-data` is absent).
@@ -1623,6 +1626,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             if !self.pointer(named::SEQDESC, items.at())? {
                 if track_null {
                     null.get_or_insert(position);
+                    query.defline_error.get_or_insert(DeflineError::NullSeqdesc);
                 }
                 continue;
             }

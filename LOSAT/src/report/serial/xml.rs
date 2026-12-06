@@ -293,7 +293,7 @@ impl<'b> XmlEncoder<'b, false> {
     /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
     /// report of outfmt 16 written in parts while it is made
     /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
-    /// The caller's model of NCBI's buffer (`out_buffer::ObjectPieces`, which reads every byte
+    /// The caller's model of NCBI's buffer (`out_buffer::PieceModel`, which reads every byte
     /// it is fed: the stream writes a string's end of line as `&#xa;`, so each one is markup)
     /// was fed the first `fed` bytes held (`count` or more), and counts `fed_lines` ends of line
     /// in the document up to there: the line count goes on from it, so that no byte is read

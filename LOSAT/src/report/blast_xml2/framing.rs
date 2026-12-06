@@ -130,9 +130,10 @@ pub fn side_file_open_error() -> anyhow::Error {
 /// A write to a side file that fails after it was opened (a full disk) where no stream of NCBI's
 /// is modelled: a caller's receiver that fails, a library call's side files and blast_formatter's
 /// (`ostream::write_side_file` and `ostream::SideFileWriter`, which writes it in parts, end the
-/// command line's search with NCBI's 802.5 post, then this error's text and exit status). The run stops with the message and the exit status of a failed
-/// write to `-out` in outfmt 0 (`BLAST failed to write output`, exit status 6; the side files
-/// written before stay, the master file stays empty).
+/// command line's search with NCBI's 802.5 post, then this error's text and exit status). The run
+/// stops with the message and the exit status of a failed write to `-out` in outfmt 0 (`BLAST
+/// failed to write output`, exit status 6; the side files written before stay, the master file
+/// stays empty).
 pub fn side_file_write_error() -> anyhow::Error {
     crate::cli::NativeError::write_failure().into()
 }
@@ -890,7 +891,7 @@ impl<F: SideFiles> Xml2Document<F> {
     }
 
     /// A part of the report that `begin_report` started: its `bytes`, made of NCBI's writes of
-    /// its object stream's buffer whose sizes are `pieces` (`out_buffer::ObjectPieces`, in
+    /// its object stream's buffer whose sizes are `pieces` (`out_buffer::PieceModel`, in
     /// order, as many bytes as `bytes`), each one insertion into the report's stream, whose
     /// buffer writes as NCBI's does (the `-out` file's writes each piece of 1,024 bytes or more
     /// with what it holds), and what NCBI posts there (`posts`, at offsets of `bytes`). The

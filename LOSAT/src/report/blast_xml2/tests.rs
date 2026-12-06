@@ -2541,7 +2541,7 @@ type DrainPart<'p> = Option<&'p dyn Fn(usize) -> usize>;
 
 /// The bytes that a test drains of `held` into `handed` (`DrainPart`), with the bytes held that
 /// the model of NCBI's buffer was fed (all) and the ends of line of the document up to there as
-/// `out_buffer::ObjectPieces` counts them (`drain_front`); none once the stream failed (a report
+/// `out_buffer::PieceModel` counts them (`drain_front`); none once the stream failed (a report
 /// written in parts ends at its throw).
 fn drain_part(
     held: &[u8],
@@ -2611,46 +2611,57 @@ fn an_xml_report_drained_between_its_hits_gives_the_offsets_lines_and_throw_of_o
 
 #[test]
 fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
-    // A NaN in Hit 8's second HSP: drained after each Hit, whole or in part, the throw's offset,
-    // line, stack trace and frames (rebuilt from the head kept before the first Hit and the bytes
-    // from the last drain on) are those of the report held whole, for a report of 15
+    // A NaN in the second HSP of Hit 0 (the head kept, nothing drained yet), Hit 8 or Hit 11 (of
+    // 12, in the last part): drained after each Hit, whole or in part, the throw's offset, line,
+    // stack trace and frames (rebuilt from the head kept before the first Hit and the bytes from
+    // the last drain on) are those of the report held whole, for a report of 15
     // (`array_element`) and of a 13 side file (the wrapper object around the root).
     use crate::report::serial::json::JsonThrow;
-    let special = |hit: usize| (hit == 8).then_some(HitValue::BitScore(f64::NAN));
-    for array_element in [true, false] {
-        let write = |part: DrainPart<'_>| -> (Vec<u8>, Option<Box<JsonThrow>>) {
-            let mut out = b"before".to_vec();
-            let mut handed = Vec::new();
-            let mut enc = if array_element {
-                JsonEncoder::array_element(&mut out)
-            } else {
-                JsonEncoder::new(&mut out)
+    for nan_hit in [0, 8, 11] {
+        let special = move |hit: usize| (hit == nan_hit).then_some(HitValue::BitScore(f64::NAN));
+        for array_element in [true, false] {
+            let write = |part: DrainPart<'_>| -> (Vec<u8>, Option<Box<JsonThrow>>) {
+                let mut out = b"before".to_vec();
+                let mut handed = Vec::new();
+                let mut enc = if array_element {
+                    JsonEncoder::array_element(&mut out)
+                } else {
+                    JsonEncoder::new(&mut out)
+                };
+                let keep_head = |enc: &mut JsonEncoder<'_>| {
+                    if part.is_some() {
+                        enc.keep_stack_head();
+                    }
+                };
+                hits_document(&mut enc, 12, special, keep_head, |enc| {
+                    if let Some((count, fed, fed_lines)) = drain_part(
+                        enc.document_held(),
+                        enc.error().is_some(),
+                        part,
+                        &mut handed,
+                    ) {
+                        enc.drain_front(count, fed, fed_lines);
+                    }
+                });
+                let thrown = enc.take_thrown();
+                handed.extend_from_slice(&out[6..]);
+                (handed, thrown)
             };
-            let keep_head = |enc: &mut JsonEncoder<'_>| {
-                if part.is_some() {
-                    enc.keep_stack_head();
-                }
-            };
-            hits_document(&mut enc, 12, special, keep_head, |enc| {
-                if let Some((count, fed, fed_lines)) = drain_part(
-                    enc.document_held(),
-                    enc.error().is_some(),
-                    part,
-                    &mut handed,
-                ) {
-                    enc.drain_front(count, fed, fed_lines);
-                }
-            });
-            let thrown = enc.take_thrown();
-            handed.extend_from_slice(&out[6..]);
-            (handed, thrown)
-        };
-        let whole = write(None);
-        let thrown = whole.1.as_ref().expect("the stream threw");
-        assert!(thrown.at > 4_096 && thrown.line > 100, "{}", thrown.line);
-        assert_eq!(thrown.trace, "BlastOutput2.report.hits.E.hsps.E.bit-score");
-        for part in drain_parts() {
-            assert_eq!(write(Some(part)), whole, "array_element {array_element}");
+            let whole = write(None);
+            let thrown = whole.1.as_ref().expect("the stream threw");
+            assert!(
+                nan_hit == 0 || (thrown.at > 4_096 && thrown.line > 100),
+                "{}",
+                thrown.line
+            );
+            assert_eq!(thrown.trace, "BlastOutput2.report.hits.E.hsps.E.bit-score");
+            for part in drain_parts() {
+                assert_eq!(
+                    write(Some(part)),
+                    whole,
+                    "array_element {array_element}, NaN in Hit {nan_hit}"
+                );
+            }
         }
     }
 }
@@ -2956,16 +2967,6 @@ fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at
     }
 }
 
-/// Runs `f` with the reports written in parts collecting `bytes` before each part
-/// (`blast_xml::writer::report_part`; the unit tests' own is 0, a part at each `Hit`).
-fn with_report_part<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
-    use crate::report::blast_xml::writer::TEST_REPORT_PART;
-    let before = TEST_REPORT_PART.with(|part| part.replace(bytes));
-    let result = f();
-    TEST_REPORT_PART.with(|part| part.set(before));
-    result
-}
-
 #[test]
 fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_written_at_its_end() {
     // M-F3b: the bytes a report collects before it hands a part on (`REPORT_PART`, a buffer's
@@ -2974,7 +2975,7 @@ fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_writ
     // write's 4,096 bytes), of several writes, of `REPORT_PART` and of more than the report
     // (handed on whole at its end) give the report written at its end, its posts (control
     // characters in many `Hit`s) and its throw at the same bytes.
-    use crate::report::blast_xml::writer::REPORT_PART;
+    use crate::report::blast_xml::writer::{with_report_part, REPORT_PART};
     const PLAIN: &[u8] = b"s1 title";
     let posts: &dyn Fn(usize) -> &'static [u8] = &|n| {
         if n % 7 == 3 {

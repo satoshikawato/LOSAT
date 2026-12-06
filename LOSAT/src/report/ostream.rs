@@ -608,8 +608,10 @@ fn object_window(
 
 /// NCBI's pieces of an object whose write failed at the device (the writes of its object
 /// stream's buffer) and its bytes, which decide NCBI's end (`ReportWrite::resolve_object`): an
-/// object held whole (`HeldPieces`), or one encoded again on each pass, through `Traced`, with as
-/// little memory as when it was written (a closure, `Traced::pass_to`).
+/// object held whole (`HeldPieces`), one encoded again on each pass, through `Traced`, with as
+/// little memory as when it was written (a closure, `Traced::pass_to`), or a report written in
+/// parts whose region fails (a closure over the writes recorded with the region, the region's
+/// bytes and those NCBI's buffer kept after them, `CutCursor`'s `Cuts::object_pieces`).
 pub trait ObjectPieces {
     /// Gives `sink` the object's pieces and its bytes, in order (`PassSink`).
     fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()>;
@@ -3708,7 +3710,7 @@ pub fn write_side_file(
 /// buffer, `NcbiStdio::File`) gets its report from the buffer of its object stream, in parts as
 /// the report is serialized (`blast_xml2::framing`: a report written in parts while it is made, or
 /// one made whole, `write_side_file`). Each part comes with its pieces, that buffer's writes
-/// (`out_buffer::ObjectPieces`, each with the bytes it leaves in the buffer, its `m_BackLimit`
+/// (`out_buffer::PieceModel`, each with the bytes it leaves in the buffer, its `m_BackLimit`
 /// but at the end), each one insertion of the stream; the file's buffer holds at most 8,190
 /// bytes between parts (`held`), and `finish` is `Close`.
 ///

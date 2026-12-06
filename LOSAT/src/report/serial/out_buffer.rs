@@ -390,7 +390,7 @@ impl OutBuffer {
     }
 
     /// `drop_pieces`, handing the pieces dropped on (a document written in parts,
-    /// `ObjectPieces::take_pieces`).
+    /// `PieceModel::take_pieces`).
     pub(super) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
         let rest = self.pieces.split_off(count);
         if self.byte_block_from != usize::MAX {
@@ -1033,7 +1033,7 @@ impl OutBuffer {
 /// write, `check_room`), so a document fed in such parts gives the writes of the document fed
 /// whole.
 #[derive(Clone, Debug)]
-pub(crate) struct ObjectPieces {
+pub(crate) struct PieceModel {
     buffer: OutBuffer,
     /// XML: the file header and the root's start tag are still to come, put as one call at the
     /// first feed (`xml_document`).
@@ -1042,7 +1042,7 @@ pub(crate) struct ObjectPieces {
     lines: u64,
 }
 
-impl ObjectPieces {
+impl PieceModel {
     /// The buffer of a whole document of the XML stream in its standard-XML mode (an outfmt 14
     /// side file, a report of 16): the declaration and the root's start tag with its attributes,
     /// at the start of the buffer, are one call, then the document as `xml_written_at` takes it.
@@ -1181,7 +1181,7 @@ pub(crate) fn xml_written_at(
     posts: &[usize],
     is_string: impl Fn(&[u8]) -> bool,
 ) -> Vec<u64> {
-    let mut pieces = ObjectPieces::new(Stream::Xml);
+    let mut pieces = PieceModel::new(Stream::Xml);
     let mut written = Vec::with_capacity(posts.len());
     xml_calls(
         &mut pieces.buffer,
@@ -1197,10 +1197,10 @@ pub(crate) fn xml_written_at(
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its XML stream in its standard-XML mode
-/// (`ObjectPieces::xml_document`), each one insertion into the stream's output, the last
+/// (`PieceModel::xml_document`), each one insertion into the stream's output, the last
 /// `EndOfWrite`'s.
 pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> Vec<BufferPiece> {
-    let mut pieces = ObjectPieces::xml_document();
+    let mut pieces = PieceModel::xml_document();
     pieces.feed_xml(document, &[], &mut Vec::new(), is_string);
     pieces.end();
     pieces.into_pieces()
@@ -1208,9 +1208,9 @@ pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> 
 
 /// NCBI's writes of its buffer of the whole `document` of its JSON stream (`CObjectOStreamJson`:
 /// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes
-/// (`ObjectPieces::feed_json`); the last write is `EndOfWrite`'s.
+/// (`PieceModel::feed_json`); the last write is `EndOfWrite`'s.
 pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
-    let mut pieces = ObjectPieces::json();
+    let mut pieces = PieceModel::json();
     pieces.feed_json(document);
     pieces.end();
     pieces.into_pieces()
@@ -1218,7 +1218,7 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
 /// at each of `posts` in `written`, until `limit` of them are known. A part after the first
-/// starts at markup (the part before ended after an end tag, `ObjectPieces`), so each text's
+/// starts at markup (the part before ended after an end tag, `PieceModel`), so each text's
 /// opening tag is in its part; `lines` counts its ends of line (every raw one is markup: the
 /// stream writes a string's as `&#xa;`). A call without a post is put without any
 /// (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a

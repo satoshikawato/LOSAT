@@ -321,7 +321,9 @@ impl<'b> JsonEncoder<'b> {
 
     /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands: NCBI's object
     /// stack there rebuilt from the document's bytes (`WrittenScan`), those handed on (`scanning`)
-    /// and those held.
+    /// and those held; for a report drained in parts (`keep_stack_head`, `drain_front`), from the
+    /// head kept and the bytes held after the last drain's place, with the place and the line
+    /// going on from the bytes drained.
     #[cold]
     #[inline(never)]
     fn throw(&mut self, error: super::real::JsonDoubleError) {
@@ -331,6 +333,10 @@ impl<'b> JsonEncoder<'b> {
             .unwrap_or_else(|| Box::new(WrittenScan::new(!self.array_element)));
         let held = &self.out[self.start..];
         let Some(from) = self.stack_from else {
+            debug_assert_eq!(
+                self.drained, 0,
+                "only a document with a kept head is drained"
+            );
             scan.feed(held);
             self.thrown = Some(Box::new(scan.at_value(&self.root, error)));
             return;
@@ -367,6 +373,10 @@ impl<'b> JsonEncoder<'b> {
     /// from the last drain's place give the stack that the whole document gives (an element's end
     /// of line, `,\n` or the first's `\n`, opens the same element frame, `ObjectStack::element`).
     pub fn keep_stack_head(&mut self) {
+        debug_assert!(
+            self.scan.is_none(),
+            "a drained document is never a scanning one (its handed-on bytes are not scanned)"
+        );
         let held = &self.out[self.start..];
         self.stack_head.clear();
         self.stack_head.extend_from_slice(held);
@@ -378,7 +388,7 @@ impl<'b> JsonEncoder<'b> {
     /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
     /// Called between two elements of the list that `keep_stack_head` stood before (after a
     /// report's `Hit`), the place from which the bytes held continue the head's stack. The
-    /// caller's model of NCBI's buffer (`out_buffer::ObjectPieces`, which reads every byte it is
+    /// caller's model of NCBI's buffer (`out_buffer::PieceModel`, which reads every byte it is
     /// fed) was fed the first `fed` bytes held (`count` or more) and counts `fed_lines` ends of
     /// line in the document up to there: a throw's line goes on from it, so that no byte is read
     /// again here.

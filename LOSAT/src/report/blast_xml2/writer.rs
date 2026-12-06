@@ -150,7 +150,7 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
 /// (`Xml2Hits::drain`, `end`): of outfmt 16 or 15 to the query's output `out`, of 14 or 13 to its
 /// side file (`Xml2Document::begin_report_in_parts`). NCBI serializes the report into its object
 /// stream, whose buffer writes its pieces to the output stream (or the side file) as it fills
-/// (`out_buffer::ObjectPieces`, the model of that buffer, fed the report's bytes as they are
+/// (`out_buffer::PieceModel`, the model of that buffer, fed the report's bytes as they are
 /// made). A part is the bytes of the buffer's writes so far, handed to the framing
 /// (`PartFrame::report_part`) with the bytes the buffer kept after them (`BufferPiece::leave` of
 /// its last write: NCBI's `Close` writes them again where a write of the part fails) and the posts
@@ -163,9 +163,9 @@ pub(crate) struct ReportParts<'p> {
     out: &'p mut Vec<u8>,
     program: &'p str,
     kind: Xml2Kind,
-    /// NCBI's buffer of the report (`ObjectPieces::xml_document` for 16 and 14, `json` for 15 and
+    /// NCBI's buffer of the report (`PieceModel::xml_document` for 16 and 14, `json` for 15 and
     /// 13), less the writes handed on.
-    model: crate::report::serial::out_buffer::ObjectPieces,
+    model: crate::report::serial::out_buffer::PieceModel,
     /// The bytes of the report fed to `model`.
     fed: usize,
     /// The bytes of the report handed on.
@@ -186,16 +186,16 @@ impl<'p> ReportParts<'p> {
         program: &'p str,
         kind: Xml2Kind,
     ) -> Self {
-        use crate::report::serial::out_buffer::ObjectPieces;
+        use crate::report::serial::out_buffer::PieceModel;
         Self {
             frame,
             out,
             program,
             kind,
             model: if kind.is_xml() {
-                ObjectPieces::xml_document()
+                PieceModel::xml_document()
             } else {
-                ObjectPieces::json()
+                PieceModel::json()
             },
             fed: 0,
             handed: 0,
@@ -258,7 +258,7 @@ impl<'p> ReportParts<'p> {
     /// not handed yet, if any, to the framing (with the bytes the buffer kept after them, which
     /// the buffer held when it wrote, so `held` has them) and then to `part`; returns their length,
     /// which the encoder drops (`Xml2Encoder::drain_front`, with the bytes fed and their ends of
-    /// line, `ObjectPieces::lines`).
+    /// line, `PieceModel::lines`).
     fn hand(
         &mut self,
         held: &[u8],

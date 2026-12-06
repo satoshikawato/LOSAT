@@ -536,6 +536,16 @@ thread_local! {
     pub(crate) static TEST_REPORT_PART: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Runs `f` with the reports written in parts collecting `bytes` before each part
+/// (`report_part`; the unit tests' own is 0, a part at each `Hit`).
+#[cfg(test)]
+pub(crate) fn with_report_part<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+    let before = TEST_REPORT_PART.with(|part| part.replace(bytes));
+    let result = f();
+    TEST_REPORT_PART.with(|part| part.set(before));
+    result
+}
+
 /// The hit-level calls of a structured writer behind `HitSink`.
 pub trait HitWrite {
     fn hit(

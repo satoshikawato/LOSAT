@@ -349,13 +349,13 @@ fn report_like(xml: bool, hits: usize) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
 
 #[test]
 fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
-    use super::{json_pieces, xml_pieces, xml_written_at, ObjectPieces};
+    use super::{json_pieces, xml_pieces, xml_written_at, PieceModel};
     let is_string = |tag: &[u8]| matches!(tag, b"program" | b"title" | b"qseq");
     let (doc, ends, posts) = report_like(true, 60);
     let whole = xml_pieces(&doc, is_string);
     let whole_written = xml_written_at(&doc, &posts, is_string);
     assert!(whole.len() > 4, "{} writes", whole.len());
-    let mut parts = ObjectPieces::xml_document();
+    let mut parts = PieceModel::xml_document();
     let (mut from, mut written) = (0, Vec::new());
     for end in ends.iter().copied().chain([doc.len()]) {
         let here: Vec<usize> = posts
@@ -375,7 +375,7 @@ fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
     let (doc, ends, _) = report_like(false, 60);
     let whole = json_pieces(&doc);
     assert!(whole.len() > 4, "{} writes", whole.len());
-    let mut parts = ObjectPieces::json();
+    let mut parts = PieceModel::json();
     let mut from = 0;
     for end in ends.iter().copied().chain([doc.len()]) {
         parts.feed_json(&doc[from..end]);

@@ -437,10 +437,10 @@ fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
 }
 
 /// The hook hands bytes on between the elements of a list that the reader kept as the numbers:
-/// a Dense-seg of 50,000 segments (100,000 starts and 50,000 lens, `Value::Int4s`) and a
-/// User-field of 100,000 REALs (`Value::Reals`) are written with the bytes held bounded as a nest
-/// is (`check_handed_on`), where the list written in one step held all its elements (O(n) bytes,
-/// O(n*d) in text at a depth d).
+/// a Dense-seg of 50,000 segments (100,000 starts, `Value::Int4s`, and 50,000 lens, `TSeqPos`
+/// read as `Value::Ints`) and a User-field of 100,000 REALs (`Value::Reals`) are written with the
+/// bytes held bounded as a nest is (`check_handed_on`), where the list written in one step held
+/// all its elements (O(n) bytes, O(n*d) in text at a depth d).
 #[test]
 fn the_writer_s_hook_hands_bytes_on_inside_a_list_of_numbers() {
     let segments = 50_000;
@@ -456,10 +456,10 @@ fn the_writer_s_hook_hands_bytes_on_inside_a_list_of_numbers() {
     let Value::Sequence(members) = &seg else {
         panic!("a Dense-seg is a SEQUENCE");
     };
-    let int4s = members
+    let numbers = members
         .iter()
-        .filter(|(_, value)| matches!(value, Value::Int4s(_)));
-    assert_eq!(int4s.count(), 2);
+        .filter(|(_, value)| matches!(value, Value::Int4s(_) | Value::Ints(_)));
+    assert_eq!(numbers.count(), 2);
     let reals = "{ 15, 10, -1 }, ".repeat(99_999) + "{ 15, 10, -1 }";
     let text = format!("User-field ::= {{ label str \"r\", data reals {{ {reals} }} }}");
     let field = read(named::USER_FIELD, &text);

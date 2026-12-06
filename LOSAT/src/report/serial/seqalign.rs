@@ -37,14 +37,16 @@ use crate::common::GapEditOp;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::ostream::{ReportWrite, Site};
+use crate::report::ostream::{HeldPieces, ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
 
 use super::asn_ber::AsnBinaryEncoder;
 use super::asn_text::AsnTextEncoder;
-use super::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
+use super::encoder::{
+    BufferPiece, Encoder, FailedWindow, PassSink, ReplacedChar, SerialError, Traced,
+};
 use super::json::{JsonEncoder, JsonThrow};
 
 /// The serialized formats of a Seq-annot of Seq-aligns.
@@ -1980,6 +1982,9 @@ fn write_seq_align_diags<E: Encoder>(
         enc.end_sequence();
         // A subject's HSPs are one Seq-align: hand the final bytes over after each Std-seg.
         after_each(enc);
+        if enc.error().is_some() {
+            break;
+        }
     }
     enc.end_list();
     enc.end_variant();
@@ -2083,6 +2088,9 @@ fn write_seq_align_dendiag<E: Encoder>(
         enc.end_sequence();
         // A subject's HSPs are one Seq-align: hand the final bytes over after each Dense-diag.
         after_each(enc);
+        if enc.error().is_some() {
+            break;
+        }
     }
     enc.end_list();
     enc.end_variant();
@@ -2469,7 +2477,9 @@ pub(crate) fn seq_align_hsps<'h, 'a>(
 /// (`Seq-annot` `data align` of outfmt 8, `alignments` of the archive of outfmt 11).
 /// `after_each` is called after each Seq-align, and after each Std-seg of an ungapped search's
 /// Seq-align (it holds all of a subject's HSPs); the archive hands the encoder's final bytes to
-/// its sink there.
+/// its sink there. Where the encoder has an error there (the document is not written past it:
+/// NCBI's JSON stream throws at a NaN or an infinity), the Seq-aligns stop, so that the bytes
+/// after the error are at most one Seq-align's, or one segment's.
 pub(crate) fn write_seq_aligns<E: Encoder>(
     enc: &mut E,
     run: &RunRecord<'_>,
@@ -2485,6 +2495,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
             let subject = &subjects[hsp.subject as usize];
             write_seq_align_gapped(enc, run, query, subject, hsp, segments);
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     } else if untranslated(run.program) {
         for list in seq_align_hsps(run, hsps) {
@@ -2496,6 +2509,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
                 &mut after_each,
             );
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     } else {
         for list in seq_align_hsps(run, hsps) {
@@ -2508,6 +2524,9 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
                 &mut after_each,
             );
             after_each(enc);
+            if enc.error().is_some() {
+                break;
+            }
         }
     }
 }
@@ -2666,7 +2685,7 @@ pub(crate) fn write_document_thrown<D: SeqAnnotDocument>(
 /// Each document is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. It is inserted as NCBI's
 /// pieces (`write_query_object`); where a device write fails, NCBI's pieces of it
-/// (`document_pieces`) decide NCBI's end.
+/// (`document_pass`) decide NCBI's end.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_query_to(
     format: SerialFormat,
@@ -2712,8 +2731,9 @@ pub(crate) fn write_query_to(
     }?;
     match written {
         Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {
-            let (pieces, object) = document_pieces(format, &document);
-            writer.resolve_object(&pieces, &object)?;
+            writer.resolve_object(&mut |sink: &mut dyn PassSink| {
+                document_pass(format, &document, sink)
+            })?;
         }
         written => written?,
     }
@@ -2741,11 +2761,15 @@ struct QuerySpill<'w> {
 }
 
 impl<'w> QuerySpill<'w> {
+    /// After a failed hand-on the final bytes are dropped (`Encoder::drop_final`): NCBI's stream
+    /// writes nothing more, and the rest of the document holds no more memory than before.
     fn flush<E: Encoder>(&mut self, enc: &mut E) {
-        if self.error.is_some() || enc.error().is_some() {
+        if enc.error().is_some() {
             return;
         }
-        if let Err(error) = enc.flush_to(&mut *self.writer, false) {
+        if self.error.is_some() {
+            enc.drop_final();
+        } else if let Err(error) = enc.flush_to(&mut *self.writer, false) {
             self.error = Some(error);
         }
     }
@@ -2809,11 +2833,12 @@ where
 /// infinity (at `at`, `JsonThrow::at`), from `enc`, which encoded it, into `writer`, in the
 /// object's region (`Site::Serial`) declared: each write of its buffer before the value by itself
 /// (a failed one is the object's, decided by NCBI's pieces of it before the throw,
-/// `document_pieces`, and the value is not reached); then `ThrowError1`'s `DefaultFlush` in its
-/// region (`Site::SerialThrow`): the bytes that the buffer holds, one insertion, and the stream's
-/// flush, whose failure NCBI swallows (`ReportWrite::resolve_object` keeps what `Close` writes
-/// again). The stream's post and `Close` follow (`post_thrown`). The search programs' documents
-/// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
+/// `document_pass`, and the value is not reached); then `ThrowError1`'s `DefaultFlush` in its
+/// region (`Site::SerialThrow`): the bytes that the buffer holds (`FailedWindow::tail`), one
+/// insertion, and the stream's flush, whose failure NCBI swallows (`ReportWrite::resolve_object`
+/// keeps what `Close` writes again). The stream's post and `Close` follow (`post_thrown`). The
+/// search programs' documents (`write_query_object`) and blast_formatter's
+/// (`blast_formatter::archive`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
 pub(crate) fn hand_on_thrown<E, F, D>(
@@ -2837,17 +2862,18 @@ where
         if !crate::report::ostream::is_undecided_report_write_failure(&error) {
             return Err(error);
         }
-        let (pieces, object) = document_pieces(SerialFormat::Json, document);
         if tail_only {
-            let from = pieces
-                .iter()
-                .map(|piece| piece.size)
-                .sum::<usize>()
-                .min(object.len());
-            let rest = &object[from..];
-            writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)
+            let mut tail = FailedWindow::tail(at as u64);
+            document_pass(SerialFormat::Json, document, &mut tail)?;
+            let rest = tail.into_bytes().unwrap_or_default();
+            writer.resolve_object(&mut HeldPieces {
+                pieces: &[BufferPiece::new(rest.len(), 0)],
+                object: &rest,
+            })
         } else {
-            writer.resolve_object(&pieces, &object)
+            writer.resolve_object(&mut |sink: &mut dyn PassSink| {
+                document_pass(SerialFormat::Json, document, sink)
+            })
         }
     };
     let before = enc.hand_before_throw(&mut *writer, at);
@@ -2943,7 +2969,7 @@ pub(crate) trait SeqAnnotDocument {
     fn write_aligns<E: Encoder, H: FnMut(&mut E)>(&self, enc: &mut E, hand_on: &mut H);
 }
 
-/// `document_pieces` of one query's document (for the tests).
+/// NCBI's pieces of one query's document and its bytes (`document_pass`, held; for the tests).
 #[cfg(test)]
 pub(super) fn query_pieces(
     format: SerialFormat,
@@ -2952,26 +2978,36 @@ pub(super) fn query_pieces(
     subjects: &[SubjectRecord<'_>],
     hsps: &[HspRecord<'_>],
 ) -> (Vec<BufferPiece>, Vec<u8>) {
-    document_pieces(
-        format,
-        &QueryDocument {
-            run,
-            query,
-            subjects,
-            hsps,
-        },
-    )
+    let held = query_pass(format, run, query, subjects, hsps).0;
+    (held.pieces, held.bytes)
 }
 
-/// NCBI's insertions of `document` into the report's stream (`Traced::pieces`): the writes of
-/// its object stream's buffer, from a second encoding of it, and that encoding's bytes (NCBI's
-/// bytes of the document, a byte that NCBI's stream replaces written as its `#`); no writes for a
-/// stream without a model of its buffer. Where NCBI's JSON stream throws at a NaN or an infinity
-/// (`json_throw`), the writes made before the throw and the bytes before the value. The search
-/// programs' documents and blast_formatter's (`blast_formatter::archive`).
-#[cold]
-#[inline(never)]
-pub(crate) fn document_pieces<D: SeqAnnotDocument>(
+/// A pass over one query's document (`document_pass`, held), and NCBI's pieces of it and its
+/// bytes from one encoding that holds them all (`held_document_pieces`; for the tests).
+#[cfg(test)]
+pub(super) fn query_pass(
+    format: SerialFormat,
+    run: &RunRecord<'_>,
+    query: &QueryRecord<'_>,
+    subjects: &[SubjectRecord<'_>],
+    hsps: &[HspRecord<'_>],
+) -> (super::out_buffer::HeldPass, (Vec<BufferPiece>, Vec<u8>)) {
+    let mut held = super::out_buffer::HeldPass::default();
+    let document = QueryDocument {
+        run,
+        query,
+        subjects,
+        hsps,
+    };
+    document_pass(format, &document, &mut held).expect("a pass held in memory is written");
+    (held, held_document_pieces(format, &document))
+}
+
+/// NCBI's pieces of `document` and its bytes from one encoding that holds them all, cut where
+/// NCBI's JSON stream throws (`json_throw`): what a pass over the document (`document_pass`)
+/// must give (for the tests).
+#[cfg(test)]
+pub(crate) fn held_document_pieces<D: SeqAnnotDocument>(
     format: SerialFormat,
     document: &D,
 ) -> (Vec<BufferPiece>, Vec<u8>) {
@@ -3001,6 +3037,65 @@ pub(crate) fn document_pieces<D: SeqAnnotDocument>(
         }
     }
     (pieces, bytes)
+}
+
+/// NCBI's insertions of `document` into the report's stream (`Traced::pieces`), given to `sink`
+/// (`PassSink`): the writes of its object stream's buffer, from a second encoding of it, each
+/// before its bytes (NCBI's bytes of the document, a byte that NCBI's stream replaces written as
+/// its `#`); no writes for a stream without a model of its buffer. The encoding hands them on
+/// where the document's own encoding does (`FLUSH_BYTES`, `Traced::pass_to`), so it holds as
+/// little as that one. Where NCBI's JSON stream throws at a NaN or an infinity (`json_throw`),
+/// the object ends before the value (`PassSink::cut`). The search programs' documents and
+/// blast_formatter's (`blast_formatter::archive`).
+#[cold]
+#[inline(never)]
+pub(crate) fn document_pass<D: SeqAnnotDocument>(
+    format: SerialFormat,
+    document: &D,
+    sink: &mut dyn PassSink,
+) -> std::io::Result<()> {
+    fn pass<E: Encoder, D: SeqAnnotDocument>(
+        enc: Traced<E>,
+        document: &D,
+        sink: &mut dyn PassSink,
+    ) -> std::io::Result<Option<SerialError>> {
+        let mut enc = enc.passing();
+        let mut failed = None;
+        write_seq_annot(&mut enc, document, &mut |enc: &mut Traced<E>| {
+            if failed.is_none() && enc.error().is_none() && enc.buffered() >= FLUSH_BYTES {
+                failed = enc.pass_to(&mut *sink, false).err();
+            }
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        enc.pass_to(&mut *sink, true)?;
+        Ok(enc.error())
+    }
+    let mut bytes = Vec::new();
+    let error = match format {
+        SerialFormat::AsnText => pass(
+            Traced::new(AsnTextEncoder::new(&mut bytes), 0),
+            document,
+            &mut *sink,
+        ),
+        SerialFormat::AsnBinary => pass(
+            Traced::new(AsnBinaryEncoder::new(&mut bytes), 0),
+            document,
+            &mut *sink,
+        ),
+        SerialFormat::Json => pass(
+            Traced::new(JsonEncoder::new(&mut bytes), 0),
+            document,
+            &mut *sink,
+        ),
+    }?;
+    if let Some(SerialError::JsonDouble(_)) = error {
+        if let Some(thrown) = json_throw(document) {
+            sink.cut(thrown.at as u64);
+        }
+    }
+    Ok(())
 }
 
 /// The records of one query's Seq-annot.

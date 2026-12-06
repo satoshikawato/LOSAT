@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
+use crate::closed_pipe::closed_pipe;
+
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n";
@@ -54,13 +56,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// A pipe whose reader is closed.
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 /// `losat makeblastdb` in `dir` with `words`, its standard output `stdout`.
@@ -261,7 +256,6 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
             .args(["-in", "-", "-out", "p/d", "-title", "t"])
             .args(words)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (variable, _) in std::env::vars_os() {
             let variable = variable.to_string_lossy().into_owned();
@@ -273,21 +267,41 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
                 command.env_remove(variable);
             }
         }
+        let (reader, writer) = std::io::pipe().unwrap();
+        // A writer of the test's own, to wait after it has dropped the reader until no child of
+        // another thread holds a copy of it (`closed_pipe::until_no_reader`). The thread that waits
+        // for the build takes it when the build ends, so that a build that ends before the line
+        // ends the reading too.
+        let probe = std::sync::Mutex::new(Some(writer.try_clone().unwrap()));
+        command.stdout(writer);
         let mut child = command.spawn().expect("run losat makeblastdb");
-        let mut reader = std::io::BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        while !line.starts_with("Maximum file size") {
-            line.clear();
-            assert!(
-                reader.read_line(&mut line).unwrap() > 0,
-                "{name}: the log ended"
-            );
-        }
-        drop(reader);
+        // The command holds a copy of the writer.
+        drop(command);
         let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
+        let output = std::thread::scope(|scope| {
+            let build = scope.spawn(|| {
+                let output = child.wait_with_output().unwrap();
+                probe.lock().unwrap().take();
+                output
+            });
+            let mut reader = std::io::BufReader::new(reader);
+            let mut line = String::new();
+            while !line.starts_with("Maximum file size") {
+                line.clear();
+                assert!(
+                    reader.read_line(&mut line).unwrap() > 0,
+                    "{name}: the log ended"
+                );
+            }
+            drop(reader);
+            let taken = probe.lock().unwrap().take();
+            if let Some(probe) = taken {
+                crate::closed_pipe::until_no_reader(&probe);
+            }
+            stdin.write_all(input.as_bytes()).unwrap();
+            drop(stdin);
+            build.join().unwrap()
+        });
         assert_eq!(output.status.code(), Some(6), "{name}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),

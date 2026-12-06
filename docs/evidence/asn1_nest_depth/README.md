@@ -1,8 +1,8 @@
 # ASN.1 inputs whose values nest deeper than NCBI's stack holds (PD-LOSAT-NCBI-DEFECTS exception 15)
 
-Line WQA item D42, 2026-12-01. NCBI BLAST+ 2.17.0 and LOSAT, on every ASN.1 input of LOSAT's shared reader:
+2026-12-01. NCBI BLAST+ 2.17.0 and LOSAT, on every ASN.1 input of LOSAT's shared reader:
 `blast_formatter -archive` (text and binary), `-import_search_strategy` of the search programs, `rpsbproc -i` (an
-archive) and `makeblastdb` ASN.1 input (text and binary). Exception 15 covers all of them from version 1.157; before,
+archive) and `makeblastdb` ASN.1 input (text and binary). Exception 15 covers all of them (`PD-LOSAT-NCBI-DEFECTS #1951`); before,
 it covered the PSSM, and exception 28 the mask file (`docs/evidence/pssm_nest_depth/`, `docs/evidence/mask_nest_depth/`).
 
 ## The inputs

@@ -2249,13 +2249,16 @@ impl ListedTitles<'_> {
 
     /// The query Bioseq that the scope of the call's query `query` finds for the subject of rank
     /// `rank` (`seen`), whose letters and record its reports read in the subject's place (line RG
-    /// item X7-2b, `report_prep::HeldLetters`).
+    /// item X7-2b, `report_prep::HeldLetters`), with whether it is that query's own
+    /// (`FoundFrom::of_with_own`): its query-anchored section (outfmt 1 to 4) has that Bioseq on
+    /// both rows (line RG item X7-3).
     pub(super) fn found_at(
         &self,
         query: usize,
         rank: usize,
-    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
-        self.seen().of(query, *self.listed.ordinals.get(rank)?)
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        self.seen()
+            .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
@@ -2291,7 +2294,7 @@ impl ListedTitles<'_> {
     /// display id names (`described_subject`, X7-3).
     fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
         match self.found_at(query, rank) {
-            Some(bioseq) => Some(Arc::clone(&bioseq.record)),
+            Some((bioseq, _)) => Some(Arc::clone(&bioseq.record)),
             None => self.described_subject(query, rank).map(Arc::new),
         }
     }
@@ -2400,16 +2403,19 @@ impl ListedTitles<'_> {
     /// hit lists `hit_lists`, of the further prefetched subjects `prefetched` (psiblast's, by
     /// report) and of the PSSMs' reads `after` (by report, `ListedTitles::pssm_holds`, which read
     /// the domain sequence's letters), by rank, with the domain sequence's record (`ShownBioseq`
-    /// of the domain database's sequence, `shared::sequence_record`), and apart those without
-    /// parsed Seq-ids that the loader serves a sequence without them for (`OrdinalShown`). A
-    /// subject without parsed Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup
-    /// gives as the domain sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz), served
-    /// where that sequence has no parsed Seq-ids either (probe `nn` of item dlz fix 1: NCBI shows
-    /// the domain sequence in the subject's place). LOSAT refuses by name where
+    /// of the domain database's sequence, `shared::parsed_record` of its lines as NCBI's loader
+    /// reads them, `shared::bioseq_lines`), and apart those without parsed Seq-ids that the
+    /// loader serves a sequence without them for (`OrdinalShown`). A subject without parsed
+    /// Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup gives as the domain
+    /// sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz), served where that sequence
+    /// has no parsed Seq-ids either (probe `nn` of item dlz fix 1: NCBI shows the domain sequence
+    /// in the subject's place); so is a parsed `gnl|BL_ORD_ID|n` of a subject, served as the
+    /// domain sequence of OID `n` where that has no parsed Seq-ids (line RG-KB item 12i-b, rows
+    /// `db.dlz.pbo.*`). LOSAT refuses by name where
     /// the domain database's lookup does not answer as NCBI's (its files do not open, the lookup
     /// fails), where none of the definition lines of the sequence it serves holds the id or its
-    /// local form (`shared::kept_bioseq`: NCBI stops), where the one of the subject and that
-    /// sequence has parsed Seq-ids and the other has none (`loader_shown`), where a stored title of
+    /// local form (`shared::kept_bioseq`: NCBI stops), where the subject has no parsed Seq-ids
+    /// and that sequence has (`loader_shown`), where a stored title of
     /// the two holds a byte outside ' ' to '~' for a subject without them (`ordinal_shown`), where
     /// the header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
     /// of one (`main`'s or the domain database's `SeqDb::utf8_posted`; NCBI's read of it posts it,
@@ -2706,6 +2712,16 @@ impl ListedTitles<'_> {
         }
         let (subject, set) = match (subject, header) {
             (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) => (subject, set),
+            // A parsed `gnl|BL_ORD_ID|n` that the lookup gives as the sequence of OID `n` without
+            // parsed Seq-ids (`loader_keeps_header`: its ordinal id compares equal): the loader
+            // builds its Bioseq of that sequence's lines, which hold the id
+            // (`shared::bioseq_lines`, as for `-db`'s sequences, line RG-KB item 12i-b; rows
+            // `db.dlz.pbo.*`).
+            (Some(subject), crate::seqdb::SequenceHeader::Ordinal(_)) => {
+                let set = shared::bioseq_lines(db, ordinal)
+                    .map_err(|error| shared::database_error(error, self.program))?;
+                (subject, set)
+            }
             // Both without parsed Seq-ids (probe `nn` of item dlz): the loader serves its
             // sequence of the subject's `gnl|BL_ORD_ID|<OID>`.
             (None, crate::seqdb::SequenceHeader::Ordinal(lines)) => {
@@ -2713,16 +2729,17 @@ impl ListedTitles<'_> {
                     .ordinal_shown((loader, place), (rank, ordinal), lines, refuse, faults)
                     .map(|shown| Some(LoaderShown::Ordinal(shown)));
             }
-            // A `gnl|BL_ORD_ID|n` that the one side holds as a parsed Seq-id and the other as
-            // its ordinal id: the reports would write a sequence of the other kind in the
-            // subject's place, which LOSAT's records of either kind do not carry.
-            _ => {
+            // The `gnl|BL_ORD_ID|<OID>` of a subject without parsed Seq-ids that a sequence with
+            // them holds as a parsed Seq-id: the reports would write a sequence with parsed
+            // Seq-ids in the place of one without them, which LOSAT's record of such a subject
+            // (`OrdinalShown`) does not carry.
+            (None, crate::seqdb::SequenceHeader::Parsed(_)) => {
                 return Err(refuse(
                     rank,
                     &format!(
-                        "has a Seq-align id that a sequence of {place} holds, where the one has \
-                         parsed Seq-ids and the other has none (gnl|BL_ORD_ID|n): NCBI BLAST+ \
-                         shows that {sequence} in its place"
+                        "has no parsed Seq-ids and a Seq-align id (gnl|BL_ORD_ID|n) that a \
+                         sequence of {place} with parsed Seq-ids holds: NCBI BLAST+ shows that \
+                         {sequence} in its place"
                     ),
                 ));
             }
@@ -2939,19 +2956,20 @@ impl ListedTitles<'_> {
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
-    /// description lines the reports show (`described(query, anchored)`: of outfmt 0 to 4, or of
-    /// outfmt 1 to 4 only), with the scope of the query whose list reaches each (`scopes`, as
+    /// description lines the reports show (`described(query)`: of outfmt 0 to 4), with the
+    /// scope of the query whose list reaches each (`scopes`, as
     /// `refuse_ids_of_queries`, which refuses their Seq-align ids in every format; review 3 of
     /// line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the display ids of the records
-    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line only the
-    /// pairwise report shows with a found query's record or title (`shown_query_record`, line RG
-    /// item X7-3).
+    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line the
+    /// pairwise report and the query-anchored formats (whose description tables are the pairwise
+    /// report's) show with a found query's record or title (`shown_query_record`, line RG item
+    /// X7-3).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         (held, taxdb_found): (&[(usize, crate::report::shown_bioseq::ShownBioseq)], bool),
-        mut described: impl FnMut(usize, bool) -> Result<Vec<u32>>,
+        mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
@@ -2959,20 +2977,16 @@ impl ListedTitles<'_> {
             |query| scopes.of_query(query),
             (false, held),
             |query| {
-                let ranks = described(query, false)?;
-                // The pairwise report writes the found query's record or title
+                let ranks = described(query)?;
+                // The description tables (outfmt 0 to 4) write the found query's record or title
                 // (`shown_query_record`), whose checks as a shown title run here
                 // (`check_shown_parsed_subject`: NCBI crashes on a title of punctuation): refused
-                // only where an anchored table (outfmt 1 to 4) also shows the line or the
-                // subject's loads give another sequence (`held`).
-                let anchored = described(query, true)?;
+                // only where the subject's loads give another sequence (`held`).
                 shared::pairwise_unshown_ranks(
                     ranks,
                     |rank| {
-                        anchored.contains(&rank)
-                            || held
-                                .iter()
-                                .any(|&(held_rank, _)| held_rank == rank as usize)
+                        held.iter()
+                            .any(|&(held_rank, _)| held_rank == rank as usize)
                     },
                     |rank| self.shown_query_record(query, rank as usize),
                     (true, taxdb_found),
@@ -5230,12 +5244,12 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
-    pub(super) fn letters(
-        &self,
+    pub(super) fn letters<'s>(
+        &'s self,
         query: usize,
         s_idx: u32,
-        own: impl FnOnce() -> Result<Vec<u8>>,
-    ) -> Result<Option<Vec<u8>>> {
+        own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
+    ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
         let held = self
             .held
             .get()
@@ -5243,7 +5257,7 @@ impl PssmReads {
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read
                 .as_deref()
-                .map(|between| between[1..between.len() - 1].to_vec())),
+                .map(|between| std::borrow::Cow::Borrowed(&between[1..between.len() - 1]))),
             None => own().map(Some),
         }
     }

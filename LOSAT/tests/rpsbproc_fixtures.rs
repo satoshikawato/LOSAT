@@ -1021,12 +1021,11 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
                 (output.stdout, Vec::new(), output.status)
             }
             mode @ ("closed" | "errclosed") => {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
+                let closed = crate::closed_pipe::closed_pipe();
                 if mode == "closed" {
-                    command.stdout(writer);
+                    command.stdout(closed);
                 } else {
-                    command.stderr(writer);
+                    command.stderr(closed);
                 }
                 let output = command.output().unwrap();
                 (output.stdout, output.stderr, output.status)
@@ -1094,12 +1093,10 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
 fn rpsbproc_drops_an_argument_error_it_cannot_write() {
     let run_dir = RunDir::new("argerr");
     let dir = &run_dir.0;
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let output = command(dir)
         .args(["-i", "arch/three.asn", "-x"])
         .stdin(Stdio::null())
-        .stderr(Stdio::from(writer))
+        .stderr(crate::closed_pipe::closed_pipe())
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

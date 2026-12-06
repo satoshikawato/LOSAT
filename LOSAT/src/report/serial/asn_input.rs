@@ -86,7 +86,7 @@ impl SerialFail {
             mut exception,
             frames,
         } = self;
-        exception.add_frame_infos(&frames);
+        exception.add_frame_infos(frames);
         exception
     }
 }

@@ -19,8 +19,9 @@
 
 use super::{
     early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
-    preliminary_test_near_identical, reap_contained, score_compare, take_preliminary_matches,
-    window_composition, Align, FrameSubject, PssmRedo1, RedoMatch, RedoRun, Redone, SCALING_FACTOR,
+    preliminary_test_near_identical, range_between_sentinels, reap_contained, score_compare,
+    take_preliminary_matches, window_composition, Align, FrameSubject, PssmRedo1, RedoMatch,
+    RedoRun, Redone, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
@@ -40,6 +41,7 @@ use crate::core::composition_adjustment::smith_waterman::{
 use crate::core::composition_adjustment::smith_waterman_match::{
     SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
+use crate::utils::x_mapped::X_BYTES;
 
 /// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
 /// redo: the batch's status after each query (the subjects that NCBI's fetch excludes) and its
@@ -177,7 +179,8 @@ impl PssmSwRedo<'_> {
 /// The memory of the position-based Smith-Waterman redo from one match to the next (psiblast's
 /// subjects, RPS-BLAST's profiles): the round loop's (`SwRedoScratch::rounds`) and the subject's
 /// letters between NCBI's two sentinel bytes (`s_SequenceGetProteinRange`'s buffer;
-/// `SwRedoScratch::window`).
+/// `SwRedoScratch::window`, `range_between_sentinels`: a long subject's buffer goes back to the
+/// pool at the end of each match, `RedoMatch::redo_match_smith_waterman_pssm`).
 pub(crate) type PssmSwScratch = SwRedoScratch<Vec<u8>>;
 
 /// NCBI's redo of a match whose Smith-Waterman loop does not end: the score of 0 is significant,
@@ -374,8 +377,12 @@ impl RedoMatch<'_> {
         subject: &[u8],
     ) -> Result<Option<(BlastpHspList, i32, f64)>, SwMatchFailure> {
         let alignments =
-            self.redo_one_match_smith_waterman(run, scale, sw, heap, oid, hsps, subject)?;
-        Ok(self.evaluate(run, scale, oid, hsps, subject, alignments))
+            self.redo_one_match_smith_waterman(run, scale, sw, heap, oid, hsps, subject);
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`): a window of
+        // `X_MAPPED_FROM` bytes or more (a long subject's, `range_between_sentinels`) goes back to
+        // the pool however the match ended; a shorter one stays for the next match.
+        X_BYTES.give(&mut sw.window);
+        Ok(self.evaluate(run, scale, oid, hsps, subject, alignments?))
     }
 
     /// `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject (the
@@ -410,8 +417,13 @@ impl RedoMatch<'_> {
             return Ok(Vec::new());
         };
         let hspcnt = hsps.len();
-        let (matrix_adjust_rule, subject_masked);
-        let subject_slice: &[u8] = if scale.compo_adjust {
+        // The subject's letters after one sentinel and before another (NCBI's
+        // `seqData->buffer`, with `seqData->data` set one past it, blast_kappa.c:1601-1606 and
+        // 1640-1643): `ALIGN_EX` reads from one byte before `subject->data`. The range is built
+        // in the window (`range_between_sentinels`), given back after the match
+        // (`redo_match_smith_waterman_pssm`).
+        let subject_buffer = &mut sw.window;
+        let matrix_adjust_rule = if scale.compo_adjust {
             // The window's first alignment (`window->align`), scaled as the X-drop redo's incoming
             // alignments (blast_kappa.c:788-797, cited at `RedoMatch::redo_one_match`).
             let window_align = Align {
@@ -432,20 +444,21 @@ impl RedoMatch<'_> {
             // NCBI's `NULL` for `subject_maybe_biased`: SEG runs whenever the pointer is null or
             // points to true, and its answer is not kept, as for the X-drop redo's first range.
             let mut subject_maybe_biased = true;
-            subject_masked = self.subject_range::<SwRedo>(
+            self.subject_range(
                 run,
                 subject,
                 &window_align,
                 near_identical,
                 &mut subject_maybe_biased,
+                subject_buffer,
             );
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1436-1444
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1484-1530
-            let subject_composition = read_aa_composition(&subject_masked);
+            let subject_composition =
+                read_aa_composition(&subject_buffer[1..subject_buffer.len() - 1]);
             if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
                 return Ok(Vec::new());
             }
-            matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;
             pssm_composition_based_stats::<SwRedo>(
                 &mut run.matrix.rows,
                 self.info,
@@ -467,29 +480,21 @@ impl RedoMatch<'_> {
             if run.bound_exceeded.is_some() {
                 return Ok(Vec::new());
             }
-            &subject_masked
+            EMatrixAdjustRule::CompoScaleOldMatrix
         } else {
             // Without composition-based statistics the range is the subject's letters (no SEG:
             // `compo_adjust_mode` is 0), no adjustment runs and the rule is `eDontAdjustMatrix`.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1625-1639
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1410-1411
-            matrix_adjust_rule = EMatrixAdjustRule::DontAdjustMatrix;
-            subject
+            range_between_sentinels(subject, subject_buffer);
+            EMatrixAdjustRule::DontAdjustMatrix
         };
-        // The subject's letters after one sentinel and before another (NCBI's
-        // `seqData->buffer`, with `seqData->data` set one past it, blast_kappa.c:1601-1606 and
-        // 1640-1643): `ALIGN_EX` reads from one byte before `subject->data`.
-        let subject_buffer = &mut sw.window;
-        subject_buffer.clear();
-        subject_buffer.push(0);
-        subject_buffer.extend_from_slice(subject_slice);
-        subject_buffer.push(0);
         let rows = &run.matrix.rows;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3261-3264
         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1462-1474
         let window = SwWindow {
             subject_from_sentinel: subject_buffer.as_slice(),
-            subject_length: subject_slice.len(),
+            subject_length: subject.len(),
             query_length,
             rows: |pos| &rows[pos],
             gap_open: run.gap_open,

@@ -481,11 +481,10 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::out_buffer::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
         self.emit()?;
-        self.inner.resolve_object(pieces, object)
+        self.inner.resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {

@@ -1494,7 +1494,7 @@ fn lazy_count_too_large_keeps_the_full_batch_words() {
     // The count stops at its settle 2, by the second offset.
     let prefix = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
     assert!(
-        prefix[1] < want && want < all[0],
+        prefix[1] >= 2 && prefix[1] < want && want < all[0],
         "(a) the stop is past the second offset and before the batch's end"
     );
     let fill = XRecordFill {

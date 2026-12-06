@@ -324,7 +324,7 @@ struct XUncappedRuns {
     /// The batch's records (its Wave 0 appends, or its only wave's).
     appends: usize,
     /// With `count`, the words of all waves of the starts counted (all of them, or those counted
-    /// before the count reached `settle`); else `appends`.
+    /// up to the count reaching `settle`, so then at least `settle`); else `appends`.
     words: usize,
     /// Whether the records passed `max_appends` (the batch stopped part-way).
     stopped: bool,

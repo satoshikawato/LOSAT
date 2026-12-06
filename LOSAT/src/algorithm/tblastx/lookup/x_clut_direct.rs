@@ -573,6 +573,9 @@ pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
     // and the head of G_{i+1} (just read), the write at tail[r + 4j] covers only the end of G_j
     // (just read) and the head of G_{j+1} (read at the previous step; for j = m - 1 the head of L,
     // read first); the final writes cover only groups already moved or o_0..o_2 (restored last).
+    // Why unsafe: the bounds-checked form of the same moves loses the gain at larger cells (line RG
+    // item X 3a R5, C1 microbench: at a mean cell size of 60, 1.02x of the previous form's cycles
+    // against 0.68x for this one).
     unsafe {
         let ld = |a: usize| (p.add(a) as *const [T; 4]).read_unaligned();
         let st = |a: usize, v: [T; 4]| (p.add(a) as *mut [T; 4]).write_unaligned(v);

@@ -282,3 +282,101 @@ fn subject_lengths_round_trip_at_and_past_int4() {
     assert_eq!(set.get(8), (P32 + 16) as SubjectPos);
     assert_eq!(set.get(7), (P32 - 1) as SubjectPos);
 }
+
+// An `Int4` start of -1 to 2^31 - 1 is stored by `narrow` as its own 32 bits (`int4_cells` copies
+// them after the cells already there); a start below -1 adds nothing and is reported, for the
+// caller to refuse.
+#[test]
+fn int4_starts_are_their_own_cells_and_below_minus_one_is_refused() {
+    let starts = [-1, 0, 1, i32::MAX - 1, i32::MAX];
+    let mut cells = vec![7];
+    assert!(int4_cells(&starts, &mut cells));
+    let narrowed: Vec<u32> = starts
+        .iter()
+        .map(|&start| narrow(i64::from(start) as u64).unwrap())
+        .collect();
+    assert_eq!(cells[1..], narrowed[..]);
+    assert_eq!(
+        cells,
+        [7, NARROW_NONE, 0, 1, (P31 - 2) as u32, (P31 - 1) as u32]
+    );
+    assert!(int4_cells(&[], &mut cells));
+    assert_eq!(cells.len(), 6);
+    for refused in [[0, -2], [i32::MIN, 5]] {
+        let mut cells = vec![7];
+        assert!(!int4_cells(&refused, &mut cells), "{refused:?}");
+        assert_eq!(cells, [7], "{refused:?}");
+    }
+}
+
+// The starts of a table stored by `narrow` (`StoredStarts`) give each start back, compare cell by
+// cell with their side lists, and copy into another table's cells and side list (whose old
+// content goes, a stale escaped cell too), escaped starts (2^32 - 2, 5e9) included.
+#[test]
+fn stored_starts_copy_and_compare_with_their_side_list() {
+    const FIVE_E9: u64 = 5_000_000_000;
+    let positions = [0, u64::MAX, P31, P32 - 2, 3, FIVE_E9];
+    let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+    wide.push_cells(&mut cells, positions);
+    assert_eq!(
+        cells,
+        [0, NARROW_NONE, P31 as u32, NARROW_ESCAPE, 3, NARROW_ESCAPE]
+    );
+    // Pushed after cells already there: each held at the cell it takes.
+    let mut longer = vec![9, 9];
+    let mut longer_wide = WidePositions::default();
+    longer_wide.push_cells(&mut longer, positions);
+    assert_eq!(longer_wide.decode(5, NARROW_ESCAPE), P32 - 2);
+    assert_eq!(longer_wide.decode(7, NARROW_ESCAPE), FIVE_E9);
+
+    let view = StoredStarts {
+        cells: &cells,
+        wide: &wide,
+    };
+    for (cell, &pos) in positions.iter().enumerate() {
+        assert_eq!(view.get(cell), pos as SubjectPos, "cell {cell}");
+    }
+
+    // Into a table holding other starts, one escaped at a cell the copy stores as its value.
+    let (mut to_cells, mut to_wide) = (
+        vec![1, 2, 3, NARROW_ESCAPE, 5, 6, 7],
+        WidePositions::default(),
+    );
+    to_wide.encode(4, P32 + 1);
+    view.copy_into(&mut to_cells, &mut to_wide);
+    let copy = StoredStarts {
+        cells: &to_cells,
+        wide: &to_wide,
+    };
+    assert_eq!(copy, view);
+    for (cell, &pos) in positions.iter().enumerate() {
+        assert_eq!(copy.get(cell), pos as SubjectPos, "cell {cell}");
+    }
+    // And back from a table without escaped starts: the side list empties.
+    let short = [4, NARROW_NONE];
+    let empty = WidePositions::default();
+    StoredStarts {
+        cells: &short,
+        wide: &empty,
+    }
+    .copy_into(&mut to_cells, &mut to_wide);
+    assert_eq!((&to_cells[..], to_wide.is_empty()), (&short[..], true));
+
+    // Different cells, or the same cells with other escaped starts, differ.
+    let mut other_wide = WidePositions::default();
+    let mut other_cells = Vec::new();
+    other_wide.push_cells(&mut other_cells, [0, u64::MAX, P31, P32 - 1, 3, FIVE_E9]);
+    assert_eq!(other_cells, cells);
+    let other = StoredStarts {
+        cells: &other_cells,
+        wide: &other_wide,
+    };
+    assert_ne!(other, view);
+    assert_ne!(
+        StoredStarts {
+            cells: &cells[..5],
+            wide: &wide,
+        },
+        view
+    );
+}

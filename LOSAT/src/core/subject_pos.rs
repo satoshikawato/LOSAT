@@ -249,6 +249,23 @@ impl WidePositions {
         self.0.is_empty()
     }
 
+    /// Appends `positions` to the table's `cells`, each stored as [`WidePositions::encode`]
+    /// stores it at the cell it takes.
+    #[inline]
+    pub(crate) fn push_cells(
+        &mut self,
+        cells: &mut Vec<u32>,
+        positions: impl IntoIterator<Item = u64>,
+    ) {
+        let first = cells.len();
+        cells.extend(
+            positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, pos)| self.encode(first + index, pos)),
+        );
+    }
+
     /// Moves each held position to the cell `to` gives for its cell, for a table whose cells
     /// move (a Dense-seg reversed, or without its empty rows).
     pub(crate) fn move_cells(&mut self, to: impl Fn(usize) -> usize) {
@@ -259,6 +276,47 @@ impl WidePositions {
             *cell = to(*cell);
         }
         self.0.sort_unstable_by_key(|&(cell, _)| cell);
+    }
+}
+
+/// Appends the cells of `starts`, a Dense-seg's starts in NCBI's `Int4` (`TSignedSeqPos`), to
+/// `cells`, or nothing where a start is below -1 (false: the caller refuses it). A start of -1
+/// to 2^31 - 1 stored by [`narrow`] is its own 32 bits (-1 is [`NARROW_NONE`]), so the cells are
+/// a copy of the starts' bits and need no side list.
+#[inline]
+pub(crate) fn int4_cells(starts: &[i32], cells: &mut Vec<u32>) -> bool {
+    if starts.iter().fold(0, |low, &start| low.min(start)) < -1 {
+        return false;
+    }
+    cells.extend(starts.iter().map(|&start| start as u32));
+    true
+}
+
+/// The starts of a table stored by [`narrow`] (`cells`, one a start) with their side list
+/// (`wide`): what a table of starts copies from another (a Dense-seg's into a report's) and
+/// compares with another, slice to slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StoredStarts<'a> {
+    pub(crate) cells: &'a [u32],
+    pub(crate) wide: &'a WidePositions,
+}
+
+impl StoredStarts<'_> {
+    /// The start of cell `cell` (NCBI's -1, `u64::MAX` as a `SubjectPos` -1, for a gap).
+    #[inline(always)]
+    pub(crate) fn get(self, cell: usize) -> SubjectPos {
+        self.wide.decode(cell, self.cells[cell]) as SubjectPos
+    }
+
+    /// Sets a table's `cells` and side list `wide` to these starts, reusing their room. Its
+    /// callers arrive with the next step of line RG-D2 (the report's Dense-seg and the SAM
+    /// report's segments set from a pair Dense-seg); the round trip is tested now.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[inline]
+    pub(crate) fn copy_into(self, cells: &mut Vec<u32>, wide: &mut WidePositions) {
+        cells.clear();
+        cells.extend_from_slice(self.cells);
+        wide.0.clone_from(&self.wide.0);
     }
 }
 

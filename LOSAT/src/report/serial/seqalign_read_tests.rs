@@ -451,3 +451,272 @@ fn a_pair_dense_seg_holds_4_bytes_a_start_and_a_length() {
     assert_eq!(std::mem::size_of_val(&*ds.cells), 12 * ds.numseg());
     assert_eq!(ds.wide, WidePositions::default());
 }
+
+/// The refusal or NCBI's stop that `stop` is, by its words.
+fn stop_words(stop: ReadStop) -> &'static str {
+    match stop {
+        ReadStop::Unsupported(what) | ReadStop::Stop(Stop::Undefined(what)) => what,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The value of the member `index` of the SEQUENCE `value`, which the reader has set.
+fn member_mut(value: &mut Value, index: usize) -> &mut Value {
+    match value {
+        Value::Sequence(members) => {
+            &mut members
+                .iter_mut()
+                .find(|(position, _)| usize::from(*position) == index)
+                .expect("a member set")
+                .1
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The starts of the Dense-seg Seq-align `align`, as the reader keeps them.
+fn dense_seg_starts(align: &mut Value) -> &mut Value {
+    match member_mut(align, member::seq_align::SEGS.index()) {
+        Value::Choice(_, ds) => member_mut(ds, member::dense_seg::STARTS.index()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A Dense-seg Seq-align of two rows: `numseg`, its `starts` and `lens`, then `more` members.
+fn denseg_align(numseg: usize, starts: &str, lens: &str, more: &str) -> Value {
+    value(&format!(
+        "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg {numseg}, ids {{ local \
+         str \"q1\", local str \"s1\" }}, starts {{ {starts} }}, lens {{ {lens} }}{more} }} }}"
+    ))
+}
+
+/// A Dense-diag of `dim` rows with `starts` and the `more` members after its length.
+fn diag_text(dim: u32, starts: &str, more: &str) -> String {
+    format!(
+        "{{ dim {dim}, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ {starts} }}, len \
+         4{more} }}"
+    )
+}
+
+/// A Dense-diag Seq-align of the Dense-diags `diags`.
+fn dendiag_align(diags: &[String]) -> Value {
+    value(&format!(
+        "Seq-align ::= {{ type diags, dim 2, segs dendiag {{ {} }} }}",
+        diags.join(", ")
+    ))
+}
+
+// Each refusal of a pair Dense-seg read from a Dense-seg or from Dense-diags, in the order they
+// are checked: the rows and ids, the number of segments against the lengths, the strands
+// against the starts, no segment, the starts against the segments, the lengths, each segment's
+// query start then its subject start, then the rows' letters; Dense-diags each in turn, those
+// of which only some have strands after the last.
+#[test]
+fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
+    const ROWS: &str = "an alignment of other than two rows";
+    const NUMSEG: &str = "a Dense-seg whose number of segments is not that of its lengths";
+    const PER_ROW: &str = "a Dense-seg whose starts or strands are not one per row and segment";
+    const NONE: &str = "the last segment of an alignment without one";
+    const LENGTH: &str = "a segment length outside 0 to 2^31 - 2";
+    const QUERY: &str = "a segment start outside -1 to 2^31 - 1";
+    const SUBJECT: &str = "a segment start below -1 or whose letters end past 2^63 - 1";
+    const LETTERS: &str = "an alignment row without letters";
+    const DIAG_STARTS: &str = "a Dense-diag whose starts are not one per row";
+    const DIAG_STRANDS: &str = "a Dense-diag whose strands are not one per row";
+    const SOME: &str = "Dense-diags of which only some have strands";
+    const STRANDS: &str = ", strands { plus, minus, plus, minus }";
+    let three_rows = value(
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 3, numseg 1, ids { local str \
+         \"q1\", local str \"s1\" }, starts { 0, 0 }, lens { 4 } } }",
+    );
+    let std = std_align(
+        "{ dim 2, loc { int { from 0, to 8, id local str \"q1\" }, int { from 0, to 8, id local \
+         str \"s1\" } } }",
+    );
+    let cases = [
+        (three_rows, ROWS),
+        (denseg_align(2, "0, 0, 4, 4", "4", ""), NUMSEG),
+        // The number of segments before the strands; the strands before no segment.
+        (denseg_align(2, "0, 0, 4", "4", STRANDS), NUMSEG),
+        (
+            denseg_align(2, "0, 0, 4, 4", "4, 4", ", strands { plus, minus }"),
+            PER_ROW,
+        ),
+        (
+            denseg_align(0, "", "", ", strands { plus, minus }"),
+            PER_ROW,
+        ),
+        (denseg_align(0, "0, 0", "", ""), NONE),
+        (denseg_align(2, "0, 0, 4", "4, 4", ""), PER_ROW),
+        // The lengths before every start and the letters.
+        (
+            denseg_align(2, "-2, -2, -1, -1", "4, 2147483647", ""),
+            LENGTH,
+        ),
+        (denseg_align(1, "0, 0", "2147483647", ""), LENGTH),
+        // Segment by segment, the query's start before the subject's.
+        (denseg_align(2, "0, -2, -2, 4", "4, 4", ""), SUBJECT),
+        (denseg_align(2, "-2, -2, 0, 4", "4, 4", ""), QUERY),
+        (denseg_align(2, "-1, 0, -1, 4", "4, 4", STRANDS), LETTERS),
+        (denseg_align(2, "0, -1, 4, -1", "4, 4", ""), LETTERS),
+        (
+            std,
+            "segments other than a Dense-seg, Dense-diags or Std-segs",
+        ),
+        (dendiag_align(&[]), NONE),
+        (dendiag_align(&[diag_text(3, "0, 0", "")]), ROWS),
+        (dendiag_align(&[diag_text(2, "0", "")]), DIAG_STARTS),
+        (
+            dendiag_align(&[diag_text(2, "0, 0", ", strands { plus }")]),
+            DIAG_STRANDS,
+        ),
+        // A Dense-diag without strands after one with them stops there; one with them after one
+        // without, once every Dense-diag is checked.
+        (
+            dendiag_align(&[
+                diag_text(2, "0, 0", ", strands { plus, plus }"),
+                diag_text(2, "4, 4", ""),
+                diag_text(3, "8, 8", ""),
+            ]),
+            SOME,
+        ),
+        (
+            dendiag_align(&[
+                diag_text(2, "0, 0", ""),
+                diag_text(2, "4, 4", ", strands { plus, plus }"),
+                diag_text(3, "8, 8", ""),
+            ]),
+            ROWS,
+        ),
+        (
+            dendiag_align(&[
+                diag_text(2, "0, 0", ""),
+                diag_text(2, "4, 4", ", strands { plus, plus }"),
+            ]),
+            SOME,
+        ),
+    ];
+    for (index, (align, refused)) in cases.into_iter().enumerate() {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(
+            stop_words(read[0].pair_dense_seg().unwrap_err()),
+            refused,
+            "case {index}"
+        );
+    }
+    // A subject start whose letters end past 2^63 - 1 (a start the reader keeps past `Int4`):
+    // refused after an earlier segment's query start, before a later one's; a start whose 4
+    // letters end at 2^63 - 1 (start + length) is taken.
+    let past = i64::MAX - 3;
+    let with_starts = |starts: [i64; 4]| {
+        let mut align = denseg_align(2, "0, 0, 0, 0", "4, 4", "");
+        *dense_seg_starts(&mut align) = Value::Ints(starts.to_vec());
+        align
+    };
+    for (starts, refused) in [([0, past, -2, 4], SUBJECT), ([-2, 4, 0, past], QUERY)] {
+        let align = with_starts(starts);
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(
+            stop_words(read[0].pair_dense_seg().unwrap_err()),
+            refused,
+            "{starts:?}"
+        );
+    }
+    let align = with_starts([0, past - 1, 0, 4]);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let ds = read[0].pair_dense_seg().unwrap();
+    assert_eq!(ds.starts().collect::<Vec<_>>(), [0, past - 1, 0, 4]);
+}
+
+// A Dense-seg's starts read back from its pair Dense-seg, as the reader keeps them: `Int4`
+// starts (-1, 0, 2^31 - 1) as their own bits, without a side list; starts past `Int4` (a BLAST
+// archive's subject row: 2^31, 2^32 - 2, 2^32 - 1, 2^32 + 15, 5e9) each at its value, those that
+// 32 bits do not hold through the side list; a list of values (`Value::List`) as the numbers. The
+// cells are made with their exact room (`PairDenseg::of_cells`) and the first segment's strands
+// read in place.
+#[test]
+fn a_pair_dense_seg_reads_a_dense_segs_starts_as_the_reader_keeps_them() {
+    use crate::core::subject_pos::NARROW_ESCAPE;
+    const P32: i64 = 1 << 32;
+    const FIVE_E9: i64 = 5_000_000_000;
+    let max = i64::from(i32::MAX);
+    let mut align = denseg_align(
+        3,
+        "-1, 0, 0, -1, 2147483647, 5",
+        "4, 6, 8",
+        ", strands { minus, plus, minus, plus, minus, plus }",
+    );
+    assert!(matches!(dense_seg_starts(&mut align), Value::Int4s(_)));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let ds = read[0].pair_dense_seg().unwrap();
+    assert_eq!(ds.numseg(), 3);
+    assert_eq!(ds.starts().collect::<Vec<_>>(), [-1, 0, 0, -1, max, 5]);
+    assert_eq!(ds.cells.len(), 9);
+    assert_eq!(
+        ds.cells[..],
+        [NARROW_NONE, 0, 0, NARROW_NONE, i32::MAX as u32, 5, 4, 6, 8]
+    );
+    assert!(ds.wide.is_empty());
+    assert_eq!(ds.lens(), [4, 6, 8]);
+    assert_eq!(ds.strands, [Strand::Minus, Strand::Plus]);
+    assert!(ds.first_minus);
+    assert_eq!(
+        (0..6).map(|cell| ds.has_letters(cell)).collect::<Vec<_>>(),
+        [false, true, true, false, true, true]
+    );
+
+    // The same starts as a list of values: the same pair Dense-seg.
+    *dense_seg_starts(&mut align) =
+        Value::List([-1, 0, 0, -1, max, 5].map(Value::Int).into_iter().collect());
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    assert_eq!(read[0].pair_dense_seg().unwrap(), ds);
+
+    let starts = [
+        0,
+        1 << 31,
+        5,
+        P32 - 2,
+        10,
+        P32 - 1,
+        -1,
+        P32 + 15,
+        20,
+        FIVE_E9,
+    ];
+    let mut align = denseg_align(5, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0", "1, 2, 3, 4, 5", "");
+    *dense_seg_starts(&mut align) = Value::Ints(starts.to_vec());
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let ds = read[0].pair_dense_seg().unwrap();
+    assert_eq!(ds.numseg(), 5);
+    assert_eq!(ds.starts().collect::<Vec<_>>(), starts);
+    assert_eq!(
+        (0..10).map(|cell| ds.start(cell)).collect::<Vec<_>>(),
+        starts
+    );
+    assert_eq!(
+        (0..10)
+            .map(|cell| ds.stored_starts().get(cell))
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert_eq!(ds.cells.len(), 15);
+    assert_eq!(
+        ds.cells[..10],
+        [
+            0,
+            1 << 31,
+            5,
+            NARROW_ESCAPE,
+            10,
+            NARROW_ESCAPE,
+            NARROW_NONE,
+            NARROW_ESCAPE,
+            20,
+            NARROW_ESCAPE
+        ]
+    );
+    assert_eq!(ds.lens(), [1, 2, 3, 4, 5]);
+    assert_eq!(ds.strands, [Strand::Plus, Strand::Plus]);
+    assert!(!ds.first_minus);
+    assert_eq!(read[0].seq_range(&ds, 1), (1 << 31, FIVE_E9 as u64 + 4));
+}

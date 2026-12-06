@@ -13,10 +13,12 @@
 //! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
 //! [`Stop::Exception`]s with NCBI's texts.
 
-use crate::core::subject_pos::{AlignRow, SubjectPos, WidePositions, NARROW_NONE};
+use crate::core::subject_pos::{
+    int4_cells, AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_ESCAPE, NARROW_NONE,
+};
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::member;
-use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::view::{IntList, V};
 use crate::report::serial::asn_types::{Value, M};
 use crate::report::serial::seqalign::{
     row_range_exception, seq_align_exception, RowRangeError, Strand,
@@ -217,14 +219,27 @@ impl PairDenseg {
     ) -> Self {
         let mut cells = Vec::with_capacity(starts.len() / 2 * 3);
         let mut wide = WidePositions::default();
-        cells.extend(
-            starts
-                .iter()
-                .enumerate()
-                .map(|(cell, &start)| wide.encode(cell, start as u64)),
-        );
+        wide.push_cells(&mut cells, starts.iter().map(|&start| start as u64));
         cells.extend(lens);
-        debug_assert_eq!(cells.len() * 2, starts.len() * 3, "one length a segment");
+        Self::of_cells(cells, wide, strands, widths)
+    }
+
+    /// The Dense-seg of `cells` (the starts, two per segment, then the lengths, one per segment,
+    /// made with room for exactly these) and the side list `wide` of its starts; neither
+    /// translated nor reversed, no row wrapped.
+    #[inline]
+    fn of_cells(
+        cells: Vec<u32>,
+        wide: WidePositions,
+        strands: [Strand; 2],
+        widths: [u32; 2],
+    ) -> Self {
+        debug_assert_eq!(cells.len() % 3, 0, "two starts and one length a segment");
+        debug_assert_eq!(
+            cells.capacity(),
+            cells.len(),
+            "cells made with their exact room"
+        );
         PairDenseg {
             cells: cells.into_boxed_slice(),
             wide,
@@ -233,6 +248,15 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
+        }
+    }
+
+    /// The starts in their cells with their side list (`subject_pos::StoredStarts`).
+    #[inline(always)]
+    pub(crate) fn stored_starts(&self) -> StoredStarts<'_> {
+        StoredStarts {
+            cells: &self.cells[..2 * self.numseg()],
+            wide: &self.wide,
         }
     }
 
@@ -654,80 +678,110 @@ impl<'a> ReadAlign<'a> {
     /// ids, each vector one entry per row and segment (strands also none), at least one segment
     /// and letters in each row: NCBI's `CAlnMap` reads its vectors without a check.
     pub(crate) fn pair_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
-        let mut starts = Vec::new();
-        let mut lens = Vec::new();
-        let mut strands: Vec<i64> = Vec::new();
         match self.segs_variant {
-            SegsVariant::Denseg => {
-                let ds = self.segs_view();
-                check_rows(ds, member::dense_seg::DIM, member::dense_seg::IDS)?;
-                let numseg = ds.field(member::dense_seg::NUMSEG).int();
-                for len in ds.field(member::dense_seg::LENS).ints() {
-                    lens.push(len);
-                }
-                if usize::try_from(numseg).ok() != Some(lens.len()) {
-                    return Err(ReadStop::Unsupported(
-                        "a Dense-seg whose number of segments is not that of its lengths",
-                    ));
-                }
-                starts.extend(ds.field(member::dense_seg::STARTS).ints());
-                if let Some(list) = ds.get(member::dense_seg::STRANDS) {
-                    strands.extend(list.ints());
-                }
-            }
-            SegsVariant::Dendiag => {
-                for diag in self.diags() {
-                    check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
-                    let diag_starts: Vec<i64> =
-                        diag.field(member::dense_diag::STARTS).ints().collect();
-                    if diag_starts.len() != 2 {
-                        return Err(ReadStop::Unsupported(
-                            "a Dense-diag whose starts are not one per row",
-                        ));
-                    }
-                    starts.extend(diag_starts);
-                    lens.push(diag.field(member::dense_diag::LEN).int());
-                    if let Some(list) = diag.get(member::dense_diag::STRANDS) {
-                        let diag_strands: Vec<i64> = list.ints().collect();
-                        if diag_strands.len() != 2 {
-                            return Err(ReadStop::Unsupported(
-                                "a Dense-diag whose strands are not one per row",
-                            ));
-                        }
-                        strands.extend(diag_strands);
-                    } else if !strands.is_empty() {
-                        return Err(ReadStop::Unsupported(
-                            "Dense-diags of which only some have strands",
-                        ));
-                    }
-                }
-                if !strands.is_empty() && strands.len() != starts.len() {
-                    return Err(ReadStop::Unsupported(
-                        "Dense-diags of which only some have strands",
-                    ));
-                }
-            }
-            _ => {
-                return Err(ReadStop::Unsupported(
-                    "segments other than a Dense-seg, Dense-diags or Std-segs",
-                ))
-            }
+            SegsVariant::Denseg => self.dense_seg_pair(),
+            SegsVariant::Dendiag => self.dense_diags_pair(),
+            _ => Err(ReadStop::Unsupported(
+                "segments other than a Dense-seg, Dense-diags or Std-segs",
+            )),
         }
-        if !(strands.is_empty() || strands.len() == starts.len()) {
+    }
+
+    /// `pair_dense_seg` of a Dense-seg: its lists read as the reader keeps them (`IntList`), the
+    /// starts and the lengths stored in cells made with their exact room (`Int4` starts copied
+    /// as their bits, `subject_pos::int4_cells`), the first segment's strands read in place.
+    fn dense_seg_pair(&self) -> Result<PairDenseg, ReadStop> {
+        let ds = self.segs_view();
+        check_rows(ds, member::dense_seg::DIM, member::dense_seg::IDS)?;
+        let numseg = ds.field(member::dense_seg::NUMSEG).int();
+        let lens = ds.field(member::dense_seg::LENS).int_list();
+        if usize::try_from(numseg).ok() != Some(lens.len()) {
+            return Err(ReadStop::Unsupported(
+                "a Dense-seg whose number of segments is not that of its lengths",
+            ));
+        }
+        let starts = ds.field(member::dense_seg::STARTS).int_list();
+        let strands = ds.get(member::dense_seg::STRANDS).map(V::int_list);
+        let strand_count = strands.map_or(0, IntList::len);
+        if strand_count != 0 && strand_count != starts.len() {
             return Err(ReadStop::Unsupported(
                 "a Dense-seg whose starts or strands are not one per row and segment",
             ));
         }
-        let first = |at: usize| strands.get(at).map_or(Strand::Plus, |&s| strand(s));
-        let first_minus = strands.first() == Some(&2);
-        pair_of(
-            starts,
-            lens,
-            [first(0), first(1)],
+        check_counts(lens.len(), starts.len())?;
+        let mut cells = Vec::with_capacity(3 * lens.len());
+        let mut wide = WidePositions::default();
+        let copied = match starts {
+            IntList::Int4s(int4s) => int4_cells(int4s, &mut cells),
+            _ => false,
+        };
+        if !copied {
+            wide.push_cells(&mut cells, starts.iter().map(|start| start as u64));
+        }
+        cells.extend(lens.iter().map(length_cell));
+        let first = |at: usize| strands.and_then(|list| list.get(at));
+        let mut pair = PairDenseg::of_cells(
+            cells,
+            wide,
+            [first(0), first(1)].map(|s| s.map_or(Strand::Plus, strand)),
             [1, 1],
-            false,
-            first_minus,
-        )
+        );
+        pair.first_minus = first(0) == Some(2);
+        checked_pair::<true>(pair)
+    }
+
+    /// `pair_dense_seg` of Dense-diags (`CreateDensegFromDendiag`): each Dense-diag a segment, its
+    /// starts and its length stored in cells made with their exact room, the strands those of the
+    /// first Dense-diag (every Dense-diag has strands, or none has).
+    fn dense_diags_pair(&self) -> Result<PairDenseg, ReadStop> {
+        let diags = self.diags();
+        let numseg = diags.len();
+        let mut cells = vec![0; 3 * numseg];
+        let mut wide = WidePositions::default();
+        let (mut first_strands, mut with_strands) = (None, 0usize);
+        for (seg, &diag) in diags.iter().enumerate() {
+            check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
+            let starts = diag.field(member::dense_diag::STARTS).int_list();
+            if starts.len() != 2 {
+                return Err(ReadStop::Unsupported(
+                    "a Dense-diag whose starts are not one per row",
+                ));
+            }
+            for (row, start) in starts.iter().enumerate() {
+                let cell = 2 * seg + row;
+                cells[cell] = wide.encode(cell, start as u64);
+            }
+            cells[2 * numseg + seg] = length_cell(diag.field(member::dense_diag::LEN).int());
+            if let Some(list) = diag.get(member::dense_diag::STRANDS) {
+                let strands = list.int_list();
+                if strands.len() != 2 {
+                    return Err(ReadStop::Unsupported(
+                        "a Dense-diag whose strands are not one per row",
+                    ));
+                }
+                first_strands = first_strands.or(Some(strands));
+                with_strands += 1;
+            } else if with_strands != 0 {
+                return Err(ReadStop::Unsupported(
+                    "Dense-diags of which only some have strands",
+                ));
+            }
+        }
+        if with_strands != 0 && with_strands != numseg {
+            return Err(ReadStop::Unsupported(
+                "Dense-diags of which only some have strands",
+            ));
+        }
+        check_counts(numseg, 2 * numseg)?;
+        let first = |at: usize| first_strands.and_then(|list: IntList<'_>| list.get(at));
+        let mut pair = PairDenseg::of_cells(
+            cells,
+            wide,
+            [first(0), first(1)].map(|s| s.map_or(Strand::Plus, strand)),
+            [1, 1],
+        );
+        pair.first_minus = first(0) == Some(2);
+        checked_pair::<true>(pair)
     }
 
     /// The Std-segs of a Std-seg Seq-align: the piece's, else every one.
@@ -992,15 +1046,17 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [rows[0].width, rows[1].width];
         }
-        finish_pair::<CHECK_LETTERS>(
-            &starts,
-            lens.iter().copied(),
-            [strand(rows[0].strand), strand(rows[1].strand)],
-            pair_widths,
-            true,
-            false,
-            [rows[0].wrapped, rows[1].wrapped],
-        )
+        check_counts(lens.len(), starts.len())?;
+        checked_pair::<CHECK_LETTERS>(PairDenseg {
+            translated: true,
+            wrapped: [rows[0].wrapped, rows[1].wrapped],
+            ..PairDenseg::new(
+                &starts,
+                lens.iter().copied(),
+                [strand(rows[0].strand), strand(rows[1].strand)],
+                pair_widths,
+            )
+        })
     }
 }
 
@@ -1014,100 +1070,84 @@ fn seq_pos(value: V<'_>) -> Result<u64, ReadStop> {
         .map_err(|_| ReadStop::Unsupported("a Seq-loc position outside 0 to 2^63 - 1"))
 }
 
-/// The pair Dense-seg of a Dense-seg's or Dense-diags' `starts` (two per segment) and `lens`
-/// ([`finish_pair`]'s; a length outside `u32` is one past its range, 2^31 - 2).
-fn pair_of(
-    starts: Vec<i64>,
-    lens: Vec<i64>,
-    strands: [Strand; 2],
-    widths: [u32; 2],
-    translated: bool,
-    first_minus: bool,
-) -> Result<PairDenseg, ReadStop> {
-    finish_pair::<true>(
-        &starts,
-        lens.iter()
-            .map(|&len| u32::try_from(len).unwrap_or(u32::MAX)),
-        strands,
-        widths,
-        translated,
-        first_minus,
-        [false; 2],
-    )
+/// The cell of a Dense-seg's or Dense-diag's segment length `len`: a length outside `u32` is
+/// stored one past its range, 2^31 - 2 (`checked_pair` refuses it).
+#[inline(always)]
+fn length_cell(len: i64) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-/// That each row of `starts` (two per segment) has letters in a segment (`finish_pair`).
+/// The counts of a pair Dense-seg's vectors, before its cells are made: at least one segment
+/// (`numseg`; NCBI's last segment of none is undefined) and two `starts` a segment.
 #[inline]
-fn starts_have_letters(starts: &[SubjectPos]) -> Result<(), ReadStop> {
-    let mut has = [false, false];
-    for pair in starts.chunks_exact(2) {
-        has[0] |= pair[0] >= 0;
-        has[1] |= pair[1] >= 0;
-        if has[0] && has[1] {
-            return Ok(());
-        }
-    }
-    Err(ReadStop::Unsupported("an alignment row without letters"))
-}
-
-/// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
-/// the rows' `widths`, whether it was `translated`, whether the tabular formats reverse it
-/// (`first_minus`) and each row's `wrapped` (`PairDenseg::wrapped`: false in a Dense-seg): at
-/// least one segment, the query row's (0) starts from -1 to 2^31 - 1 (NCBI's `TSignedSeqPos`),
-/// the subject row's from -1 (a start of 2^31 or more is a long subject's true position, which a
-/// BLAST archive's subject row holds: `Storage::Position`) with each segment's letters ending
-/// below 2^63, the lengths to 2^31 - 2 and, where `CHECK_LETTERS`
-/// (`ReadAlign::std_alignment_length` reads none), letters in each row (`starts_have_letters`;
-/// `CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled). The first start outside
-/// its row's range names the refusal. The one check of a Dense-seg's (`pair_of`) and a Std-seg's
-/// (`ReadAlign::std_dense_seg`) rows.
-#[inline]
-fn finish_pair<const CHECK_LETTERS: bool>(
-    starts: &[SubjectPos],
-    lens: impl ExactSizeIterator<Item = u32> + Clone,
-    strands: [Strand; 2],
-    widths: [u32; 2],
-    translated: bool,
-    first_minus: bool,
-    wrapped: [bool; 2],
-) -> Result<PairDenseg, ReadStop> {
-    let numseg = lens.len();
+fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
     if numseg == 0 {
         return Err(Stop::Undefined("the last segment of an alignment without one").into());
     }
-    if starts.len() != 2 * numseg {
+    if starts != 2 * numseg {
         return Err(ReadStop::Unsupported(
             "a Dense-seg whose starts or strands are not one per row and segment",
         ));
     }
-    if lens.clone().any(|len| len >= i32::MAX as u32) {
+    Ok(())
+}
+
+/// The pair Dense-seg `ds` once its cells hold the rows' ranges: the lengths to 2^31 - 2; then
+/// segment by segment the query row's (0) start from -1 to 2^31 - 1 (NCBI's `TSignedSeqPos`) and
+/// the subject row's from -1 (a start of 2^31 or more is a long subject's true position, which a
+/// BLAST archive's subject row holds: `Storage::Position`) with the segment's letters ending
+/// below 2^63; and, where `CHECK_LETTERS` (`ReadAlign::std_alignment_length` reads none),
+/// letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled). The
+/// first start outside its row's range names the refusal. The one check of a Dense-seg's, a
+/// Dense-diag's (`ReadAlign::pair_dense_seg`) and a Std-seg's (`ReadAlign::std_dense_seg`)
+/// rows, read in their cells (`subject_pos::narrow`).
+#[inline]
+fn checked_pair<const CHECK_LETTERS: bool>(ds: PairDenseg) -> Result<PairDenseg, ReadStop> {
+    let (starts, lens) = (ds.stored_starts(), ds.lens());
+    if lens.iter().any(|&len| len >= i32::MAX as u32) {
         return Err(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ));
     }
-    let w1 = SubjectPos::from(widths[1].max(1));
-    for (pair, len) in starts.chunks_exact(2).zip(lens.clone()) {
-        if !(-1..=SubjectPos::from(i32::MAX)).contains(&pair[0]) {
+    for (seg, (pair, &len)) in starts.cells.chunks_exact(2).zip(lens).enumerate() {
+        // -1 is `NARROW_NONE`, 0 to 2^31 - 1 their own values; any other start (an escaped one is
+        // below -1 or past 2^32 - 3) is stored above 2^31 - 1.
+        if pair[0] > i32::MAX as u32 && pair[0] != NARROW_NONE {
             return Err(ReadStop::Unsupported(
                 "a segment start outside -1 to 2^31 - 1",
             ));
         }
-        let letters = SubjectPos::from(len) * w1;
-        if pair[1] < -1 || pair[1].checked_add(letters).is_none() {
-            return Err(ReadStop::Unsupported(
-                "a segment start below -1 or whose letters end past 2^63 - 1",
-            ));
+        // A start stored as its value (-1 to 2^32 - 3) ends its letters (a length below 2^31 - 1
+        // of a width below 2^32) below 2^63; an escaped one is checked at its value.
+        if pair[1] == NARROW_ESCAPE {
+            let start = starts.get(2 * seg + 1);
+            let letters = SubjectPos::from(len) * SubjectPos::from(ds.widths[1].max(1));
+            if start < -1 || start.checked_add(letters).is_none() {
+                return Err(ReadStop::Unsupported(
+                    "a segment start below -1 or whose letters end past 2^63 - 1",
+                ));
+            }
         }
     }
-    if CHECK_LETTERS {
-        starts_have_letters(starts)?;
+    if CHECK_LETTERS && !cells_have_letters(starts.cells) {
+        return Err(ReadStop::Unsupported("an alignment row without letters"));
     }
-    Ok(PairDenseg {
-        translated,
-        first_minus,
-        wrapped,
-        ..PairDenseg::new(starts, lens, strands, widths)
-    })
+    Ok(ds)
+}
+
+/// Whether each row of the checked start cells `cells` (two per segment) has letters in a
+/// segment (a start that is not NCBI's -1, `NARROW_NONE`).
+#[inline]
+fn cells_have_letters(cells: &[u32]) -> bool {
+    let mut has = [false, false];
+    for pair in cells.chunks_exact(2) {
+        has[0] |= pair[0] != NARROW_NONE;
+        has[1] |= pair[1] != NARROW_NONE;
+        if has[0] && has[1] {
+            return true;
+        }
+    }
+    false
 }
 
 /// A Dense-seg's or Dense-diag's rows: two (`dim`, 2 by default) and two ids.

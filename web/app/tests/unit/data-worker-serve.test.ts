@@ -20,7 +20,15 @@ import {
   type SessionLocks,
 } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { DATA_WORKER_METHODS, type DataWorkerApi, type RunOutputPost } from '../../src/infra/data-worker/methods';
+import {
+  COUNTS_STORE_METHODS,
+  DATA_WORKER_METHODS,
+  DATA_WORKER_NEEDS,
+  EXAMPLE_STORE_METHODS,
+  type DataWorkerApi,
+  type DataWorkerNeed,
+  type RunOutputPost,
+} from '../../src/infra/data-worker/methods';
 import { rpcClient, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 import { serveDataWorker, type DataWorkerParts } from '../../src/infra/data-worker/serve';
 import type { CountsStore } from '../../src/ports/counts';
@@ -301,6 +309,104 @@ describe('the Data worker while the storage opens', () => {
     expect(opened).toEqual([]);
     root.resolve();
     expect(await client.storageInfo()).toMatchObject({ backend: 'memory' });
+  });
+
+  it('answers every call that DATA_WORKER_NEEDS gives the lock while the storage is held, and keeps every call that it gives the session waiting', async () => {
+    // Driven by the table itself, so an entry that is wrong in either direction fails: a `lock` call set to `session`
+    // stays pending, and a `session` call set to `lock` runs on a store that has not opened (its answer, or its error).
+    const root = deferred();
+    const { opfs, opened } = slowOpfs(root.promise);
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }));
+    const file = new File([THREE], 'three.fa');
+    const command = { id: 1, op: 'commit' } as const;
+    // Arguments that need no earlier state: unknown ids make a call fail, which is an answer too.
+    const args: Record<(typeof DATA_WORKER_METHODS)[number], unknown[]> = {
+      addSource: [file],
+      indexSource: ['source-0', NUCLEOTIDE],
+      reviseDataset: ['revision-0', []],
+      buildRunInput: [[]],
+      checkInput: [NUCLEOTIDE, []],
+      previewSource: ['source-0', 6],
+      dropSource: ['source-0'],
+      openRun: ['run-1', [6]],
+      commitRun: ['run-0'],
+      discardRun: ['run-0'],
+      keepFailedRun: ['run-0'],
+      readOutput: ['run-0', 6],
+      readOutputRange: ['run-0', 6, 0, 1],
+      readHits: ['run-0'],
+      readHitTable: ['run-0'],
+      readDiagnostics: ['run-0'],
+      deleteRun: ['run-0'],
+      storageInfo: [],
+      checkStoredResults: [],
+      openToolRun: ['tool-0'],
+      toolOutput: ['tool-0', command],
+      readToolOutputRange: ['tool-0', 'stdout', 0, 1],
+      getToolOutputFile: ['tool-0', 'stdout', 'stdout.txt'],
+      inflateToSessionFile: [file],
+      dropSessionFile: ['token-0'],
+      readExample: ['pdbaa', 'https://example.org/pdbaa.fa'],
+      saveExample: [{ id: 'pdbaa', url: 'https://example.org/pdbaa.fa' }, new Blob(['>a\nAC'])],
+      deleteExample: ['pdbaa'],
+      readCounts: [9606],
+      listCounts: [],
+      beginCounts: [9606, {}],
+      appendCounts: ['token-0', new Uint8Array(1)],
+      finishCounts: ['token-0'],
+      closeCounts: ['token-0'],
+      deleteCounts: [9606],
+      inflateFile: [file, 1024],
+      describe: ['blastn'],
+      describeTool: ['makeblastdb'],
+      start: [[]],
+      validate: [[], {}],
+      lifeLock: [],
+    };
+    const call = (method: (typeof DATA_WORKER_METHODS)[number]) =>
+      (client[method] as (...values: unknown[]) => Promise<unknown>)(...args[method]);
+    const calls = DATA_WORKER_METHODS.map((method) => {
+      const state: { settled: boolean; error?: string } = { settled: false };
+      call(method).then(
+        () => (state.settled = true),
+        (error: Error) => Object.assign(state, { settled: true, error: error.message }),
+      );
+      return { method, need: DATA_WORKER_NEEDS[method], state };
+    });
+    await turns();
+    const of = (need: DataWorkerNeed) => calls.filter((one) => one.need === need);
+    // The need of every method, written out from what it touches (data-service.ts: the calls that use `this.storage`; the
+    // saved Example sets and counts; the rest keep nothing in the storage), not read from the table under test.
+    const usesStorage = new Set<string>([
+      'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'readOutputRange', 'readHits', 'readHitTable',
+      'readDiagnostics', 'deleteRun', 'storageInfo', 'checkStoredResults', 'openToolRun', 'toolOutput',
+      'readToolOutputRange', 'getToolOutputFile', 'inflateToSessionFile', 'dropSessionFile',
+    ]);
+    const expected = (method: (typeof DATA_WORKER_METHODS)[number]): DataWorkerNeed =>
+      usesStorage.has(method)
+        ? 'session'
+        : (EXAMPLE_STORE_METHODS as readonly string[]).includes(method)
+          ? 'examples'
+          : (COUNTS_STORE_METHODS as readonly string[]).includes(method)
+            ? 'counts'
+            : 'lock';
+    expect(Object.fromEntries(calls.map((one) => [one.method, one.need]))).toEqual(
+      Object.fromEntries(DATA_WORKER_METHODS.map((method) => [method, expected(method)])),
+    );
+    expect(of('lock').length).toBeGreaterThan(0);
+    expect(of('session').length).toBeGreaterThan(0);
+    // With the storage held: every `lock` call has answered, and none of them reached the storage (that fails with this
+    // error); none of the others has answered, and none has reached the storage.
+    expect(of('lock').filter((one) => !one.state.settled).map((one) => one.method)).toEqual([]);
+    expect(of('lock').filter((one) => one.state.error?.includes('has not opened yet')).map((one) => one.method)).toEqual([]);
+    for (const need of ['session', 'examples', 'counts'] as const) {
+      expect(of(need).filter((one) => one.state.settled).map((one) => one.method)).toEqual([]);
+    }
+    expect(opened).toEqual([]);
+    // Once it has opened, the calls that waited run, and answer or fail on their unknown ids: none stays waiting.
+    root.resolve();
+    await turns();
+    expect(calls.filter((one) => !one.state.settled).map((one) => one.method)).toEqual([]);
   });
 
   it('reads a source at once where the browser has no Web Locks, and tells the page that there is no lock to watch', async () => {

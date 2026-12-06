@@ -377,8 +377,8 @@ fn held_archive_pieces(
 /// as little memory as where it is handed on (`Spill`, `Encoder::drop_final`): with a Bioseq
 /// whose description nests 600 deep, the encoder holds at most `FLUSH_BYTES` and 2 + `STEP_LINES`
 /// of its longest lines. The second encoding that decides NCBI's end (`archive_pass`) gives
-/// NCBI's pieces of the archive and its bytes as one encoding that holds them all gives them, in
-/// writes as small. Before, the encoder held every byte after the failed write, and the pass was
+/// NCBI's pieces of the archive and its bytes as one encoding that holds them all gives them,
+/// holding as little. Before, the encoder held every byte after the failed write, and the pass was
 /// the encoding that holds them all, its bytes given in one write.
 #[test]
 fn a_failed_write_of_the_archive_holds_as_little_as_its_hand_on() {
@@ -429,9 +429,9 @@ fn a_failed_write_of_the_archive_holds_as_little_as_its_hand_on() {
                 buf.len()
             );
             assert!(
-                pass.largest <= bound,
-                "{encoding:?}: a write of {} > {bound}",
-                pass.largest
+                pass.most <= bound,
+                "{encoding:?}: the pass held {} > {bound}",
+                pass.most
             );
         }
     }

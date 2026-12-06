@@ -1405,11 +1405,11 @@ impl AlignSource for CopiedAligns<'_> {
 /// it is encoded with as little memory as where it is written (`ArchiveOut::write_with`,
 /// `Encoder::drop_final`), and the second encoding that decides NCBI's end (`archive_pass`) gives
 /// the bytes that the first writes, the round's `Web_StepNumber` and composition-based
-/// statistics included, in writes as small. Before, the encoder held every byte after the failed
+/// statistics included, holding as little. Before, the encoder held every byte after the failed
 /// write, and the second encoding wrote the handle's request and parameters in place of the
 /// round's.
 #[test]
-fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_writes() {
+fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     use crate::report::ostream::FailedDevice;
     use crate::report::serial::asn_types::table::named;
     let mut inputs = options::OptionInputs::new(options::RequestKind::Psiblast, "psiblast");
@@ -1478,9 +1478,5 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_writes() {
     let bound = writer::FLUSH_BYTES + 4 * archive.len() / count;
     assert!(archive.len() > 4 * bound, "{} bytes", archive.len());
     assert!(aligns.most <= bound, "held {} > {bound}", aligns.most);
-    assert!(
-        pass.largest <= bound,
-        "a write of {} > {bound}",
-        pass.largest
-    );
+    assert!(pass.most <= bound, "the pass held {} > {bound}", pass.most);
 }

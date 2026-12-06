@@ -2000,11 +2000,11 @@ fn infinite_hsps<'a>(hsps: &[HspRecord<'a>]) -> [Vec<HspRecord<'a>>; 2] {
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
 /// The second encoding of a query's document where a device write failed (`document_pass`) gives
 /// NCBI's pieces of it and its bytes as one encoding that holds them all gives them, also where
-/// NCBI's JSON stream throws at an infinity (in the first HSP or the last), in writes of at most
-/// `FLUSH_BYTES` and a few Seq-aligns: it holds as little as the document's own encoding. Before,
-/// that pass was the encoding that holds them all, its bytes given in one write.
+/// NCBI's JSON stream throws at an infinity (in the first HSP or the last), holding at most
+/// `FLUSH_BYTES` and a few Seq-aligns before it hands them on: as little as the document's own
+/// encoding. Before, that pass was the encoding that holds them all, its bytes given in one write.
 #[test]
-fn a_document_s_pass_gives_the_held_pieces_in_small_writes() {
+fn a_document_s_pass_gives_the_held_pieces_in_small_steps() {
     let (run, query, subjects, hsps) = spill_search();
     let [first_inf, last_inf] = infinite_hsps(&hsps);
     let cases = [
@@ -2023,9 +2023,9 @@ fn a_document_s_pass_gives_the_held_pieces_in_small_writes() {
         let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * whole.len() / hsps.len();
         assert!(whole.len() > bound, "{format:?}: {} bytes", whole.len());
         assert!(
-            pass.largest <= bound,
-            "{format:?}: a write of {} over {bound}",
-            pass.largest
+            pass.most <= bound,
+            "{format:?}: held {} over {bound}",
+            pass.most
         );
     }
 }
@@ -2035,7 +2035,7 @@ fn a_document_s_pass_gives_the_held_pieces_in_small_writes() {
 /// Where the device's first write fails (a full disk), the rest of a query's document is encoded
 /// with as little memory as where it is written (`Encoder::drop_final`), and NCBI's end of it is
 /// decided by NCBI's pieces of it and its bytes (`ReportWrite::resolve_object`), given in small
-/// writes; where NCBI's JSON stream throws at an infinity in the first HSP, by the bytes that
+/// steps; where NCBI's JSON stream throws at an infinity in the first HSP, by the bytes that
 /// its buffer holds before the value (`ThrowError1`'s `DefaultFlush`). Before, the encoder held
 /// the rest of the document after the failed write.
 #[test]
@@ -2074,7 +2074,7 @@ fn write_query_to_drops_the_rest_of_the_document_after_a_failed_device_write() {
         assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
         assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
         let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * bytes.len() / hsps.len();
-        assert!(pass.largest <= bound, "{format:?}: {}", pass.largest);
+        assert!(pass.most <= bound, "{format:?}: {}", pass.most);
     }
 
     let [first_inf, _] = infinite_hsps(&hsps);

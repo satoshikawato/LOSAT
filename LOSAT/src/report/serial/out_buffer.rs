@@ -276,19 +276,24 @@ impl std::io::Write for FailedWindow<'_> {
 }
 
 /// Every piece and byte of a pass, held (`PassSink`; for the tests): NCBI's pieces of an object
-/// and its bytes, as `ostream::HeldPieces` takes them, and the largest write of them.
+/// and its bytes, as `ostream::HeldPieces` takes them, and the most bytes that the pass held:
+/// those of the pieces it gave and had not handed on yet, or those of one write.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct HeldPass {
     pub(crate) pieces: Vec<BufferPiece>,
     pub(crate) bytes: Vec<u8>,
-    pub(crate) largest: usize,
+    pub(crate) most: usize,
+    /// The bytes of the pieces given.
+    given: usize,
 }
 
 #[cfg(test)]
 impl PassSink for HeldPass {
     fn piece(&mut self, piece: &BufferPiece) {
         self.pieces.push(piece.clone());
+        self.given += piece.size;
+        self.most = self.most.max(self.given.saturating_sub(self.bytes.len()));
     }
 
     fn cut(&mut self, at: u64) {
@@ -297,6 +302,7 @@ impl PassSink for HeldPass {
             end += piece.size as u64;
             end <= at
         });
+        self.given = self.pieces.iter().map(|piece| piece.size).sum();
         self.bytes.truncate(at as usize);
     }
 }
@@ -304,7 +310,7 @@ impl PassSink for HeldPass {
 #[cfg(test)]
 impl std::io::Write for HeldPass {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.largest = self.largest.max(buf.len());
+        self.most = self.most.max(buf.len());
         self.bytes.extend_from_slice(buf);
         Ok(buf.len())
     }

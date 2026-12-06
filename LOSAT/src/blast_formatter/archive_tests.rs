@@ -560,10 +560,11 @@ fn a_failed_hand_on_drops_the_rest_of_a_deep_seq_align() {
 /// The second encoding of a Seq-align nested 1,000 deep that decides NCBI's end where a device
 /// write failed (`document_pass`) gives NCBI's pieces of it and its bytes as one encoding that
 /// holds them all gives them, also where its innermost Seq-align holds a NaN (NCBI's JSON stream
-/// throws there), in writes of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines.
-/// Before, that pass was the encoding that holds them all, its bytes given in one write.
+/// throws there), holding at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines before
+/// it hands them on. Before, that pass was the encoding that holds them all, its bytes given in
+/// one write.
 #[test]
-fn a_deep_seq_align_s_pass_gives_the_held_pieces_in_small_writes() {
+fn a_deep_seq_align_s_pass_gives_the_held_pieces_in_small_steps() {
     use crate::report::serial::out_buffer::HeldPass;
     use crate::report::serial::seqalign::{document_pass, held_document_pieces};
     let plain = deep_seq_align(1_000, "", "");
@@ -591,7 +592,7 @@ fn a_deep_seq_align_s_pass_gives_the_held_pieces_in_small_writes() {
                 "{format:?}: {} bytes",
                 bytes.len()
             );
-            assert!(pass.largest <= bound, "{format:?}: {}", pass.largest);
+            assert!(pass.most <= bound, "{format:?}: {}", pass.most);
         }
     }
 }

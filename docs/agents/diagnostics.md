@@ -3418,18 +3418,19 @@ Rebuilding less:
   context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
   With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N apart=M` at exit: the queries whose
   archive masks the search made, and the DUST masks kept apart among them; no line with `=0`.
-  Evidence (to be measured again on the merged dev: release builds of dev 87a4172fe1 and of the change before
-  its merge with dev, 1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects):
-  callgrind Ir, outfmt 11 1,984.4 M -> 1,868.6 M (x0.942; the archive's
-  part 478.5 M -> 362.5 M), with `-lcase_masking` 2,165.5 M -> 2,050.5 M (x0.947), with `-filtering_db` 3,547.4 M
-  -> 3,422.6 M (x0.965); outfmt 6 (no archive) 1,505.9 M -> 1,506.1 M (x1.0001); `=0` within 0.06 % of dev. Wall
-  time on ws (one pinned CPU, median of 11): 0.275 -> 0.266 s (x0.967), 0.314 -> 0.308 s (x0.980), 0.515 ->
-  0.507 s (x0.985); outfmt 6 0.221 -> 0.220 s. Max RSS (local, max of 3): 88,024 -> 89,348, 89,272 -> 88,556,
-  94,092 -> 94,424 KiB; the live heap at the peak (valgrind DHAT, `-filtering_db`) grows by the masks kept apart,
-  34 KB. Max RSS on ws, median: in the timed run of the wall times 86,892 -> 86,880, 88,064 -> 89,088, 93,244 ->
-  96,900 KiB (`-filtering_db` +3.9 %, `=0` 96,004 KiB, +3.0 %); in a second ws run of the `-filtering_db` row
-  96,016 -> 95,996 KiB (`=0` 96,008), and with `MALLOC_MMAP_THRESHOLD_=131072` 91,088 -> 91,100 KiB (`=0`
-  91,100).
+  Evidence (release builds of dev 64af185580 and of the change merged with it, made on ws in the same tree path,
+  1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects): callgrind Ir, outfmt 11
+  1,901.1 M -> 1,785.3 M (x0.939; the archive's part 395.2 M -> 279.3 M), with `-lcase_masking` 2,080.8 M ->
+  1,967.0 M (x0.945), with `-filtering_db` 3,459.4 M -> 3,334.0 M (x0.964); outfmt 6 (no archive) 1,505.90 M ->
+  1,505.96 M (+0.004 %: the code of the per-query loops whose functions take the new argument, the same in `=0`);
+  `=0` within 0.03 % of dev. Wall time on ws (node 1, one pinned CPU, median of 11; dev, a second copy of dev's
+  binary, the change and `=0` interleaved): 0.255 -> 0.248 s (x0.970), 0.298 -> 0.290 s (x0.970), 0.497 ->
+  0.490 s (x0.985); outfmt 6 0.222 -> 0.222 s. Max RSS in the same run, median: 86,724 -> 86,728, 88,064 ->
+  88,064, 93,416 -> 93,148 KiB (the copy of dev 93,152, `=0` 92,708); outfmt 6 83,216 -> 83,264 KiB. The live
+  heap at the peak (valgrind DHAT, `-filtering_db`) grows by the masks kept apart, 34 KB (+0.03 %). The
+  `-filtering_db` row's max RSS takes one of two levels about 3 MiB apart, by where glibc's heap ends, not by the
+  data it holds: with only the length of the `-out` path changed (24 lengths, ws), the copy of dev and `=0` reach
+  the upper level at 14 lengths (the same heap end as the change's, 29,332 KiB), the change at 24, dev at none.
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

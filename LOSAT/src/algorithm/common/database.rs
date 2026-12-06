@@ -5213,12 +5213,14 @@ const LONG_DESCRIPTION_ID: &str = "has an outfmt 0 description id longer than 65
 
 /// LOSAT's refusals of the outfmt 0 description and alignment heading of the subject with
 /// parsed Seq-ids `subject` (`oid` gives its OID, which a refusal names; `protein` for a protein
-/// database, which a query found in the subject's place replaces by its own molecule,
-/// `ParsedSubject::bioseq_protein`)
+/// database, the program's; a query found in the subject's place writes its titles by the rules
+/// of its own molecule, `ParsedSubject::bioseq_protein`)
 /// that it does not write as NCBI: a protein title of punctuation that NCBI's `x_CleanAndCompress`
 /// reads past the end of (NCBI BLAST+ 2.17.0 crashes or does not end; approved exception 2 of
-/// PD-LOSAT-NCBI-DEFECTS has BLASTN, TBLASTN and TBLASTX stop such a nucleotide title at the end
-/// of the string, as for a database without parsed Seq-ids), a title
+/// PD-LOSAT-NCBI-DEFECTS has BLASTN, TBLASTN and TBLASTX, the programs of a nucleotide database,
+/// stop such a nucleotide title at the end of the string, as for a database without parsed
+/// Seq-ids; BLASTX and RPSTBLASTN refuse a found nucleotide query's, decision KB-F1-5 of line
+/// RG-KB), a title
 /// that NCBI makes from a source that LOSAT refuses (`ParsedSubject::source`,
 /// `SourceTaxname::Refused`; `SourceTaxname::NullMapped`, where NCBI crashes at the sequence's
 /// load, is the load's refusal, [`null_mapped_refusal`], which fails the query batch that shows
@@ -5241,17 +5243,20 @@ pub(crate) fn check_shown_parsed_subject(
     // `x_CleanAndCompress` reads past the end of; the `> 65`-byte description-id check lives in
     // `description_line_refusal` so it runs only where a report prints the description line. The
     // description writes a protein's title where the Bioseq it describes is one
-    // (`description_protein`: a query that the display id names, line RG-KB X7-3); a
-    // nucleotide title stops at the end of the string (approved exception 2 of
-    // PD-LOSAT-NCBI-DEFECTS) only where the subject's own Bioseq is a nucleotide too: a
-    // sequence of a nucleotide database (BLASTN, TBLASTX, TBLASTN), or a nucleotide query found
-    // in a subject's place (BLASTX; `bioseq_protein`, the found record's own molecule, which its
-    // title and heading follow, `ParsedSubject::bioseq_title`). A protein database sequence
-    // whose description writes a nucleotide query's title keeps the refusal.
-    let description_reads_past_end = (subject.bioseq_protein(protein)
-        || subject.description_protein(protein))
+    // (`description_protein`: a query that the display id names, line RG-KB X7-3), and a query
+    // found in a subject's place its own molecule's (`bioseq_protein`, which its title and
+    // heading follow, `ParsedSubject::bioseq_title`). A nucleotide title stops at the end of the
+    // string only in the programs that approved exception 2 of PD-LOSAT-NCBI-DEFECTS names,
+    // BLASTN, TBLASTX and TBLASTN, those of a nucleotide database (`protein` false), and only
+    // where the subject's own Bioseq is a nucleotide too (a protein query found in a TBLASTN
+    // subject's place keeps the refusal). The exception is the program's and the cleaning the
+    // molecule's (decision KB-F1-5 of line RG-KB): BLASTX and RPSTBLASTN, of a protein
+    // database, refuse a nucleotide query's title of punctuation found in a subject's place or
+    // written on a sequence's description line, where NCBI BLAST+ 2.17.0 crashes.
+    let outside_exception_2 = protein || subject.bioseq_protein(protein);
+    let description_reads_past_end = (outside_exception_2 || subject.description_protein(protein))
         && subject.description_line(protein).1.reads_past_end;
-    let heading_reads_past_end = subject.bioseq_protein(protein)
+    let heading_reads_past_end = outside_exception_2
         && generated
         && subject
             .bioseq_title(protein, false)

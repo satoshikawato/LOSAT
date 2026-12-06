@@ -10,8 +10,10 @@
   query for an alignment, the line `Sequence with id ... no longer exists in database...alignment
   skipped` now names the Seq-align id of the database sequence in every program, as NCBI does. Kept
   as before: the tables and other formats of `rpstblastn` for such a query, a generated id
-  (`Query_N`), BLAST XML and JSON, and the `blast_formatter` `blastx` archive whose nucleotide
-  query location names a protein database sequence where an alignment row ends past that sequence.
+  (`Query_N`), BLAST XML and JSON, such a query's title of punctuation alone in `blastx` and
+  `rpstblastn` (NCBI BLAST+ 2.17.0 crashes there), and the `blast_formatter` `blastx` archive
+  whose nucleotide query location names a protein database sequence where an alignment row ends
+  past that sequence.
   Where NCBI itself stops with an error (exit status 255), LOSAT writes NCBI's report up to the
   description table and then NCBI's error: `tblastx` for a query found with an own or weak id and aligned
   after another database sequence in the query's section (`Infinite loop detected`), `tblastn` for a protein query whose id is a

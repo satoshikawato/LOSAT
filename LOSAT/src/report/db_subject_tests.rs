@@ -5004,9 +5004,12 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // Line RG-KB item X7-3 PR-D fix round 1 (review D2b MEDIUM-1; NCBI's `GenerateDefline` cleans a
 // title by the rules of its own Bioseq's molecule, create_defline.cpp:730, 4095): a query found in
 // a subject's place keeps its molecule (`with_molecule`) whatever the database's that the callers
-// pass, so its description and heading titles take the query's rules, and the shown-title check
-// refuses a protein query's title of punctuation (TBLASTN) but lets a nucleotide query's stop at
-// its end (BLASTX; approved exception 2 of PD-LOSAT-NCBI-DEFECTS).
+// pass, so its description and heading titles take the query's rules. The shown-title check
+// refuses a protein query's title of punctuation (TBLASTN) and lets a nucleotide title stop at its
+// end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
+// TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
+// NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
+// db.x73.bx.own_lcl.punct.f0.reject).
 #[test]
 fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
     use crate::algorithm::common::database::check_shown_parsed_subject;
@@ -5037,7 +5040,28 @@ fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
         )
     };
     assert!(check(&found(b", ,", true), false, "TBLASTN").is_err());
-    assert!(check(&found(b", ,", false), true, "BLASTX").is_ok());
+    assert!(check(&ParsedSubject::of_record(&ids, b", ,"), false, "TBLASTN").is_ok());
+    for program in ["BLASTN", "TBLASTX"] {
+        assert!(
+            check(&found(b", ,", false), false, program).is_ok(),
+            "{program}"
+        );
+    }
+    for program in ["BLASTX", "RPSTBLASTN"] {
+        let error = check(&found(b", ,", false), true, program)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "database sequence 0 has a title {}; this is not supported by LOSAT's {program}",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                )
+            )
+        );
+    }
+    assert!(check(&found(b"q own_lcl", false), true, "BLASTX").is_ok());
 }
 
 // Line DBID hr2dl (probe `R/ad51/hr2dl/probe`, `-db "dlpA dlpB dlpC"`): the holder that the

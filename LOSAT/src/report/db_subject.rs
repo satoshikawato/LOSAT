@@ -6230,9 +6230,9 @@ impl ParsedSubject {
             return Ok(None);
         };
         // A nucleotide title stops at the end of the string (approved exception 2 of
-        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX; a found query's by its own
-        // molecule, `bioseq_protein`).
-        if self.bioseq_protein(protein) && defline.reads_past_end {
+        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX). `protein` is the database's, or
+        // a found query's own molecule, which `shown_bioseq::FoundBioseq`'s makers pass.
+        if protein && defline.reads_past_end {
             return Err(concat!(
                 "a title ",
                 crate::report::defline::punctuation_title!()

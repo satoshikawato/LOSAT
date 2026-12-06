@@ -382,11 +382,7 @@ fn write_documents<W: StructuredXml>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
         // The arrival of a result that does not join the held database report: NCBI makes that
         // report now, after this query's warnings and its batch's prefetch.
-        let joins = if q_idx == reports {
-            show.joins_held
-        } else {
-            show.joins_held || xml.follows_query
-        };
+        let joins = show.joins_held || xml.follows_query;
         let start = buf.len();
         // The held report made at this arrival, written as the arriving report's document writes
         // the report held before it (`StructuredXml::write_made`).
@@ -418,7 +414,7 @@ fn write_documents<W: StructuredXml>(
             if let Some(held) = held.as_deref_mut() {
                 held.clear();
             }
-            document.unwritten(&mut buf, show.joins_held)?;
+            document.unwritten(&mut buf, joins)?;
             crate::report::query_warnings::write_document_posts(
                 &buf,
                 document.take_posts(),

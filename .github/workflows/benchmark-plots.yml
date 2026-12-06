@@ -2,6 +2,7 @@ name: Benchmark plot rendering
 
 on:
   push:
+    branches: [main, dev]
     paths:
       - ".github/workflows/benchmark-plots.yml"
       - "benchmarks/v0.1.0/**"

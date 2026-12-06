@@ -48,6 +48,8 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
+use crate::closed_pipe::closed_pipe;
+
 /// The input of the kind n4: 6 nucleotide sequences of 300 bases (the input of the frozen run).
 const NUC: &str = include_str!("fixtures/makeblastdb_failure/n4_input.fa");
 
@@ -149,13 +151,6 @@ fn rows_for(class: DayClass) -> Vec<Row> {
         });
     }
     chosen
-}
-
-/// A pipe whose reader is closed.
-fn closed_pipe() -> std::process::Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 fn has_prlimit() -> bool {

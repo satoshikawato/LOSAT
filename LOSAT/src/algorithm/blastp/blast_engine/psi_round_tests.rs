@@ -98,3 +98,36 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         crate::algorithm::blastp::held_report::HeldOf::Domain
     );
 }
+
+// PS8a-5: the PSSM reads a database subject's stored residues (`ShownLetters::Stored`) where they
+// are kept, lent and not copied; a record's ASCII letters are encoded into the PSSM's own copy.
+#[test]
+fn the_pssm_borrows_a_stored_subjects_residues() {
+    use crate::algorithm::blastp::encoding::EncodedProtein;
+    let reads = super::super::database::PssmReads::default();
+    let keys = SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        reads: &reads,
+    };
+    let subjects = [EncodedProtein {
+        aa_seq: vec![0, 1, 2, 3, 0],
+        aa_len: 3,
+    }];
+    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"stored"[..])];
+    let listed = ShownSubjects::Listed {
+        subjects: &subjects,
+        titles: &titles,
+    };
+    let letters = keys.letters(listed, 0, 0).unwrap().unwrap();
+    assert!(matches!(letters, Cow::Borrowed(_)));
+    assert_eq!(&*letters, &[1, 2, 3]);
+    assert_eq!(letters.as_ptr(), subjects[0].aa_seq[1..].as_ptr());
+    let records = [FastaRecord::new("s1", b"record", b"ACD")];
+    let letters = keys
+        .letters(ShownSubjects::Records(&records), 0, 0)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(letters, Cow::Owned(_)));
+    assert_eq!(&*letters, &ncbistdaa_letters(b"ACD")[..]);
+}

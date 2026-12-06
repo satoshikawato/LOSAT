@@ -1530,25 +1530,6 @@ impl<'a> QueryWarnings<'a> {
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
-        // The search's first format writes the reads and posts of its queries once, whichever
-        // format it is; the archive of the search saves them as the archive searched alone does
-        // (`ArchiveHandle::saving`): written muted, as every format but the archive is, the
-        // archive of a call with other formats before it would lack them.
-        match self.archive {
-            Some(handle) => handle.saving(|| self.write_before(index, report))?,
-            None => self.write_before(index, report)?,
-        }
-        // The query's result warnings of a format after a structured first one (`with_later`).
-        if let Some((posts, receiver)) = self.later.as_mut() {
-            if let Some(posts) = posts.get(index) {
-                posts.write_later(receiver);
-            }
-        }
-        Ok(())
-    }
-
-    /// `before_query_inner`'s reads and posts of query `index`, which the first format writes.
-    fn write_before(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
         let placed = before_report(
             self.reads.as_mut(),
             self.before.get(index),
@@ -1570,6 +1551,12 @@ impl<'a> QueryWarnings<'a> {
             posts.write(&mut tied, self.archive)?;
             if tied.flushed {
                 tied.sink.flush()?;
+            }
+        }
+        // The query's result warnings of a format after a structured first one (`with_later`).
+        if let Some((posts, receiver)) = self.later.as_mut() {
+            if let Some(posts) = posts.get(index) {
+                posts.write_later(receiver);
             }
         }
         Ok(())

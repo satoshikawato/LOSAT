@@ -6622,21 +6622,26 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   (rows `db.x72c.ps.ab_gb.pd.f15` and `db.x72c.dl.ab_gb.pd.f15`; decision XT-X7-2c-12).
   NCBI's data loader answers a Seq-id first from the sequences that it has loaded for the ids that they hold (its
   `m_Ids`, `bdbloader.cpp:380-388`, `cached_sequence.cpp:98-110`) and only then from its lookup. A run of one query
-  batch therefore refuses, after the search, a dropped query whose id (or an id that differs from it in letter case
-  alone) is held by a `-db` sequence that the query's batch loads for its reports and that is not the sequence that the
+  batch therefore refuses, after the search, a dropped query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a `-db` sequence that the query's batch loads for its reports and that is not the sequence that the
   lookup gives first (or where the lookup gives none): NCBI can then show that loaded sequence for the query, which
   LOSAT does not know before the search ends (rows `db.x72c.ps.f1c_m1b.f15`, `db.x72c.ps.f1c_m1a.f15`,
-  `db.x72c.dl.f1c_m1b.f15`, `db.x72c.dl.f1c_m1a.f15` and `db.x72c.dl.f1c_u8d.f15`; decision XT-X7-2c-16, as extended by
+  `db.x72c.dl.f1c_m1b.f15` and `db.x72c.dl.f1c_m1a.f15`; decision XT-X7-2c-16, as extended by
   decision XT-X7-2c-17, which also closed the two gaps that the probes `x72c/r38/F1d` confirmed). The refusal reads
-  `the query lcl|AB000001 has the Seq-id of the database sequence 1, which holds the id or one that differs from it in
-  letter case alone and which the query's batch loads for its reports (NCBI BLAST+'s data loader gives a sequence that
-  it has loaded for each id that it holds, before its lookup)`, then the words that name the reports and the program.
+  `the query lcl|AB000001 has the Seq-id of the database sequence 1, which holds the id or one that the search takes as
+  the same id, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ,
+  and which the query's batch loads for its reports (NCBI BLAST+'s data loader gives a sequence that it has loaded for
+  each id that it holds, before its lookup)`, then the words that name the reports and the program.
   deltablast makes its main report once for each query, so in a run of one batch the sequences that the reports of the
   batch's other queries load count too (LOSAT reads the run's record of `-db`'s loads, `TaxdbRun::loaded`; rows
-  `db.x72c.dl.f1d_g1a.f15` and `db.x72c.dl.f1d_g1b.f15`). With `-show_domain_hits`, NCBI's scope asks the domain
+  `db.x72c.dl.f1d_g1a.f15` and `db.x72c.dl.f1d_g1b.f15`). NCBI prefetches a deltablast batch once for all its queries, so
+  LOSAT checks the batch's dropped queries once, when the batch ends, against the loads of every call that makes the
+  batch's reports (not each call against its own loads) and, in a run of one batch, that record, in one walk of the
+  loaded sequences; it names the first query of the batch that has a holder (rows `db.x72c.dl.r38_sd.f15` and
+  `db.x72c.dl.r38_sr_i0.f15`, where two queries whose Seq-ids match share one report and the refusal follows the prolog;
+  review 38 A1). With `-show_domain_hits`, NCBI's scope asks the domain
   database's loader first, and nothing records its loads or the `-db` sequences that the domain reports load for the
   Seq-align ids that the domain database's loader does not give: in a run of one batch, before the search, LOSAT
-  refuses a query whose id (or an id that differs from it in letter case alone) is held by a sequence of the domain
+  refuses a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain
   database that its loader does not serve (`Unsure::DomainLoaded`; rows `db.x72c.dl.f1d_g2a.f15` and
   `db.x72c.dl.f1d_g2b.f15`) and one held by a sequence of `-db` that `-db`'s loader does not serve
   (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
@@ -6660,8 +6665,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   that the library makes for these formats (it searches again for psiblast's other formats, each written as its call
   alone; the command line writes one format per call, and deltablast has no library call). Where a query's id (the one
   that `-parse_deflines` reads, or the generated `lcl|Query_N`) differs from a database sequence's id in letter case
-  alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title), unless the query's batch loads another sequence that holds the id or an id that differs from it in letter case alone (refused after the search, above;
-  rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused where another sequence of the database holds the id or an id that differs from it in letter case alone while the loader does not give that sequence for the id: NCBI then
+  alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title), unless the query's batch loads another sequence that holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ (refused after the search, above;
+  rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused where another sequence of the database holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ while the loader does not give that sequence for the id: NCBI then
   shows the database sequence for the query once another batch's search has found that sequence (rows
   `db.x72c.ps.qc_then_other.f15`, `db.x72c.ps.other_then_qc.f15` and `db.x72c.ps.gen_case.two.f15`), and writes the report as in one batch where none
   has (row `db.x72c.ps.q2_mut_then_c.f15`, an over-refusal; item X7-2g). In such a report made after the drop, a reported database sequence with the id of a
@@ -6674,13 +6679,14 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   records (rows `db.x72c.dl.dlb_b_show.pd.f15`, `db.x72c.dl.dlb_b_show.pd.f13` and `db.x72c.dl.dlb_b_q2.pd.bs1.f15`; decision XT-X7-2c-11), and refuses it
   where that id is also the id of a query of its batch (the one that `-parse_deflines` reads, or the generated `lcl|Query_N`) and the
   domain database's loader may serve a sequence for it: it serves the first sequence that its lookup gives where that sequence
-  holds the id, or another sequence of the domain database holds the id or an id that differs from it in letter case alone
+  holds the id, or another sequence of the domain database holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ
   (the rule of a run of several batches, which this refusal always applies), or LOSAT cannot tell from the domain database's
   lookup what the loader serves (the lookup fails, or its files do not open); the records of the call give such a sequence
   the query's record while NCBI shows the domain database's sequence once it has dropped the query (rows
   `db.x72c.dl.dlb_b_show.f15`, `db.x72c.dl.oq.pd.f15`, `db.x72c.dl.pz_qpd.pd.f15` and, where the lookup of the id fails,
   `db.x72c.dl.f3_pig2.f15`; item X7-2i; decision XT-X7-2c-14). A domain loader whose lookup reads a header that holds a UTF8String
-  there is refused as above, while the run has not posted the warning (decision XT-X7-2c-13). A query of another batch does not count
+  there is refused as above, while the run has not posted the warning (decision XT-X7-2c-13; row `db.x72c.dl.f1c_u8d.f15`,
+  the domain loader's read of the header of a reported hit of the dropped second query). A query of another batch does not count
   (row `db.x72c.dl.mb.f15`), and where the domain database's lookup gives a first sequence that does not hold the id, and no other
   sequence of it holds the id either, the `-db`
   sequence is written, as NCBI writes it (row `db.x72c.dl.ab_lcl_q2.pd.f15`; decision XT-X7-2c-12). The domain loader's answers for a

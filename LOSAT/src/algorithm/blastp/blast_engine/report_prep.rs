@@ -1535,39 +1535,14 @@ pub(super) fn prefetch_reported_subjects(
     for made in hit_loads.made() {
         arrive(made, made.at >= reported_lists.len())?;
     }
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
-    // Every round prefetches into the one scope of the query's batch, which the formatter
-    // resets after the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one
-    // BLAST database data loader of the run, which keeps every Seq-id it registered
-    // (`RegisterIds`, cited at `shared::stop_lookup_unsure`).
-    // psiblast's round of a query, and deltablast's call of a query or round, is a call of its
-    // own: the run's record of what its prefetch (the traceback hit lists, `psiblast_prefetched`),
-    // or where it is off its reports and its PSSM's reads, loaded (`loaded`), and what the held
-    // report that the calls before handed on loaded at its arrival (`arrived`), for the stop of a
-    // later round's or query's prefetch and the walks after it (`shared::TaxdbRun::note_loaded`,
-    // on the database that the rounds share). The call reaches here where its prefetch did not
-    // stop.
-    // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
-    // read that a holder answers loads the holder's blob, whose lines register again: review
-    // 1 of line DBID hr-3, H1) are the walk's (`HitLoads::held_loads`).
-    // The walk's `m_Ids` tells the record the order of all the call's loads, and goes with it:
-    // one note, so that a sequence that a held report's `Hit` loads and that holds another's id
-    // registers it in the walk's order, as the next calls' copies of the walk have it.
-    match database.filter(|_| reports.psi_round.is_some()) {
-        Some(database) => database.note_call_loads(
-            ranges.batch_base(),
-            (
-                || {
-                    listed_titles.as_ref().into_iter().flat_map(|titles| {
-                        titles.noted_subjects(|| loaded(hit_lists.len()).map(|(_, rank)| rank))
-                    })
-                },
-                &arrived,
-            ),
-            (&hit_loads.held_loads(0..hit_lists.len()), walk),
-        ),
-        None => drop(walk),
-    }
+    // The run's record of the call's loads, on psiblast's and deltablast's calls
+    // (`record_call_loads`).
+    record_call_loads(
+        database.filter(|_| reports.psi_round.is_some()),
+        (ranges.batch_base(), listed_titles.as_ref()),
+        (|| loaded(hit_lists.len()).map(|(_, rank)| rank), &arrived),
+        (&hit_loads, hit_lists.len(), walk),
+    );
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those
     // of the prefetches' loads where LOSAT writes the run's reads.
@@ -1710,6 +1685,52 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
+// Every round prefetches into the one scope of the query's batch, which the formatter resets after
+// the batch (`ResetScopeHistory`, psiblast_app.cpp:513), and into the one BLAST database data
+// loader of the run, which keeps every Seq-id it registered (`RegisterIds`, cited at
+// `shared::stop_lookup_unsure`).
+/// The run's record of what a call of psiblast's or deltablast's rounds loaded (`database`, given
+/// on those calls only; psiblast's round of a query, and deltablast's call of a query or round, is
+/// a call of its own), for the stop of a later round's or query's prefetch and the walks after it
+/// (`shared::TaxdbRun::note_loaded`, on the database that the rounds share): what its prefetch (the
+/// traceback hit lists, `psiblast_prefetched`), or where it is off its reports and its PSSM's
+/// reads, loaded (`ranks`, of the listed subjects `titles`), and what the held report that the
+/// calls before handed on loaded at its arrival (`arrived`). The call reaches it where its
+/// prefetch did not stop.
+/// The loads that NCBI's places answered with another sequence than the lookup's (a PSSM read
+/// that a holder answers loads the holder's blob, whose lines register again: review 1 of line
+/// DBID hr-3, H1) are the walk's (`HitLoads::held_loads` of the call's `reports` lists).
+/// The walk's `m_Ids` (`walk`) tells the record the order of all the call's loads, and goes with
+/// it: one note, so that a sequence that a held report's `Hit` loads and that holds another's id
+/// registers it in the walk's order, as the next calls' copies of the walk have it.
+fn record_call_loads<I: IntoIterator<Item = usize>>(
+    database: Option<&database::BlastpDatabase>,
+    (batch, titles): (usize, Option<&database::ListedTitles<'_>>),
+    (ranks, arrived): (impl FnOnce() -> I, &[crate::report::db_subject::HeldHit]),
+    (hit_loads, reports, walk): (
+        &crate::report::db_subject::HitLoads,
+        usize,
+        Option<crate::report::db_subject::WalkIds>,
+    ),
+) {
+    if let Some(database) = database {
+        database.note_call_loads(
+            batch,
+            (
+                || {
+                    titles
+                        .map(|titles| titles.noted_subjects(ranks))
+                        .into_iter()
+                        .flatten()
+                },
+                arrived,
+            ),
+            (&hit_loads.held_loads(0..reports), walk),
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389

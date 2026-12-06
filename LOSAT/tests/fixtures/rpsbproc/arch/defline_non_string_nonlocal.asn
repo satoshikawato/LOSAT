@@ -8,7 +8,10 @@ Blast4-archive ::= {
         seq-set {
           seq {
             id {
-              other { accession "NP_414783", version 1 }
+              other {
+                accession "NP_414783",
+                version 1
+              }
             },
             descr {
               user {
@@ -125,7 +128,10 @@ RMVWRAWNFEPDAGEGLNRYIRTSGIRTDTATR"
           dim 2,
           numseg 1,
           ids {
-            other { accession "NP_414783", version 1 },
+            other {
+              accession "NP_414783",
+              version 1
+            },
             general {
               db "CDD",
               tag id 488084

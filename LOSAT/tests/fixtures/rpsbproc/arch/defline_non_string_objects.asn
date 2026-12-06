@@ -16,7 +16,17 @@ Blast4-archive ::= {
                 data {
                   {
                     label str "DefLine",
-                    data objects { { type str "X", data { { label str "k", data int 1 } } } }
+                    data objects {
+                      {
+                        type str "X",
+                        data {
+                          {
+                            label str "k",
+                            data int 1
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },

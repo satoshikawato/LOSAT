@@ -470,3 +470,4 @@ defline_str_then_int.doms	compare	-	-	-i arch/defline_str_then_int.asn -d data -
 defline_int_no_length.doms	compare	-	-	-i arch/defline_int_no_length.asn -d data -t doms
 defline_int_ncbipaa.doms	compare	-	-	-i arch/defline_int_ncbipaa.asn -d data -t doms
 defline_int_stdaa28.doms	compare	-	-	-i arch/defline_int_stdaa28.asn -d data -t doms
+defline_int_gap.doms	compare	-	-	-i arch/defline_int_gap.asn -d data -t doms

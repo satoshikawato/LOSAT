@@ -431,3 +431,5 @@ value of another kind ends the run with exit status 3 and NCBI's invalid choice 
   (`CSeq_inst::GetLength()`) or of the conversion (`Requested conversion not implemented`).
 - `defline_int_stdaa28.asn`: an `int` `DefLine` on a query whose `seq-data` is NCBIstdaa `'1C1C'H`: the codes from
   28 convert to the byte 0xff, and the `DefLine` ends the run.
+- `defline_int_gap.asn`: an `int` `DefLine` on a query whose `seq-data` is `gap`: rpsbproc converts `gap` data to no
+  residues without an error, so the `DefLine` ends the run (without such an error, LOSAT refuses a `gap` query).

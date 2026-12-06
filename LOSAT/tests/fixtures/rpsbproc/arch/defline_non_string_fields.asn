@@ -16,7 +16,12 @@ Blast4-archive ::= {
                 data {
                   {
                     label str "DefLine",
-                    data fields { { label str "k", data str "v" } }
+                    data fields {
+                      {
+                        label str "k",
+                        data str "v"
+                      }
+                    }
                   }
                 }
               },

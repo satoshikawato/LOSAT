@@ -659,10 +659,12 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
         &mut self.reader.posts.sink
     }
 
-    /// The primitives of the stream and where the posts go, for a hand grammar that reads around
-    /// `read_value` and posts as the reader does.
-    pub(crate) fn input_and_posts(&mut self) -> (&mut I, &mut P) {
-        (&mut self.reader.inp, &mut self.reader.posts.sink)
+    /// The primitives of the stream, where the posts go and NCBI's registry of classes that the
+    /// reader keeps (`Built`), for a hand grammar that reads around `read_value` and posts and
+    /// asks for types as the reader does.
+    pub(crate) fn hand_parts(&mut self) -> (&mut I, &mut P, &mut Built) {
+        let reader = &mut self.reader;
+        (&mut reader.inp, &mut reader.posts.sink, &mut reader.built)
     }
 
     /// The primitives of the stream (where it stands: `Input::position`, the bytes it holds).
@@ -1274,8 +1276,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// `ReadPointer` (`SkipPointer` in a skip) of an empty `CRef<>` to a value of the type
     /// `declared`: `NULL` is none; `@n` is NCBI's error (makeblastdb's and psiblast's streams
     /// collect no object); `:Type` naming `declared` is the value in a named frame of that type,
-    /// pushed here (`end_pointer` leaves it); a value of another type is NCBI's error where what
-    /// its process has read before does not show, and refused elsewhere (`other_type`).
+    /// pushed here (`end_pointer` leaves it); a value of another type is read as NCBI reads it
+    /// where the program keeps NCBI's registry (`registered_other`), else it is NCBI's error where
+    /// what its process has read before does not show, and refused elsewhere (`other_type`).
     #[inline(always)]
     pub(super) fn begin_pointer(&mut self, declared: u16, skip: bool) -> R<Pointee> {
         match self.pointer_type(declared)? {

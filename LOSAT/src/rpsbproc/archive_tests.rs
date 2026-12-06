@@ -1214,13 +1214,9 @@ fn pointers_to_a_value_of_another_type() {
     );
     // A name that the archive's types do not reach.
     silent(descr(":Nope local str \"a\x01b\""));
-    // A `Dbtag`, which no value read so far holds: refused when it posts.
-    let (archives, posts) = read_with_posts(descr(":Dbtag { db \"a\x01b\", tag id 1 }").as_bytes());
-    assert!(posts.is_empty(), "{posts:?}");
-    assert!(
-        matches!(&archives[..], [Err(error)] if error.kind == AsnTextErrorKind::Unsupported),
-        "{archives:?}"
-    );
+    // A `Dbtag`, which no value read so far holds: NCBI's registry has its class once the
+    // `Bioseq-set` that holds the query passed its absent OPTIONAL `coll`.
+    posted(descr(":Dbtag { db \"a\x01b\", tag id 1 }"), "descr.E.db");
     silent(descr(":Dbtag { db \"ab\", tag id 1 }"));
 
     // `PDB-seq-id.rel`, a `Date`.

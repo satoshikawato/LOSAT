@@ -407,6 +407,7 @@ fn in_frames<R>(levels: &[Level], at: &Frame<'_>, f: impl FnOnce(&Frame<'_>) -> 
             let frame = Frame {
                 parent: Some(at),
                 names: level.names,
+                of: NO_TYPE,
                 next: level.next,
             };
             in_frames(rest, &frame, f)
@@ -464,7 +465,8 @@ fn apply<S: AsnSource>(
         "ptr" => format!("ptr {:?}", r.pointer_type()?),
         "choice" => {
             let next = in_frames(levels, &Frame::ROOT, |at| {
-                r.choice(at, names).map(|variant| variant.next)
+                r.choice(at, names, &mut Built::default())
+                    .map(|variant| variant.next)
             })?;
             levels.push(Level {
                 block: false,
@@ -488,7 +490,8 @@ fn apply<S: AsnSource>(
         "members" | "list" => {
             let block_start = in_frames(levels, &Frame::ROOT, |at| {
                 if name == "list" {
-                    r.begin_list(at).map(|list| list.block_start)
+                    r.begin_list(at, &mut Built::default())
+                        .map(|list| list.block_start)
                 } else {
                     r.begin_members(at, names)
                         .map(|members| members.block_start)
@@ -508,6 +511,7 @@ fn apply<S: AsnSource>(
                 let frame = Frame {
                     parent: Some(at),
                     names: level.names,
+                    of: NO_TYPE,
                     next: level.next,
                 };
                 if name == "item" {
@@ -523,7 +527,7 @@ fn apply<S: AsnSource>(
                         block_start: level.block_start,
                         frame,
                     };
-                    let member = r.next_member(&mut members);
+                    let member = r.next_member(&mut members, &mut Built::default());
                     (level.block_start, level.next) = (members.block_start, members.frame.next);
                     member.map(|member| format!("member {member:?}"))
                 }
@@ -535,7 +539,7 @@ fn apply<S: AsnSource>(
         }
         "each" => {
             let mut elements = Vec::new();
-            r.each(&Frame::ROOT, |r, _| {
+            r.each(&Frame::ROOT, &mut Built::default(), |r, _| {
                 elements.push(r.int4()?);
                 Ok(())
             })?;

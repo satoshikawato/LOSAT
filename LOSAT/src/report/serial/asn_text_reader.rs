@@ -21,6 +21,8 @@
 
 use crate::ncbi_exception::ThrowSite;
 use crate::ncbi_str::{is_space, string_to_double_posix, NCBI_NAN};
+use crate::report::serial::asn_types::read::{Built, NO_TYPE};
+use crate::report::serial::asn_types::{self, Kind};
 use crate::report::serial::encoder::{object_stack_trace, ReplacedChar, StackStep, StreamPosition};
 use crate::rpsbproc::HOST_DEPENDENT_BYTES;
 use std::io::Read;
@@ -692,7 +694,8 @@ fn post_replaced<K: ReplacedSink + ?Sized>(
 /// `asn_types::read::ObjectStream::read_value`). So a member costs only the position of the
 /// member read, which orders the next (the SEQUENCE's frame takes its parent and names once), an
 /// element nothing (its list's frame is made once), and a variant's frame is stored only when a
-/// reader below it is given it.
+/// reader below it is given it. Each frame knows the type of the type table that it reads
+/// (`of`), so that the reader asks for the types that NCBI's reader asks for (`Built`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame<'a> {
     /// The frame that holds this one; `None` at the root.
@@ -700,29 +703,82 @@ pub(crate) struct Frame<'a> {
     /// The names of the SEQUENCE's members or of the CHOICE's variants in module order; none for
     /// a container's element and the root.
     names: &'static [&'static str],
+    /// The type (of `asn_types::table`) whose members or variants `names` are, or the type of the
+    /// value that an element or the root holds; [`NO_TYPE`] where none is known (the root of a
+    /// value read alone, `Frame::ROOT`), and so below it.
+    of: u16,
     /// The position in `names` of the member or variant read, plus one (0 before the first
     /// member).
     next: usize,
 }
 
 impl Frame<'static> {
-    /// The object's root, the frame of the document's type (`Reader::root`), which names no step.
-    pub(crate) const ROOT: Frame<'static> = Frame {
-        parent: None,
-        names: &[],
-        next: 0,
-    };
+    /// The root of a value read alone, of no type of the table, which names no step.
+    pub(crate) const ROOT: Frame<'static> = Frame::root(NO_TYPE);
+
+    /// The object's root, the frame of the document's type `ty` (`Reader::root`), which names no
+    /// step.
+    pub(crate) const fn root(ty: u16) -> Frame<'static> {
+        Frame {
+            parent: None,
+            names: &[],
+            of: ty,
+            next: 0,
+        }
+    }
 }
 
 impl<'a> Frame<'a> {
     /// The frame of an element of the list that `at` holds (`E`).
     #[inline]
     fn element(at: &'a Frame<'a>) -> Self {
+        let list = at.value_type();
+        let of = match asn_types::table::TYPES.get(usize::from(list)) {
+            Some(_) => match asn_types::resolved(list).kind {
+                Kind::List { element, .. } => element,
+                _ => NO_TYPE,
+            },
+            None => NO_TYPE,
+        };
         Frame {
             parent: Some(at),
             names: &[],
+            of,
             next: 0,
         }
+    }
+
+    /// The frame of a SEQUENCE's members or a CHOICE's variants `names`, of the value that `at`
+    /// holds.
+    #[inline]
+    fn of_value(at: &'a Frame<'a>, names: &'static [&'static str], next: usize) -> Self {
+        let of = at.value_type();
+        debug_assert!(
+            of == NO_TYPE
+                || names
+                    .iter()
+                    .copied()
+                    .eq(asn_types::members(of).iter().map(|member| member.name())),
+            "{names:?} are the members of {}",
+            asn_types::type_info(of).name()
+        );
+        Frame {
+            parent: Some(at),
+            names,
+            of,
+            next,
+        }
+    }
+
+    /// The type of the value that the frame holds: its member's or variant's, or the element's
+    /// or the root's own ([`NO_TYPE`] where none is known).
+    pub(crate) fn value_type(&self) -> u16 {
+        if self.names.is_empty() || self.of == NO_TYPE {
+            return self.of;
+        }
+        asn_types::members(self.of)
+            .get(self.index())
+            .map_or(NO_TYPE, |member| member.ty)
     }
 
     /// The position of the variant (`Reader::choice`).
@@ -1332,18 +1388,18 @@ impl<S: AsnSource> Reader<S> {
     /// The variant of a CHOICE whose variants are `names` (in module order), held by the frame
     /// `at`: the variant's frame, whose `index` is its position (`variant`). (Inlined, so that a
     /// frame that no reader below it is given is never stored.)
+    /// The variant's type is asked for (`Built::resolve`), as NCBI's reader asks for it.
     #[inline]
     pub(crate) fn choice<'a>(
         &mut self,
         at: &'a Frame<'a>,
         names: &'static [&'static str],
+        built: &mut Built,
     ) -> Result<Frame<'a>> {
         let index = self.variant(names)?;
-        Ok(Frame {
-            parent: Some(at),
-            names,
-            next: index + 1,
-        })
+        let frame = Frame::of_value(at, names, index + 1);
+        built.resolve(frame.value_type());
+        Ok(frame)
     }
 
     /// The position of the variant of a CHOICE whose variants are `names` (in module order); a
@@ -1417,20 +1473,24 @@ impl<S: AsnSource> Reader<S> {
     ) -> Result<Members<'a>> {
         Ok(Members {
             block_start: self.start_block()?,
-            frame: Frame {
-                parent: Some(at),
-                names,
-                next: 0,
-            },
+            frame: Frame::of_value(at, names, 0),
         })
     }
 
     /// The next member of the SEQUENCE, as its position (its frame is `members.at()`); `None` at
     /// the end of the SEQUENCE (its `}` taken). A member out of order or not in the module is an
-    /// error.
-    pub(crate) fn next_member(&mut self, members: &mut Members) -> Result<Option<usize>> {
+    /// error. The members before it, or after the last at the end, are passed as NCBI's reader
+    /// passes them (`missing_members`), and its type is asked for (`Built::resolve`).
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objistrimpl.hpp:84-109
+    pub(crate) fn next_member(
+        &mut self,
+        members: &mut Members,
+        built: &mut Built,
+    ) -> Result<Option<usize>> {
         let (pos, more) = self.next_element_at(self.pos, &mut members.block_start)?;
         if !more {
+            self.pos = pos;
+            self.missing_members(&members.frame, usize::MAX, built)?;
             self.pos = self.expect_at(pos, b'}')?;
             return Ok(None);
         }
@@ -1453,14 +1513,41 @@ impl<S: AsnSource> Reader<S> {
             let message = format!("member {} out of order", String::from_utf8_lossy(text));
             return Err(self.error(message));
         }
+        self.missing_members(&members.frame, index, built)?;
         members.frame.next = index + 1;
+        built.resolve(members.frame.value_type());
         Ok(Some(index))
     }
 
+    /// `ReadMissingMember` of the members of the SEQUENCE of `frame` from the one after the last
+    /// read up to `end`: a mandatory one is NCBI's error "member X expected" (`ExpectedMember`),
+    /// before anything after it is read; an OPTIONAL one is passed (`Built::missing`).
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
+    // NCBI reference (598d8ae6): c++/src/serial/member.cpp:904-924
+    fn missing_members(&mut self, frame: &Frame<'_>, end: usize, built: &mut Built) -> Result<()> {
+        if frame.of == NO_TYPE {
+            return Ok(());
+        }
+        let members = asn_types::members(frame.of);
+        for member in &members[frame.next.min(members.len())..end.min(members.len())] {
+            if !member.optional() {
+                return Err(self.error(format!("member {} expected", member.name())));
+            }
+            built.missing(member);
+        }
+        Ok(())
+    }
+
     /// `StartBlock` of a SEQUENCE OF or SET OF of a hand grammar, held by the frame `at`;
-    /// `next_item` reads the elements.
+    /// `next_item` reads the elements. A named list (NCBI's implicit class) asks for its
+    /// element's type (`Built::value`).
     #[inline]
-    pub(crate) fn begin_list<'a>(&mut self, at: &'a Frame<'a>) -> Result<List<'a>> {
+    pub(crate) fn begin_list<'a>(
+        &mut self,
+        at: &'a Frame<'a>,
+        built: &mut Built,
+    ) -> Result<List<'a>> {
+        built.value(at.value_type());
         Ok(List {
             block_start: self.start_block()?,
             frame: Frame::element(at),
@@ -1478,9 +1565,10 @@ impl<S: AsnSource> Reader<S> {
     pub(crate) fn each(
         &mut self,
         at: &Frame<'_>,
+        built: &mut Built,
         mut element: impl FnMut(&mut Self, &Frame<'_>) -> Result<()>,
     ) -> Result<()> {
-        let mut list = self.begin_list(at)?;
+        let mut list = self.begin_list(at, built)?;
         while self.next_item(&mut list)? {
             element(self, list.at())?;
         }

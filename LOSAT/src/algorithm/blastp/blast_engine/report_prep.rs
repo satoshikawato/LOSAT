@@ -869,52 +869,7 @@ pub(super) fn prefetch_reported_subjects(
     // and the opens of its rows are modelled there, its PSSM's reads stay at its place.
     let held_reads =
         held && database.is_some() && read_outfmts.first().is_some_and(|outfmt| xml2(outfmt));
-    // A call of the library whose formats or searches mix those documents with others: a held
-    // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
-    // other formats' runs that end there end at the throw, so the runs stop apart, which the
-    // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
-    let (any_xml2, all_xml2) = read_outfmts
-        .iter()
-        .map(|outfmt| xml2(outfmt))
-        .chain(
-            outputs
-                .other_outfmts
-                .iter()
-                .map(|outfmt| xml2(outfmt.as_bytes())),
-        )
-        .fold((false, true), |(any, all), is| (any || is, all && is));
-    let mixes_held = iterative && any_xml2 && !all_xml2;
-    // What the XML2 and JSON reports of the batches before a stop (all of them where none stops)
-    // do at each subject's `Hit` (`ListedTitles::hit_loads`, the one answer: a `Hit` whose lookup
-    // throws where a batch's prefetch is off, and the subjects that no report loads), which the
-    // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
-    // (review 1 of line DBID pfoff-1, H1 and M1). psiblast holds each query's report of these
-    // formats until the next query's first result (`CallReads::held`): a held report that ends
-    // the run ends it there, after that query's prefetch (`HitLoads::prefetches`), and the writer
-    // never makes the arriving report (`Xml2Document::report`).
-    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
-    // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
-    let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
-        &read_outfmts,
-        crate::blastinput::app::Program::Blastp,
-        args.app.request_kind(),
-        args.html.is_some(),
-    )
-    // The call's refusal, over the formats of its other searches too.
-    .of_search(
-        outputs.other_outfmts,
-        crate::blastinput::app::Program::Blastp,
-        args.app.request_kind(),
-        args.html.is_some(),
-    );
-    let after_throw = match after_throw.run() {
-        Some(run) if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun => {
-            crate::report::db_subject::FormatThrow::Refused(
-                crate::report::db_subject::ThrowRefusal::Mixed,
-            )
-        }
-        _ => after_throw,
-    };
+    let after_throw = call_after_throw(args, outputs, &read_outfmts, iterative);
     // The call's one walk also loads what NCBI loads besides the reports: psiblast's prefetch of
     // its traceback hit lists beyond `-max_target_seqs` (review 1 of line DBID holdrec, H1), its
     // PSSM's reads after each query's report (H2, H3) and the prefetch of a batch that stops.
@@ -1764,6 +1719,66 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
     })
+}
+
+/// The call's answer where a subject's lookup throws where its batch's prefetch is off
+/// (`db_subject::FormatThrow`), for `prefetch_reported_subjects`: of the call's formats as their
+/// writers read the subjects (`read_outfmts`, `ReportPrep::read_outfmts`) and of its other
+/// searches' formats (`ReportOutputs::other_outfmts`), refused where the held XML2 and JSON
+/// documents of an iterative program (`iterative`) mix with other formats and a throw ends the run.
+fn call_after_throw(
+    args: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+    read_outfmts: &[std::borrow::Cow<'_, [u8]>],
+    iterative: bool,
+) -> crate::report::db_subject::FormatThrow {
+    let xml2 = |outfmt: &[u8]| crate::report::db_subject::FormatThrow::is_xml2(outfmt);
+    // A call of the library whose formats or searches mix those documents with others: a held
+    // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
+    // other formats' runs that end there end at the throw, so the runs stop apart, which the
+    // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
+    let (any_xml2, all_xml2) = read_outfmts
+        .iter()
+        .map(|outfmt| xml2(outfmt))
+        .chain(
+            outputs
+                .other_outfmts
+                .iter()
+                .map(|outfmt| xml2(outfmt.as_bytes())),
+        )
+        .fold((false, true), |(any, all), is| (any || is, all && is));
+    let mixes_held = iterative && any_xml2 && !all_xml2;
+    // What the XML2 and JSON reports of the batches before a stop (all of them where none stops)
+    // do at each subject's `Hit` (`ListedTitles::hit_loads`, the one answer: a `Hit` whose lookup
+    // throws where a batch's prefetch is off, and the subjects that no report loads), which the
+    // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
+    // (review 1 of line DBID pfoff-1, H1 and M1). psiblast holds each query's report of these
+    // formats until the next query's first result (`CallReads::held`): a held report that ends
+    // the run ends it there, after that query's prefetch (`HitLoads::prefetches`), and the writer
+    // never makes the arriving report (`Xml2Document::report`).
+    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
+    // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
+    let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
+        read_outfmts,
+        crate::blastinput::app::Program::Blastp,
+        args.app.request_kind(),
+        args.html.is_some(),
+    )
+    // The call's refusal, over the formats of its other searches too.
+    .of_search(
+        outputs.other_outfmts,
+        crate::blastinput::app::Program::Blastp,
+        args.app.request_kind(),
+        args.html.is_some(),
+    );
+    match after_throw.run() {
+        Some(run) if mixes_held && run.after == crate::report::db_subject::AfterThrow::EndsRun => {
+            crate::report::db_subject::FormatThrow::Refused(
+                crate::report::db_subject::ThrowRefusal::Mixed,
+            )
+        }
+        _ => after_throw,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

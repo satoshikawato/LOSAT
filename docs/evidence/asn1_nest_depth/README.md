@@ -40,8 +40,8 @@ depths between the two values crash in some runs only, as in the PSSM and mask s
 
 | input and nest | last read / first crash |
 |---|---|
-| archive `align`, text (`blast_formatter -outfmt 9`) | 5,565 / 5,603 |
-| archive `align`, binary | 5,451 / 5,489 |
+| archive `align`, text (`blast_formatter -outfmt 9`) | 5,717 / 5,755 |
+| archive `align`, binary | 5,679 / 5,717 |
 | strategy `set` (blastp) | 5,070 / 5,108 |
 | rpsbproc `align` | 5,603 / 5,641 |
 | rpsbproc `user` | 2,898 / 2,937 |
@@ -50,6 +50,10 @@ depths between the two values crash in some runs only, as in the PSSM and mask s
 | makeblastdb `set`, binary | 5,031 / 5,070 |
 | makeblastdb `mix`, text | 6,859 / 6,897 |
 | makeblastdb `mix`, binary | 6,783 / 6,821 |
+
+The rows are of NCBI's Linux x86-64 release of 2.17.0, and rpsbproc's of the bioconda package of rpsbproc 0.5.1. The
+bioconda build of BLAST+ 2.17.0 crashes earlier on the archive: 5,565 / 5,603 in text and 5,451 / 5,489 in binary
+(`bisect.tsv`, the rows ending in `_bio`).
 
 The depths of `results.tsv` are deeper than every value of this table. NCBI with 8 MiB crashes (139) in all 3 runs of
 each of the 18 rows at 7,000 and 20,000 levels (54 of 54 runs) and in the one run of each of the 10 rows at 100,000
@@ -88,8 +92,8 @@ and 492 bytes).
 
 makeblastdb: the log's `current time`, the seconds and the working directory are masked, and in the database files
 the `last-updated` of the `.njs` and the date text of the `.nin` with its length prefix. `dbfiles` lists each file
-as `name:bytes:SHA-256 prefix` of the masked file; LOSAT's equal NCBI's no-limit run, and the log's size differs by a
-digit of the time.
+as `name:bytes:SHA-256 prefix` of the masked file; LOSAT's equal NCBI's no-limit run. The log's size before masking
+differs by 2 to 5 bytes (NCBI 392 to 398, LOSAT 389 to 393), all in the masked fields, since the masked logs are equal.
 
 ## rpsbproc nested User-objects and Bioseq-sets
 
@@ -120,9 +124,14 @@ line per run):
 python3 -I build_results.py raw_main.tsv raw_big.tsv > results.tsv
 ```
 
-Commands. The seeds: `seeds/COMMANDS.txt` (`$NCBI`: NCBI's Linux x86-64 release of 2.17.0; `$BIOCONDA`: the bioconda
-build, for deltablast and blast_formatter, which the release lacks; rpsbproc 0.5.1). Each run, from `LOSAT/` (makeblastdb in an empty
-directory), with `$STACK` 8192 or `unlimited` (in KiB):
+Commands. The seeds: `seeds/COMMANDS.txt` (`$NCBI`: NCBI's Linux x86-64 release of 2.17.0,
+`ncbi-blast-2.17.0+-x64-linux.tar.gz`; `$BIOCONDA`: the bioconda build of 2.17.0; rpsbproc: the bioconda package of
+0.5.1). The release has `blast_formatter` and `deltablast` too; the NCBI runs of `blast_formatter` in
+`raw_sanity.tsv`, `raw_main.tsv` and `raw_big.tsv` are of the bioconda build. The release's `blast_formatter`, run on
+the same inputs with the same wrapper (`raw_release.tsv`), gives the same exit status, stdout and stderr (bytes and
+SHA-256 prefixes) in every one of those runs, at depths 1 and 10 and at 7,000 and 100,000 levels, so those rows are
+the release's too. Each run, from `LOSAT/` (makeblastdb in an empty directory), with `$STACK` 8192 or `unlimited` (in
+KiB):
 
 ```sh
 python3 -I gen_asn1_nests.py seeds/archive.asn align 7000 > in.asn
@@ -137,7 +146,9 @@ with the same wrapper, `losat blast_formatter -archive ...` included. The timeou
 The tables come from four phases of these runs: `sanity` (depths 0, 1 and 10 of every case; NCBI 8 MiB, NCBI no
 limit, LOSAT), `bisect` (`bisect.tsv`), `main` (18 rows: three NCBI 8 MiB runs, NCBI no limit, LOSAT; `raw_main.tsv`)
 and `big` (100,000 levels: one NCBI 8 MiB run, NCBI no limit, LOSAT; `raw_big.tsv`). Every run had the network off
-(`unshare -cn`).
+(`unshare -cn`). `raw_release.tsv` (2026-12-06) has NCBI's runs only, in the same phases and columns: the release's
+`blast_formatter` on the archive cases and the deltablast strategy at depths 0, 1, 10, 20,000 and 100,000 in the
+release (`deltablast`) and in the bioconda build (`deltablast_bio`).
 
 ## Cases dropped
 
@@ -149,8 +160,12 @@ After the sanity run at depths 0, 1 and 10 these are not rows, with the reason:
   supported") and a query's user object at every depth, depth 0 included, so they show nothing about depth (a
   documented refusal).
 - strategy of psiblast and deltablast: their seeds fail in NCBI itself (exit status 3: psiblast "Could not calculate
-  ungapped Karlin-Altschul parameters", deltablast "Missing options"), and LOSAT refuses their import by name
-  (`docs/manual/src/refusals.md:53`). rpsblast and rpstblastn stay, with LOSAT's refusal.
+  ungapped Karlin-Altschul parameters", deltablast "Missing options", in the release and the bioconda build alike),
+  and LOSAT refuses their import by name (`docs/manual/src/refusals.md:53`). deltablast's reader still crashes on a
+  deep strategy with 8 MiB, from 5,108 levels in the release (last without a crash 5,070) and from 4,955 in the
+  bioconda build (4,917; `bisect.tsv`, `ss_set_deltablast` and `ss_set_deltablast_bio`); at 20,000 and 100,000
+  levels both crash with 8 MiB and exit 3 with no stack limit (`raw_release.tsv`). rpsblast and rpstblastn stay,
+  with LOSAT's refusal.
 - rpsbproc, binary archive: rpsbproc 0.5.1 processes 0 queries of a binary archive at every depth ("All done, 0
   queries processed", no data), LOSAT the same (`LOSAT/tests/fixtures/rpsbproc/CASES.tsv:67`), so no nest is read.
 - rpsbproc `set`: NCBI with no stack limit exits 3 at depth 1, 10 and 20,000 (the GetSeq error above), so its report

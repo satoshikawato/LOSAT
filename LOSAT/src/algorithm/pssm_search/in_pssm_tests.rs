@@ -498,10 +498,14 @@ fn a_request_that_ncbis_write_stops_in_is_kept_for_the_writer_that_throws_there(
         .as_ref()
         .is_some_and(|request| request.throws));
     assert!(!search.searches(true, true));
+    // Nor does it reach round 1's files (psiblast's `-out_pssm`, `-out_ascii_pssm`: NCBI 2.17.0
+    // probes u2.* of line WQA item D48, no round file).
+    assert!(!search.writes_round_files(true, true));
     let (search, _) = psi_search_and_object(pssm, reader(false)).unwrap();
     assert!(search.request.is_none() && search.request_refusal.is_none());
     assert_eq!(search.stop_before_search(false, true), None);
     assert!(search.searches(false, true));
+    assert!(search.writes_round_files(false, true));
     // A request that NCBI's stream writes whole: the run searches.
     let whole = crate::blastinput::pssm_text::read_pssm_xml(&fixture("pssm/ps9_xml_dl_base.xml"))
         .result
@@ -512,6 +516,7 @@ fn a_request_that_ncbis_write_stops_in_is_kept_for_the_writer_that_throws_there(
         .as_ref()
         .is_some_and(|request| !request.throws));
     assert!(search.searches(true, true));
+    assert!(search.writes_round_files(true, true));
 }
 
 // A PSSM of frequency ratios only (the tk PSSM without its scores) gets NCBI's engine's

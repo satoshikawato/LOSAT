@@ -105,10 +105,10 @@ pub(crate) fn check_in_pssm_options(
     for &number in outfmts {
         crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, number, "PSIBLAST")?;
     }
-    if psi
-        .stop_before_search(args.strategy.is_some(), args.db.is_some())
-        .is_some()
-    {
+    // A run that stops before its search, or whose search strategy's request NCBI's stream throws
+    // in (`PsiSearch::searches`: NCBI BLAST+ 2.17.0 probe u2.m2.s11n of line WQA D48, the error
+    // archive, rc 255), writes no round's archive.
+    if !psi.searches(args.strategy.is_some(), args.db.is_some()) {
         return Ok(());
     }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):

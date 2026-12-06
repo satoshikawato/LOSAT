@@ -426,7 +426,28 @@ impl PsiSearch {
     pub(crate) fn searches(&self, strategy: bool, database: bool) -> bool {
         self.joins_scope()
             && self.stop_before_search(strategy, database).is_none()
-            && !self.request.as_ref().is_some_and(|request| request.throws)
+            && !self.request_throws()
+    }
+
+    /// Whether NCBI's stream throws in the search strategy's request (`PssmQueryRequest::throws`).
+    fn request_throws(&self) -> bool {
+        self.request.as_ref().is_some_and(|request| request.throws)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248, 320, 340
+    /// Whether psiblast's round 1 writes the input PSSM's files (`SavePssmToFile`: `-out_pssm`,
+    /// `-out_ascii_pssm`), so that LOSAT's refusals of those files
+    /// (`InPssmRounds::refuse_written_back`) apply to the run: its query joins the scope
+    /// (`joins_scope`), NCBI's stream does not throw in the search strategy's request, which
+    /// `SaveSearchStrategy` writes before the rounds (NCBI BLAST+ 2.17.0, probes u2.a.s, u2.l.s,
+    /// u2.m2.s of line WQA D48: no round file, rc 255), and NCBI does not stop before round 1
+    /// (`stop_before_search`, `PssmQueryStop::after_round_files`).
+    pub(crate) fn writes_round_files(&self, strategy: bool, database: bool) -> bool {
+        self.joins_scope()
+            && !self.request_throws()
+            && self
+                .stop_before_search(strategy, database)
+                .is_none_or(|stop| stop.after_round_files())
     }
 
     /// The query that NCBI's scope holds for the PSSM of `-in_pssm`: the PSSM's Bioseq, which

@@ -1443,6 +1443,80 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_file
     assert_eq!(names(&dir), ["dang", "s.asn", "s2.asn"]);
 }
 
+// NCBI 2.17.0 (probes u2.a.s, u2.l.s, u2.m2.s, u2.m2.s11, u2.m2.s11n of I-D48u2, line WQA D48,
+// 2026-12-06): `-export_search_strategy` of that PSSM with a round file or a round's archive that
+// LOSAT refuses in a run that reaches round 1: `-out_ascii_pssm` of a PSSM whose
+// informationContent comes without weightedResFreqsPerPos (`ps9_xml_dl_ovf_info.xml`) or whose
+// query has the letter 0x1C, which NCBIstdaa lacks (`ps9_xml_dl_ovf_undef.xml`); `-out_pssm` and
+// `-outfmt 11` of a PSSM of frequency ratios only (all 0: the engine takes the matrix's scores)
+// without params.rpsdbparams (`ps9_xml_dl_ovf_ratios.xml`). The request throws before round 1
+// (`PsiSearch::writes_round_files`, `PsiSearch::searches`): every row has the bytes of row
+// `db.xml.ps.dl_ovf.strat` (status 255, the request's 420 bytes, no round file), with `-outfmt 11`
+// NCBI's error archive of tblastn's row `db.xml.tbn.dl_ovf.strat.file11` (the same bytes: the
+// archive holds only the exception).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_write_back() {
+    let (_base, dir, home) = scratch("strat_no_round_files");
+    let (file, ascii, asn) = (dir.join("s.asn"), dir.join("a.txt"), dir.join("p.asn"));
+    let rows: [(&str, &[&str], Vec<u8>); 5] = [
+        (
+            "ps9_xml_dl_ovf_info.xml",
+            &["-out_ascii_pssm", path(&ascii)],
+            ncbi_out("db.xml.ps.dl_ovf.strat"),
+        ),
+        (
+            "ps9_xml_dl_ovf_undef.xml",
+            &["-out_ascii_pssm", path(&ascii)],
+            ncbi_out("db.xml.ps.dl_ovf.strat"),
+        ),
+        (
+            "ps9_xml_dl_ovf_ratios.xml",
+            &["-out_pssm", path(&asn)],
+            ncbi_out("db.xml.ps.dl_ovf.strat"),
+        ),
+        (
+            "ps9_xml_dl_ovf_ratios.xml",
+            &["-out_pssm", path(&asn), "-outfmt", "11"],
+            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+        ),
+        (
+            "ps9_xml_dl_ovf_ratios.xml",
+            &["-outfmt", "11"],
+            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+        ),
+    ];
+    for (pssm, args, out) in rows {
+        std::fs::remove_file(&file).ok();
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja"])
+            .arg("-in_pssm")
+            .arg(Path::new("tests/fixtures/pssm").join(pssm))
+            .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+            .args(args)
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{pssm} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, out, "{pssm} {args:?}");
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
+            "{pssm} {args:?}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            ncbi_file("db.xml.ps.dl_ovf.strat.asn"),
+            "{pssm} {args:?}"
+        );
+        assert_eq!(names(&dir), ["s.asn"], "{pssm} {args:?}");
+    }
+}
+
 // NCBI 2.17.0 (probe B.full11 of I-D48u, line WQA D48, 2026-12-06: the row of
 // `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on` with `-outfmt
 // 11`, run from `LOSAT/` with the test's paths, which the archive's request holds): the archive

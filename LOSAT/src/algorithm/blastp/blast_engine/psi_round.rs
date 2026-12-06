@@ -147,16 +147,15 @@ pub(super) fn search_rounds(
             // (`PsiSearch::stop_before_search`: `SaveSearchStrategy` and `CPsiBlast` before the
             // rounds), but not the query set-up that `CPsiBlast::Run` starts with (the query's
             // invalid residues, `PssmQueryStop::after_round_files`).
-            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too.
+            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too,
+            // as does NCBI's throw in the search strategy's request (`PsiSearch::
+            // writes_round_files`).
             let search_error = error.downcast_ref::<crate::cli::NativeError>().is_some()
                 && args.psi_search.as_deref().is_some_and(|psi| {
-                    psi.annot.abort.is_none()
-                        && psi
-                            .stop_before_search(
-                                args.strategy.is_some(),
-                                subject_source.database().is_some(),
-                            )
-                            .is_none_or(|stop| stop.after_round_files())
+                    psi.writes_round_files(
+                        args.strategy.is_some(),
+                        subject_source.database().is_some(),
+                    )
                 });
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
@@ -1989,10 +1988,6 @@ fn run_queries(
             // The PSSM that the next round searches (`pssm`, made after the round before); before
             // round 1 of `-in_pssm` the input PSSM (`args.psi_search`), whose files are `input_files`.
             let mut pssm: Option<QueryPssm> = None;
-            let mut input_files = match &plan.input {
-                Some(input) => Some(input.files(&plan.request)?),
-                None => None,
-            };
             // `kbp_psi[0]` and `kbp_gap_psi[0]` of the input PSSM's search, after a round 1 without
             // alignments (`in_pssm_files::InPssmRounds::written_back`).
             let mut searched_input = None;
@@ -2015,6 +2010,14 @@ fn run_queries(
                     phi_second_set_options(args, rounds, batch, &batches.warnings[query], outputs)?;
                 }
             }
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
+            // The input PSSM's files of round 1 (`SavePssmToFile`), made after the request: a
+            // request that NCBI's stream throws in ends the run before them (NCBI BLAST+ 2.17.0,
+            // probes u2.* of line WQA D48: no round file; `PsiSearch::writes_round_files`).
+            let mut input_files = match &plan.input {
+                Some(input) => Some(input.files(&plan.request)?),
+                None => None,
+            };
             // deltablast: round 1 was the batch's (`search_delta_batch`): its outcome, and the
             // query of its PSSM's Bioseq, that of the later PSSMs and of round 2
             // (`CddPssm::query`).

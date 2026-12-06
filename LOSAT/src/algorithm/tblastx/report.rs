@@ -1271,8 +1271,6 @@ impl<'a> PairwiseRows<'a> {
         let (queries, subjects, subject_letters) =
             (self.queries, self.subjects, self.subject_letters);
         let (query_code, db_code) = (self.query_code, self.db_code);
-        let (query_placements, subject_placements) =
-            (self.query_placements, self.subject_placements);
         let query = &queries[hsp.hit.q_idx as usize];
         let subject = &subjects[hsp.hit.s_idx as usize];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
@@ -1298,48 +1296,13 @@ impl<'a> PairwiseRows<'a> {
         };
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
-        let mut hit = hsp.hit.clone();
-        shift_hit(&mut hit, query_placements, subject_placements);
-        let query_length = self
-            .query_lengths
-            .get(q_idx)
-            .copied()
-            .unwrap_or(query.seq().len());
-        let subject_length = found.map_or_else(
-            || subject_placements.length(s_idx, subject_letters.length(s_idx)),
-            FoundBioseq::length,
-        );
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423,430-440
-        // The frames that the report prints come from the records' coordinates and
-        // lengths (`seq_range::record_frame`); without ranges they are the search's. The
-        // query's is the length of its Bioseq in NCBI's scope (`RepeatQuery::first_length` for
-        // a query whose ids repeat an earlier record's), which only the minus frame reads. A
-        // found query's row past that query's end keeps its strand's frame in a record that holds
-        // it, which the shown frame replaces (`PairwiseHit::shown_subject_frame`).
-        let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
-        let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
-        let subject_frame = record_frame(
-            hsp.subject_frame > 0,
-            hit.s_start - 1,
-            subject_length.max(s_high),
-        ) as i8;
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3981
-        // NCBI's per-HSP `try` skips an HSP whose translation of the found query's slice throws
-        // (`report::query_bioseq::tblastx_rows_throw`, the predicate its tables stop at).
-        let edge = match found {
-            Some(found)
-                if crate::report::query_bioseq::tblastx_rows_throw(
-                    hsp.subject_frame > 0,
-                    s_low.saturating_sub(1),
-                    s_high,
-                    found.length(),
-                ) =>
-            {
-                crate::report::pairwise::PairwiseEdge::NullbSkipTranslate
-            }
-            _ => crate::report::pairwise::PairwiseEdge::Normal,
-        };
+        let Placed {
+            mut hit,
+            query_frame,
+            subject_frame,
+            subject_length,
+            edge,
+        } = self.placed(hsp, found);
         let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {
             SubjectRow::new(
                 &subject_row,
@@ -1376,6 +1339,104 @@ impl<'a> PairwiseRows<'a> {
             edge,
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    /// The row of `hsp` that the merge of its query-anchored section reads
+    /// (`report::pairwise::tblastx_section_hsps`), for the check before the report
+    /// (`run_impl`'s `AnchoredFinds::refuse_aborts`): [`PairwiseRows::hit`]'s hit in the records,
+    /// frames, subject length and edge (`placed`), without the letters, whose Seq-align's
+    /// `num_ident` is `seqalign_num_ident` (the engine's without it). The section groups the HSPs
+    /// by these frames, so the check merges what the report's section merges.
+    pub(crate) fn section_hit(
+        &self,
+        hsp: &TblastxHsp,
+        seqalign_num_ident: Option<u32>,
+    ) -> PairwiseHit {
+        let Placed {
+            hit,
+            query_frame,
+            subject_frame,
+            subject_length,
+            edge,
+        } = self.placed(hsp, self.found.of_hsp(hsp));
+        let mut row = PairwiseHit::from(hit);
+        row.query_frame = Some(query_frame);
+        row.subject_frame = Some(subject_frame);
+        row.subject_length = Some(subject_length);
+        row.sum_n = Some(hsp.num);
+        row.seqalign_num_ident = seqalign_num_ident.map_or(hsp.hit.num_ident as i64, i64::from);
+        row.edge = edge;
+        row
+    }
+
+    /// What the row of `hsp` shows of its pair besides its letters ([`PairwiseRows::hit`],
+    /// [`PairwiseRows::section_hit`]), `found` the query Bioseq that NCBI's scope finds for the
+    /// pair: the hit moved into the records, its frames there, the subject's length and the edge.
+    #[inline(always)]
+    fn placed(&self, hsp: &TblastxHsp, found: Option<&FoundBioseq>) -> Placed {
+        let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
+        let mut hit = hsp.hit.clone();
+        shift_hit(&mut hit, self.query_placements, self.subject_placements);
+        let query_length = self
+            .query_lengths
+            .get(q_idx)
+            .copied()
+            .unwrap_or(self.queries[q_idx].seq().len());
+        let subject_length = found.map_or_else(
+            || {
+                self.subject_placements
+                    .length(s_idx, self.subject_letters.length(s_idx))
+            },
+            FoundBioseq::length,
+        );
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423,430-440
+        // The frames that the report prints come from the records' coordinates and
+        // lengths (`seq_range::record_frame`); without ranges they are the search's. The
+        // query's is the length of its Bioseq in NCBI's scope (`RepeatQuery::first_length` for
+        // a query whose ids repeat an earlier record's), which only the minus frame reads. A
+        // found query's row past that query's end keeps its strand's frame in a record that holds
+        // it, which the shown frame replaces (`PairwiseHit::shown_subject_frame`).
+        let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
+        let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
+        let subject_frame = record_frame(
+            hsp.subject_frame > 0,
+            hit.s_start - 1,
+            subject_length.max(s_high),
+        ) as i8;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3981
+        // NCBI's per-HSP `try` skips an HSP whose translation of the found query's slice throws
+        // (`report::query_bioseq::tblastx_rows_throw`, the predicate its tables stop at).
+        let edge = match found {
+            Some(found)
+                if crate::report::query_bioseq::tblastx_rows_throw(
+                    hsp.subject_frame > 0,
+                    s_low.saturating_sub(1),
+                    s_high,
+                    found.length(),
+                ) =>
+            {
+                crate::report::pairwise::PairwiseEdge::NullbSkipTranslate
+            }
+            _ => crate::report::pairwise::PairwiseEdge::Normal,
+        };
+        Placed {
+            hit,
+            query_frame,
+            subject_frame,
+            subject_length,
+            edge,
+        }
+    }
+}
+
+/// [`PairwiseRows::placed`]: what the row of an HSP shows of its pair besides its letters.
+struct Placed {
+    hit: crate::common::Hit,
+    query_frame: i8,
+    subject_frame: i8,
+    subject_length: usize,
+    edge: crate::report::pairwise::PairwiseEdge,
 }
 
 // No NCBI counterpart: a row becomes its `String` in its own buffer, with no copy and no

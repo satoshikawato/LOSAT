@@ -2656,17 +2656,32 @@ fn write_tblastx_outputs(
             .filter(|sequences| !sequences.found.is_empty()),
         run.database,
     ) {
-        // The rows of the hits in report order, each with its Seq-align's identities (as
-        // `anchored::refuse_pairwise_reports`'s).
+        // The rows of the hits in report order as the report's section reads them, each with its
+        // Seq-align's identities: the report's hits in the records, their frames there and the
+        // subjects' lengths (`PairwiseRows::section_hit`), by which the section groups the HSPs.
+        let shown = report::PairwiseRows::new(
+            run.queries,
+            run.subjects,
+            run.subject_letters,
+            found_ids(run),
+            run.query_stats,
+            &query_code,
+            &db_code,
+            &run.ranges.input.placements,
+            run.query_lengths,
+            run.ranges.subject_placements,
+            || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
+        );
         let rows: Vec<crate::report::pairwise::PairwiseHit> = hits
             .iter()
             .enumerate()
             .map(|(index, hsp)| {
-                let mut row = crate::report::pairwise::PairwiseHit::from(hsp.hit.clone());
-                if let Some(identities) = seqalign_identities.as_deref() {
-                    row.seqalign_num_ident = identities[index] as i64;
-                }
-                row
+                shown.section_hit(
+                    hsp,
+                    seqalign_identities
+                        .as_deref()
+                        .map(|identities| identities[index]),
+                )
             })
             .collect();
         for view in output_formats.iter().filter_map(anchored_view) {

@@ -2267,6 +2267,10 @@ pub fn run(
         ),
         Err((message, started)) => (Err(message), started.map(|started| *started)),
     };
+    // A run that ended without an error, after a failed post to the file of `-logfile`, ends
+    // with LOSAT's error of a failed write, as the command line's (`CallerStart::log_end`: line
+    // RG-T item W2i); a run that failed keeps its error.
+    let result = result.and_then(|()| started.as_ref().map_or(Ok(()), |started| started.log_end()));
     // Stream 3 of a run that failed: what the command line wrote to its standard error before the
     // error that ends it (its warnings: NCBI's `Subject sequence contains no data` before `The
     // average subject length is too short`), which the host keeps with the failed run as it keeps

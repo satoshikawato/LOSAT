@@ -825,3 +825,179 @@ fn annot_title_extraction_and_posts() {
     let (q, _) = read_one(&make("aa", "", "{ data ftable { NULL } }"));
     assert!(matches!(q.annot_title, AnnotTitle::NullElement(_)));
 }
+
+/// The depth of the deep nests: far past any stack, for a reader that recursed once a level (NCBI
+/// rpsbproc 0.5.1 crashes at some thousands with its default stack of 8 MiB).
+const NEST: usize = 100_000;
+
+/// `read_with_posts` on a thread with a stack of 2 MiB.
+fn read_on_small_stack(text: String) -> (Objects, Vec<String>) {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || read_with_posts(text.as_bytes()))
+        .unwrap()
+        .join()
+        .expect("the reader does not overflow its stack")
+}
+
+/// The fixture with a User-field before the descriptor's DefLine field whose value nests the
+/// User-field `data` variants of `kinds` (one per level, in turn, `depth` levels) around `inner`.
+fn user_nest(kinds: &[&str], depth: usize, inner: &str) -> String {
+    let level = |at: usize| match kinds[at % kinds.len()] {
+        "object" => (
+            "object { type str \"x\", data { { label str \"x\", data ",
+            " } } }",
+        ),
+        "objects" => (
+            "objects { { type str \"x\", data { { label str \"x\", data ",
+            " } } } }",
+        ),
+        _ => ("fields { { label str \"x\", data ", " } }"),
+    };
+    let mut value = String::new();
+    (0..depth).for_each(|at| value.push_str(level(at).0));
+    value.push_str(inner);
+    (0..depth).rev().for_each(|at| value.push_str(level(at).1));
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let defline = "                  {\n                    label str \"DefLine\",";
+    assert_eq!(text.matches(defline).count(), 1);
+    text.replacen(
+        defline,
+        &format!("{{ label str \"x\", data {value} }},\n{defline}"),
+        1,
+    )
+}
+
+/// The fixture with its query Bioseq in `depth` Bioseq-sets nested through `set` and `seq-set`
+/// (`inner` before it, in the innermost `seq-set`).
+fn set_nest(depth: usize, inner: &str) -> String {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let (open, close) = (
+        "        seq-set {\n          seq {",
+        "          }\n        }\n      },\n      subject",
+    );
+    assert_eq!(text.matches(open).count(), 1);
+    assert_eq!(text.matches(close).count(), 1);
+    let nested = text.replacen(
+        open,
+        &format!(
+            "        seq-set {{\n{}{inner}          seq {{",
+            "set { seq-set { ".repeat(depth)
+        ),
+        1,
+    );
+    nested.replacen(
+        close,
+        &format!(
+            "          }}{}\n        }}\n      }},\n      subject",
+            " } }".repeat(depth)
+        ),
+        1,
+    )
+}
+
+// A User-object or User-field holds values of its own type (`object`, `objects` and `fields` of a
+// User-field), which rpsbproc does not read: NCBI's reader reads them to any depth with a stack
+// large enough (NCBI rpsbproc 0.5.1 with no stack limit read 20,000 and 100,000 levels as the
+// archive without them), and LOSAT's typed reader keeps the values
+// it has open on the heap (PD-LOSAT-NCBI-DEFECTS exception 15). A value below them that does not
+// read as its type is NCBI's error, which ends the input.
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn user_values_nest_to_any_depth() {
+    let plain = format!("{:?}", read_all(ONE));
+    let kinds: [&[&str]; 4] = [
+        &["object"],
+        &["objects"],
+        &["fields"],
+        &["object", "fields", "objects"],
+    ];
+    for kinds in kinds {
+        for depth in [1, NEST] {
+            let (read, posts) = read_on_small_stack(user_nest(kinds, depth, "int 1"));
+            assert_eq!(format!("{read:?}"), plain, "{kinds:?} {depth}");
+            assert!(posts.is_empty(), "{kinds:?} {depth}");
+            let (read, posts) = read_on_small_stack(user_nest(kinds, depth, "int x"));
+            assert!(read.is_empty() && posts.is_empty(), "{kinds:?} {depth}");
+        }
+    }
+}
+
+// A query Bioseq-set that holds Bioseq-sets (`set` entries): NCBI's reader reads them to any
+// depth with a stack large enough, and rpsbproc fails at the first `set` entry of the queries
+// (`CSeq_entry::GetSeq`; NCBI rpsbproc 0.5.1 with no stack limit, 20,000 levels: exit 3 with
+// this message), as at one level. An entry below them that does
+// not read as its type is NCBI's error, which ends the input.
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn query_sets_nest_to_any_depth() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::{process_blast_results, ProcessError};
+    for depth in [1, NEST] {
+        let (mut read, posts) = read_on_small_stack(set_nest(depth, ""));
+        assert!(posts.is_empty(), "{depth}");
+        assert_eq!(read.len(), 1, "{depth}");
+        let archive = read.remove(0).unwrap();
+        let RequestBody::QueueSearch(mut search) = archive.body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        assert!(matches!(entries[..], [SeqEntry::Set]), "{depth}");
+        let Err(ProcessError::Exception(exception)) =
+            process_blast_results(entries, &[], &CddData::default())
+        else {
+            panic!("an exception");
+        };
+        assert_eq!(
+            exception.get_msg(),
+            b"CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.set"
+        );
+        let (read, posts) = read_on_small_stack(set_nest(depth, "x { },\n"));
+        assert!(read.is_empty() && posts.is_empty(), "{depth}");
+    }
+}
+
+// A string below the grammar's first level (here, the `class` of a User-object two `object`
+// levels down in a descriptor's User-field, and the `release` of a query Bioseq-set) is read by
+// the typed reader, whose post names the frames above it as NCBI's reader does: the trace, line
+// and piece of NCBI rpsbproc 0.5.1 on these two archives (with 8 MiB and with no stack limit
+// alike). The second one then ends as at any `set` entry (`query_sets_nest_to_any_depth`).
+#[test]
+fn a_bad_char_below_the_first_level_posts_ncbi_s_trace() {
+    let user = user_nest(
+        &["object"],
+        0,
+        "object { type str \"y\", data { { label str \"z\", data object { class \"a\u{1}b\", \
+         type str \"w\", data { { label str \"q\", data int 1 } } } } } }",
+    );
+    let (read, posts) = read_with_posts(user.as_bytes());
+    assert_eq!(format!("{read:?}"), format!("{:?}", read_all(ONE)));
+    let trace = format!("{DESCR}.user.data.E.data.object.data.E.data.object.class");
+    assert_eq!(posts, [bad_char(&trace, 0x1, 17, "a\u{1}b")]);
+
+    let set = set_nest(1, "");
+    assert_eq!(set.matches("set { seq-set { ").count(), 1);
+    let set = set.replacen(
+        "set { seq-set { ",
+        "set { release \"a\u{1}b\", seq-set { ",
+        1,
+    );
+    let (read, posts) = read_with_posts(set.as_bytes());
+    assert_eq!(read.len(), 1);
+    let RequestBody::QueueSearch(search) = &read[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(
+        matches!(&search.queries, Queries::BioseqSet(entries) if matches!(entries[..], [SeqEntry::Set]))
+    );
+    let trace = "Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.set.release";
+    assert_eq!(posts, [bad_char(trace, 0x1, 9, "a\u{1}b")]);
+}

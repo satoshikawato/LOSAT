@@ -10993,23 +10993,6 @@ struct CallPrefetch<'a> {
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
 }
 
-/// The lookup table of a call after its preliminary stage (`search_call`), where nothing of the
-/// call's scan reads it any more; `None` where it is gone. Where a searched batch of the call is
-/// split (`splits`, `CallTableWords::splits`), the table is freed first: its batch's chunks build
-/// their own tables now (`search_split_query_batches`), and a PSSM round's table then holds no
-/// word, so no later round's table is built on it either. Otherwise a PSSM round's table that a
-/// later round may build on goes back to its round driver (`pssm_hooks::give_round_table`), and
-/// any other table is kept until `x_lookup_after_prelim`.
-fn table_after_prelim(
-    args: &ResolvedBlastpArgs,
-    lookup: BlastpRuntimeLookup,
-    splits: bool,
-) -> Option<BlastpRuntimeLookup> {
-    (!splits)
-        .then_some(lookup)
-        .and_then(|lookup| pssm_hooks::give_round_table(args, lookup))
-}
-
 /// The search of a call (`run_call`) up to NCBI's reads of its results' Seq-align ids (the titles
 /// of a database's reported subjects, `database::CallTitles::titles`), with what its prefetch and
 /// reports read (`SearchedCall`); `None` for a call of the preliminary stage only (`PrelimOnly`),
@@ -11494,11 +11477,9 @@ fn search_call<'a>(
     // EXPERIMENT (LOSAT_X_BPLKPAHEAD): blastp-fast's last table of the call is then its last chunk's,
     // whose search starts the next block's build and gives it its table's vectors
     // (`XAheadBlock::x_last_table`).
-    // A PSSM round's table goes back to its round driver here, where a later round of the query may
-    // build on its vectors, unless it goes first (`table_after_prelim`).
-    let splits = CallTableWords::of(&args, &query_batches, &query_lengths, false)
-        .is_ok_and(|words| words.splits());
-    let lookup = table_after_prelim(&args, lookup, splits);
+    let lookup = (!CallTableWords::of(&args, &query_batches, &query_lengths, false)
+        .is_ok_and(|words| words.splits()))
+    .then_some(lookup);
     search_split_query_batches(
         &args,
         query_records,

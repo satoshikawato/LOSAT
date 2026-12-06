@@ -41,7 +41,6 @@ use crate::algorithm::psiblast::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
 };
-use crate::algorithm::pssm_search::lookup::{PssmTableSpare, RoundTables};
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::api::local_blast::ReportOutputs;
@@ -359,21 +358,6 @@ struct RoundsRun<'r> {
     xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
-    /// The vectors of the rounds' PSSM tables (`round_tables`).
-    pssm_tables: &'r Arc<PssmTableSpare>,
-}
-
-/// What the search of round `round` of a query has of the run's PSSM table vectors (`spare`): its
-/// table is built on them, and given back after its preliminary stage where the run's
-/// `-num_iterations` (`num_iterations`, 0 until convergence) lets a later round run
-/// (`IterationState::has_more_iterations` after this round); the table of a query's last possible
-/// round is freed there. No NCBI counterpart (NCBI builds and frees a table per round): memory
-/// only; the tables are the same.
-fn round_tables(spare: &Arc<PssmTableSpare>, num_iterations: u32, round: u32) -> RoundTables {
-    RoundTables {
-        spare: Arc::clone(spare),
-        keep: num_iterations == 0 || round < num_iterations,
-    }
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -1236,7 +1220,6 @@ fn search_delta_batch(
         modes,
         xml2_carries,
         record_hits,
-        pssm_tables,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1370,7 +1353,7 @@ fn search_delta_batch(
         let ordinal = query_input.ordinal(query);
         // Round 1's query is that of the PSSM's Bioseq; round 2 starts from it again
         // (`pssm_round_args`), so the round's query is not kept.
-        let mut round_args = pssm_round_args(
+        let round_args = pssm_round_args(
             args,
             modes,
             Some(&current),
@@ -1385,7 +1368,6 @@ fn search_delta_batch(
                 .get(query)
                 .map(|_| &query_records[ordinal]),
         )?;
-        round_args.round_tables = Some(round_tables(pssm_tables, plan.num_iterations, 1));
         // The run's first round-1 search starts here (`refuse_at_round_one`).
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args)?;
@@ -1842,9 +1824,6 @@ fn run_queries(
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
-    // The vectors of the PSSM tables of a query's rounds, each built on the round's before
-    // (`round_tables`).
-    let pssm_tables = Arc::new(PssmTableSpare::default());
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -1927,7 +1906,6 @@ fn run_queries(
                     modes,
                     xml2_carries: &xml2_carries,
                     record_hits: &record_hits,
-                    pssm_tables: &pssm_tables,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -2069,8 +2047,6 @@ fn run_queries(
                             cdd_query.as_ref(),
                             delta.and(placement).map(|_| record),
                         )?;
-                        round_args.round_tables =
-                            Some(round_tables(&pssm_tables, plan.num_iterations, round));
                         // deltablast writes its one batch strategy request before round 1 and
                         // notes the batch's searched space once after its rounds (`run_queries`).
                         if delta.is_some() {
@@ -2192,9 +2168,6 @@ fn run_queries(
                     );
                 }
             }
-            // The query's rounds are over: no round builds on the table vectors kept, which are
-            // freed (as NCBI frees each round's table).
-            drop(pssm_tables.take());
             // After a round without alignments NCBI writes the PSSM it searched last, after that
             // round's K/A write-back (psiblast_impl.cpp:150-168): an engine PSSM's own values (the
             // same bytes), or the input PSSM's after round 1 (`InPssmRounds::written_back`), whose

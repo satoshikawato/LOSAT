@@ -261,31 +261,6 @@ fn a_volumes_table_of_several_profiles_is_ncbis() {
     assert!(table_bytes(&table) == table_bytes(&ncbi_table(&added, 3, bias as usize, 0)));
 }
 
-// A table built on an earlier table's vectors (a later round's, `build_pssm_lookup_on`) keeps
-// them: the same cells and presence bits, and holds exactly what a table built on new vectors
-// holds: the cells and presence bits of the earlier table are cleared. Its overflow array is its
-// own, of the size its hits need (review 1 of the PSSM round tables, S3: none larger kept from an
-// earlier round).
-#[test]
-fn a_table_built_on_earlier_vectors_reuses_them_and_is_the_new_table() {
-    let first = build_pssm_lookup(&blosum_pssm(400, 11), 3, 11);
-    let (backbone, pv) = (first.backbone.as_ptr(), first.pv.as_ptr());
-    let mut vectors = PssmTableVectors::of_table(first);
-    for (len, seed, threshold) in [(380, 12, 11), (120, 13, 12), (400, 11, 11)] {
-        let rows = blosum_pssm(len, seed);
-        let reused = build_pssm_lookup_on(vectors, &rows, 3, threshold, &[(0, len as i64 - 1)]);
-        assert_eq!(reused.backbone.as_ptr(), backbone);
-        assert_eq!(reused.pv.as_ptr(), pv);
-        assert_eq!(reused.overflow.capacity(), reused.overflow.len());
-        assert!(table_bytes(&reused) == table_bytes(&thin_table(&rows, 3, threshold)));
-        vectors = PssmTableVectors::of_table(reused);
-    }
-    // Vectors of another word length are replaced.
-    let rows = blosum_pssm(50, 1);
-    let two = build_pssm_lookup_on(vectors, &rows, 2, 11, &[(0, 49)]);
-    assert!(table_bytes(&two) == table_bytes(&thin_table(&rows, 2, 11)));
-}
-
 /// The de Bruijn sequence of order 3 over the 28 letters, unwrapped (`debruijn` of the unit
 /// test below): every word of 3 letters appears once.
 fn debruijn3() -> Vec<u8> {

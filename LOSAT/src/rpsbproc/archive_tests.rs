@@ -1173,10 +1173,9 @@ fn first_level_pointers_type_prefixes_and_nulls() {
 // `:Type` of another type than the declared one: NCBI's `ReadPointer` reads the value as that
 // class when its process has built the class, posts what it posts in it and stops at
 // "incompatible member type", and stops at "class not found" otherwise; rpsbproc 0.5.1 ends the
-// input at either (exit status 0). LOSAT gives the posts where the class is surely built (a
-// class that a pointer read before was given, the class of a value open around it), ends at a
-// class that the archive does not reach, and refuses a value that posts where the class may not
-// be built.
+// input at either (exit status 0). LOSAT keeps NCBI's registry of the classes built so far (the
+// classes of the values read, and of the members read or passed absent), and reads or stops as
+// NCBI does.
 #[test]
 fn pointers_to_a_value_of_another_type() {
     let text = String::from_utf8(ONE.to_vec()).unwrap();

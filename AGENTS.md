@@ -55,7 +55,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      statistical formulas, or formatting is permitted. This does not expand
      the TBLASTX exception or authorize NCBI as a runtime/build dependency.
    - Approved CLI exceptions outside the search results, for every program
-     (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`): with `-subject`, LOSAT honors `-num_threads` and does not print NCBI's
+     (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`; an exception approved since the record took fragments
+     is summarised in its own fragment, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.d/<PR number>.md` in
+     `docs/product_decisions/`, not appended here): with `-subject`, LOSAT honors `-num_threads` and does not print NCBI's
      two thread warnings; an allocation failure aborts (NCBI: "BLAST ran out of
      memory", exit 4); a write to a closed pipe, where NCBI is ended by SIGPIPE, ends as
      that format's failed write on standard output (outfmt 0-4 and 18: "BLAST failed to
@@ -114,7 +116,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      makeblastdb's also lists `-randomize`), and on the command line `-xmlhelp` (NCBI's XML
      without the options LOSAT refuses by name), `-logfile`, `-conffile` and `-dryrun`,
      run as in NCBI (README, NCBI C++ Toolkit options).
-   - Approved exceptions for NCBI defects (`PD-LOSAT-NCBI-DEFECTS`): where
+   - Approved exceptions for NCBI defects (`PD-LOSAT-NCBI-DEFECTS`; an exception approved since the
+     record took fragments is summarised in its own fragment, `PD-LOSAT-NCBI-DEFECTS.d/<PR number>.md`
+     in `docs/product_decisions/`, not appended here): where
      NCBI BLAST+ fails (a crash, a debug-only assumption, a read past a buffer)
      and LOSAT's result was shown to equal NCBI's output for a nearby input
      that does not reach the defect. BLASTN: a query chunk that NCBI would
@@ -643,8 +647,11 @@ remains subject to all the requirements above.
 - Explain every deviation from the NCBI implementation, and every performance
   optimization and why it is safe, in a code comment.
 - A line or stage ID (`DI-8f`, `SF S3`) or an Owner decision that the repository cites for the
-  first time gets its row in `docs/decisions/` (`LINE_IDS.md`, `OWNER_DECISIONS.md`) in the same
-  pull request.
+  first time gets its row in the same pull request, in that pull request's own file next to the
+  registry: `docs/decisions/LINE_IDS.d/<PR number>.md` or `docs/decisions/OWNER_DECISIONS.d/<PR number>.md`
+  (open the draft pull request first to know its number; `docs/decisions/README.md`). A Product
+  Decision's new entry goes the same way into `docs/product_decisions/<record>.d/<PR number>.md`
+  (`docs/product_decisions/README.md`).
 
 ---
 

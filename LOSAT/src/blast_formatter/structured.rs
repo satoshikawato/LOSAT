@@ -27,7 +27,7 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    prefetch_object, prefetches, row_keys, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
+    prefetch_object, prefetches, row_keys, BioseqKey, LetterCache, LetterEnd, MadeMaps,
     ObjectInputs, QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -90,17 +90,14 @@ fn refused(what: &str) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
 /// The checks of an object's queries before its report (`Document::object`), object 1's also
-/// before the prolog (`Document::open`): the archive's queries (`check_queries`), queries given as
-/// locations and a title on the queries' Bioseq-set are refused.
+/// before the prolog (`Document::open`): the archive's queries (`check_queries`); queries given as
+/// locations are refused.
 fn check_object_queries(queries: &Queries) -> Result<()> {
     check_queries(queries)?;
     if matches!(queries, Queries::SeqLocList(_)) {
         return Err(refused(
             "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
         ));
-    }
-    if set_titles(queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
     }
     Ok(())
 }

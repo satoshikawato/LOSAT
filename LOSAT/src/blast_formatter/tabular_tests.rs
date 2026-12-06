@@ -649,3 +649,54 @@ fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
     let all = shown_of(many.iter().map(|each| (Some(each), Some(each))));
     assert!(all.iter().enumerate().all(|(q, &s)| s == Some(q)));
 }
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): the prefetch reads each Seq-align's subject
+// id once (`prefetch_reads`) and keeps the held ones in one pass (`keep_held`). Against the two
+// passes it replaces (every flipped range of an unheld id first, then the held ids), over every
+// form of four Seq-aligns: the same ids, the same end at the first flipped unheld id, the same
+// first error, and `flipped` asked of the same Seq-aligns up to there.
+#[test]
+fn the_held_ids_are_those_of_the_two_passes() {
+    // 0 held, 1 unheld, 2 unheld and flipped, 3 unheld whose strands do not read.
+    let flipped_of = |kind: u8| -> Result<bool> {
+        match kind {
+            3 => Err(anyhow::anyhow!("unread strands")),
+            kind => Ok(kind == 2),
+        }
+    };
+    let outcome = |result: Result<bool>, ids: Vec<u32>| match result {
+        Ok(true) => Ok(ids),
+        Ok(false) => Err("ends".to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    for form in 0..4u32.pow(4) {
+        let kinds: Vec<u8> = (0..4).map(|n| (form / 4u32.pow(n) % 4) as u8).collect();
+        let all: Vec<u32> = (10..14).collect();
+        let unheld = |id: u32| kinds[(id - 10) as usize] != 0;
+        // The two passes.
+        let mut asked_two = Vec::new();
+        let two = (|| -> Result<bool> {
+            for (at, &kind) in kinds.iter().enumerate() {
+                if unheld(all[at]) {
+                    asked_two.push(at);
+                    if flipped_of(kind)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        })();
+        let two_ids: Vec<u32> = all.iter().copied().filter(|&id| !unheld(id)).collect();
+        let two = outcome(two, two_ids);
+        // One pass.
+        let mut ids = all.clone();
+        let mut asked_one = Vec::new();
+        let one = keep_held(&mut ids, 0..4usize, unheld, |&at| {
+            asked_one.push(at);
+            flipped_of(kinds[at])
+        });
+        let one = outcome(one, ids);
+        assert_eq!(one, two, "form {kinds:?}");
+        assert_eq!(asked_one, asked_two, "form {kinds:?}");
+    }
+}

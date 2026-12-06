@@ -51,7 +51,9 @@ use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{
+    iter_set, read_set, PairDenseg, ReadAlign, ReadStop,
+};
 use crate::report::tabular::{
     failed_database_subject, failed_record_title, row_stop_refusal, taxdb_warning_line_of,
     HeaderTarget, MapLengthLookup, SubjectLookup, TabularField, TabularKind, TabularNames,
@@ -3955,21 +3957,22 @@ fn post_row_texts(
 /// them: `GetSeq_id` and `GetSeqRange` of the subject's row and `GetSeqStrand` of the query's (a
 /// Dense-seg's or Dense-diags', as the tabular formats read them, `ReadAlign::dense_seg`; a
 /// Std-seg's own range, `ReadAlign::std_range`, after which its strands read).
-/// `Ok(false)` where one of NCBI's exceptions ends them (the prefetch's warning); a stop that
-/// NCBI has no result for, and a form that LOSAT does not read as NCBI, is refused (in the formats
-/// of the run, `format`).
-fn prefetch_reads(
+/// The subject ids read, one per Seq-align in the order of `sets` (`Some`); `None` where one of
+/// NCBI's exceptions ends them (the prefetch's warning); a stop that NCBI has no result for, and a
+/// form that LOSAT does not read as NCBI, is refused (in the formats of the run, `format`).
+fn prefetch_reads<'a>(
     sets: &[std::ops::Range<usize>],
-    alignments: &[V<'_>],
+    alignments: &[V<'a>],
     format: FormatsName,
-) -> Result<bool> {
+) -> Result<Option<Vec<&'a ParsedSeqId>>> {
+    let mut ids = Vec::with_capacity(sets.iter().map(|set| set.len()).sum());
     for set in sets {
-        for align in read_set(&alignments[set.clone()], false) {
+        for align in iter_set(&alignments[set.clone()], false) {
             let read = seq_align_id(align.align_value(), 1)
                 .map_err(ReadStop::Stop)
-                .and_then(|_| match align.variant() {
-                    "denseg" | "dendiag" => align.dense_seg(false).map(|_| ()),
-                    "std" => align.std_range(1).map(|_| ()),
+                .and_then(|id| match align.variant() {
+                    "denseg" | "dendiag" => align.dense_seg(false).map(|_| id),
+                    "std" => align.std_range(1).map(|_| id),
                     "disc" => Err(ReadStop::Unsupported(DISC_SEG)),
                     _ => Err(ReadStop::Unsupported(
                         "segments other than a Dense-seg, Dense-diags or Std-segs",
@@ -3981,13 +3984,13 @@ fn prefetch_reads(
                 stop => end_of(stop),
             });
             match read {
-                Ok(()) => {}
-                Err(End::Ncbi(_)) => return Ok(false),
+                Ok(id) => ids.push(id),
+                Err(End::Ncbi(_)) => return Ok(None),
                 Err(End::Refusal(error)) => return Err(error),
             }
         }
     }
-    Ok(true)
+    Ok(Some(ids))
 }
 
 /// The refusal of a Seq-align of discontinuous segments, which no BLAST search writes.
@@ -4586,31 +4589,52 @@ pub(super) fn prefetch_object<'db, 'r>(
     made: Option<&mut MadeMaps>,
 ) -> Result<bool> {
     let formats = inputs.formats();
-    if !prefetch_reads(sets, alignments, formats)? {
+    let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
         return Ok(false);
-    }
-    let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
-    for set in sets {
-        for align in read_set(&alignments[set.clone()], false) {
-            let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
-            if unheld(id) && prefetch_flipped(&align, formats)? {
-                return Ok(false);
-            }
-        }
-    }
-    let mut ids = Vec::new();
-    for set in sets {
-        for &align in &alignments[set.clone()] {
-            let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-            if !unheld(id) {
-                ids.push(id);
-            }
+    };
+    // With a database every id is held (its lookups load the subjects).
+    if inputs.database.is_none() {
+        let aligns = sets
+            .iter()
+            .flat_map(|set| iter_set(&alignments[set.clone()], false));
+        let held = keep_held(
+            &mut ids,
+            aligns,
+            |id| scope.holds_none(id),
+            |align| prefetch_flipped(align, formats),
+        )?;
+        if !held {
+            return Ok(false);
         }
     }
     subjects.prefetch(inputs, scope, ids)?;
     if let Some(made) = made {
         prefetch_maps(sets, alignments, subjects, inputs, scope, made)?;
     }
+    Ok(true)
+}
+
+/// Keeps in `ids` (the subject id of each of `aligns`, in their order) the ids that NCBI's scope
+/// holds (not `unheld`), in order; `false` at the first Seq-align of an unheld id whose range
+/// NCBI flips (`flipped`: `GetBioseqLength` of a null handle throws), and the first error of
+/// `flipped`, as they come in the order of `aligns`.
+fn keep_held<I: Copy, A>(
+    ids: &mut Vec<I>,
+    aligns: impl IntoIterator<Item = A>,
+    unheld: impl Fn(I) -> bool,
+    mut flipped: impl FnMut(&A) -> Result<bool>,
+) -> Result<bool> {
+    let mut kept = 0;
+    for (at, align) in aligns.into_iter().enumerate() {
+        let id = ids[at];
+        if !unheld(id) {
+            ids[kept] = id;
+            kept += 1;
+        } else if flipped(&align)? {
+            return Ok(false);
+        }
+    }
+    ids.truncate(kept);
     Ok(true)
 }
 

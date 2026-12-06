@@ -1958,11 +1958,11 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.made_later(true).load(&parsed[0]), HitLoad::Throws);
     let mut loads = HitLoads::default();
-    let none = std::collections::HashSet::new();
+    let none = rustc_hash::FxHashSet::default();
     loads.note_shown(0, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
     assert_eq!(loads.written.get(&0), Some(&Some((h, 1))));
     let mut pending = vec![(HeldKey::Key(0), vec![0])];
-    let mut passed = std::collections::HashSet::new();
+    let mut passed = rustc_hash::FxHashSet::default();
     loads.hand_held_on(
         &mut pending,
         (
@@ -6482,7 +6482,7 @@ fn a_report_takes_no_answer_as_its_batchs_own_load() {
     // takes no answer for a subject that its batch's prefetch read as the subject itself: another
     // sequence writes its holder, and a later batch's load of the subject itself clears it.
     let mut loads = HitLoads::default();
-    let loaded = std::collections::HashSet::new();
+    let loaded = rustc_hash::FxHashSet::default();
     let holder = Some((DbSequence::of_unrestricted(1), 0));
     let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
     loads.note_prefetched(Some(1), 0, HitLoad::Shown(shown));

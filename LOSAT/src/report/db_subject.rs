@@ -7875,7 +7875,10 @@ impl ReportKeys {
 /// heuristic (`count` when empty, `ceil(count / 2)` otherwise) so single-loop insertion avoids
 /// repeated rehashes.
 #[inline]
-fn reserve_keys(set: &mut std::collections::HashSet<usize>, count: usize) {
+fn reserve_keys<S: std::hash::BuildHasher>(
+    set: &mut std::collections::HashSet<usize, S>,
+    count: usize,
+) {
     let extra = if set.is_empty() {
         count
     } else {
@@ -9248,13 +9251,13 @@ impl HitLoads {
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
         // copy in another subject's `Hit`, a `Hit` none of whose rows reads its subject, one
         // whose formats end apart after its throw).
-        let mut loaded = std::collections::HashSet::new();
-        let mut counted = std::collections::HashSet::new();
-        let mut passed = std::collections::HashSet::new();
+        let mut loaded = rustc_hash::FxHashSet::default();
+        let mut counted = rustc_hash::FxHashSet::default();
+        let mut passed = rustc_hash::FxHashSet::default();
         // The subjects that the scope of a report's batch finds as a query (`CallReads::found`):
         // counted for that report, loaded by none; `found_only` keeps those that no other report
         // loads or counts.
-        let mut found_keys = std::collections::HashSet::new();
+        let mut found_keys = rustc_hash::FxHashSet::default();
         // The subjects read by their length alone in a batch without the prefetch, answered by
         // the lookup (`ScopeWalk::light`), and those that such a batch's rows loaded: the light
         // reads of the first and not the second are not `HitLoads::read_alone`.
@@ -9712,7 +9715,7 @@ impl HitLoads {
         light: bool,
         subjects: &[Option<usize>],
         parsed: &dyn Fn(usize) -> Option<&'s ParsedSubject>,
-        loaded: &mut std::collections::HashSet<usize>,
+        loaded: &mut rustc_hash::FxHashSet<usize>,
         light_reads: &mut LightReads,
     ) -> bool {
         let range_keys = subjects.iter().flatten().copied();
@@ -9751,7 +9754,7 @@ impl HitLoads {
     fn note_batch_answer(
         &mut self,
         (batch, key): (Option<usize>, usize),
-        loaded: &std::collections::HashSet<usize>,
+        loaded: &rustc_hash::FxHashSet<usize>,
     ) {
         match self.prefetched((batch, key)) {
             Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
@@ -9766,7 +9769,7 @@ impl HitLoads {
         &mut self,
         key: usize,
         shown: ShownInstead,
-        loaded: &std::collections::HashSet<usize>,
+        loaded: &rustc_hash::FxHashSet<usize>,
     ) {
         let holder = shown.written();
         self.written
@@ -9852,8 +9855,8 @@ impl HitLoads {
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
         (loaded, passed): (
-            &mut std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         // A held report without `Hit`s loads nothing.
@@ -9944,8 +9947,8 @@ impl HitLoads {
         walk: &ScopeWalk,
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
         (loaded, passed): (
-            &std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
+            &rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         let mut made = run.map(|_| walk.made_later(call.dropped));
@@ -10271,9 +10274,9 @@ impl HitLoads {
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         (loaded, passed, counted): (
-            &mut std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         /// What the report's reads of a hit gave so far.

@@ -8568,8 +8568,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 }
 
 /// The batch of the input records `input` (`batch`, from `queries`; its searched queries
-/// `searched`, the loop's; `skipped`, whether the `-query_loc` range skips each of them:
-/// `LoopBatch::skipped`, which a one-pass read takes from its reader) added to the run's scopes of
+/// `searched`, the loop's; `skipped`, whether the `-query_loc` range skips each of them: the
+/// batch's own slice of the skip flags, `LoopBatch::skipped`, the same set as
+/// `QueryInput::skipped` holds for that batch) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
 /// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
 /// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item

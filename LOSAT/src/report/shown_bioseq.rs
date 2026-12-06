@@ -97,7 +97,7 @@ impl FoundBioseq {
             all_ids: ids,
             length: record.length,
             letters: bioseq_letters(record.letters),
-            protein: believed.named_molecule.unwrap_or(protein),
+            protein,
         };
         Some(ShownBioseq {
             record: Arc::new(subject),
@@ -188,12 +188,14 @@ impl FoundBioseq {
         &self.source.letters
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:547-562
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:86-95
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     /// Whether the Bioseq is a protein (`Seq-inst.mol`, which `CAlnMixSeq::m_IsAA` reads in the
-    /// query-anchored formats): the molecule that the FASTA reader's `xSetSeqMol` took from the
-    /// accession of the record's ids where one names it (`BelievedIds::named_molecule`), else the
-    /// program's queries' (a TBLASTN query with an `NM_` accession is a nucleotide Bioseq).
+    /// query-anchored formats): the program's queries' molecule, which BLAST's query reader
+    /// (`CCustomizedFastaReader::AssignMolType`, its length threshold the largest) sets after the
+    /// letters are read, whatever molecule an accession of the record's ids names
+    /// (`BelievedIds::named_molecule` only chooses the alphabet that reads the letters: a TBLASTN
+    /// query with an `NM_` accession is a protein Bioseq of its nucleotide letters).
     pub fn protein(&self) -> bool {
         self.source.protein
     }

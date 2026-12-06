@@ -946,6 +946,10 @@ fn write_run(
         // (`SharedWarnings`; line WQA, 2026-11-20: the flag was read off the refusal, so a format
         // that stopped after a warning left the next one to write the same warning again).
         let mut warned = false;
+        // The formats mute the archive's handle in turn (as in the other programs); their end,
+        // or an error that returns before it, drops the posts held for the archive that it did
+        // not reach (`SearchFormats`).
+        let search_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
@@ -955,6 +959,12 @@ fn write_run(
             // A format that failed alone writes nothing more.
             if refusal.refused() {
                 continue;
+            }
+            // The warnings that a format other than the archive writes are not the archive's
+            // messages (a call with several formats, `run_local`): a run of the archive alone
+            // writes none of the queries' result warnings (`write_blastx_archive`).
+            if let Some(handle) = archive {
+                handle.set_muted(options.outfmt != 11);
             }
             // The warnings of the batch's queries are written once, with the first format that
             // is written; NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8,
@@ -1087,6 +1097,9 @@ fn write_run(
             // rows, `report::render_queries_with`); one whose report stopped after a warning
             // wrote it.
             warned |= warns && (written || shared.wrote);
+        }
+        if let Some(formats) = search_formats {
+            formats.end();
         }
         first_hsp += match &hits {
             Some(hits) => hits.len(),

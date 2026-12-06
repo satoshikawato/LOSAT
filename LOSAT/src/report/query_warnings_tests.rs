@@ -674,7 +674,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     let mut whole = Posts::of_lines(b"R2\n".to_vec());
     whole.append(&post(b"P2a\n"));
     whole.append(&post(b"P2b\n"));
-    whole.lines(b"T2\nW2\n");
+    // The rest is the first format's own (`Posts::first_format`).
+    whole.first_format_lines(b"T2\nW2\n");
     assert_eq!(posts[2], whole);
     // A request after the last query's lines keeps its posts after them.
     let posts = query_posts(

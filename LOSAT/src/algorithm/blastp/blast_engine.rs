@@ -6921,8 +6921,9 @@ fn blastp_xml_failing_query(
 ///   rounds (`-num_iterations` other than 1) `-db`'s: NCBI formats a batch's domain sections
 ///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
 ///   section makes the `-db` report that the batch before held, and writes the texts of its
-///   loads, before that prefetch's texts; LOSAT makes it at the arrival of the batch's round 1,
-///   after the prefetch (`PsiRoundIo::follows_section`). Elsewhere every
+///   loads, before that prefetch's texts; LOSAT's walk loads them there (`HeldCarry::made_first`)
+///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. Elsewhere
+///   every
 ///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
 ///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
 ///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
@@ -9886,6 +9887,10 @@ struct DomainResults<'a> {
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
     /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
     scope_next: Option<&'a database::BlastpDatabase>,
+    /// NCBI formats the section before its batch's `-db` results are prefetched (with rounds,
+    /// `deltablast_app.cpp:405-417`; with one round after them, 364-375): the `-db` `Hit`s of the
+    /// report that its arrival makes are made before that prefetch (`HeldCarry::made_first`).
+    before_prefetch: bool,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's

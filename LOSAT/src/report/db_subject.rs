@@ -8559,7 +8559,8 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
-    /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]).
+    /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]); not where it
+    /// threw before that prefetch (`CallReads::held_made_first`).
     ended_at_arrival: bool,
     /// The held reports that NCBI made in the walk, in order (`CallReads::held`).
     made: Vec<HeldMade>,
@@ -8670,7 +8671,10 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// makes the report handed on (`later`) makes it after NCBI drops this call's batch from the
 /// scope (the batch's last report: the next batch's first result or the epilog makes it);
 /// `held_in`: the `Hit`s of the held report that the calls before handed on (psiblast's rounds
-/// and queries, each a call of its own), loaded at this call's first arrival or its epilog. A
+/// and queries, each a call of its own), loaded at this call's first arrival or its epilog;
+/// `held_made_first`: a result of another database made that report before this call's prefetch
+/// (`HeldCarry::made_first`), so they load as the walk enters the call's first batch, before its
+/// prefetch: where `hand_held_on` made their bytes (`ScopeWalk::made_later`). A
 /// held report's `Hit`s give the written holders as their loads where it is made give them (or
 /// the loads of `hand_held_on`), not as the cache of their batch's prefetch does, which no writer
 /// reads.
@@ -8683,6 +8687,7 @@ pub struct CallReads {
     pub domain: std::collections::HashSet<usize>,
     pub held: bool,
     pub held_in: Vec<HeldHit>,
+    pub held_made_first: bool,
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
@@ -8758,10 +8763,15 @@ impl HeldHit {
 /// queries) hands to the next call's walk, or to the rounds' epilog: the `Hit`s of the report
 /// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s), the run's answer for a subject
 /// whose lookup throws ([`FormatThrow`], the same for every call of the run).
+/// `made_first`: a result of another database made the report before the next call's prefetch
+/// (deltablast's domain section, which NCBI formats before its batch's round 1 is prefetched,
+/// `deltablast_app.cpp:405-417`): the next call loads the `Hit`s as its walk enters its first
+/// batch, before that prefetch ([`CallReads::held_made_first`]).
 #[derive(Clone, Debug, Default)]
 pub struct HeldCarry {
     pub hits: Vec<HeldHit>,
     pub run: FormatThrow,
+    pub made_first: bool,
 }
 
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
@@ -8804,7 +8814,7 @@ impl CallReads {
     /// Whether the arrival of report `report`'s results makes the held report before it: unless
     /// they join it (`joins`, the query's next round). The one rule of both walks of the held
     /// reports (`HitLoads::after`, `HitLoads::held_unordered`).
-    fn arrival_makes_held(&self, report: usize) -> bool {
+    pub fn arrival_makes_held(&self, report: usize) -> bool {
         !self.joins.get(report).copied().unwrap_or(false)
     }
 
@@ -9167,6 +9177,20 @@ impl HitLoads {
             }
             given = report + 1;
             walk.enter(read.batch);
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+            // A held report that a result of another database made before this call's prefetch
+            // (`CallReads::held_made_first`) loads the `Hit`s handed on as the walk enters the
+            // call's first batch.
+            if report == 0 && call.held && call.held_made_first && !ended.get() {
+                loads.make_held(
+                    (report, false),
+                    &mut pending,
+                    (run, call),
+                    (ended, &mut *walk),
+                    &parsed,
+                    (&mut loaded, &mut passed),
+                );
+            }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
             if let Some(keys) = failed_prefetches
@@ -9282,7 +9306,7 @@ impl HitLoads {
                 // unless they join it; this report's `Hit`s are held in turn.
                 if !ended.get() && call.arrival_makes_held(report) {
                     loads.make_held(
-                        report,
+                        (report, true),
                         &mut pending,
                         (run, call),
                         (ended, &mut *walk),
@@ -9451,7 +9475,7 @@ impl HitLoads {
                 HeldEnd::Epilog => {
                     walk.enter(Some(EPILOG_SCOPE));
                     loads.make_held(
-                        given,
+                        (given, true),
                         &mut pending,
                         (run, call),
                         (ended, &mut *walk),
@@ -9645,7 +9669,8 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     /// NCBI makes the held report `pending` (`CallReads::held`) at the arrival of report `at`
-    /// (after its batch's prefetch; for the number of the reports, the epilog): each `Hit` loads
+    /// (after its batch's prefetch, `prefetched`; else as the walk enters its batch,
+    /// `CallReads::held_made_first`; for the number of the reports, the epilog): each `Hit` loads
     /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
     /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
     /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
@@ -9654,7 +9679,7 @@ impl HitLoads {
     /// nothing throws or gives another sequence).
     fn make_held<'p>(
         &mut self,
-        at: usize,
+        (at, prefetched): (usize, bool),
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
         (run, call): (Option<RunThrow>, &CallReads),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
@@ -9726,7 +9751,7 @@ impl HitLoads {
             if run.after == AfterThrow::EndsRun {
                 ended.set(true);
                 self.reached.get_or_insert(at);
-                self.ended_at_arrival = true;
+                self.ended_at_arrival = prefetched;
             }
         }
         self.made.push(HeldMade { at, hits, thrown });

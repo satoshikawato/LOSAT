@@ -1137,6 +1137,9 @@ struct DomainCall<'d> {
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
     followed: bool,
+    /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
+    /// (`DomainResults::before_prefetch`).
+    before_prefetch: bool,
 }
 
 impl DomainCall<'_> {
@@ -1187,6 +1190,7 @@ impl DomainCall<'_> {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
                 scope_next: self.scope_next,
+                before_prefetch: self.before_prefetch,
             }),
             record_hits: Some(self.record_hits),
         }
@@ -1517,6 +1521,7 @@ fn search_delta_batch(
                 xml2_carries,
                 record_hits,
                 followed: !one_round && !alone,
+                before_prefetch: !one_round,
             };
             let searched = search_call(
                 domain.args.clone(),

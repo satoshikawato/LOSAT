@@ -875,15 +875,22 @@ pub(super) fn prefetch_reported_subjects(
     // results: psiblast's rounds, deltablast's results of round 1 and its later rounds (`-db`'s
     // `Hit`s), and deltablast's domain sections of `-show_domain_hits` (the domain database's, its
     // walk's loads: a section joins its query's `-db` results in one report, before them; another
-    // query's result or the epilog makes it: with one round the next query's domain section, before
-    // which no `-db` load comes; with rounds, the batch's sections come in a row, each making the
-    // one before, and the first query's result of round 1 makes the last).
+    // query's result or the epilog makes it: with one round the next query's domain section, after
+    // the batch's prefetch, before which no `-db` load comes; with rounds, the batch's sections
+    // come in a row before its round 1's prefetch, each making the report held before it, so that
+    // the first makes the `-db` `Hit`s that the batch before held there, before that prefetch
+    // (`HeldCarry::made_first`), and with several queries in the batch the first query's result
+    // of round 1 makes the last section's report).
     let held_of = if reports.domain_results.is_some() {
         crate::algorithm::blastp::held_report::HeldOf::Domain
     } else {
         crate::algorithm::blastp::held_report::HeldOf::Db
     };
     let held_carry = reports.xml2_carries.filter(|_| held);
+    // The `Hit`s of the held report that the calls before handed on, and where it is made.
+    let held_in = held_carry
+        .map(|carries| carries.take_held_hits(held_of))
+        .unwrap_or_default();
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -914,11 +921,17 @@ pub(super) fn prefetch_reported_subjects(
         // The call that makes it makes it after NCBI drops this call's batch where its report is
         // the batch's last (`hand_held_on` makes its bytes in a scope of its own).
         dropped: reports.made_after_drop(ranges),
-        // The `Hit`s of the held report that the calls before handed on (`held_carry`).
-        held_in: held_carry
-            .map(|carries| carries.take_held_hits(held_of).hits)
-            .unwrap_or_default(),
+        held_made_first: held_in.made_first,
+        held_in: held_in.hits,
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+    // A domain section whose arrival makes the held report before its batch's `-db` prefetch
+    // makes the report's `-db` `Hit`s there: the next `-db` call loads them before its prefetch.
+    if let (Some(carries), Some(domain)) = (held_carry, reports.domain_results) {
+        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
+            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
+        }
+    }
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
@@ -1000,6 +1013,7 @@ pub(super) fn prefetch_reported_subjects(
             crate::report::db_subject::HeldCarry {
                 hits,
                 run: after_throw,
+                made_first: false,
             },
         );
     }

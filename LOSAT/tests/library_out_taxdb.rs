@@ -384,8 +384,11 @@ fn multi_format_library_secondary_xml2_shares_open_and_refuses_collision() {
 /// writes, and none of the posts that exist only because the first format reads the subjects
 /// (its batch prefetch's taxonomy texts, its reads one by one: line WUX, review rvP1b H1, M3),
 /// on databases whose taxonomy reads post (`offset_last_past_end`, `bad_magic`), with reads one
-/// by one (`PRE_FETCH_SEQS_LIMIT=0`) and with a batch per query (`BATCH_SIZE=1`). The first
-/// format's report and the diagnostics are those of the first format alone.
+/// by one (`PRE_FETCH_SEQS_LIMIT=0`; BLASTP, BLASTN and TBLASTX) and with a batch per query
+/// (`BATCH_SIZE=1`); and NCBI's posts of the titles that each batch's Seq-aligns read (`803.7`,
+/// rows `db.tchar.*.11`), which the archive alone makes too, after the Seq-annots (`[8, 11]`,
+/// `[9, 11]`, `[12, 11]`; BLASTP and TBLASTN: review AP1 H-A). The first format's report and the
+/// diagnostics are those of the first format alone.
 #[test]
 fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
     run_multi_format_child("archive_offset", "offset_last_past_end", &[]);
@@ -396,6 +399,7 @@ fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
         &[("PRE_FETCH_SEQS_LIMIT", "0")],
     );
     run_multi_format_child("archive_batches", "bad_magic", &[("BATCH_SIZE", "1")]);
+    run_multi_format_child("archive_titles", "good", &[]);
 }
 
 /// `left` and `right` from their first line that differs, a few lines of each.
@@ -726,9 +730,14 @@ fn multi_format_taxdb_child() {
             let searches: &[(Program, &str, &[u8])] = match case.as_str() {
                 // The 6 prefetch's volume-load error (`tm_cache151`, above), which the archive
                 // alone never reads (review rvP1b H1's case).
-                "archive_offset" | "archive_one_by_one" => {
-                    &[(Program::Blastp, "tm_cache151", &prot)]
-                }
+                "archive_offset" => &[(Program::Blastp, "tm_cache151", &prot)],
+                // The first format's reads one by one (BLASTN's and TBLASTX's `query_fetches`
+                // too: review AP1 L-A).
+                "archive_one_by_one" => &[
+                    (Program::Blastp, "tm_cache151", &prot),
+                    (Program::Blastn, "tm_cache_ngi", &nucl),
+                    (Program::Tblastx, "tm_cache_ngi", &nucl),
+                ],
                 _ => &[
                     (Program::Blastp, "tm_cache_gi", &prot),
                     (Program::Blastn, "tm_cache_ngi", &nucl),
@@ -751,8 +760,11 @@ fn multi_format_taxdb_child() {
                         "{program:?} [11] {db_name}: the archive alone reads no taxonomy"
                     );
                     // The first format's taxonomy texts, which the archive after it must not
-                    // save (blastp's and blastn's prefetches; the others' formats may read none).
-                    if matches!(program, Program::Blastp | Program::Blastn) {
+                    // save (blastp's and blastn's prefetches, and every read one by one; the
+                    // others' prefetches may read none).
+                    if matches!(program, Program::Blastp | Program::Blastn)
+                        || case == "archive_one_by_one"
+                    {
                         assert!(
                             text(&single_first.diagnostics).contains(needle),
                             "{program:?} [{first}] {db_name}: the first format's taxonomy texts"
@@ -764,6 +776,27 @@ fn multi_format_taxdb_child() {
                             "{program:?} [11] {db_name}: an archive per batch"
                         );
                     }
+                }
+            }
+        }
+        "archive_titles" => {
+            // Rows `db.tchar.blastp.11` and `db.tchar.tblastn.11`: two queries, one batch, whose
+            // Seq-aligns read titles that post (`803.7`) in every format that writes them.
+            let tchar = db_dir.join("tchar");
+            let query = fs::read(tchar.join("tc_q2.faa")).unwrap();
+            for (program, db_name) in [(Program::Blastp, "tc_p"), (Program::Tblastn, "tc_n")] {
+                let db = tchar.join(db_name);
+                for first in ["8", "9", "12"] {
+                    let (alone, single_first) = assert_archive_after(program, &db, &query, first);
+                    let title = "Blast-def-line-set.E.title";
+                    assert!(
+                        text(&alone.reports[0].bytes).contains(title),
+                        "{program:?} [11] {db_name}: the archive alone saves the title posts"
+                    );
+                    assert!(
+                        text(&single_first.diagnostics).contains(title),
+                        "{program:?} [{first}] {db_name}: the first format's title posts"
+                    );
                 }
             }
         }

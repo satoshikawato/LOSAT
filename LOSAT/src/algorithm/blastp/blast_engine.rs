@@ -12318,10 +12318,10 @@ fn prefetch_call<'a>(
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
     report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records).map_err(
         |error| {
-            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(
-                error,
-                &mut prefetched.posts,
-            )
+            // The batch's title posts before its prefetch's, as written before its report.
+            let mut posts = std::mem::take(&mut prefetched.title_posts);
+            posts.append(&mut prefetched.posts);
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
         },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
@@ -12329,7 +12329,11 @@ fn prefetch_call<'a>(
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
     // own prefetch diagnostics before stopping; the others' go with their batch's first report.
     if posts_as_made(&args) {
-        for (_, posts) in std::mem::take(&mut prefetched.posts) {
+        let title_posts = std::mem::take(&mut prefetched.title_posts);
+        for (_, posts) in title_posts
+            .into_iter()
+            .chain(std::mem::take(&mut prefetched.posts))
+        {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -12843,6 +12847,8 @@ fn report_call(
             .into_iter()
             .chain(prefetched.search_posts)
             .collect(),
+        // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
+        prefetched.title_posts,
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),

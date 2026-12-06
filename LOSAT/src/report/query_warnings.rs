@@ -1689,23 +1689,34 @@ fn before_report(
 /// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
 /// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
 /// of the batch whose search makes it) come after the request's posts and before the rest.
+/// NCBI's posts of the titles that each batch's Seq-aligns read (`titles`, the same way;
+/// `common::database::batch_title_posts`) come after its first read of a UTF8String header and
+/// before its prefetch's posts. A call with the BLAST archive beside other formats posts them
+/// where every format writes the Seq-aligns as they are
+/// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
+/// they are not the first format's own, and are held for the archive like the reader's
+/// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
+/// `TitleReads::Prefetched`, are of a call of one format only.)
 /// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
 /// result warnings, the texts of the first format's reads one by one) are the first format's own
 /// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
+    titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
     // A batch's search start after its request, its first read of a UTF8String header after
-    // both, and its prefetch after all (a stable sort keeps the order of each list).
+    // both, its Seq-aligns' title reads after those, and its prefetch after all (a stable sort
+    // keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
         .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
+        .chain(titles)
         .chain(prefetches.into_iter().map(|(first, prefetch)| {
             let mut posts = Posts::new();
             posts.first_format(&prefetch);

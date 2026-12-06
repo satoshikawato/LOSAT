@@ -2518,7 +2518,7 @@ struct RoundEnds<'a> {
 /// What the epilog's walk gives the held report: its reads (`CallReads`), its loads, the
 /// exception of the first `Hit` whose load throws, which fails the report there, and the records
 /// that the loads give the `Hit`s where they differ from the ones that the calls of their reports
-/// wrote (`BlastpDatabase::check_held_in`, for the writer, `held_report::MadeForms`).
+/// wrote (`BlastpDatabase::check_held_in`, for the writer, `held_report::KeptRecords`).
 type EpilogLoads = (
     crate::report::db_subject::CallReads,
     crate::report::db_subject::HitLoads,

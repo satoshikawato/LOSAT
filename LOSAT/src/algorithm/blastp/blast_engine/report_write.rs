@@ -114,7 +114,7 @@ pub(super) struct ReportView<'a> {
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
-    /// (`held_report::MadeForms`).
+    /// (`held_report::KeptRecords`).
     pub(super) made_records: &'a [crate::algorithm::blastp::held_report::MadeRecord],
     /// Whether the first format's held database reports make their lookups where NCBI makes each
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
@@ -1159,7 +1159,8 @@ pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
 /// (`CallReads::epilog_in_scope`): where NCBI's formatter did not drop the queries there
 /// (`run_queries_dropped` of `epilog_query`), as for psiblast's PSSM query, which is added to
 /// the scope outside the loop of queries that resets it. The one rule of the epilog's walks (a
-/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`).
+/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`) and of the reset of
+/// the scope after each batch (`psi_round::run_queries`, which keeps it where this holds).
 pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bool {
     !run_queries_dropped(args, database, epilog_query(args))
 }
@@ -1171,7 +1172,7 @@ pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bo
 /// calls handed on, `carry`, `Xml2Carries`, and the `Search`es that they kept, `kept`,
 /// `HeldCarries::take_kept`, made with the epilog's answers `made` of `-db`'s walk and the
 /// records `made_records` that its loads give the `Hit`s where they differ from the kept ones,
-/// `held_report::MadeForms`: the domain sections' `Hit`s write their kept records, which the
+/// `held_report::KeptRecords`: the domain sections' `Hit`s write their kept records, which the
 /// domain database's walk checked, and none of the `-db` `Hit`s loads where a domain section's
 /// `Hit` threw, `made` `None` with `failure`),
 /// which fails with `failure` where a `Hit` of it threw there (`HitLoads::held_failure`), then the

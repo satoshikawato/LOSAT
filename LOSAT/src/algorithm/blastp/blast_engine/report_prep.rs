@@ -623,7 +623,7 @@ pub(super) struct ReportedPrefetch {
     pub(super) held_arrivals: Vec<crate::report::blast_xml2::HeldArrival>,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report, other than those that the calls of their reports wrote
-    /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::MadeForms`).
+    /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
@@ -997,7 +997,7 @@ pub(super) fn prefetch_reported_subjects(
     );
     // A `Hit` that the calls before handed on and whose load here gives another record than the
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
-    // also gives the records that the loads give them, for the writer (`MadeForms`).
+    // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, &hit_loads, &arrival), held_of)?;
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).

@@ -1260,7 +1260,7 @@ fn non_string_cfasta_defline_produces_ncbi_choice_selection_for_all_variants() {
             1,
         )
     };
-    let process = |input: &str| -> Result<Vec<DomQuery>, ProcessError> {
+    let process = |input: &str| -> std::result::Result<Vec<DomQuery>, ProcessError> {
         let mut archives = read_all(input.as_bytes());
         assert_eq!(archives.len(), 1);
         let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {

@@ -229,14 +229,15 @@ struct StaleQuery {
     seq_id: Option<ParsedSeqId>,
     /// The results' query id (`ends_held`, [`StaleQuery::result_id`]) where it is another id than
     /// `seq_id`; `None` where it is `seq_id` itself (a query Bioseq shown for its own result: one
-    /// copy) or the query has none (`seq_id` stands for it).
-    result_id: Option<ParsedSeqId>,
+    /// copy) or the query has none (`seq_id` stands for it). Boxed: the field of a query without
+    /// one is a pointer's width.
+    result_id: Option<Box<ParsedSeqId>>,
 }
 
 impl StaleQuery {
     /// The results' query id (`ends_held`).
     fn result_id(&self) -> Option<&ParsedSeqId> {
-        self.result_id.as_ref().or(self.seq_id.as_ref())
+        self.result_id.as_deref().or(self.seq_id.as_ref())
     }
 }
 
@@ -877,8 +878,9 @@ impl Document {
             // the scope finds where it found it before: a Seq-id that one of object 1's query
             // locations resolved is that sequence (`obj1_located`, the location's lookup again).
             let mut obj1_entries: Option<Vec<QueryEntry<'_>>> = None;
-            let mut entries = Vec::new();
-            for bioseq in request_queries.bioseqs() {
+            let bioseqs = request_queries.bioseqs();
+            let mut entries = Vec::with_capacity(bioseqs.len());
+            for bioseq in bioseqs {
                 let kept_id = bioseq
                     .ids()
                     .next()
@@ -1151,7 +1153,7 @@ impl Document {
             let result_id = query
                 .result_id()
                 .filter(|&id| !seq_id.is_some_and(|best| std::ptr::eq(best, id)))
-                .cloned();
+                .map(|id| Box::new(id.clone()));
             stale.push(StaleQuery {
                 id,
                 title,

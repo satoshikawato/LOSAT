@@ -923,6 +923,7 @@ pub(super) fn prefetch_reported_subjects(
         dropped: reports.made_after_drop(ranges),
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
+        batch_pass: reports.batch_pass.to_vec(),
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
     // A domain section whose arrival makes the held report before its batch's `-db` prefetch
@@ -1735,10 +1736,19 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
             batch,
             (
                 || {
+                    // The batch's other calls' subjects that the call's walk loaded in the
+                    // batch's one prefetch (`HitLoads::batch_pass`) come with its own.
+                    let pass = hit_loads.batch_pass().iter().map(|(ordinal, subject)| {
+                        crate::algorithm::common::database::PrefetchSubject::unflipped(
+                            *ordinal,
+                            Some(subject.as_ref()),
+                        )
+                    });
                     titles
                         .map(|titles| titles.noted_subjects(ranks))
                         .into_iter()
                         .flatten()
+                        .chain(pass)
                 },
                 arrived,
             ),

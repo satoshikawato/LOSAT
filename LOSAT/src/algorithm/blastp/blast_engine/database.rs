@@ -2572,6 +2572,46 @@ impl ListedTitles<'_> {
             })
     }
 
+    /// The query Bioseqs noted so far (`seen`, `seen_first`), which `blast_engine::pass_subjects`
+    /// gives back (`restore_seen`) after it asks the call's finds before the call's own steps do.
+    pub(super) fn seen_state(&self) -> (crate::report::query_bioseq::FoundShown, usize) {
+        (self.seen.clone(), self.seen_first)
+    }
+
+    /// Puts back the query Bioseqs noted before (`seen_state`).
+    pub(super) fn restore_seen(
+        &mut self,
+        (seen, seen_first): (crate::report::query_bioseq::FoundShown, usize),
+    ) {
+        self.seen = seen;
+        self.seen_first = seen_first;
+    }
+
+    /// The subjects with parsed Seq-ids that the call's prefetch loads from `-db` with the
+    /// subjects of its batch's other calls (`report::db_subject::CallReads::batch_pass`): every
+    /// subject of the hit lists `hit_lists` (all the Seq-aligns of the call's results, as
+    /// `walked_subjects` takes them) but those that the scope finds as a query (`found`, by query
+    /// and rank, `found_keys`) or in the domain database (`domain`, by rank,
+    /// `report_prep::DomainRecords::of`), once each, by ordinal id, without `skip`'s.
+    pub(super) fn pass_subjects(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        (found, domain): (
+            &std::collections::HashSet<(usize, usize)>,
+            &dyn Fn(usize) -> bool,
+        ),
+        skip: &mut std::collections::HashSet<u32>,
+    ) -> Vec<crate::report::db_subject::PassSubject> {
+        Self::walked_subjects(hit_lists, &[])
+            .filter(|&(query, rank)| !found.contains(&(query, rank)) && !domain(rank))
+            .filter_map(|(_, rank)| {
+                let subject = self.parsed.get(rank)?.as_ref()?;
+                let ordinal = self.listed.ordinals[rank];
+                skip.insert(ordinal).then(|| (ordinal, Arc::clone(subject)))
+            })
+            .collect()
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
     /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`):

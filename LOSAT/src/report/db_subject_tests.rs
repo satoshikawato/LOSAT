@@ -2123,6 +2123,71 @@ fn a_held_report_made_before_the_prefetch_loads_its_hits_before_it() {
     assert_ne!(loads(false).carried(0), HitLoad::Loaded);
 }
 
+// PS15b-5 (rows `k5.*.q21.it0.*.pd.e1`): deltablast's batch [q2, q1], whose round 1 NCBI prefetches
+// in one pass of the batch's results in the Seq-ids' order. q2's result is B (`gb|BB000001.1|`,
+// which holds A's id on its second line), q1's A (`gb|AA000001.1|`): A's id comes first, finds A
+// and stays in the batch's scope, and q1's report (made after q2's prefetch in that scope) writes
+// A. The first call's walk takes the later call's subjects (`CallReads::batch_pass`) into its
+// prefetch, and its note gives the later call A; without them the note held B for A's id.
+#[test]
+fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    let later_load = |pass: bool| {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(false));
+        let call = CallReads {
+            batch_pass: if pass {
+                vec![(0, std::sync::Arc::new(a.clone()))]
+            } else {
+                Vec::new()
+            },
+            ..CallReads::default()
+        };
+        let (first, walk) = HitLoads::of_noted(
+            LoadsBefore::new(&record, Some(0), false),
+            run(),
+            [(read, vec![Some(1)])],
+            |key| (key == 1).then_some(&b),
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        );
+        assert_eq!(first.batch_pass().len(), usize::from(pass));
+        assert_eq!(first.load(1), HitLoad::Loaded);
+        let noted: Vec<&ParsedSubject> = std::iter::once(&b)
+            .chain(
+                first
+                    .batch_pass()
+                    .iter()
+                    .map(|(_, subject)| subject.as_ref()),
+            )
+            .collect();
+        record
+            .write()
+            .unwrap()
+            .note_with(0, noted, &first.held_loads(0..1), walk);
+        let (later, _) = HitLoads::of_noted(
+            LoadsBefore::new(&record, Some(0), false),
+            run(),
+            [(read, vec![Some(0)])],
+            |key| (key == 0).then_some(&a),
+            |_, _| 0,
+            (&CallReads::default(), NO_HOLDER_LINES),
+        );
+        later.load(0)
+    };
+    assert_eq!(later_load(true), HitLoad::Loaded);
+    assert_ne!(later_load(false), HitLoad::Loaded);
+}
+
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw
 // (`FormatThrow::Refused`, `HitLoads::unordered`) makes the held report of the calls before at its
 // first report's arrival, in its scope, after its prefetch: the `Hit`s handed on hold ids for the

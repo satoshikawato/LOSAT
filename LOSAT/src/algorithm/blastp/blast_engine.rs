@@ -7502,6 +7502,7 @@ fn search(
             x_plan_blocks: true,
             domain_results: None,
             record_hits: Some(&record_hits),
+            batch_pass: &[],
         };
         run_resolved_in_pool(
             args,
@@ -7923,6 +7924,7 @@ fn search(
                                 x_plan_blocks: false,
                                 domain_results: None,
                                 record_hits: Some(&record_hits),
+                                batch_pass: &[],
                             },
                             x_block,
                         )
@@ -9831,6 +9833,7 @@ fn reports_then_batch_error(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: reports.record_hits,
+        batch_pass: &[],
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9971,6 +9974,11 @@ struct BlastpReports<'a> {
     /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
     /// own (a call of the preliminary stage only, which reports nothing).
     record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
+    /// deltablast's round 1 of a batch of several queries: the subjects of the batch's other
+    /// calls that NCBI's one prefetch of the batch loads with this call's
+    /// (`db_subject::CallReads::batch_pass`, `psi_round`'s `batch_pass`); the batch's first
+    /// call's only, empty for every other call.
+    batch_pass: &'a [crate::report::db_subject::PassSubject],
 }
 
 impl<'a> BlastpReports<'a> {
@@ -12029,6 +12037,81 @@ fn search_call<'a>(
         final_traceback_start,
         args,
     }))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+/// deltablast's round 1 of a batch of several queries, where NCBI's one prefetch of the batch's
+/// results (`BlastFormatter_PreFetchSequenceData`) loads the subjects of every query's results
+/// in one pass: the subjects of `searched`'s results (a later call of the batch than the one that
+/// takes them, `db_subject::CallReads::batch_pass`) that the call's own prefetch would load from
+/// `-db` (`ListedTitles::pass_subjects`), but those of ordinal ids in `skip` (taken by a call
+/// before), which it takes. The call's finds are the call's own steps' (`resolve_seen_queries`,
+/// `report_prep::note_generated_ids`, `ListedTitles::found_keys`, `ListedTitles::domain_shown`,
+/// as `prefetch_call` and `report_prep::call_domain_records` ask them), asked before them on the
+/// same values (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the
+/// query Bioseqs they note are given back after (`ListedTitles::restore_seen`),
+/// so that the call's own steps run as before. Where one of them refuses, the call's own step
+/// refuses the same before any report: no subject of the call is taken.
+fn pass_subjects(
+    searched: &mut SearchedCall<'_>,
+    query_records: &[FastaRecord],
+    (database, xml): (&database::BlastpDatabase, bool),
+    (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
+    skip: &mut std::collections::HashSet<u32>,
+) -> Vec<crate::report::db_subject::PassSubject> {
+    let Some(listed) = searched.listed_subjects.as_ref() else {
+        return Vec::new();
+    };
+    let Some(held) = searched.titles.take() else {
+        return Vec::new();
+    };
+    let mut titles = held.listed(listed, database);
+    let seen = titles.seen_state();
+    let hit_lists = &searched.hit_lists;
+    let args = &searched.args;
+    let mut pass = || -> Result<Vec<crate::report::db_subject::PassSubject>> {
+        resolve_seen_queries(
+            Some(&mut titles),
+            hit_lists,
+            query_records,
+            args,
+            &searched.requested_formats,
+            reports,
+            ranges.query_input.range_length.is_none(),
+        )?;
+        report_prep::note_generated_ids(
+            Some(&mut titles),
+            hit_lists,
+            report_prep::BatchScopes {
+                args,
+                reports,
+                ranges,
+                query_batches: &searched.query_batches,
+                xml,
+            },
+        );
+        let found = titles.found_keys(hit_lists, &[]);
+        let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
+            Some(side) => {
+                titles.domain_shown(hit_lists, (&[], &[]), (side.database(), database))?
+            }
+            None => Default::default(),
+        };
+        let domain = |rank: usize| {
+            records
+                .binary_search_by_key(&rank, |&(shown, _)| shown)
+                .is_ok()
+                || ordinals
+                    .binary_search_by_key(&rank, |&(shown, _)| shown)
+                    .is_ok()
+        };
+        Ok(titles.pass_subjects(hit_lists, (&found, &domain), skip))
+    };
+    let subjects = pass().unwrap_or_default();
+    titles.restore_seen(seen);
+    searched.titles = Some(titles.held());
+    subjects
 }
 
 /// A call's prefetch (`run_call`): NCBI's `BlastFormatter_PreFetchSequenceData` before its

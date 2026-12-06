@@ -8591,6 +8591,9 @@ pub struct HitLoads {
     /// The loads that NCBI's places answered before the lookup with another sequence than its, by
     /// report ([`HitLoads::held_loads`]).
     held: Vec<(usize, HeldLoad)>,
+    /// The subjects of the batch's other calls that the walk's first prefetch loaded
+    /// ([`CallReads::batch_pass`]), for the run's record of the call's loads.
+    batch_pass: Vec<PassSubject>,
     /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch;
     /// a held report's where it is made, [`CallReads::held`]) give for a subject where that is
     /// another sequence ([`ShownInstead::written`]), by key:
@@ -8692,7 +8695,23 @@ pub struct CallReads {
     pub epilog: bool,
     pub later: bool,
     pub dropped: bool,
+    /// The subjects with parsed Seq-ids (ordinal id, parsed record) of the other calls of the
+    /// call's query batch that NCBI's one prefetch of the batch loads with this call's
+    /// (deltablast's round 1 of a batch of several queries: NCBI prefetches the whole batch's
+    /// results in one pass, `ScopeWalk::bulk`'s order, where LOSAT holds a call for each query);
+    /// given to the batch's first call, whose walk's first prefetch loads them, and noted with its
+    /// loads (`HitLoads::batch_pass`), so that the later calls find their answers in the batch's
+    /// scope. Empty elsewhere.
+    pub batch_pass: Vec<PassSubject>,
 }
+
+/// A subject of another call of a query batch that the batch's one prefetch loads
+/// ([`CallReads::batch_pass`]): its ordinal id in the database and its parsed record.
+pub type PassSubject = (u32, std::sync::Arc<ParsedSubject>);
+
+/// The keys of [`CallReads::batch_pass`] in a walk, after every key of the call's own subjects:
+/// no report of the call shows them, so no answer of the call's is noted for them.
+const PASS_KEYS: usize = usize::MAX / 2;
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
 /// [`HitLoads::held_out`]): the subject that its load asks for (the first of the `Hit`'s copies;
@@ -9206,6 +9225,11 @@ impl HitLoads {
                 if ended.get() {
                     passed.extend(keys.keys());
                 } else if prefetched.is_none_or(|first| !same_batch(&reports, first, report)) {
+                    // The batch's other calls' subjects load in the walk's first prefetch, in
+                    // one pass with the call's own (`CallReads::batch_pass`).
+                    if prefetched.is_none() {
+                        loads.batch_pass.clone_from(&call.batch_pass);
+                    }
                     prefetched = Some(report);
                     let (shown_keys, further) = batch_prefetch_set(&reports, report, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
@@ -9213,8 +9237,12 @@ impl HitLoads {
                         .chain(&further)
                         .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                         .collect();
-                    let answers = walk.bulk(subjects.iter().copied());
-                    for (&key, &answer) in &answers {
+                    let pass = loads.batch_pass.iter().enumerate();
+                    let answers =
+                        walk.bulk(subjects.iter().copied().chain(
+                            pass.map(|(at, (_, subject))| (PASS_KEYS + at, subject.as_ref())),
+                        ));
+                    for (&key, &answer) in answers.iter().filter(|(&key, _)| key < PASS_KEYS) {
                         loads.note_prefetched(read.batch, key, answer);
                         // A held report reads its `Hit`s when it is made, in a later scope
                         // (`make_held`), not in the cache of its batch's prefetch.
@@ -9852,6 +9880,12 @@ impl HitLoads {
     fn keep_held(&mut self, report: usize, walk: &mut ScopeWalk) {
         self.held
             .extend(walk.take_held().into_iter().map(|load| (report, load)));
+    }
+
+    /// The subjects of the batch's other calls that the walk's first prefetch loaded
+    /// ([`CallReads::batch_pass`]): the run's record takes them with the call's own loads.
+    pub fn batch_pass(&self) -> &[PassSubject] {
+        &self.batch_pass
     }
 
     /// The loads of the reports `reports` (and their reads after them, [`CallReads::after`]) that

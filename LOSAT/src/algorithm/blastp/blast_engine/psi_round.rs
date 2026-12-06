@@ -757,6 +757,7 @@ fn round_reports<'r>(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: Some(record_hits),
+        batch_pass: &[],
     }
 }
 
@@ -1109,6 +1110,67 @@ impl DeltaCall<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
+/// The one prefetch of a deltablast batch's round-1 results (`BlastFormatter_PreFetchSequenceData`
+/// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
+/// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
+/// makes it, the first whose results have a subject with parsed Seq-ids (the calls before load
+/// nothing of `-db`), and the subjects of the calls after it that its walk loads with its own
+/// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
+/// of the run is XML). None where the batch's calls search no database or are one.
+fn batch_pass(
+    run: &RoundsRun<'_>,
+    scope_records: super::ScopeRecords<'_>,
+    held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
+    xml: bool,
+) -> (usize, Vec<crate::report::db_subject::PassSubject>) {
+    let none = (0, Vec::new());
+    let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
+        return none;
+    };
+    let Some(first) = held.iter().position(|(_, searched)| {
+        searched
+            .titles
+            .as_ref()
+            .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
+    }) else {
+        return none;
+    };
+    let (taker, later) = held.split_at_mut(first + 1);
+    // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
+    let taker = &taker[first].1;
+    let mut skip: std::collections::HashSet<u32> = taker
+        .listed_subjects
+        .iter()
+        .flat_map(|listed| {
+            super::database::ListedTitles::walked_subjects(&taker.hit_lists, &[])
+                .map(move |(_, rank)| listed.ordinals[rank])
+        })
+        .collect();
+    let mut pass = Vec::new();
+    for (call, searched) in later {
+        let reports = round_reports(
+            &[],
+            call.formatted,
+            &call.io,
+            run.batches,
+            call.query,
+            run.searched_queries,
+            scope_records,
+            Some(run.xml2_carries),
+            run.record_hits,
+        );
+        pass.extend(super::pass_subjects(
+            searched,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            (database, xml),
+            (&call.ranges(run.query_records), &reports),
+            &mut skip,
+        ));
+    }
+    (first, pass)
+}
+
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
 /// call of rpsblast's (`delta_hooks::DomainReports`) of its query on the domain database, held
 /// from its search to its report as the round's calls are (`DeltaCall`). Its query input is the
@@ -1193,6 +1255,7 @@ impl DomainCall<'_> {
                 before_prefetch: self.before_prefetch,
             }),
             record_hits: Some(self.record_hits),
+            batch_pass: &[],
         }
     }
 }
@@ -1586,8 +1649,26 @@ fn search_delta_batch(
             }
             continue;
         }
-        for (call, searched) in std::mem::take(&mut held) {
+        let xml = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let (pass_call, pass) = batch_pass(run, scope_records, &mut held, xml);
+        for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
+            let mut reports = round_reports(
+                &[],
+                call.formatted,
+                &call.io,
+                batches,
+                call.query,
+                searched_queries,
+                scope_records,
+                Some(xml2_carries),
+                record_hits,
+            );
+            if at == pass_call {
+                reports.batch_pass = &pass;
+            }
             let done = prefetch_call(
                 searched,
                 record,
@@ -1596,17 +1677,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &round_reports(
-                    &[],
-                    call.formatted,
-                    &call.io,
-                    batches,
-                    call.query,
-                    searched_queries,
-                    scope_records,
-                    Some(xml2_carries),
-                    record_hits,
-                ),
+                &reports,
             );
             match done {
                 Ok((searched, done)) => prefetched.push((call, searched, done)),

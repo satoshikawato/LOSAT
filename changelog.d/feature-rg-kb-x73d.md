@@ -1,0 +1,19 @@
+- With `-parse_deflines`, `blastx`, `rpstblastn`, `tblastn` and `tblastx` now write the pairwise
+  report (`-outfmt 0`, also with `-html` or `-show_gis`) and the query-anchored formats (`-outfmt 1`
+  to `4`) as NCBI BLAST+ 2.17.0 writes them where a database sequence has the id of a query of the
+  same batch, or an id that NCBI BLAST+ takes for it; LOSAT refused these runs. The description line
+  and the `>` heading show the query's ids and title, `Length=` the query's length, and the
+  alignment rows the query's letters in the query's molecule for the program, whatever molecule its
+  accession names: nucleotides in `blastx`, `rpstblastn` and `tblastx`, protein letters in
+  `tblastn`. `blast_formatter` now also writes a `tblastn` archive whose query location names a
+  nucleotide database sequence in NCBI's bytes (`-outfmt 1` to `4`). Where NCBI cannot read the found
+  query for an alignment, the line `Sequence with id ... no longer exists in database...alignment
+  skipped` now names the Seq-align id of the database sequence in every program, as NCBI does. Kept
+  as before: the tables and other formats of `rpstblastn` for such a query, a generated id
+  (`Query_N`), BLAST XML and JSON, and the `blast_formatter` `blastx` archive whose nucleotide
+  query location names a protein database sequence where an alignment row ends past that sequence.
+  Where NCBI itself stops with an error (exit status 255), LOSAT writes NCBI's report up to the
+  description table and then NCBI's error: `tblastx` for a query found at the second place of the
+  description table or later (`Infinite loop detected`), `tblastn` for a protein query whose id is a
+  RefSeq nucleotide accession (`Start iterator already exists for seq2`), and `blastx` for an
+  alignment on a minus frame of the query found in its own report (the same message).

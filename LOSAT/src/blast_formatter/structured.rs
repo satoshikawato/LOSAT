@@ -727,7 +727,10 @@ impl Document {
         // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         let ungapped = !self.head.formatter.gapped;
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
-        let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
+        let formats = inputs.formats();
+        let unheld = |id: &ParsedSeqId| -> Result<bool> {
+            Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+        };
         // Each hit: its subject, its Seq-aligns, and those of them (by index among them) of
         // another `-subject` Bioseq than its first Seq-align's, with that Bioseq's subject.
         let mut query_groups: Vec<Vec<(HitSubject, Vec<ReadAlign<'_>>, Vec<(usize, usize)>)>> =
@@ -750,7 +753,7 @@ impl Document {
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                         // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
                         if let HitSubject::Source(first) = *subject {
-                            if inputs.database.is_none() && !unheld(sid) {
+                            if inputs.database.is_none() && !unheld(sid)? {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
                                 if source != first {
                                     own.push((list.len(), source));
@@ -760,7 +763,7 @@ impl Document {
                         list.push(align);
                     }
                 } else {
-                    let subject = if unheld(sid) {
+                    let subject = if unheld(sid)? {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);

@@ -6092,6 +6092,23 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
     assert!(refused.contains(LookupFailure::NCBI_THROWS), "{refused}");
+    // A Bioseq that the scope gets or not by the rest of the run's handles (`GivenBuild::Unsure`:
+    // `pir|AB12|` of a line that holds the name alone `gb||AB12`, line RG-KB item 12i-c) is no
+    // holder and no empty handle: every report, the organism report too, refuses it.
+    let unsure = subject(GivenBuild::Unsure);
+    assert!(!unsure.scope_finds_none_of_other());
+    assert!(!unsure.lookup_gives_holder(other));
+    for refused in [
+        unsure.fetched(false, HitLoad::Loaded).unwrap_err(),
+        unsure
+            .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+            .unwrap_err(),
+    ] {
+        assert!(
+            refused.contains("by the other Seq-ids that the run holds"),
+            "{refused}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
@@ -7854,6 +7871,47 @@ fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
         let error = archive(&records).unwrap_err().to_string();
         assert!(error.contains("gb||LOCN"), "{error}");
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+// Line RG-KB item 12i-c (`seqid::relation::loaded_find`): a record whose best id is a `pir`
+// accession alone that packs (`pir|AB12|`) finds a read record that holds that name alone
+// (`lcl|AB12 gb||AB12`) by the keys alone; NCBI's scope takes it or not by the other handles of
+// the run, which `archive_listed` refuses in the words of `UNSURE_FIND`. A read record
+// `gb|AB34|NAMEX` before them decides it (not found), which stays the refusal of a record that the
+// keys alone find.
+#[test]
+fn the_archive_refuses_a_record_found_by_a_name_alone_by_the_run_s_handles() {
+    let archive = |records: &[&crate::blastinput::fasta_reader::believed::BelievedIds]| {
+        let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
+        archive_listed(&records, "blastp").unwrap_err().to_string()
+    };
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let name = believed(vec![
+        text_id("lcl|AB12"),
+        name_alone(ParsedSeqId::Genbank, "AB12"),
+    ]);
+    let pir = believed(vec![text_id("pir|AB12|")]);
+    let blocker = believed(vec![text_id("gb|AB34|NAMEX")]);
+    let error = archive(&[&name, &pir]);
+    assert!(
+        error.contains(crate::seqid::relation::UNSURE_FIND) && error.contains("pir|AB12"),
+        "{error}"
+    );
+    assert!(error.contains("the archive (-outfmt 11)"), "{error}");
+    let error = archive(&[&blocker, &name, &pir]);
+    assert!(
+        !error.contains(crate::seqid::relation::UNSURE_FIND)
+            && error.contains("may find several subject records"),
+        "{error}"
+    );
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, n_o0pf, n_o6pf): where a

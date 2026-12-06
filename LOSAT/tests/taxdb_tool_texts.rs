@@ -713,11 +713,9 @@ fn piped(
             (bytes, Vec::new(), child.wait().unwrap().code().unwrap())
         }
         "closed" => {
-            let (reader, writer) = std::io::pipe().unwrap();
-            drop(reader);
             let output = command
                 .args(["-out", "/dev/stdout"])
-                .stdout(writer)
+                .stdout(crate::closed_pipe::closed_pipe())
                 .stderr(Stdio::piped())
                 .output()
                 .expect("run LOSAT CLI");

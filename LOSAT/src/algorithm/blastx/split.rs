@@ -415,10 +415,21 @@ fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32
         to: end,
     };
     let offset = whole.placement().offset;
+    // A query read past its earlier record's end has no masks; one read within its letters has
+    // those of its own record (`repeat_chunk_masks`).
+    if whole
+        .repeat_query()
+        .is_some_and(|repeat| repeat.past_end.is_some())
+    {
+        return Vec::new();
+    }
+    if let Some(runs) = whole.own_runs() {
+        return repeat_chunk_masks(runs, &part, offset);
+    }
     let masks = match whole
         .source
         .as_deref()
-        .and_then(|source| source.uncut.as_deref())
+        .and_then(|source| source.uncut_letters())
     {
         // NCBI's masks are the runs of the whole record (`m_UserSpecifiedMasks`). The runs cut to
         // the interval (`lowercase_masks`) restrict to the same masks but for one letter: the run
@@ -449,6 +460,26 @@ fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32
         }
     };
     masks
+        .into_iter()
+        .map(|mask| (mask.start as i32, mask.end as i32 - 1))
+        .collect()
+}
+
+/// `x_chunk_masks` of a query read within the letters of an earlier record whose ids it repeats,
+/// whose source holds that record's letters: the runs of its own whole record (`runs`,
+/// `RecordSource::own_runs`) as those of a record that keeps its whole letters (the chunk's
+/// letters in the record and the one before them).
+fn repeat_chunk_masks(runs: &[(i32, i32)], part: &ChunkQuery, offset: usize) -> Vec<(i32, i32)> {
+    let from = (part.from + offset).saturating_sub(1);
+    let to = part.to + offset;
+    let runs: Vec<MaskedInterval> = runs
+        .iter()
+        .filter_map(|&(left, right)| {
+            let (left, end) = ((left as usize).max(from), (right as usize + 1).min(to));
+            (left < end).then(|| MaskedInterval::new(left, end))
+        })
+        .collect();
+    restrict_record_masks(&runs, part, offset)
         .into_iter()
         .map(|mask| (mask.start as i32, mask.end as i32 - 1))
         .collect()

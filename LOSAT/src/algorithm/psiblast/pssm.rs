@@ -1059,24 +1059,6 @@ pub(super) const RESIDUE_ORDER: [usize; 20] = [
     1, 16, 13, 4, 3, 15, 5, 7, 8, 9, 11, 10, 12, 6, 14, 17, 18, 20, 22, 19,
 ];
 
-/// A double as the C++ stream writes it with `fixed` and `setprecision` of `precision` (the C
-/// library's `%.*f`: correctly rounded, as Rust's formatting; `inf` and `nan` as glibc spells
-/// them).
-fn fixed(value: f64, precision: usize) -> String {
-    if value.is_nan() {
-        return if value.is_sign_negative() {
-            "-nan"
-        } else {
-            "nan"
-        }
-        .to_string();
-    }
-    if value.is_infinite() {
-        return if value < 0.0 { "-inf" } else { "inf" }.to_string();
-    }
-    format!("{value:.precision$}")
-}
-
 /// `CBlastFormatUtil::PrintAsciiPssm` of a computed PSSM.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:191-327
 // The scores matrix of `GetScores` has the 28 rows of NCBIstdaa (pssm_engine.cpp
@@ -1225,10 +1207,10 @@ pub(crate) fn write_ascii_pssm(
             }
         }
         out.str("  ");
-        out.str(&fixed(long.information_content[i], 2));
+        out.fixed(long.information_content[i], 2);
         out.str(" ");
         if long.num_matching_seqs[i] > 1 && residue != ncbistdaa::X {
-            out.str(&fixed(long.gapless_column_weights[i], 2));
+            out.fixed(long.gapless_column_weights[i], 2);
         } else {
             out.str("    0.00");
         }
@@ -1237,9 +1219,9 @@ pub(crate) fn write_ascii_pssm(
     out.str("                      K         Lambda\n");
     for (label, block) in blocks {
         out.str(label);
-        out.str(&fixed(block.k, 4));
+        out.fixed(block.k, 4);
         out.str("     ");
-        out.str(&fixed(block.lambda, 4));
+        out.fixed(block.lambda, 4);
         out.str("\n");
     }
     out

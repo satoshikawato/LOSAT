@@ -96,6 +96,28 @@ impl InsertedText {
         self.inserted(false, self.bytes.len() - at);
     }
 
+    /// `<<` of the double `value` with `fixed` and `setprecision` of `precision`: one `sputn` of
+    /// the C library's `%.*f` (correctly rounded, as Rust's formatting; `inf` and `nan` as glibc
+    /// spells them), written into the text.
+    pub(crate) fn fixed(&mut self, value: f64, precision: usize) {
+        use std::io::Write as _;
+        let at = self.bytes.len();
+        if value.is_nan() {
+            let nan: &[u8] = if value.is_sign_negative() {
+                b"-nan"
+            } else {
+                b"nan"
+            };
+            self.bytes.extend_from_slice(nan);
+        } else if value.is_infinite() {
+            let inf: &[u8] = if value < 0.0 { b"-inf" } else { b"inf" };
+            self.bytes.extend_from_slice(inf);
+        } else {
+            write!(self.bytes, "{value:.precision$}").expect("a Vec<u8> takes every byte");
+        }
+        self.inserted(false, self.bytes.len() - at);
+    }
+
     /// `<<` of the character `byte` with no width: a `put`, which a full buffer writes with the
     /// byte (an insertion of the same byte by `sputn` writes where it fills the buffer's room).
     pub(crate) fn put(&mut self, byte: u8) {

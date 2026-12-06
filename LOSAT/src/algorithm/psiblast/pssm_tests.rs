@@ -484,7 +484,9 @@ fn fixed_formats_as_the_c_library() {
         (f64::INFINITY, 4, "inf"),
         (f64::NEG_INFINITY, 4, "-inf"),
     ] {
-        assert_eq!(fixed(value, precision), text, "{value}");
+        let mut out = super::super::pssm_save::InsertedText::default();
+        out.fixed(value, precision);
+        assert_eq!(out.bytes, text.as_bytes(), "{value}");
     }
 }
 
@@ -963,9 +965,6 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321 (cited at
-// `run_resolved_in_pool`'s end): a run that fails before `SavePssmToFile` leaves every PSSM file
-// as it was (NCBI 2.17.0, `-out /dev/full`: the earlier file stays, none is made).
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1304-1318 (cited at
 // `PssmVersions`): the two streams are made once per run, so `-save_each_pssm` numbers the files
 // over the run. Two calls whose requests share one `PssmVersions` (the library's query batches)
@@ -1036,9 +1035,6 @@ fn the_commit_makes_or_truncates_the_file_as_ncbi() {
     assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm\n");
 }
 
-// NCBI 2.17.0 `err.baddir.p`: an -out_pssm file that cannot be opened stops the run after that
-// query's report (`PssmFiles::add`); `-out_pssm /dev/full`: one that cannot be written (the review
-// probe of PS3).
 // A file that cannot be opened for writing: version 0 removes it when its directory allows
 // (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails: NCBI's post of the
 // object stream's first write, then `BLAST failed to write output`, exit status 6 (Owner

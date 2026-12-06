@@ -128,20 +128,19 @@ impl Search {
     }
 
     /// The parsed arguments of the search's argv with an `-import_search_strategy` (the file
-    /// itself is the engine's import's, `Search::read_strategy`) and neither `-query`
-    /// nor `-subject`: the command line's import without overrides (`strategy_words`). The posts
-    /// of an argument error go to `target`, and the reader takes `checked`, the start's reading of
-    /// the same words (`Search::command`).
-    pub(crate) fn strategy_command(
-        &self,
-        out: Option<&std::path::Path>,
-        target: &DiagTarget,
-        checked: Option<Reading>,
-    ) -> Result<Commands, Error> {
-        parse_words(self.program, self.strategy_words(out), target, checked)
+    /// itself is the engine's import's, `Search::read_strategy`) and neither `-query`,
+    /// `-subject` nor `-out`: the command line's import without overrides (`strategy_words`),
+    /// read before a call starts, so the posts of an argument error are the error's.
+    pub(crate) fn strategy_command(&self) -> Result<Commands, Error> {
+        parse_words(
+            self.program,
+            self.strategy_words(None),
+            &DiagTarget::Stderr,
+            None,
+        )
     }
 
-    /// The words of `strategy_command` after the program's name: the argv with
+    /// The words of a strategy's search after the program's name: the argv with
     /// `-import_search_strategy strategy`, `-query -` and the `-out` `out`.
     fn strategy_words(&self, out: Option<&std::path::Path>) -> Vec<OsString> {
         call_words(
@@ -158,11 +157,11 @@ impl Search {
     /// The words of the search of `inputs` after the program's name, as `Search::command` reads
     /// them: the command line's `-query` (or `-in_pssm`, `-in_msa`), `-subject` or `-db`, `-out`
     /// (`Search::writing_to`) and the argv, with psiblast's `-phi_pattern` (`Inputs::phi_pattern`);
-    /// for a strategy's inputs those of `strategy_command`. The start of the call reads these
-    /// (`CallStart::new`): its `-logfile` check makes the one reading of them, which the call's
-    /// reader takes; `-query`, `-subject`, `-phi_pattern` and `-import_search_strategy` name what
-    /// the call holds in memory (`IN_MEMORY`), the other inputs the files and the database that
-    /// it reads.
+    /// for a strategy's inputs `strategy_words` with the search's `-out`. The start of the call
+    /// reads these (`CallStart::new`): its `-logfile` check makes the one reading of them, which
+    /// the call's reader takes; `-query`, `-subject`, `-phi_pattern` and `-import_search_strategy`
+    /// name what the call holds in memory (`IN_MEMORY`), the other inputs the files and the
+    /// database that it reads.
     pub(crate) fn words(&self, inputs: &Inputs<'_>) -> Vec<OsString> {
         if inputs.strategy.is_some() {
             return self.strategy_words(self.out.as_deref());
@@ -239,8 +238,8 @@ impl Search {
         // defaults; the search's `-out` is the only word of its own that they take.
         if let Some(strategy) = inputs.strategy {
             if self.out.is_some() {
-                // The parser checks the name of `-out` as for any search (`strategy_command`'s
-                // words with the search's `-out`).
+                // The parser checks the name of `-out` as for any search (`strategy_words` with
+                // the search's `-out`).
                 parse_words(self.program, words, target, checked)?;
             }
             return strategy.command(self);

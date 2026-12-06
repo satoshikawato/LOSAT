@@ -2964,18 +2964,18 @@ impl Drop for XRefusingHere {
 // Item X-wasmcell of line RG-X: a record that the allocator refused a block's room writes its
 // sinks' later entries over its own room (`XRecord::void_room`), so that the neighbour loops test
 // no refusal: no sink call, up to a row of `BLASTAA_SIZE` entries, panics or allocates (the
-// capacity stays the first block's, `X_SINK_MOST` entries), and `len` still counts every append
+// capacity stays the first block's, `X_RECORD_FIRST_FLOOR` entries), and `len` still counts every append
 // (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
 // `many` sets a length past the capacity), `void_room` allocating (the capacity grows), `void_room`
 // not adding the dropped entries to `before` (`len` falls), `new` without the floor (the first
 // block's room).
 #[test]
 fn a_refused_record_writes_over_its_own_room() {
-    let _refusing = XRefusingHere::new(4 * X_SINK_MOST + 1, false);
+    let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
     let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
     let mut record = XRecord::<64>::new(0);
     let room = record.last.capacity();
-    assert_eq!(room, X_SINK_MOST, "the first block's room");
+    assert_eq!(room, X_RECORD_FIRST_FLOOR, "the first block's room");
     record.many(0, &row[..X_SINK_MOST]);
     assert!(!record.refused);
     let mut made = X_SINK_MOST;
@@ -3044,7 +3044,7 @@ fn a_refused_record_stops_its_run() {
     let mut refused_late = worker(0);
     assert!(!refused_late.targets.refused);
     {
-        let _refusing = XRefusingHere::new(4 * X_SINK_MOST + 1, false);
+        let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
         let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
         let mut state = XRunAppendState::<64, X_COUNT_CHUNK>::new(
             &mut refused_late,

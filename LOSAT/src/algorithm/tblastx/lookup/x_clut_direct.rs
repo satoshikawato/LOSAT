@@ -2144,6 +2144,18 @@ const X_SINK_MOST: usize = if BLASTAA_SIZE > X_PAIR_GROUP {
     X_PAIR_GROUP
 };
 
+// No NCBI counterpart: memory only (line RG item X-wasmcell). The least room of a record's first
+// block: at least a sink call's (`X_SINK_MOST`, the room `void_room` writes over) and a power of
+// two, so that a record whose first room is 0 (a wasm build: the caller's count, not a mapped
+// block) grows 32, 64, 128, ... entries, dev's powers of two from 32 on (`XRecord::grow`), and not
+// 28, 56, 112, ... (0.875 to 1.75 times dev's capacity). Where the first room is not 0 (a 64-bit
+// glibc build maps a whole block) the floor changes nothing.
+const X_RECORD_FIRST_FLOOR: usize = X_SINK_MOST.next_power_of_two();
+const _: () = assert!(
+    X_RECORD_FIRST_FLOOR.is_power_of_two() && X_RECORD_FIRST_FLOOR >= X_SINK_MOST,
+    "the first block's floor is a power of two that holds a sink call"
+);
+
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
 /// its own allocation: the first is allocated for the entries its builder gives it (a whole block
@@ -2166,8 +2178,9 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     kept_blocks: Vec<Vec<u32>>,
     /// The entries of `full`.
     before: usize,
-    /// The allocator refused a block's room (`XRefused`): the appends after that are not recorded,
-    /// and the build ends out of memory (`XRunAppendState::record_offset`).
+    /// The allocator refused a block's room (`XRefused`): the record is void. Later appends are
+    /// written over its own room (`void_room`) and never read; its run stops
+    /// (`XRunAppendState::record_offset`, `finish`) and the build ends out of memory.
     refused: bool,
 }
 
@@ -2196,12 +2209,13 @@ thread_local! {
 }
 
 impl<const BLOCK: usize> XRecord<BLOCK> {
-    /// An empty record whose first block holds `first` entries (at most `BLOCK`, at least a sink
-    /// call's, `X_SINK_MOST`, the room `void_room` writes over) before it grows; `refused` where
-    /// the allocator refuses that block (its run then makes no appends, `record_offset`).
+    /// An empty record whose first block holds `first` entries (at most `BLOCK`, at least
+    /// `X_RECORD_FIRST_FLOOR`, a sink call's room `X_SINK_MOST` rounded up to a power of two)
+    /// before it grows; `refused` where the allocator refuses that block (its run then makes no
+    /// appends, `record_offset`).
     fn new(first: usize) -> Self {
         let mut last = Vec::new();
-        let room = first.min(BLOCK).max(X_SINK_MOST.min(BLOCK));
+        let room = first.min(BLOCK).max(X_RECORD_FIRST_FLOOR.min(BLOCK));
         let refused = x_try_reserve_exact(&mut last, room).is_err();
         Self {
             full: Vec::new(),
@@ -2307,9 +2321,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         self.before += self.last.len();
         self.last.clear();
         if self.last.capacity() < n {
-            // `new` gave the first block `X_SINK_MOST` entries and later blocks hold `BLOCK`: only a
-            // unit test's record of fewer entries per block (or a record refused when made, which
-            // makes no appends) is short of a sink call's room.
+            // `new` gave the first block `X_RECORD_FIRST_FLOOR` entries and later blocks hold
+            // `BLOCK`: only a unit test's record of fewer entries per block (or a record refused
+            // when made, which makes no appends) is short of a sink call's room.
             self.last.reserve_exact(n);
         }
     }

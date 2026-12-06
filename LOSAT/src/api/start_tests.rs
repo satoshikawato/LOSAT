@@ -1299,3 +1299,60 @@ fn a_run_reads_its_arguments_once() {
     }
     assert!(log.is_file());
 }
+
+// No NCBI counterpart: a library call holds its PHI-BLAST pattern (`Inputs::phi_pattern`) and its
+// strategy (`Inputs::strategy`) in memory, which its words name as the command line's files
+// (`Search::words`: `-phi_pattern phi_pattern`, `-import_search_strategy strategy`). The call's
+// `-logfile` check reads those names as no file of the run (`IN_MEMORY`, `Inputs::supplied`), and
+// the command line's check, of the same words, as files that its run reads (line WQA D40 review
+// r7, L2-r7).
+#[test]
+fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::report::log_inputs::{check_disk_logfile_with, Supplied};
+    use crate::report::run_files::OpenFiles;
+    use std::ffi::OsStr;
+    let (query, subject) = proteins();
+    let psiblast = validate(Program::Psiblast, &[]).unwrap();
+    let blastp = validate(Program::Blastp, &[]).unwrap();
+    let strategy_file = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strategy/import/ss/blastp.sub.ss"
+    ))
+    .unwrap();
+    let strategy = blastp.read_strategy(&strategy_file).unwrap();
+    let rows = [
+        (
+            &psiblast,
+            Inputs::new(&query, &subject).phi_pattern(b"PA   G-x-G\n"),
+            "phi_pattern",
+        ),
+        (&blastp, Inputs::strategy(&strategy), "strategy"),
+    ];
+    for (search, inputs, name) in rows {
+        let program = search.program().name();
+        let words = search.words(&inputs);
+        assert!(words.iter().any(|word| word == name), "{words:?}");
+        let start = ApplicationStart::of_process(program, &words);
+        let check = |supplied| {
+            check_disk_logfile_with(
+                program,
+                &words,
+                supplied,
+                &start,
+                &OpenFiles::disk(),
+                Some(OsStr::new(name)),
+            )
+        };
+        if let Err(reason) = check(inputs.supplied()) {
+            panic!("{program} -logfile {name}: the call's check refused: {reason}");
+        }
+        match check(Supplied::default()) {
+            Err(reason) => assert!(
+                reason.contains("that is also an input file read by this run"),
+                "{program} -logfile {name}: {reason}"
+            ),
+            Ok(_) => panic!("{program} -logfile {name}: the command line's check accepted"),
+        }
+    }
+}

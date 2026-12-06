@@ -13,6 +13,7 @@
 //! F2f), which NCBI reads after it has opened the file of `-logfile`; a library call's words name
 //! its inputs as the command line does, those that it holds in memory too (`Supplied`).
 
+use std::cell::LazyCell;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -315,7 +316,6 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(program) {
         return inputs;
     }
-    let read: Vec<OsString> = read.into_iter().map(OsStr::to_os_string).collect();
     let Some(reading) = program_reading(program, &read, files) else {
         return inputs;
     };
@@ -876,17 +876,25 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
 impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
-    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says. The
-    /// walk goes to `walked`, for the run (`Found::run_walk`).
+    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
+    /// `search_path` (made where a database is opened). The walk goes to `walked`, for the run
+    /// (`Found::run_walk`).
     fn reads_any(
         &self,
         candidates: &[PathBuf],
         db_use: DbUse,
-        search_path: &SearchPath,
+        search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
         walked: &mut Option<Found>,
     ) -> bool {
         let created: Vec<PathBuf> = candidates.iter().chain(&self.run_made).cloned().collect();
         let found = walked.insert(find(&self.dir, &self.dbtype, self.recursive, &created));
+        // The walk's list is read where the run reads a file of it: the alias files of
+        // `-remove_redundant_dbs`, the files of the databases that the run opens.
+        let db_use = db_use.walked();
+        let opens = db_use.opens_database();
+        if !self.remove_redundant && !opens {
+            return false;
+        }
         let walk = found.walk(self.remove_redundant, candidates);
         if walk
             .alias_reads
@@ -895,15 +903,15 @@ impl DirWalk {
         {
             return true;
         }
-        let db_use = db_use.walked();
-        walk.dbs.iter().any(|db| {
-            let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
-            let (files, _) =
-                database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
-            files
-                .iter()
-                .any(|file| matches_bytes_path(candidates, file))
-        })
+        opens
+            && walk.dbs.iter().any(|db| {
+                let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
+                let (files, _) =
+                    database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
+                files
+                    .iter()
+                    .any(|file| matches_bytes_path(candidates, file))
+            })
     }
 }
 
@@ -1296,8 +1304,12 @@ fn matches_any_input(
     {
         return false;
     }
-    let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
-    let search_path = SearchPath::from_environment(registry_blastdb.as_deref());
+    // Made where a file of a database is looked for along it: a walk whose run opens none of the
+    // databases it finds (`-list_outfmt %f`) reads no file there.
+    let search_path = LazyCell::new(|| {
+        let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
+        SearchPath::from_environment(registry_blastdb.as_deref())
+    });
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs
         .databases

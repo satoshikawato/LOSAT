@@ -87,7 +87,10 @@ impl Text {
     /// The text.
     fn get(self) -> &'static str {
         let at = usize::from(self.at);
-        &TEXT[at..at + usize::from(self.len)]
+        let bytes = &TEXT.as_bytes()[at..at + usize::from(self.len)];
+        // SAFETY: `TEXT` is ASCII (the assertion at its `include!`, evaluated when LOSAT
+        // compiles), so every span of its bytes is UTF-8.
+        unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
     /// Whether the text is `value`.
@@ -355,6 +358,14 @@ pub(crate) fn described(tool: &Tool) -> impl Iterator<Item = Described> {
 // constructor), `FILE_ARGUMENTS` those of every application after them (`AddDefaultFileArguments`:
 // `-logfile`, `-conffile`); the build script cites NCBI's lines.
 include!(concat!(env!("OUT_DIR"), "/ncbi_args.rs"));
+
+// No NCBI counterpart: the texts of NCBI's XML of the programs are ASCII, so each span of `TEXT`
+// (`Text::get`) is a text without a check of its ends; LOSAT does not compile with a `TEXT` that
+// is not ASCII.
+const _: () = assert!(
+    TEXT.is_ascii(),
+    "the texts of the argument tables are ASCII"
+);
 
 /// The argument descriptions of `program` (`PROGRAMS`), if LOSAT has its XML.
 pub(crate) fn arguments(program: &str) -> Option<Arguments> {
@@ -1048,7 +1059,7 @@ impl Reading {
 /// The reading of `tool`'s arguments `words` (the words that the application leaves to the
 /// reader, `ncbi_environment::preparse`) in the run's files `files`: [`read_in`] of the program's
 /// descriptions, its errors ordered by its usage.
-pub(crate) fn reading(tool: &Tool, words: &[OsString], files: &OpenFiles) -> Reading {
+pub(crate) fn reading<S: AsRef<OsStr>>(tool: &Tool, words: &[S], files: &OpenFiles) -> Reading {
     #[cfg(test)]
     READINGS.with(|readings| readings.set(readings.get() + 1));
     let mut pre_open = Vec::new();
@@ -1079,9 +1090,9 @@ pub(crate) fn readings() -> usize {
 // `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
 /// The [`reading`] of the arguments `words` of the run of `program` in its files `files`, if
 /// `program` is on NCBI's reader (`ncbi_app`'s programs and `cli::reader`'s, each with its `Tool`).
-pub(crate) fn program_reading(
+pub(crate) fn program_reading<S: AsRef<OsStr>>(
     program: &str,
-    words: &[OsString],
+    words: &[S],
     files: &OpenFiles,
 ) -> Option<Reading> {
     let tool = super::tool(program).or_else(|| crate::cli::reader::tool(program))?;
@@ -1113,10 +1124,10 @@ pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> 
 /// (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty `x.bgl` and the error that it
 /// requires `-gi_file_in`, probe G10 of row RG-D2a), goes to `pre_open` with its value, for
 /// [`Reading`]'s openings in the run's files `files`.
-fn read_in(
+fn read_in<S: AsRef<OsStr>>(
     arguments: Arguments,
     help: &str,
-    words: &[OsString],
+    words: &[S],
     files: &OpenFiles,
     pre_open: &mut Vec<(&'static str, OsString)>,
 ) -> Result<Args, ArgsError> {
@@ -1127,9 +1138,9 @@ fn read_in(
     let mut n_plain: Option<u32> = None;
     let mut at = 0;
     while at < words.len() {
-        let arg1 = words[at].as_os_str();
+        let arg1 = words[at].as_ref();
         let bytes = arg1.as_encoded_bytes();
-        let arg2 = words.get(at + 1);
+        let arg2 = words.get(at + 1).map(AsRef::as_ref);
         let mut name: &[u8] = b"";
         if n_plain.is_none() {
             if bytes == b"--" {
@@ -1319,7 +1330,7 @@ fn create_arg(
     arguments: Arguments,
     arg1: &OsStr,
     name: &[u8],
-    arg2: Option<&OsString>,
+    arg2: Option<&OsStr>,
 ) -> Result<Created, ArgsError> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:921-929
     // The lookup of `name` (`x_Find`) makes a `CArgDesc_NameOnly` of it, so a name that is no
@@ -1386,7 +1397,7 @@ fn create_arg(
         (value.to_os_string(), false)
     } else {
         match arg2 {
-            Some(value) => (value.clone(), true),
+            Some(value) => (value.to_os_string(), true),
             // Without `=` the word is the dash and the name, which is ASCII.
             None => {
                 let word = format!("-{name}");

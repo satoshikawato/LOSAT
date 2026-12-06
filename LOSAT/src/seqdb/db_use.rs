@@ -603,7 +603,7 @@ impl DbUse {
 
     /// Whether the run opens the database at all ([`DbUse::resolved`]): not with `blastdbcmd`'s
     /// discovery options or a blast_formatter `-outfmt` that the formatter refuses first.
-    pub(super) fn opens_database(self) -> bool {
+    pub(crate) fn opens_database(self) -> bool {
         self.resolved().opens
     }
 

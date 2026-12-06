@@ -205,7 +205,7 @@ impl CallStart {
         // (`Started::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
         let started = begin(program, &words, inputs.supplied(), diagnostics)?;
-        let command = search.command(inputs, &started.target, started.reading)?;
+        let command = search.command(inputs, words, &started.target, started.reading)?;
         let settings = started
             .settings
             .map_err(|reason| Error::Search(reason.into()))?;

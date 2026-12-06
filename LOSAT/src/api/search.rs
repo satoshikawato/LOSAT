@@ -219,22 +219,29 @@ impl Search {
     /// `-subject`, `-query_loc` excludes `-in_pssm` and `-in_msa`, `-msa_master_idx` needs
     /// `-in_msa`), so this can fail with the parser's message where `validate`, which knows no
     /// inputs, could not. A PSSM query is psiblast's and tblastn's only, an alignment query
-    /// psiblast's, and each a file (not `-`). The posts of an argument error go to `target`, the
-    /// call's `-logfile` target (`CallStart::new`), as the command line's go to its own, and the
-    /// reader takes `checked`, the reading that the start's `-logfile` check made of the same
-    /// words (`Search::words`), in place of a reading of its own (`None`: the start made none).
+    /// psiblast's, and each a file (not `-`). The reader reads `words`, the words of `inputs`
+    /// (`Search::words`) that the call's start read; the posts of an argument error go to
+    /// `target`, the call's `-logfile` target (`CallStart::new`), as the command line's go to its
+    /// own, and the reader takes `checked`, the reading that the start's `-logfile` check made of
+    /// `words`, in place of a reading of its own (`None`: the start made none).
     pub(crate) fn command(
         &self,
         inputs: Inputs<'_>,
+        words: Vec<OsString>,
         target: &DiagTarget,
         checked: Option<Reading>,
     ) -> Result<Commands, Error> {
+        debug_assert!(
+            words == self.words(&inputs),
+            "the words of the call's inputs"
+        );
         // A strategy's arguments are the import's (`Search::read_strategy`), set on the program's
         // defaults; the search's `-out` is the only word of its own that they take.
         if let Some(strategy) = inputs.strategy {
             if self.out.is_some() {
-                // The parser checks the name of `-out` as for any search.
-                self.strategy_command(self.out.as_deref(), target, checked)?;
+                // The parser checks the name of `-out` as for any search (`strategy_command`'s
+                // words with the search's `-out`).
+                parse_words(self.program, words, target, checked)?;
             }
             return strategy.command(self);
         }
@@ -285,17 +292,18 @@ impl Search {
                 .into(),
             ));
         }
-        let mut commands = parse(
-            self.program,
-            &self.argv,
-            self.words(&inputs),
-            target,
-            checked,
-        )?;
+        let mut commands = parse(self.program, &self.argv, words, target, checked)?;
         if let (Some(pattern), Commands::Psiblast(args)) = (inputs.phi_pattern, &mut commands) {
             args.phi_pattern_bytes = Some(pattern.into());
         }
         Ok(commands)
+    }
+
+    /// [`Search::command`] of the words of `inputs` (`Search::words`) of a call without a start:
+    /// the tests' parse of a call's inputs.
+    #[cfg(test)]
+    pub(crate) fn command_alone(&self, inputs: Inputs<'_>) -> Result<Commands, Error> {
+        self.command(inputs, self.words(&inputs), &DiagTarget::Stderr, None)
     }
 }
 

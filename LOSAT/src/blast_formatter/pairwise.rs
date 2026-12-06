@@ -2817,7 +2817,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         self.subject_read(s_idx, |read| match read {
             SubjectRead::Letters(letters) => push_letters(letters, 0, from, to, out),
             SubjectRead::Nucleotide(db, ordinal, ambiguity) => {
@@ -2841,7 +2841,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     /// subject's end, where NCBI's minus-strand read wraps and gives none
     /// (`row_letters::seq_string_range`); a row that lies in its sequence reads the same letters
     /// with it or without it.
-    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, _q_idx: usize, s_idx: u32) -> Option<u32> {
         self.subject_read(s_idx, |read| {
             u32::try_from(match read {
                 SubjectRead::Letters(letters) => letters.len(),
@@ -2856,7 +2856,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         out.extend_from_slice(&self.query_label);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         match self.sources[at] {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(

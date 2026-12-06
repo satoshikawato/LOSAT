@@ -282,9 +282,10 @@ pub struct ScopeResolution {
 /// whether the loader keeps it and what it builds (`x_GetOid`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GivenBuild {
-    /// Not read: the lookup gives no such sequence, or that sequence's header holds no parsed
-    /// Seq-ids (an ordinal header, `gnl|BL_ORD_ID|` of its own number, whose Bioseq NCBI's scope
-    /// does get) or cannot be read. The subject's refusal is the lookup's.
+    /// Not read: the lookup gives no such sequence, or that sequence's header cannot be read
+    /// (an ordinal header, `gnl|BL_ORD_ID|` of its own number, is read as its line, whose Bioseq
+    /// NCBI's scope gets: `common::database::bioseq_lines`, line RG-KB item 12i-b). The
+    /// subject's refusal is the lookup's.
     #[default]
     Unread,
     /// A Bioseq that NCBI's scope does not get for the Seq-align id, so its handle is null: the
@@ -5240,10 +5241,10 @@ impl ParsedSubject {
 
     /// Whether the lookup of the Seq-align id gives another database sequence first whose
     /// Bioseq NCBI's scope does not get for that id (`FoundInstead::Sequence`,
-    /// `GivenBuild::Null`, which `common::database` sets from that sequence's parsed Seq-ids, never
-    /// `GivenBuild::Unread`: `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i): the Bioseq handle
-    /// that the formatters get is empty, as with `scope_finds_none`. The organism report leaves
-    /// its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
+    /// `GivenBuild::Null`, which `common::database` sets from that sequence's definition lines,
+    /// never `GivenBuild::Unread`: `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i): the Bioseq
+    /// handle that the formatters get is empty, as with `scope_finds_none`. The organism report
+    /// leaves its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
     /// `Unknown` or the id's accession, a table with fields left from the row before, or stop,
     /// which LOSAT refuses (`fetched_with_scope`).
     pub fn scope_finds_none_of_other(&self) -> bool {

@@ -2520,11 +2520,9 @@ fn blast_formatter_standard_output_failure_aborts() {
             .write(true)
             .open("/dev/full")
             .unwrap();
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         for (what, stdout) in [
             ("/dev/full", Stdio::from(full)),
-            ("a closed pipe", Stdio::from(writer)),
+            ("a closed pipe", crate::closed_pipe::closed_pipe()),
         ] {
             // Out of the fixtures, where an abort may leave a core file.
             let output = command(binary, "blast_formatter", &case)
@@ -2677,11 +2675,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         match stdout {
             "piped" => run.stdout(Stdio::piped()),
             "full" => run.stdout(full()),
-            "closed" => {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
-                run.stdout(writer)
-            }
+            "closed" => run.stdout(crate::closed_pipe::closed_pipe()),
             other => panic!("{name}: standard output {other}"),
         };
         match stderr {

@@ -76,7 +76,7 @@ fn local_args(query: &Path, subject: &Path, out: &Path) -> TblastxArgs {
         taxdb_setting: None,
         first_query_ordinal: 0,
         one_query_batch: false,
-        scope_refusal: None,
+        batch_scope: None,
         matrix_file: None,
         command_line: None,
     }

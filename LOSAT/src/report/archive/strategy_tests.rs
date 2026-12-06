@@ -494,6 +494,106 @@ fn a_pssm_query_is_the_pssm_as_read() {
     }
 }
 
+/// A device whose every write fails (`/dev/full`).
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("No space left on device"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI BLAST+ 2.17.0, `tblastn -db tests/db_search/tslice -in_pssm
+// tests/fixtures/pssm/ps9_xml_dl_ovf.xml -export_search_strategy /dev/full`, with and without
+// `-outfmt 11` (line WQA item D48 probe rows t.full, t.full11): the read of the request's delay
+// buffer throws (an INTEGER past Int4) after 420 bytes of the request; the unwound stream's `Close`
+// fails to flush them and posts its chain at byte 420 (`ostream::DocumentEnd::Unwound`), and the
+// run ends with the read's exception, exit status 255, after those posts, which the BLAST archive
+// saves as one message each.
+/// The posts of the write of a request that NCBI's stream threw in wait for the run's end
+/// (`State::thrown_posts`), which writes them before the run's error, to the run's diagnostics and
+/// archive; no batch start comes for them (where they waited for one, the run ended with LOSAT's
+/// internal error, exit status 1).
+#[test]
+fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() {
+    let pssm = crate::blastinput::pssm_text::read_pssm_xml(
+        &std::fs::read(format!(
+            "{}/tests/fixtures/pssm/ps9_xml_dl_ovf.xml",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap(),
+    )
+    .result
+    .unwrap();
+    let mut chain = Vec::new();
+    let mut messages = Vec::new();
+    for line in crate::report::ostream::close_failure_posts("tblastn", 420) {
+        let mut post = Vec::new();
+        crate::report::ostream::post_strategy_error(&mut post, None, &line).unwrap();
+        messages.push((ERROR, crate::report::diag_log::sanitize(&post)));
+        chain.extend_from_slice(&post);
+    }
+    for archived in [false, true] {
+        let handle = ArchiveHandle::new(
+            crate::report::archive::ArchiveEncoding::Text,
+            ArchiveRequest {
+                program: "tblastn",
+                application: "tblastn",
+                service: "psi",
+                algorithm: Vec::new(),
+                database: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        );
+        let export = StrategyExport::new(
+            Box::new(StrategyStream::new(Box::new(Full), "tblastn")),
+            &OptionInputs::new(
+                crate::report::archive::options::RequestKind::PsiTblastn,
+                "tblastn",
+            ),
+            Some(b"tests/db_search/tslice"),
+            handle.options().clone(),
+        );
+        let request = RequestInputs {
+            queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        };
+        let thrown = export.write_request(0..1, &request).unwrap_err();
+        let mut diagnostics = Vec::new();
+        let ended = end_run(
+            Some(&export),
+            &mut diagnostics,
+            archived.then_some(&handle),
+            Err(thrown),
+        )
+        .unwrap_err();
+        let native = crate::cli::NativeError::caught(&ended).expect("NCBI's error");
+        assert_eq!(native.exit, 255, "{ended}");
+        assert!(
+            String::from_utf8_lossy(&native.message).contains("number overflow in line 6"),
+            "{ended}"
+        );
+        assert_eq!(
+            String::from_utf8(diagnostics).unwrap(),
+            String::from_utf8(chain.clone()).unwrap(),
+            "archived {archived}"
+        );
+        let saved = if archived {
+            messages.clone()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(handle.take_messages(), saved);
+    }
+}
+
 /// `-` is NCBI's `cout` (`StrategyTarget::StandardOutput`, no refusal; LOSAT Web's `-` is refused at
 /// `check_report_stream` / `write_with`); a file (including the same path as `-out`) is created
 /// (emptied) with no refusal; a path that cannot be created is NCBI's argument error.

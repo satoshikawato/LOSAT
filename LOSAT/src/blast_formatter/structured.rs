@@ -26,9 +26,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, set_titles, shown_of, BioseqKey,
-    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
+    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs, ScopeInputs,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -96,7 +96,7 @@ fn refused(what: &str) -> anyhow::Error {
 /// query's first id, as ids `lcl|x` and `gb|AB000011.1|`): NCBI's report takes no query there and
 /// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), or with a `-db` archive exits 255 at 13 and 14 and at
 /// 15 and 16 writes an error and the other results only, so the report has no result to copy
-/// (PD-LOSAT-NCBI-DEFECTS 1.157, rule 3; rows `l2q_p5n_*`). Asked for object 1 before the prolog
+/// (PD-LOSAT-NCBI-DEFECTS #1958, rule 3; rows `l2q_p5n_*`). Asked for object 1 before the prolog
 /// (`Document::open`) and for each object before its first byte (`Document::object`).
 fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
     shown
@@ -105,18 +105,6 @@ fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
             s.ok_or_else(|| refused("a query Bioseq whose best Seq-id is no query's first Seq-id"))
         })
         .collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
-/// The checks of an object's queries before its report (`Document::object`), object 1's also
-/// before the prolog (`Document::open`): the archive's queries (`check_queries`); a title on the
-/// queries' Bioseq-set is refused.
-fn check_object_queries(queries: &Queries) -> Result<()> {
-    check_queries(queries)?;
-    if set_titles(queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
-    }
-    Ok(())
 }
 
 /// The Bioseq of a query that is a subject (`SubjectSource::Query`): NCBI's scope finds a query
@@ -579,9 +567,9 @@ impl Document {
         // Check object 1's queries before `PrintProlog` so that their errors leave no partial
         // prolog on stdout: `check_queries` (NCBI's errors of a location other than a whole
         // sequence or an interval and of a PSSM without one query; a Bioseq without an id,
-        // refused) and a title on the queries' Bioseq-set (refused).
+        // refused).
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
-        check_object_queries(args.queries)?;
+        check_queries(args.queries)?;
         // A result of object 1 that shows no query (`shown_or_refused`), before the prolog: its
         // queries are the request's Bioseqs (no earlier object's scope resolves them), kept for
         // object 1's `object`.
@@ -763,7 +751,8 @@ impl Document {
         } = args;
         // Object 1's shown queries (`open`), taken first so that no later object reads them.
         let obj1_shown = self.obj1_shown.take();
-        check_object_queries(request_queries)?;
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
+        check_queries(request_queries)?;
         // RPS-BLAST search statistics can set `matrix_name` for this and later objects.
         if let Some(matrix) = results.search_stats(service).matrix {
             self.head.update_matrix(&matrix);

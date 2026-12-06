@@ -397,12 +397,13 @@ const WRITE_FAILURE_ROWS: [&str; 8] = [
 /// query Bioseq-set holds more Bioseqs than top-level entries, where the masks name no more
 /// queries than the top-level entries: `in/nest_db.asn` (the two queries of `in/db.asn`, no
 /// masks, in one `set { seq-set { .. } }`, its one top-level entry) and `in/nest_mask_n.asn` (the
-/// two queries of `in/mask_n.asn`, only the first masked, in one set). NCBI BLAST+ 2.17.0 crashes
+/// two queries of `in/mask_n.asn`, only the first masked, in one set), and `in/nest_title_db.asn` (the
+/// queries of `in/nest_db.asn` in a set with a title, which no report reads). NCBI BLAST+ 2.17.0 crashes
 /// on each (SIGSEGV, exit status 139: the row's own freeze); LOSAT writes the result of the flat
 /// archive (at `-outfmt 17`, with the nested archive's name in the `@PG` `CL:` tag). Each entry:
 /// the row and its flat row (the same words with the flat archive), whose bytes LOSAT writes
 /// (`expected`; `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`).
-const NESTED_QUERY_ROWS: [(&str, &str); 40] = [
+const NESTED_QUERY_ROWS: [(&str, &str); 42] = [
     ("nest_pw_default_db", "pw_default_db"),
     ("nest_qa1_db", "qa1_db"),
     ("nest_qa2_db", "qa2_db"),
@@ -443,6 +444,8 @@ const NESTED_QUERY_ROWS: [(&str, &str); 40] = [
     ("nest_of17_mask_n", "of17_mask_n"),
     ("nest_of18_mask_n", "of18_mask_n"),
     ("nest_of20_mask_n", "of20_mask_n"),
+    ("nest_title_pw_db", "pw_default_db"),
+    ("nest_title_of6_db", "of6_db"),
 ];
 
 /// The entry of `NESTED_QUERY_ROWS` for the row `name` of `program`.
@@ -1875,13 +1878,21 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
             .collect()
     };
     // Each nested archive is its flat archive with the flat one's two top-level entries (its two
-    // queries, `seq { .. }`) in one `set { seq-set { .. } }`: one top-level entry, two Bioseqs.
+    // queries, `seq { .. }`) in one `set { seq-set { .. } }` (in `in/nest_title_db.asn`, a set
+    // with the title "query pair"): one top-level entry, two Bioseqs. Each entry: the nested
+    // archive, its flat archive and the descriptors of the set (white space removed).
+    let shapes = [
+        ("in/nest_db.asn", "in/db.asn", ""),
+        (
+            "in/nest_title_db.asn",
+            "in/db.asn",
+            "descr{title\"querypair\"},",
+        ),
+        ("in/nest_mask_n.asn", "in/mask_n.asn", ""),
+        ("in/nest_mask_n2.asn", "in/mask_n2.asn", ""),
+    ];
     let mut masks = Vec::new();
-    for (nested, flat) in [
-        ("in/nest_db.asn", "in/db.asn"),
-        ("in/nest_mask_n.asn", "in/mask_n.asn"),
-        ("in/nest_mask_n2.asn", "in/mask_n2.asn"),
-    ] {
+    for (nested, flat, descr) in shapes {
         let (nested_text, flat_text) = (squeezed(nested), squeezed(flat));
         let (at, entries) = query_entries(&flat_text);
         assert!(
@@ -1889,7 +1900,7 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
             "{flat}: {entries:?}"
         );
         let wrapped = format!(
-            "{}set{{seq-set{{{}}}}}{}",
+            "{}set{{{descr}seq-set{{{}}}}}{}",
             &flat_text[..at.start],
             &flat_text[at.clone()],
             &flat_text[at.end..]
@@ -1904,7 +1915,7 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
     // `in/db.asn` has no masks (0 <= 1) and `in/mask_n.asn` masks only one query (1 <= 1), both
     // within exception 41; the masks of `in/mask_n2.asn` name its two queries (2 > 1), more than
     // the one top-level entry of `in/nest_mask_n2.asn`.
-    assert_eq!(masks, [0, 1, 2]);
+    assert_eq!(masks, [0, 0, 1, 2]);
     let rows = cases(program);
     let row = |name: &str| rows.iter().find(|case| case.name == name).expect(name);
     // The words of `case` without its archive, and the archive.
@@ -1922,8 +1933,12 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
     for &(name, flat) in NESTED_QUERY_ROWS.iter().chain(&NESTED_MASKED_ROWS) {
         let ((words, file), (flat_words, flat_file)) = (archive(row(name)), archive(row(flat)));
         assert_eq!(words, flat_words, "{name}");
-        let nested_file = format!("in/nest_{}", flat_file.strip_prefix("in/").unwrap());
-        assert_eq!(file, nested_file, "{name}");
+        assert!(
+            shapes
+                .iter()
+                .any(|&(nested, flat, _)| (nested, flat) == (file.as_str(), flat_file.as_str())),
+            "{name}: {file} is not {flat_file} nested"
+        );
         // NCBI's own run: its crash before it writes a byte (an `-out` file that it opened stays
         // empty).
         let ncbi = |extension: &str| {

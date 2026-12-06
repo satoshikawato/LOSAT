@@ -2317,6 +2317,16 @@ pw0_d43_gmix_ok_sh1	-archive in/d43_gmix_ok.asn -sorthits 1
 pw0_d43_gmix_ok_sp1	-archive in/d43_gmix_ok.asn -sorthsps 1
 pw0_d43_gmix_brk_sh1	-archive in/d43_gmix_brk.asn -sorthits 1
 pw0_d43_gmix_brk_sp1	-archive in/d43_gmix_brk.asn -sorthsps 1
+# Rows from pw0_d43_cov1000_sh1 on (line WQA item D43, review r6a's M1, ad-WQA-46, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (the pw0_ rows). Inputs by web-qa-20261119/fix-d43/y3/mk_y3.py: in/d43n_hspnum_only.asn with one `seq_percent_coverage` or `seq_percent_identity` score added to Subject_3's first Seq-align, whose row the -sorthits table takes from its `seq_` scores. NCBI writes a cover of at most 4 characters (1000, -999) and an identity of at most 9 characters as `(int)(0.5 + value)` (-1e8 shows -99999999, 2147483647 shows 99). A wider one (a cover of 10000 or -1000; an identity of -100000001, or outside `int`: 3e9 and NaN, which NCBI's build shows as -2147483648) pads its column with spaces without end (CAlignFormatUtil::AddSpace of a negative size_t): the rows refused_d43_* are LOSAT's refusal by name (REFUSED_ROWS, rule 3) and have no NCBI record, NCBI's run having no end (one run of each, cut at 200000 bytes, in web-qa-20261119/fix-d43/y3/).
+pw0_d43_cov1000_sh1	-archive in/d43_cov1000.asn -sorthits 1
+pw0_d43_covm999_sh1	-archive in/d43_covm999.asn -sorthits 1
+pw0_d43_idm1e8_sh1	-archive in/d43_idm1e8.asn -sorthits 1
+pw0_d43_id2147483647_sh1	-archive in/d43_id2147483647.asn -sorthits 1
+refused_d43_cov10000_sh1	-archive in/d43_cov10000.asn -sorthits 1
+refused_d43_covm1000_sh1	-archive in/d43_covm1000.asn -sorthits 1
+refused_d43_idm100000001_sh1	-archive in/d43_idm100000001.asn -sorthits 1
+refused_d43_id3e9_sh1	-archive in/d43_id3e9.asn -sorthits 1
+refused_d43_idnan_sh1	-archive in/d43_idnan.asn -sorthits 1
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

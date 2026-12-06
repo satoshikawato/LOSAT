@@ -813,16 +813,125 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
     };
     let error = table(&[0, 1], true, columns).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-    assert_eq!(error.to_string(), TotalScoreRefusal.to_string());
-    assert!(is_total_score_refusal(&error.into()));
-    assert!(!is_total_score_refusal(
+    assert_eq!(error.to_string(), SortColumnRefusal::Total.to_string());
+    assert!(is_sort_column_refusal(&error.into()));
+    assert!(!is_sort_column_refusal(
         &io::Error::new(io::ErrorKind::Unsupported, "other").into()
     ));
-    assert!(!is_total_score_refusal(&anyhow::anyhow!("other")));
+    assert!(!is_sort_column_refusal(&anyhow::anyhow!("other")));
     assert!(table(&[0, 1], true, None).is_ok());
     // Not the last subject of the list, or an earlier total as wide: written.
     assert!(table(&[0, 1], false, columns).is_ok());
     assert!(table(&[1, 1], true, columns).is_ok());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973: a
+// row from a Seq-align's `seq_` scores (blast_formatter) whose cover has more than 4 characters,
+// or whose shown identity `(int)(0.5 + percent_identity)` more than 9 or none defined (outside
+// `int`, NaN), pads its column with a negative `size_t`: refused before the header, as a last
+// total above 99999 bits, which comes first in the row (fix-d43/probe-r6a, line WQA D43 M1).
+#[test]
+fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let a = tblastx_hit(1);
+    let mut b = a.clone();
+    b.hit.s_idx = 1;
+    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+        [(0, vec![&a]), (1, vec![&b])].into_iter().collect();
+    let titles: std::collections::HashMap<u32, Vec<u8>> =
+        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+            .into_iter()
+            .collect();
+    // Subject 1's first HSP (index 1) gives its row.
+    let first: std::collections::HashMap<u32, Vec<usize>> =
+        [(0, vec![0]), (1, vec![1])].into_iter().collect();
+    let table = |values: TableValues, columns: bool| {
+        let given = [(1, values)];
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            &[0, 1],
+            true,
+            &hits,
+            GivenRows::of(&given, &first),
+            &titles,
+            &[],
+            &[],
+            false,
+            true,
+            columns.then_some(SortColumns {
+                query_length: 300,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    let row = |percent_coverage: i64, percent_identity: f64| TableValues {
+        hsp_num: 1,
+        evalue: 1e-5,
+        bit_score: 50.0,
+        total_bit_score: 50.0,
+        percent_coverage,
+        percent_identity,
+        sum_n: -1,
+    };
+    let refused = |values: TableValues| {
+        let error = table(values, true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(is_sort_column_refusal(&error.into()));
+        error.to_string()
+    };
+    // The widest that NCBI writes: 4 characters of cover, 9 of identity (-99999999, from
+    // -100000000), 99 for every identity above 100 in `int`.
+    for (cover, identity, shown) in [
+        (9999, 50.0, "50"),
+        (-999, -100_000_000.0, "-99999999"),
+        (1000, 2_147_483_647.0, "99"),
+    ] {
+        let text = table(row(cover, identity), true).unwrap();
+        let line = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some("s1"))
+            .unwrap();
+        assert!(line.contains(&format!("  {cover}%  ")), "{text}");
+        assert!(line.contains(&format!("  {shown}%")), "{text}");
+    }
+    let tail = ", where NCBI BLAST+ 2.17.0 writes spaces without end (CAlignFormatUtil::AddSpace \
+                of a negative size); run without -sorthits";
+    for cover in [10000, -1000] {
+        assert_eq!(
+            refused(row(cover, 50.0)),
+            format!(
+                "-sorthits: the query cover of a subject of the description table is wider than \
+                 its column (seq_percent_coverage {cover} of the BLAST archive: more than 4 \
+                 characters){tail}"
+            )
+        );
+    }
+    for identity in [-100_000_001.0, 2_147_483_647.5, 3e9, f64::NAN] {
+        assert_eq!(
+            refused(row(50, identity)),
+            format!(
+                "-sorthits: the max identity of a subject of the description table is wider than \
+                 its column (seq_percent_identity {identity} of the BLAST archive: more than 9 \
+                 characters as an int){tail}"
+            )
+        );
+    }
+    // The cover comes before the identity in the row, the last row's total before both.
+    assert!(refused(row(10000, 3e9)).starts_with("-sorthits: the query cover "));
+    let mut wide = row(10000, 3e9);
+    wide.total_bit_score = 100_000.0;
+    assert_eq!(refused(wide), SortColumnRefusal::Total.to_string());
+    // Without -sorthits no column of either is written.
+    assert!(table(row(10000, 3e9), false).is_ok());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4259,4299-4302: BLASTX's row

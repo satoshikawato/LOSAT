@@ -4792,7 +4792,8 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
 // A subject of `given` (its first HSP, after the sorts, is an archive's Seq-align with a
 // `seq_hspnum` other than 0) shows the values of its `seq_` scores instead, -1 where it has none
-// (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1).
+// (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1). With `-sorthits` a cover or an
+// identity of those values wider than its column is refused (`SortColumnValues::given`).
 #[allow(clippy::too_many_arguments)]
 fn write_description_table<W: Write>(
     writer: &mut W,
@@ -4837,8 +4838,11 @@ fn write_description_table<W: Write>(
     if described.is_empty() {
         return writeln!(writer);
     }
-    // A row: the subject, its bits and E-value, its total, its `sum_n` and its columns.
-    let rows: Vec<(u32, (f64, f64), f64, i64, Option<SortColumnValues>)> = described
+    // A row: the subject, its bits and E-value, its total, its `sum_n` and its columns, or the
+    // refusal of a given row's column that NCBI cannot write (`SortColumnValues::given`; returned
+    // below, before the header, in the order of NCBI's writes).
+    type Columns = Option<Result<SortColumnValues, SortColumnRefusal>>;
+    let rows: Vec<(u32, (f64, f64), f64, i64, Columns)> = described
         .iter()
         .filter_map(|s_idx| {
             let hits = subject_hits.get(s_idx)?;
@@ -4860,7 +4864,7 @@ fn write_description_table<W: Write>(
                 hits.iter()
                     .fold(0.0, |total, hit| total + hit.hit.bit_score),
                 i64::from(sum_n),
-                columns.map(|columns| SortColumnValues::of(hits, best, columns)),
+                columns.map(|columns| Ok(SortColumnValues::of(hits, best, columns))),
             ))
         })
         .collect();
@@ -4869,7 +4873,7 @@ fn write_description_table<W: Write>(
     let mut max_evalue = "Value".len();
     let mut max_total = "Total".len();
     let mut max_sum_n = 1;
-    for (index, (_, (bits, evalue), total, sum_n, _)) in rows.iter().enumerate() {
+    for (index, (_, (bits, evalue), total, sum_n, values)) in rows.iter().enumerate() {
         max_score = max_score.max(format_bitscore_ncbi(*bits).len());
         max_evalue = max_evalue.max(format_evalue_ncbi(*evalue).len());
         max_sum_n = max_sum_n.max(sum_n.to_string().len());
@@ -4884,11 +4888,17 @@ fn write_description_table<W: Write>(
                 // writes spaces without end. No valid report exists to match, so the run stops
                 // with an error (an NCBI failure is an explicit rejection, AGENTS.md rule 3).
                 if columns.is_some() {
-                    return Err(TotalScoreRefusal::error());
+                    return Err(SortColumnRefusal::Total.error());
                 }
             }
         } else {
             max_total = max_total.max(total_len);
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973
+        // A given row's cover or identity wider than its column, written after the row's total:
+        // refused as the total above.
+        if let Some(Err(refusal)) = values {
+            return Err(refusal.error());
         }
     }
     write_spaces(writer, 70)?;
@@ -4944,7 +4954,8 @@ fn write_description_table<W: Write>(
             &mut *place,
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-956
-        if let Some(values) = values {
+        // (A row's `Err` returned before the header.)
+        if let Some(Ok(values)) = values {
             write!(
                 writer,
                 "   {:<max_total$}",
@@ -4959,7 +4970,7 @@ fn write_description_table<W: Write>(
             write!(writer, "  {sum_n:<max_sum_n$}")?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-974
-        if let Some(values) = values {
+        if let Some(Ok(values)) = values {
             let identity = values.percent_identity.to_string();
             write!(writer, "  {identity}%")?;
             write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
@@ -4969,40 +4980,65 @@ fn write_description_table<W: Write>(
     writeln!(writer)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-944
-/// LOSAT's refusal of a `-sorthits` description table whose last row's total score is wider than
-/// its column (`write_description_table`), where NCBI BLAST+ writes spaces without end: no
-/// error of NCBI's, so no program reports it as NCBI's "BLAST failed to write output". It
-/// travels as the `io::Error` of the report's writes (`TotalScoreRefusal::error`), and a
-/// program that turns its report's write errors into NCBI's passes it on unchanged
-/// (`is_total_score_refusal`, BLASTX's `report_error`), so every program stops with this text
-/// and exit status 1.
-#[derive(Debug)]
-pub(crate) struct TotalScoreRefusal;
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-954,966-973
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:932-938
+/// LOSAT's refusal of a `-sorthits` description table with a value wider than its column
+/// (`write_description_table`), where NCBI BLAST+ pads the column with spaces less the value's
+/// width, a `size_t` below 0, and writes spaces without end: no error of NCBI's, so no program
+/// reports it as NCBI's "BLAST failed to write output". It travels as the `io::Error` of the
+/// report's writes (`SortColumnRefusal::error`), and a program that turns its report's write
+/// errors into NCBI's passes it on unchanged (`is_sort_column_refusal`, BLASTX's
+/// `report_error`), so every program stops with this text and exit status 1.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SortColumnRefusal {
+    /// The last row's total score, above 99999 bits (`%5.3le`; showdefline.cpp:940-944).
+    Total,
+    /// A given row's `seq_percent_coverage` of more than 4 characters, which with its `%` is
+    /// wider than `kQueryCov_size` (5; showdefline.cpp:947-954).
+    QueryCover(i64),
+    /// A given row's `seq_percent_identity` whose shown value, `(int)(0.5 + percent_identity)`,
+    /// has more than the 9 characters of `m_MaxPercentIdentityLen` ("Max ident"): at or below
+    /// -100000000, or outside `int`, where the C++ cast has no defined value (x86-64: `INT_MIN`,
+    /// 11 characters), NaN too (showdefline.cpp:966-973).
+    MaxIdent(f64),
+}
 
-impl TotalScoreRefusal {
+impl SortColumnRefusal {
     /// The refusal as the error of the report's writes.
-    pub(crate) fn error() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, TotalScoreRefusal)
+    pub(crate) fn error(self) -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, self)
     }
 }
 
-impl std::fmt::Display for TotalScoreRefusal {
+impl std::fmt::Display for SortColumnRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Total => f.write_str(
+                "-sorthits: the total score of the description table's last subject is wider than its column (more than 99999 bits)",
+            )?,
+            Self::QueryCover(value) => write!(
+                f,
+                "-sorthits: the query cover of a subject of the description table is wider than its column (seq_percent_coverage {value} of the BLAST archive: more than 4 characters)"
+            )?,
+            Self::MaxIdent(value) => write!(
+                f,
+                "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more than 9 characters as an int)"
+            )?,
+        }
         f.write_str(
-            "-sorthits: the total score of the description table's last subject is wider than its column (more than 99999 bits), where NCBI BLAST+ 2.17.0 writes spaces without end (CAlignFormatUtil::AddSpace of a negative size); run without -sorthits",
+            ", where NCBI BLAST+ 2.17.0 writes spaces without end (CAlignFormatUtil::AddSpace of a negative size); run without -sorthits",
         )
     }
 }
 
-impl std::error::Error for TotalScoreRefusal {}
+impl std::error::Error for SortColumnRefusal {}
 
-/// Whether `error` is the report's `TotalScoreRefusal` (an `io::Error` that holds it).
-pub(crate) fn is_total_score_refusal(error: &anyhow::Error) -> bool {
+/// Whether `error` is the report's `SortColumnRefusal` (an `io::Error` that holds it).
+pub(crate) fn is_sort_column_refusal(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<io::Error>()
         .and_then(io::Error::get_ref)
-        .is_some_and(|inner| inner.is::<TotalScoreRefusal>())
+        .is_some_and(|inner| inner.is::<SortColumnRefusal>())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
@@ -5061,17 +5097,32 @@ struct SortColumnValues {
 
 impl SortColumnValues {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539,966-970
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,971-973
     /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
-    /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`.
-    fn given(values: &super::serial::seqalign_read::TableValues) -> Self {
-        let mut percent_identity = (0.5 + values.percent_identity) as i64;
+    /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
+    /// or the refusal of the first that is wider than its column (`SortColumnRefusal`; the cover
+    /// is written first). The shown identity, `(int)(0.5 + percent_identity)`, is 99 above 100;
+    /// it is wider than its 9 characters at or below -100000000, and outside `int` (from
+    /// 2147483648 on, NaN) the C++ cast has no defined value.
+    fn given(
+        values: &super::serial::seqalign_read::TableValues,
+    ) -> Result<Self, SortColumnRefusal> {
+        // At most 4 characters.
+        if !(-999..=9999).contains(&values.percent_coverage) {
+            return Err(SortColumnRefusal::QueryCover(values.percent_coverage));
+        }
+        let shown = 0.5 + values.percent_identity;
+        if !(-100_000_000.0 < shown && shown < 2_147_483_648.0) {
+            return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
+        }
+        let mut percent_identity = shown as i64;
         if percent_identity > 100 {
             percent_identity = percent_identity.min(99);
         }
-        Self {
+        Ok(Self {
             percent_coverage: values.percent_coverage,
             percent_identity,
-        }
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306

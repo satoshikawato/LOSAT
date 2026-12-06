@@ -610,7 +610,7 @@ const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
 /// message in `refused/<name>.err` (exit status 1; standard output: `refused/<name>.out`, else
 /// none), and a row of `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes
-/// of that row stay in `ncbi/` as that record.
+/// of that row stay in `ncbi/` as that record (none where NCBI's run has no end, `WITHOUT_END`).
 fn expected_row(program: &str, name: &str) -> Streams {
     let refused_file = |extension: &str| {
         fs::read(
@@ -780,8 +780,13 @@ struct RefusedRow {
     losat_err: &'static str,
 }
 
+/// The `ncbi_status` of a row whose NCBI run has no end (`-sorthits` columns that NCBI pads with
+/// spaces without end, `SortColumn`): no record of it is frozen in `ncbi/` (one run of each, cut,
+/// is the line's evidence), so the row shows LOSAT's message alone, with nothing before it.
+const WITHOUT_END: i32 = -1;
+
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 90] = [
+const REFUSED_ROWS: [RefusedRow; 95] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1576,6 +1581,48 @@ const REFUSED_ROWS: [RefusedRow; 90] = [
         ncbi_err: "",
         losat_err: "GetMasks: a mask of a query after the last",
     },
+    // A `-sorthits` row from `seq_` scores whose cover or identity is wider than its column
+    // (line WQA D43, review r6a M1): NCBI writes spaces without end, so no record of its run.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_cov10000_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the query cover of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_covm1000_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the query cover of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_idm100000001_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_id3e9_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_idnan_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -1588,8 +1635,9 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 
 impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
-    /// kind (blast_formatter's `refusals::Refusal::reason`, and the database reader's refusal of
-    /// a sequence header, `ParsedHeader`), which no message of another kind has.
+    /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
+    /// sequence header, `ParsedHeader`, and the report's `SortColumnRefusal`), which no message of
+    /// another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             "Database" => (
@@ -1619,6 +1667,10 @@ impl RefusedRow {
                  locations (seq-loc-list), ",
                 " is not supported by LOSAT's ",
             ),
+            "SortColumn" => (
+                "-sorthits: the ",
+                ", where NCBI BLAST+ 2.17.0 writes spaces without end",
+            ),
             "Undecided" => (
                 "a BLAST archive on which NCBI BLAST+ has no defined result (",
                 ") is not supported by LOSAT's ",
@@ -1631,17 +1683,10 @@ impl RefusedRow {
     /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
     /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal:
     /// LOSAT's message is from its line of `Error: ` on, and the lines before it are the first
-    /// lines of NCBI's standard error, those NCBI writes before the refusal's place.
+    /// lines of NCBI's standard error, those NCBI writes before the refusal's place. A row whose
+    /// NCBI run has no end (`WITHOUT_END`) has no record: its message has nothing before it.
     fn fits(&self, dir: &Path, out: &[u8], err: &[u8]) -> bool {
-        let ncbi = |extension: &str| {
-            fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
-        };
-        let status: i32 = String::from_utf8(ncbi("rc"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
+        let record = |extension: &str| dir.join("ncbi").join(format!("{}.{extension}", self.name));
         let err = String::from_utf8_lossy(err);
         let (start, words) = self.kind_words();
         let at = match err.starts_with("Error: ") {
@@ -1651,14 +1696,29 @@ impl RefusedRow {
         let Some((before, message)) = at.map(|at| err.split_at(at)) else {
             return false;
         };
+        let message_fits = message
+            .strip_prefix("Error: ")
+            .is_some_and(|text| text.starts_with(start) && text.contains(words))
+            && message.contains(self.losat_err);
+        if self.ncbi_status == WITHOUT_END {
+            return message_fits
+                && before.is_empty()
+                && ["out", "err", "rc"]
+                    .iter()
+                    .all(|extension| !record(extension).exists());
+        }
+        let ncbi = |extension: &str| fs::read(record(extension)).unwrap();
+        let status: i32 = String::from_utf8(ncbi("rc"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         status == self.ncbi_status
             && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
             && ncbi_err.starts_with(before)
-            && message
-                .strip_prefix("Error: ")
-                .is_some_and(|text| text.starts_with(start) && text.contains(words))
-            && message.contains(self.losat_err)
+            && message_fits
     }
 }
 

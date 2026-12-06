@@ -2528,7 +2528,7 @@ fn epilog_held_loads(
         ..Default::default()
     };
     let loads = database.held_loads((0, None), 0, (held.run, &call));
-    database.check_held_in(&call.held_in, &loads, None)?;
+    database.check_held_in(&call.held_in, &loads, None, None)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure))
 }

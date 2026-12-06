@@ -285,13 +285,30 @@ impl BlastpDatabase {
     /// `Hit`s were made before this walk (deltablast's domain section, whose report's `-db` `Hit`s
     /// the batch's `-db` calls made first): a carried `Hit` whose load throws here fails NCBI's
     /// report before them, so that NCBI loads none of them, which LOSAT refuses.
+    /// Returns, where `making` is given (a call's walk), the records that the loads give the
+    /// `Hit`s whose answer where the report is made gives another record than the one that the
+    /// call of their report wrote (`made_record`, the one producer of a carried `Hit`'s record).
     pub(super) fn check_held_in(
         &self,
         held_in: &[crate::report::db_subject::HeldHit],
         loads: &HitLoads,
         others_made: Option<&str>,
-    ) -> Result<()> {
+        making: Option<&HeldMaking<'_>>,
+    ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
+        use crate::algorithm::blastp::held_report::HeldRecord;
         use crate::report::db_subject::HeldHitCheck;
+        let holders = making.map(|making| {
+            shared::ShownHolders::new(
+                self.seqdb(),
+                (
+                    crate::blastinput::app::Program::Blastp,
+                    Some(making.writers),
+                ),
+                self.program,
+                shared::PrefetchLookups::unknown(&self.taxdb),
+            )
+        });
+        let mut records = Vec::new();
         for made in loads.made() {
             if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
                 anyhow::bail!(
@@ -328,9 +345,110 @@ impl BlastpDatabase {
                         .fetched(true, load)
                         .map_err(|reason| refused(&reason))?,
                 }
+                let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
+                    HeldRecord::Holder(holder, line)
+                });
+                let record = HeldRecord::written(load);
+                if let (Some(making), Some(holders), Some(subject), None) =
+                    (making, &holders, &hit.subject, made.thrown)
+                {
+                    if record != kept {
+                        records.push(self.made_record(
+                            (made.at, place, (hit.ordinal, subject)),
+                            (loads, record),
+                            (making, holders),
+                        )?);
+                    }
+                }
             }
         }
-        Ok(())
+        Ok(records)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
+    /// The record that the load of the `Hit` at place `place` of those that the calls before handed
+    /// on (the subject `ordinal` with the record `subject`) gives where the call makes its report at
+    /// the arrival of report `at`, `record`: a holder's (`shared::ShownHolders::shown_holder` of the
+    /// `Hit`'s reads, `HeldKey::Carried`) or the subject's own, checked as the call's own subjects'
+    /// records are (`ListedTitles::check_parsed_reports`) in the scope of the arrival's query alone
+    /// (NCBI makes the report in the formatter's scope, which holds that query's batch: the scope
+    /// of the query that found the `Hit` was reset), with its names (the taxonomy database's
+    /// answers for its definition lines, `shared::read_reported_taxonomy`; the posts of those
+    /// lookups are the made report's writer's) and its length.
+    fn made_record(
+        &self,
+        (at, place, (ordinal, subject)): (
+            usize,
+            usize,
+            (
+                u32,
+                &std::sync::Arc<crate::report::db_subject::ParsedSubject>,
+            ),
+        ),
+        (loads, record): (&HitLoads, crate::algorithm::blastp::held_report::HeldRecord),
+        (making, holders): (&HeldMaking<'_>, &shared::ShownHolders<'_>),
+    ) -> Result<crate::algorithm::blastp::held_report::MadeRecord> {
+        use crate::algorithm::blastp::held_report::HeldRecord;
+        let refused = |reason: &str| {
+            shared::parsed_refusal(self.oid_map().oid(ordinal), reason, self.program)
+        };
+        let finds = making.seen.scope_finds([at], ordinal);
+        let shown = match record {
+            HeldRecord::Own => None,
+            HeldRecord::Holder(holder, line) => {
+                let shown = holders.shown_holder(
+                    (
+                        loads,
+                        crate::report::db_subject::HeldKey::Carried(place),
+                        (holder, line),
+                    ),
+                    (ordinal, subject),
+                    (making.tables, finds),
+                    making.seen,
+                )?;
+                if shown.is_none() {
+                    return Err(refused(
+                        "has a Seq-align id that the scope of the query whose report arrives where NCBI BLAST+ makes the held report finds as a query, whose record NCBI BLAST+ 2.17.0 then writes for it",
+                    ));
+                }
+                shown
+            }
+        };
+        let written =
+            crate::report::shown_bioseq::Written::of(shown.as_ref(), (ordinal, subject), || {
+                loads.carried(place)
+            });
+        written
+            .record
+            .fetched_with_scope(
+                making.reads,
+                written.load,
+                written.seen_by_scope(finds.every),
+            )
+            .map_err(|reason| refused(&reason))?;
+        written
+            .record
+            .check_printed_word(true, making.words)
+            .map_err(|problem| refused(&format!("has {problem}")))?;
+        let (_, _, taxonomy, _) = shared::read_reported_taxonomy(
+            &self.db,
+            &self.taxdb,
+            &[written.ordinal],
+            &std::collections::BTreeSet::from([0]),
+            &[Some(written.record.clone())],
+            (self.program, false),
+        )?;
+        let names = crate::report::blast_xml::subjects::SubjectNames::of_parsed(
+            written.record,
+            taxonomy.first().map_or(&[][..], Vec::as_slice),
+        );
+        Ok(crate::algorithm::blastp::held_report::MadeRecord {
+            place,
+            record,
+            names,
+            len: i32::try_from(self.db.protein_length(written.ordinal)?)?,
+        })
     }
 
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
@@ -2286,6 +2404,20 @@ enum LoaderShown {
     Bioseq(crate::report::shown_bioseq::ShownBioseq),
     /// The loader's sequence without parsed Seq-ids, for a subject without them.
     Ordinal(OrdinalShown),
+}
+
+/// What a call reads of the records that its walk gives the `Hit`s that the calls before handed on
+/// where it makes their report (`BlastpDatabase::check_held_in`), as it reads its own subjects'
+/// (`ListedTitles::check_parsed_reports`): what the formats that read a Bioseq write of it
+/// (`reads`), the ids that a table prints (`words`), what the tables read of a holder (`tables`),
+/// the call's reports as line RG item X7 sorts them (`writers`), and the query Bioseqs that the
+/// scopes of the call's queries find (`seen`, `ListedTitles::seen`).
+pub(super) struct HeldMaking<'m> {
+    pub(super) reads: crate::report::db_subject::BioseqReads,
+    pub(super) words: crate::report::tabular::PrintedIds,
+    pub(super) tables: shared::HolderTables,
+    pub(super) writers: &'m crate::report::query_bioseq::FoundWriters<'m>,
+    pub(super) seen: crate::report::query_bioseq::FoundFrom<'m>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414

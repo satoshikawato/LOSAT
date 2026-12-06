@@ -112,6 +112,10 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
+    /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
+    /// (`held_report::MadeForms`).
+    pub(super) made_records: &'a [crate::algorithm::blastp::held_report::MadeRecord],
     /// Whether the first format's held database reports make their lookups where NCBI makes each
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
     pub(super) held_reads: bool,
@@ -481,6 +485,7 @@ fn write_xml_of<const PHI: bool>(
         xml_matrix_failure,
         xml_only_xml2,
         held_reads,
+        made_records,
         ..
     } = *view;
     // The XML2 and JSON documents of outfmt 15 and 16 (`blast_xml2`) take the path
@@ -790,7 +795,7 @@ fn write_xml_of<const PHI: bool>(
         // Every call makes its held reports where NCBI makes them, with its walk's answers.
         made: hit_loads.made(),
         held_of: reports.held_of(),
-        holders: &crate::algorithm::blastp::held_report::NoForms,
+        holders: &crate::algorithm::blastp::held_report::MadeForms(made_records),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,

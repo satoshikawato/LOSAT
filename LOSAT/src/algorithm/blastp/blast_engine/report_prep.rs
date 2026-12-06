@@ -573,6 +573,10 @@ pub(super) struct ReportedPrefetch {
     /// The texts of the loads of the held reports that the call makes, where NCBI makes each
     /// (`BlastpDatabase::held_arrival`), for the first format's writer.
     pub(super) held_arrivals: Vec<crate::report::blast_xml2::HeldArrival>,
+    /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
+    /// makes their report, other than those that the calls of their reports wrote
+    /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::MadeForms`).
+    pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
     pub(super) held_reads: bool,
@@ -939,12 +943,27 @@ pub(super) fn prefetch_reported_subjects(
         (pairwise_reading, found_before),
     );
     // A `Hit` that the calls before handed on and whose load here gives another record than the
-    // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`).
+    // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
+    // also gives the records that the loads give them, for the writer (`MadeForms`).
+    let mut made_records = Vec::new();
     if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
         // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
         let others_made = (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain)
             .then(|| args.app.name());
-        database.check_held_in(&call_reads.held_in, &hit_loads, others_made)?;
+        let (reads, words, tables) = subject_reads(format_plans);
+        let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+        let making = database::HeldMaking {
+            reads,
+            words,
+            tables,
+            writers: &writers,
+            seen: listed_titles
+                .as_ref()
+                .map(|titles| titles.seen())
+                .unwrap_or_default(),
+        };
+        made_records =
+            database.check_held_in(&call_reads.held_in, &hit_loads, others_made, Some(&making))?;
     }
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
@@ -1687,6 +1706,7 @@ pub(super) fn prefetch_reported_subjects(
         title_decodes,
         shown_records,
         held_arrivals,
+        made_records,
         held_reads,
         domain,
     })
@@ -1783,6 +1803,47 @@ fn call_hit_loads(
 /// and last the PSSM read that LOSAT does not make as NCBI (`pssm_refusal`, `make_pssms`).
 /// Returns the records of the holders and domain sequences that the reports write for subjects
 /// (`ReportedPrefetch::shown_records`).
+/// What the formats `format_plans` read of a reported subject's record, for the checks of the
+/// records that they write (`ListedTitles::check_parsed_reports`, and a held report's carried
+/// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
+/// (`BioseqReads`), the ids that a table prints (`PrintedIds`) and what the tables read of a
+/// holder besides its record (`HolderTables`).
+fn subject_reads(
+    format_plans: &[BlastpReport],
+) -> (
+    crate::report::db_subject::BioseqReads,
+    crate::report::tabular::PrintedIds,
+    crate::algorithm::common::database::HolderTables,
+) {
+    let reads = crate::report::db_subject::BioseqReads {
+        taxonomy: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
+            _ => false,
+        }),
+        // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject whose
+        // handle is empty; every other report that reads the subjects writes it.
+        empty_handle: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::CustomTabular(spec) => {
+                spec.writes_rows() && spec.reads_subject(crate::blastinput::app::Program::Blastp)
+            }
+            report => report.reads_subjects(),
+        }),
+    };
+    let words = format_plans.iter().fold(
+        crate::report::tabular::PrintedIds::default(),
+        |words, outfmt| words.or(outfmt.printed_ids()),
+    );
+    let tables = crate::algorithm::common::database::HolderTables::of(
+        crate::blastinput::app::Program::Blastp,
+        format_plans.iter().filter_map(|outfmt| match outfmt {
+            BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
+            _ => None,
+        }),
+    );
+    (reads, words, tables)
+}
+
 fn check_listed_reports(
     prep: &ReportPrep<'_, '_>,
     (reported_lists, title_reads): (
@@ -1833,6 +1894,7 @@ fn check_listed_reports(
     // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
+    let (reads, words, tables) = subject_reads(format_plans);
     let shown_records = titles.check_parsed_reports(
         database,
         reported_lists,
@@ -1842,35 +1904,11 @@ fn check_listed_reports(
             BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
             _ => false,
         }),
-        crate::report::db_subject::BioseqReads {
-            taxonomy: format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::Xml2(_) => true,
-                BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
-                _ => false,
-            }),
-            // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject
-            // whose handle is empty; every other report that reads the subjects writes it.
-            empty_handle: format_plans.iter().any(|outfmt| match outfmt {
-                BlastpReport::CustomTabular(spec) => {
-                    spec.writes_rows()
-                        && spec.reads_subject(crate::blastinput::app::Program::Blastp)
-                }
-                report => report.reads_subjects(),
-            }),
-        },
+        reads,
         (hit_loads, domain_records),
         (
-            format_plans.iter().fold(
-                crate::report::tabular::PrintedIds::default(),
-                |words, outfmt| words.or(outfmt.printed_ids()),
-            ),
-            crate::algorithm::common::database::HolderTables::of(
-                crate::blastinput::app::Program::Blastp,
-                format_plans.iter().filter_map(|outfmt| match outfmt {
-                    BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
-                    _ => None,
-                }),
-            ),
+            words,
+            tables,
             &BlastpReport::found_writers(args, format_plans, reports.psi_round),
         ),
     )?;

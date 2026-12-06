@@ -528,34 +528,42 @@ fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() 
     }
 }
 
-/// The forms of the test's database (`MadeHolders`): H's (the holder of S's Seq-align id) record,
-/// length and rows in S's place (`Records::holder_hit`), with the kept HSPs.
+/// H's names (the holder of S's Seq-align id, `Records::holder_hit`).
+fn holder_names() -> SubjectNames {
+    let holder = Records::holder_hit();
+    SubjectNames {
+        id: holder.id.to_vec(),
+        title: holder.title.to_vec(),
+        ..own_names()
+    }
+}
+
+/// The forms of the test's database (`MadeHolders`): H's record and length in S's place
+/// (`Records::holder_hit`), the HSPs and rows as kept.
 struct TestHolders;
 
 impl MadeHolders for TestHolders {
-    fn form(&self, _: &HeldSearch, hit: &HeldSearchHit, record: HeldRecord) -> Result<HeldForm> {
+    fn form(
+        &self,
+        _: &HeldSearch,
+        _: &HeldSearchHit,
+        record: HeldRecord,
+        _: HeldKey,
+    ) -> Result<HeldForm> {
         if record != HeldRecord::Holder(DbSequence::of_unrestricted(0), 0) {
             bail!("no other holder in the test's database");
         }
-        let holder = Records::holder_hit();
         Ok(HeldForm {
-            names: SubjectNames {
-                id: holder.id.to_vec(),
-                title: holder.title.to_vec(),
-                ..own_names()
-            },
-            len: holder.len,
-            rows: Records::new().holder.to_vec(),
-            hsps: hit.hsps.clone(),
+            names: holder_names(),
+            len: Records::holder_hit().len,
         })
     }
 }
 
 // Line PS, PS15b-7 S3b3b (U6): a kept `Hit` whose answer where the report is made gives another
 // record than the call that found it wrote writes that record in the form that the holders make
-// (`MadeHolders::form`: H's names, length and rows in S's place), as the round's report writes a
-// holder's `Hit`; the made form's names go to the writer's take of the `Hit` (its lookups). XML2
-// and JSON alike.
+// (`MadeHolders::form`: H's names and length in S's place, the HSPs and rows as kept); the made
+// form's names go to the writer's take of the `Hit` (its lookups). XML2 and JSON alike.
 #[test]
 fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made() {
     let records = Records::new();
@@ -567,7 +575,7 @@ fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made()
     let search = search(false);
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let own = (Records::own_hit(), &records.own[..]);
-        let held = (Records::holder_hit(), &records.holder[..]);
+        let held = (Records::holder_hit(), &records.own[..]);
         let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
         let run = run(&matrix);
         let mut document = writer(kind);
@@ -603,6 +611,46 @@ fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made()
             ]
         );
     }
+}
+
+// Line PS, PS15b-7 S3b3b (U7): a call's forms (`MadeForms`) give a `Hit` that the calls before
+// handed on the names and length of the record that its walk gave it where the report is made
+// (`MadeRecord`, by place and record), where the report's query is dropped (NCBI's `catch` writes
+// the kept HSPs); a query that stays in the scope, another record or a call's own `Hit` is refused.
+#[test]
+fn a_call_s_forms_give_a_carried_hit_the_record_that_its_walk_made() {
+    let holder = HeldRecord::Holder(DbSequence::of_unrestricted(0), 0);
+    let made = [MadeRecord {
+        place: 1,
+        record: holder,
+        names: holder_names(),
+        len: 77,
+    }];
+    let forms = MadeForms(&made);
+    let mut dropped = search(false);
+    let mut params = params_of(1, None);
+    params.query_dropped = true;
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    dropped.run = Arc::new(HeldRun::of(&run(&matrix), Some(params), (None, None)));
+    let hit = &dropped.hits[1];
+    let form = forms
+        .form(&dropped, hit, holder, HeldKey::Carried(1))
+        .unwrap();
+    assert_eq!(
+        (form.names.id, form.len),
+        (Records::holder_hit().id.to_vec(), 77)
+    );
+    let refused = |search: &HeldSearch, record, key| {
+        forms
+            .form(search, hit, record, key)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+    };
+    assert!(refused(&search(false), holder, HeldKey::Carried(1)).contains("stays in the scope"));
+    assert!(refused(&dropped, HeldRecord::Own, HeldKey::Carried(1)).contains("internal error"));
+    assert!(refused(&dropped, holder, HeldKey::Carried(0)).contains("internal error"));
+    assert!(refused(&dropped, holder, HeldKey::Key(1)).contains("internal error"));
 }
 
 // The run's carries hand each format's kept `Search`es to the next call (`HeldCarries`): a call

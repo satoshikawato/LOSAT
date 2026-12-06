@@ -29,7 +29,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
 };
 use crate::report::blast_xml2::HeldHitText;
-use crate::report::db_subject::{HeldMade, HitLoad};
+use crate::report::db_subject::{HeldKey, HeldMade, HitLoad};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::QueryNames;
@@ -779,10 +779,13 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         search: &MadeSearch<'c>,
         hit: &MadeHit<'c>,
         record: HeldRecord,
+        key: Option<HeldKey>,
     ) -> Result<Option<HeldForm>> {
         match (hit, search.kept) {
             (MadeHit::Call { .. }, _) => Ok(None),
-            (MadeHit::Kept(hit), Some(kept)) => KeptRecords(self.holders).form(kept, hit, record),
+            (MadeHit::Kept(hit), Some(kept)) => {
+                KeptRecords(self.holders).form(kept, hit, record, key)
+            }
             (MadeHit::Kept(_), None) => {
                 bail!("LOSAT internal error: a kept Hit of the held report is the call's own")
             }

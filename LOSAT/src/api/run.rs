@@ -587,14 +587,17 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
     .hitlist_size
 }
 
-/// How the formatter of the output format `number` cuts the hit lists of `command`'s search
-/// (`BlastpApp::list_cut`: psiblast's and rpsblast's lists; the other programs' are not cut).
-fn list_cut(command: &Commands, number: i32) -> crate::algorithm::blastp::args::ListCut {
+/// The cuts by which the output formats `numbers` (in the order of the call's searches) are
+/// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
+/// programs' are not cut).
+fn search_cuts(command: &Commands, numbers: &[i32]) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(_) => BlastpApp::Psiblast.list_cut(number),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.list_cut(number),
-        _ => ListCut::Uncut,
+        Commands::Psiblast(args) => {
+            BlastpApp::Psiblast.search_cuts(numbers, args.phi_pattern.is_some())
+        }
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, false),
+        _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
 
@@ -604,9 +607,11 @@ fn list_cut(command: &Commands, number: i32) -> crate::algorithm::blastp::args::
 /// writes it alone: the command line's search depends on the hit list size, which
 /// `-num_descriptions` and `-num_alignments` (without `-max_target_seqs`) can make differ
 /// between the pairwise formats (0 to 4) and the tabular ones, and on how the format's
-/// formatter cuts the hit lists (`list_cut`): psiblast's XML, XML2 and JSON cut each round's
+/// formatter cuts the hit lists (`search_cuts`): psiblast's XML, XML2 and JSON cut each round's
 /// results before its PSSM (so its rounds can differ from the other formats'), and psiblast's and
-/// rpsblast's archive and organism report keep the uncut lists. Without the count options the sizes are equal, and formats of
+/// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
+/// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
+/// uncut lists for it (LOSAT_X_PSIARCH). Without the count options the sizes are equal, and formats of
 /// one cut are one group in the requested order (the first group's first format is the first
 /// requested one). With them the tabular groups go first because the warnings that the formats
 /// share belong to the first search's diagnostics, and the command line writes the tabular
@@ -621,13 +626,17 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
     if sizes_differ {
         ordered.sort_by_key(|&position| numbers[position] <= 4);
     }
+    let cuts = search_cuts(
+        command,
+        &ordered
+            .iter()
+            .map(|&position| numbers[position])
+            .collect::<Vec<_>>(),
+    );
     let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
-    for position in ordered {
+    for (position, cut) in ordered.into_iter().zip(cuts) {
         let number = numbers[position];
-        let key = (
-            sizes_differ.then(|| hit_list_size(command, number)),
-            list_cut(command, number),
-        );
+        let key = (sizes_differ.then(|| hit_list_size(command, number)), cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(position),
             None => groups.push((key, vec![position])),

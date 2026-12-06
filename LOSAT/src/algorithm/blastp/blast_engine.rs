@@ -6410,12 +6410,14 @@ fn resolve_for_formats(
         .collect::<Result<_>>()?;
     let shared = crate::blastinput::report_counts::common_report_counts(&numbers, &counts)?;
     // The hit lists are cut once for every report of the search (`report_prep::report_values`),
-    // so its formats' cuts must be one (`BlastpApp::list_cut`): the library searches formats of
-    // other cuts apart (`api::run::search_groups`).
-    if numbers
-        .iter()
-        .any(|&number| args.app.list_cut(number) != args.app.list_cut(numbers[0]))
-    {
+    // so its formats' cuts must be one (`BlastpApp::search_cuts`: the archive after a format that
+    // cuts a copy after the round's PSSM reads the lists that the search keeps before the cut):
+    // the library searches formats of other cuts apart (`api::run::search_groups`).
+    let phi = resolved_formats
+        .first()
+        .is_some_and(|resolved| resolved.phi.is_some());
+    let cuts = args.app.search_cuts(&numbers, phi);
+    if cuts.iter().any(|&cut| cut != cuts[0]) {
         bail!(
             "output formats that cut the hit lists differently in one search (outfmt 11 and 18 keep the search's lists, psiblast's outfmt 5 and 13 to 16 cut them before each round's PSSM) are not supported by LOSAT's {}; request them in separate runs",
             args.app.name()
@@ -12027,6 +12029,14 @@ fn prefetch_call<'a>(
         _ => None,
     };
     let reads = database::CallTitles::held_again(database, &query_batches, utf8);
+    let (list_cut, keeps_uncut) = report_prep::search_cut(
+        args.app,
+        outputs
+            .formats
+            .iter()
+            .filter_map(|format| crate::blastinput::app::parse_formatting_string(format.outfmt).ok())
+            .map(|choice| choice.number),
+    );
     // What the steps from here to the labels of the reports read (`report_prep::ReportSetup`).
     let setup = report_prep::ReportSetup {
         args: &args,
@@ -12036,13 +12046,8 @@ fn prefetch_call<'a>(
         query_batches: &query_batches,
         database,
         requested_formats: &requested_formats,
-        list_cut: outputs
-            .formats
-            .first()
-            .and_then(|format| crate::blastinput::app::parse_formatting_string(format.outfmt).ok())
-            .map_or(crate::algorithm::blastp::args::ListCut::Uncut, |choice| {
-                args.app.list_cut(choice.number)
-            }),
+        list_cut,
+        keeps_uncut,
         contexts: &contexts,
         gapped_params: &gapped_params,
         subject_source,

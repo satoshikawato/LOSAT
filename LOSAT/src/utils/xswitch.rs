@@ -411,6 +411,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_PAIRPARN1",
     "LOSAT_X_PAIRPARNA",
     "LOSAT_X_PAIRWISEPAR",
+    "LOSAT_X_PSIARCH",
     "LOSAT_X_QGROUPPAR",
     "LOSAT_X_QPREPPAR",
     "LOSAT_X_QSTREAM",

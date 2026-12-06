@@ -124,6 +124,59 @@ impl BlastpApp {
         }
     }
 
+    /// The cut by which each format of `numbers` (a call's `-outfmt` numbers in the order of its
+    /// searches' formats) is searched with others: formats of one value share one search
+    /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
+    /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
+    /// joins the formats that cut a copy of the lists after the round's PSSM when one of them
+    /// comes before it (LOSAT_X_PSIARCH, `search_cuts_with`): such a search keeps the lists
+    /// before the cut for the archive (`report_prep::report_values`). `phi`: whether the call is
+    /// PHI-BLAST's (`-phi_pattern`).
+    pub fn search_cuts(self, numbers: &[i32], phi: bool) -> Vec<ListCut> {
+        let joined = self.search_cuts_with(numbers, phi, true);
+        // An archive that can join a search of formats that cut after the PSSM: the switch
+        // decides whether it does.
+        if joined
+            .iter()
+            .zip(numbers)
+            .any(|(&cut, &number)| cut != self.list_cut(number))
+        {
+            let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
+            crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
+            if !joins {
+                return self.search_cuts_with(numbers, phi, false);
+            }
+        }
+        joined
+    }
+
+    /// `search_cuts` with LOSAT_X_PSIARCH's state `joins` (`=0`: each format's `list_cut`, a
+    /// search of its own for psiblast's archive beside its other formats). The archive joins
+    /// where the search's other decisions stay those of the formats' own runs: after a format
+    /// that cuts after the PSSM (a search's first format decides its reads of the subjects and
+    /// its warnings, so an archive that comes first keeps its own search), not beside the
+    /// organism report (outfmt 18, which keeps the lists as the archive does, so the two stay
+    /// one search), and not for PHI-BLAST, whose lists are split by pattern occurrence in place
+    /// (`shift_and_split_hit_lists`).
+    pub fn search_cuts_with(self, numbers: &[i32], phi: bool, joins: bool) -> Vec<ListCut> {
+        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
+        let joins = joins && !phi && !numbers.contains(&TAX_FORMAT);
+        let mut after_pssm_before = false;
+        numbers
+            .iter()
+            .map(|&number| {
+                let cut = self.list_cut(number);
+                after_pssm_before |= cut == ListCut::AfterPssm;
+                match cut {
+                    ListCut::Uncut if joins && after_pssm_before && number == ARCHIVE_FORMAT => {
+                        ListCut::AfterPssm
+                    }
+                    cut => cut,
+                }
+            })
+            .collect()
+    }
+
     /// The name in LOSAT's rejections ("... is not supported by LOSAT's PSIBLAST").
     pub fn name(self) -> &'static str {
         match self {

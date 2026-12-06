@@ -1566,8 +1566,8 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 }
 
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
-/// `losat::web_adapter::psiblast_list_cut` so formats with different preliminary list cuts stay
-/// separate), the group of the tabular formats first. One group is one `run_local` call, and every
+/// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
+/// separate, the archive after a format that cuts after the round's PSSM sharing its search), the group of the tabular formats first. One group is one `run_local` call, and every
 /// format of it is written from that search, as the CLI writes it alone: the CLI's search depends
 /// on the hit list size, which `-num_descriptions` and `-num_alignments` (without
 /// `-max_target_seqs`) can make differ between the pairwise format 0 and the tabular formats.
@@ -1587,16 +1587,30 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>> {
     type GroupKey = (usize, Option<losat::web_adapter::ListCut>);
     let [_, descriptions, alignments] = count_options(command);
-    let is_psiblast = matches!(command, Commands::Psiblast(_));
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
+    // `psiblast`'s cuts, of the formats in the order in which the searches write them (the argv's
+    // own first, below), so that the archive joins a search only after a format of it that cuts
+    // the lists after the round's PSSM.
+    let mut cuts: Vec<Option<losat::web_adapter::ListCut>> = vec![None; ordered.len()];
+    if let Commands::Psiblast(args) = command {
+        let mut written: Vec<usize> = (0..ordered.len()).collect();
+        written.sort_by_key(|&position| !ordered[position].requested);
+        let numbers: Vec<i32> = written
+            .iter()
+            .map(|&position| ordered[position].number as i32)
+            .collect();
+        let searched = losat::web_adapter::psiblast_search_cuts(&numbers, args.phi_pattern.is_some());
+        for (position, cut) in written.into_iter().zip(searched) {
+            cuts[position] = Some(cut);
+        }
+    }
     let mut groups: Vec<(GroupKey, Vec<Output>)> = Vec::new();
-    for format in ordered {
+    for (format, cut) in ordered.into_iter().zip(cuts) {
         let size = match descriptions.is_none() && alignments.is_none() {
             true => 0,
             false => hit_list_size(command, format.number),
         };
-        let cut = is_psiblast.then(|| losat::web_adapter::psiblast_list_cut(format.number as i32));
         let key = (size, cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(format),

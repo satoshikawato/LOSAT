@@ -4483,7 +4483,10 @@ fn sorted_first_global(
 /// of the query's hits (`QueryGroup::sorted_reads`, each run a hit, TBLASTX's `tblastx`)
 /// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
 /// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
-/// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
+/// the query rows; `-sorthsps 4`: the subject rows) and, under `-sorthits 3` where the
+/// description table runs, the `seq_` scores of the first Seq-align of each hit it compares
+/// (where the first of these reads that fails is of such scores, the run is refused:
+/// `sorted_table_scores_refusal`), in its own order of calls; then the
 /// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
 /// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort
 /// gives the table its values, `ReadAlign::table_hsp_num`; 0 where the query has no table,
@@ -4501,7 +4504,17 @@ fn sorted_conversions(
 ) -> Result<SortedConversions> {
     use crate::report::hit_sort::FailedRead;
     let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx)?;
-    let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    let mut scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
+    // `-sorthits 3` reads the `seq_` scores of the first Seq-align of each two hits it compares,
+    // as they are then, before it reads their lengths: one whose scores do not read is noted
+    // (`hit_sort::FailedRead::Scores`) where the description table runs (`num_descriptions`
+    // above 0 only then), as `sorted_unread_refusal` notes them.
+    if sort.hits == Some(3) && num_descriptions > 0 {
+        for (hsp, align) in scores.iter_mut().zip(aligns) {
+            hsp.unread_table = align.table_values().is_err();
+        }
+    }
     // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
@@ -4558,7 +4571,6 @@ fn sorted_conversions(
             let stop = range_stop(i, Some(row)).expect("a row that does not read");
             return Ok(SortedConversions::Stop(stop));
         }
-        // No `seq_` scores are marked here (`sorted_unread_refusal`).
         Some((_, FailedRead::Scores)) => return Err(sorted_table_scores_refusal()),
         None => {}
     }

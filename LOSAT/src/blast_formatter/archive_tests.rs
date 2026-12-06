@@ -1143,3 +1143,76 @@ fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_rea
     let warning = String::from_utf8(prefetch_warning_of(None)).unwrap();
     assert_eq!((status, err), (1, warning + &invalid_archive_text()));
 }
+
+/// The archive `tests/blast_formatter/in/<name>.asn`, one that holds its subjects.
+fn archive_of(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/tests/blast_formatter/in/{name}.asn",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+/// Words of the refusal of a Seq-align whose `seq_` scores do not read where NCBI reads them
+/// under a sort (`pairwise::sorted_table_scores_refusal`).
+const SORTED_SCORES_REFUSAL: &str =
+    "with -sorthits or -sorthsps above 0 whose seq_ scores do not read";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1581-1583
+// `-sorthits 3` reads the `seq_` scores of the first Seq-align of each two hits it compares, then
+// measures their HSPs, which converts them (line WQA D43, review r7b's L1). in/d43_t231_ev.asn is
+// in/t_full_dim_len_231.asn (the Seq-aligns of its tblastx object's Query_1 are Std-segs that do
+// not convert, one per subject) with an integer `seq_evalue` first in Subject_2's, the first hit,
+// which the first comparison reads: refused (NCBI's invalid archive, exit status 1). Without it
+// that comparison's conversion ends the run with NCBI's error (exit status 255, row
+// pw0_srt_231_sh3).
+#[test]
+fn the_percent_identity_sort_reads_seq_scores_before_the_conversions_it_compares() {
+    let (status, _, err) = run_on(&archive_of("t_full_dim_len_231"), &["-sorthits", "3"]);
+    assert_eq!(status, 255, "{err}");
+    let (status, _, err) = run_on(&archive_of("d43_t231_ev"), &["-sorthits", "3"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(err.contains(SORTED_SCORES_REFUSAL), "{err}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// Under a sort the description table reads the `seq_` scores of the first Seq-align after the
+// sort of each hit that it shows, and of no other (line WQA D43, review r7b's L2).
+// in/d43_ev1st_s1.asn and in/d43_ev1st_s3.asn are in/d43n_hspnum_only.asn with an integer
+// `seq_evalue` first in the first Seq-align of Subject_1 or of Subject_3, which -sorthits 1 keeps
+// first in its hit and puts first or third (by bit score); in/d43_ev2nd_s1.asn has it in
+// Subject_1's second Seq-align. Refused where the table shows that Seq-align's hit (NCBI's
+// invalid archive); elsewhere NCBI reads none of them: the report of the archive without it.
+#[test]
+fn the_sorted_table_refuses_seq_scores_that_do_not_read_of_the_hits_it_shows() {
+    let plain = archive_of("d43n_hspnum_only");
+    let refused = |name: &str, words: &[&str]| {
+        let (status, out, err) = run_on(&archive_of(name), words);
+        assert_eq!(
+            (status, out.as_slice()),
+            (1, &b""[..]),
+            "{name} {words:?}: {err}"
+        );
+        assert!(
+            err.contains(SORTED_SCORES_REFUSAL),
+            "{name} {words:?}: {err}"
+        );
+    };
+    let written = |name: &str, words: &[&str]| {
+        let run = run_on(&archive_of(name), words);
+        assert_eq!(run.0, 0, "{name} {words:?}: {}", run.2);
+        assert_eq!(run, run_on(&plain, words), "{name} {words:?}");
+    };
+    refused("d43_ev1st_s1", &["-sorthits", "1"]);
+    refused(
+        "d43_ev1st_s3",
+        &["-sorthits", "1", "-num_descriptions", "3"],
+    );
+    written(
+        "d43_ev1st_s3",
+        &["-sorthits", "1", "-num_descriptions", "2"],
+    );
+    written("d43_ev2nd_s1", &["-sorthits", "1"]);
+}

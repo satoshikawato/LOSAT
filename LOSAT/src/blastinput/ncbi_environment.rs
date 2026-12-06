@@ -1423,8 +1423,8 @@ pub enum DiagTarget {
     /// The standard stream `cerr`: no `-logfile`, `-logfile -`, or a file that cannot be
     /// opened.
     Stderr,
-    /// The file of `-logfile`, appended to.
-    File(std::fs::File),
+    /// The file of `-logfile`, appended to (`DiagTarget::file`).
+    File(LogWriter<std::fs::File>),
     /// Nowhere: `-logfile ""` and `-logfile /dev/null` (a stream handler without a stream).
     Discard,
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host
@@ -1434,8 +1434,8 @@ pub enum DiagTarget {
     /// share (`-out x -logfile x`, D-WW3-9; `-logfile L -out_pssm L`). Behind a lock, so that
     /// every target is written through a shared reference, as a file is (`Write for &File`), and
     /// a target stays `Sync` and `RefUnwindSafe` (`api::Batches` holds one; a `RefCell` would take
-    /// both away from that public type).
-    Stream(std::sync::Mutex<Box<dyn Write + Send>>),
+    /// both away from that public type). Made by `DiagTarget::stream`.
+    Stream(LogWriter<std::sync::Mutex<Box<dyn Write + Send>>>),
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host, where the name is the
     /// process's standard error (`report::run_files::RunFiles::log_target`: `/dev/stderr`): a file,
     /// as NCBI opens one there (`CFileHandleDiagHandler`), whose bytes go to `cerr`. Unlike
@@ -1457,7 +1457,49 @@ pub enum TextPlace {
     Nowhere,
 }
 
+/// The writer of the file of `-logfile` in a target (`DiagTarget::File`, `DiagTarget::Stream`), with
+/// whether a write to it whose error the target dropped failed (`DiagTarget::write_to_file`,
+/// `DiagTarget::write_failed`). No NCBI counterpart: NCBI's file handler ignores what a write
+/// returns (`CFileHandleDiagHandler::Post`), and a run whose post to the file failed ends with exit
+/// status 0; LOSAT's run ends as a failed write ends it (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; line RG-T item W2i).
+pub struct LogWriter<W> {
+    writer: W,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl<W> LogWriter<W> {
+    fn new(writer: W) -> Self {
+        LogWriter {
+            writer,
+            failed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Notes a write that failed.
+    fn note_failed(&self) {
+        self.failed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a write noted that it failed (`note_failed`).
+    fn failed(&self) -> bool {
+        self.failed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 impl DiagTarget {
+    /// The target of the file of `-logfile` `file`, appended to.
+    pub fn file(file: std::fs::File) -> Self {
+        DiagTarget::File(LogWriter::new(file))
+    }
+
+    /// The target of the file of `-logfile` of a run whose files LOSAT Web gives its host, which
+    /// `writer` writes (`DiagTarget::Stream`).
+    pub fn stream(writer: Box<dyn Write + Send>) -> Self {
+        DiagTarget::Stream(LogWriter::new(std::sync::Mutex::new(writer)))
+    }
+
     /// Where the text written to this target ends up (`write_text`).
     pub fn place(&self) -> TextPlace {
         match self {
@@ -1469,9 +1511,15 @@ impl DiagTarget {
 
     /// Writes `text` where the diagnostics go (`place`; `stderr` for `cerr`). A shared reference is
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
-    /// target (`writedb::makeblastdb::run_with`).
+    /// target (`writedb::makeblastdb::run_with`). A failed write to the file of `-logfile` is
+    /// noted (`write_to_file`); one to `stderr` is dropped.
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
-        let _ = self.try_write_text(text, stderr);
+        match self.place() {
+            TextPlace::LogFile => self.write_to_file(text),
+            TextPlace::StandardError | TextPlace::Nowhere => {
+                let _ = self.try_write_text(text, stderr);
+            }
+        }
     }
 
     /// `write_text`, with the error of the write: makeblastdb's diagnostic stream reads it, as a
@@ -1492,9 +1540,30 @@ impl DiagTarget {
     /// Writes `text` to the file of `-logfile` (on disk or in the run's table); nothing for `cerr`
     /// and for no output, nor for a file that is the standard error (`StderrFile`), whose text the caller's
     /// diagnostics have where the caller writes it: the error that ends a run there is the run's
-    /// error, as for `cerr` (`api::start::RunLog::post`).
+    /// error, as for `cerr` (`api::start::RunLog::post`). A write that fails is dropped, as NCBI's
+    /// file handler drops it, and the run goes on; the target notes it (`write_failed`), which the
+    /// run's end reads: a search's run that ends without an error then ends as a failed write
+    /// (`cli::NativeError::write_failure`: "BLAST failed to write output", exit status 6, where
+    /// NCBI's is 0; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A, a pipe whose reader has closed
+    /// it too, Owner 2026-12-04 Q-RGT-PIPE=A; line RG-T item W2i).
     pub fn write_to_file(&self, text: &[u8]) {
-        let _ = self.try_write_to_file(text);
+        if self.try_write_to_file(text).is_err() {
+            match self {
+                DiagTarget::File(file) => file.note_failed(),
+                DiagTarget::Stream(stream) => stream.note_failed(),
+                DiagTarget::Stderr | DiagTarget::Discard | DiagTarget::StderrFile => {}
+            }
+        }
+    }
+
+    /// Whether a write to the file of `-logfile` that this target dropped failed
+    /// (`write_to_file`, `write_text`).
+    pub fn write_failed(&self) -> bool {
+        match self {
+            DiagTarget::File(file) => file.failed(),
+            DiagTarget::Stream(stream) => stream.failed(),
+            DiagTarget::Stderr | DiagTarget::Discard | DiagTarget::StderrFile => false,
+        }
     }
 
     /// `write_to_file`, with the error of the file's write: a program whose process NCBI's write
@@ -1504,10 +1573,11 @@ impl DiagTarget {
         match self {
             DiagTarget::File(file) => {
                 // `Write for &File`: the one open file, written through a shared reference.
-                let mut file: &std::fs::File = file;
+                let mut file: &std::fs::File = &file.writer;
                 file.write_all(text)
             }
-            DiagTarget::Stream(writer) => writer
+            DiagTarget::Stream(stream) => stream
+                .writer
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .write_all(text),
@@ -1547,7 +1617,7 @@ impl DiagTarget {
         let file = match self {
             // The messages go to the standard error, which is where the target writes.
             DiagTarget::Stderr | DiagTarget::StderrFile => return Ok(()),
-            DiagTarget::File(file) => file,
+            DiagTarget::File(file) => file.writer,
             DiagTarget::Discard => {
                 let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
                 std::fs::OpenOptions::new()
@@ -1571,6 +1641,25 @@ static TERMINAL_STDERR: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock
 /// target (`DiagTarget::into_standard_error`), or `None` when it was not replaced.
 pub fn terminal_stderr() -> Option<&'static std::fs::File> {
     TERMINAL_STDERR.get()
+}
+
+/// Whether a post of the command line's run to the file of `-logfile` failed
+/// (`note_log_write_failed`).
+static LOG_WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Notes that a post of the command line's run to the file of `-logfile` failed: the
+/// configuration load's (`DiagTarget::write_failed` of the command line's target), or a message
+/// of a run whose standard error is that file (`into_standard_error`; `report::ostream::Cerr`).
+/// A run that ends without an error then ends as a failed write (`log_write_failed`,
+/// `cli::main_entry`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i).
+pub fn note_log_write_failed() {
+    LOG_WRITE_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a post of the command line's run to the file of `-logfile` failed
+/// (`note_log_write_failed`).
+pub fn log_write_failed() -> bool {
+    LOG_WRITE_FAILED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// No NCBI counterpart: the standard error (fd 2) becomes a copy of `file`'s descriptor; a copy
@@ -1815,7 +1904,7 @@ fn open_log_file(name: &OsStr, cwd: Option<&OsStr>) -> DiagTarget {
         Ok(_) if free_disk_space(&file.space, cwd).is_some_and(|free| free < LOW_DISK_SPACE) => {
             DiagTarget::Discard
         }
-        Ok(opened) => DiagTarget::File(opened),
+        Ok(opened) => DiagTarget::file(opened),
         Err(_) => DiagTarget::Stderr,
     }
 }

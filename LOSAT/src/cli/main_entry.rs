@@ -39,6 +39,12 @@ pub fn main_entry() -> Result<()> {
             std::process::exit(1);
         }
     }
+    if result.is_ok() {
+        let status = crate::cli::log_end(0);
+        if status != 0 {
+            std::process::exit(status);
+        }
+    }
     result
 }
 
@@ -256,10 +262,18 @@ fn run_main_entry() -> Result<()> {
                 if diag.closed() {
                     std::process::exit(diag.write_failure());
                 }
+                if diag.log_end() == crate::report::ostream::StreamEnd::Failed {
+                    crate::blastinput::ncbi_environment::note_log_write_failed();
+                }
                 loaded
             }
             None => start.write_config_load(&mut target, &mut std::io::stderr()),
         };
+        // A post of the load that the file of `-logfile` did not take ends a run that ends well
+        // as a failed write (`cli::log_end`; line RG-T item W2i).
+        if target.write_failed() {
+            crate::blastinput::ncbi_environment::note_log_write_failed();
+        }
         match loaded {
             Ok(None) => {}
             Ok(Some(status)) => std::process::exit(status),
@@ -312,9 +326,12 @@ fn run_main_entry() -> Result<()> {
         // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
         Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
-        Err(
-            crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
-        ) => std::process::exit(status),
+        // A help text printed after a post of the load that the file of `-logfile` did not take
+        // ends as a run that ends well (`cli::log_end`).
+        Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
+            std::process::exit(crate::cli::log_end(status))
+        }
+        Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296

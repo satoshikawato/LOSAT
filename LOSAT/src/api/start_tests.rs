@@ -1356,3 +1356,36 @@ fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
         }
     }
 }
+
+/// A failed post to the file of `-logfile` ends a run that ended without an error with LOSAT's
+/// error of a failed write (`RunLog::end`, line RG-T item W2i), as a failed post of the start
+/// does; a post that the file took, or no post, ends it as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_to_the_logfile_ends_the_run_with_a_failed_write() {
+    let log = |path: &str| RunLog {
+        target: Some(DiagTarget::file(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .expect("open the log"),
+        )),
+        start_failed: false,
+    };
+    let mut full = log("/dev/full");
+    full.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    let ended = full.end().expect_err("a failed post");
+    assert!(
+        ended.to_string().contains("BLAST failed to write output"),
+        "{ended}"
+    );
+    let mut taken = log("/dev/null");
+    taken.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    assert!(taken.end().is_ok());
+    assert!(log("/dev/full").end().is_ok(), "no post");
+    let started = RunLog {
+        target: None,
+        start_failed: true,
+    };
+    assert!(started.end().is_err(), "a failed post of the start");
+}

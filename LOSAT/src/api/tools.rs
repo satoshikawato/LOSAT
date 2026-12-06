@@ -362,9 +362,7 @@ pub(crate) fn makeblastdb_call(
                 let (log, reading) = opened_files.log_target_for(argv, start, name)?;
                 let target = match log {
                     ToolLog::Target(target) => target,
-                    ToolLog::Stdout => {
-                        DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(pending.clone()))))
-                    }
+                    ToolLog::Stdout => DiagTarget::stream(Box::new(PendingWriter(pending.clone()))),
                 };
                 Ok((target, reading))
             }

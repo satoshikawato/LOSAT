@@ -295,7 +295,7 @@ impl BerError {
     fn left(self, frame: Frame) -> Self {
         let failure = match *self.0 {
             Failure::Serial { mut exception } => {
-                exception.add_frame_infos(&[frame.name()]);
+                exception.add_frame_infos([frame.name()]);
                 Failure::Serial { exception }
             }
             Failure::Eof { pos } => match frame {

@@ -1021,8 +1021,41 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if e.exit < 0 {
             std::process::abort();
         }
-        std::process::exit(e.exit);
+        // An end without a post (`NativeError::silent_end`, exit status 0) ends as a run that
+        // ends well, after its posts to the file of `-logfile` (`log_end`).
+        std::process::exit(log_end(e.exit));
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+// `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+/// The exit status of the command line's run that ends with `status` after its posts to the file
+/// of `-logfile` (`ncbi_environment::log_write_failed`): where one failed and the run ends with
+/// exit status 0, LOSAT's text of a failed write, "BLAST failed to write output", on the
+/// terminal's standard error (where the run's messages went to the file,
+/// `ncbi_environment::terminal_stderr`), not in the file, as `ncbi_app::Diag::write_failure`
+/// writes it, else on standard error as `exit_on_native_error` posts a run's error
+/// (`report::ostream::cerr_post`), and exit status 6 (`NativeError::write_failure`), where
+/// NCBI's is 0 (a closed pipe there ends NCBI's process by SIGPIPE): a failed run never ends with
+/// 0 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04
+/// Q-RGT-PIPE=A; line RG-T item W2i). A run that ends with an error keeps it. Every end of a
+/// command line's run with exit status 0 comes here: the run that returns (`main_entry`), a help
+/// text after the load's post, and an end without a post (`exit_on_native_error` of
+/// `NativeError::silent_end`, the end of a `-in_pssm` file after its header).
+pub(crate) fn log_end(status: i32) -> i32 {
+    if status != 0 || !crate::blastinput::ncbi_environment::log_write_failed() {
+        return status;
+    }
+    let failure = NativeError::write_failure();
+    match crate::blastinput::ncbi_environment::terminal_stderr() {
+        Some(mut terminal) => {
+            let _ = std::io::Write::write_all(&mut terminal, &failure.text());
+        }
+        None => {
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&failure.text()));
+        }
+    }
+    failure.exit
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`'s one clause

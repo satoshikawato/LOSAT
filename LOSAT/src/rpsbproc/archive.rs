@@ -168,14 +168,13 @@ pub(crate) struct Query {
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
     /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
     pub(crate) null_element: Option<&'static str>,
-    /// The positions in `Bioseq.descr` of the first `NULL` `Seqdesc`, of the first `title`, and of
-    /// the first `source` whose `org` gives a non-zero taxid: NCBI dereferences each descriptor
-    /// up to the first title (`GetDescrTitleFromBioseq`) and up to that source
-    /// (`CBioseq::GetTaxId`), and every descriptor of a query with a local id
-    /// (`ObtainUserDeflineFromBioseq`), so a `NULL` after both is never reached.
-    pub(crate) descr_null: Option<usize>,
-    pub(crate) descr_title: Option<usize>,
-    pub(crate) descr_taxid_source: Option<usize>,
+    /// Whether `Bioseq.descr` holds a `NULL` `Seqdesc` (`Some`), and whether the first one comes
+    /// before the first `title` or before the first `source` whose `org` gives a non-zero taxid
+    /// (`true`): NCBI dereferences each descriptor up to the first title
+    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), and every
+    /// descriptor of a query with a local id (`ObtainUserDeflineFromBioseq`), so a `NULL` after
+    /// both is reached only for such a query.
+    pub(crate) descr_null: Option<bool>,
     /// A `NULL` `User-field` element inside a `CFastaReader` `User-object` (NCBI dereferences it
     /// in `ObtainUserDeflineFromBioseq` when the query has a local id).
     pub(crate) cfasta_null: bool,
@@ -1571,13 +1570,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // the application start rejects, `ApplicationStart::settings`.)
     fn seq_descr(&mut self, at: &Frame<'_>, query: &mut Query, track_null: bool) -> Result<()> {
         let mut count = 0usize;
+        // The positions of the first `NULL`, the first title and the first source with a taxid.
+        let (mut null, mut title_at, mut taxid_at) = (None, None, None);
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
             let position = count;
             count += 1;
             if !self.pointer(named::SEQDESC, items.at())? {
                 if track_null {
-                    query.descr_null.get_or_insert(position);
+                    null.get_or_insert(position);
                 }
                 continue;
             }
@@ -1587,13 +1588,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let title = self.string(&variant)?;
                     if query.title.is_none() {
                         query.title = Some(title);
-                        query.descr_title = Some(position);
+                        title_at = Some(position);
                     }
                 }
                 "source" if track_null => {
                     let source = self.typed_kept_member(named::SEQDESC, &variant)?;
-                    if query.descr_taxid_source.is_none() && source_taxid(&source) != 0 {
-                        query.descr_taxid_source = Some(position);
+                    if taxid_at.is_none() && source_taxid(&source) != 0 {
+                        taxid_at = Some(position);
                     }
                 }
                 "user" => {
@@ -1611,6 +1612,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if count == 0 {
             return Err(self.r().error("empty Seq-descr is not allowed"));
         }
+        query.descr_null = null.map(|null| {
+            null < title_at.unwrap_or(usize::MAX) || null < taxid_at.unwrap_or(usize::MAX)
+        });
         Ok(())
     }
 
@@ -2058,7 +2062,8 @@ fn source_taxid(source: &Value) -> i64 {
         return 0;
     };
     for tag in tags {
-        if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db == b"taxon") {
+        if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db == b"taxon")
+        {
             continue;
         }
         if let Some(Value::Choice(variant, id)) = tag.member(member::dbtag::TAG.index()) {

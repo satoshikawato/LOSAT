@@ -256,11 +256,7 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
         .ids
         .iter()
         .any(|id| matches!(id, ParsedSeqId::Local(_)));
-    let descr_null_reached = query.descr_null.is_some_and(|null| {
-        local
-            || null < query.descr_title.unwrap_or(usize::MAX)
-            || null < query.descr_taxid_source.unwrap_or(usize::MAX)
-    });
+    let descr_null_reached = query.descr_null.is_some_and(|early| local || early);
     let null_element = query
         .null_element
         .or(descr_null_reached.then_some("a NULL Seqdesc in Bioseq.descr"));

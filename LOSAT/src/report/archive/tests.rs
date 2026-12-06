@@ -381,9 +381,9 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
     // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
     let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
     posts.first_format_lines(b"own result\n");
-    handle.at_query(4, || {
-        posts.write(&mut std::io::sink(), Some(&handle)).unwrap()
-    });
+    let mut sink = std::io::sink();
+    let mut tee = DiagTee::new(&mut sink, handle.clone());
+    handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
     assert_eq!(
         handle.take_messages(),
         vec![
@@ -395,7 +395,8 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
 
 /// Where an error returns before the end of the formats (`SearchFormats` dropped), the posts held
 /// for the archive that it did not reach are dropped, in every program alike: the archive alone
-/// saves a query's posts only where it reaches the query. The handle stays as the error left it.
+/// saves a query's posts only where it reaches the query; and what is written after is the
+/// archive's again, as after the end of the formats (`SearchFormats::end`).
 #[test]
 fn an_error_before_the_end_of_the_formats_drops_the_posts_held_for_the_archive() {
     use crate::report::diag_log::Posts;
@@ -409,12 +410,14 @@ fn an_error_before_the_end_of_the_formats_drops_the_posts_held_for_the_archive()
             let posts = Posts::of_lines(format!("q{query} line\n").into_bytes());
             handle.at_query(query, || posts.write(&mut tee, Some(&handle)).unwrap());
         }
-        // The archive reaches query 0, then fails before query 1.
+        // The archive reaches query 0, then a later format (muted) fails the call.
         handle.set_muted(false);
         handle.at_query(0, || ());
         assert_eq!(handle.take_messages(), vec![(WARNING, b"q0 line".to_vec())]);
+        handle.set_muted(true);
     }
-    assert!(handle.with_state(|state| state.held.is_empty() && state.holding.is_none()));
+    assert!(handle
+        .with_state(|state| { !state.muted && state.held.is_empty() && state.holding.is_none() }));
     // A later archive of the same handle saves none of them.
     handle.at_query(1, || ());
     assert!(handle.take_messages().is_empty());

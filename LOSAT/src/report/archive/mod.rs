@@ -544,24 +544,23 @@ struct Shared {
 #[derive(Clone)]
 pub struct ArchiveHandle(Arc<Shared>);
 
-/// The formats of a search with the archive among them (`ArchiveHandle::formats`). Its end
-/// (`end`), or its drop where an error returns before the end, drops the posts held for the
-/// archive (`ArchiveHandle::at_query`) that it did not reach: the archive alone saves a query's
-/// posts only where it reaches the query, and the same in every program.
+/// The formats of a search with the archive among them (`ArchiveHandle::formats`). Their end
+/// (`end`), or the guard's drop where an error returns before it, is the same in every program:
+/// what is written after them is the archive's again (`ArchiveHandle::set_muted`), whichever
+/// format came last, and the posts held for the archive (`ArchiveHandle::at_query`) that it did
+/// not reach are dropped, as the archive alone saves a query's posts only where it reaches the
+/// query.
 #[must_use = "the end of the formats unmutes the handle (`SearchFormats::end`)"]
 pub struct SearchFormats<'h>(&'h ArchiveHandle);
 
 impl SearchFormats<'_> {
-    /// The end of the formats: what is written after them is the archive's again
-    /// (`ArchiveHandle::set_muted`), whichever format came last.
-    pub fn end(self) {
-        self.0.set_muted(false);
-    }
+    /// The end of the formats (the guard's drop).
+    pub fn end(self) {}
 }
 
 impl Drop for SearchFormats<'_> {
     fn drop(&mut self) {
-        self.0.drop_held();
+        self.0.end_formats();
     }
 }
 
@@ -669,9 +668,8 @@ impl ArchiveHandle {
     }
 
     /// The formats of a search, written one after the other, each muting the handle unless it
-    /// is the archive (`set_muted`): the guard returned ends them (`SearchFormats::end`), or,
-    /// dropped where an error returns, drops the posts held for an archive that the error keeps
-    /// from reaching their queries.
+    /// is the archive (`set_muted`): the guard returned ends them (`SearchFormats::end`), also
+    /// where an error returns before their end (its drop).
     pub fn formats(&self) -> SearchFormats<'_> {
         SearchFormats(self)
     }
@@ -715,10 +713,12 @@ impl ArchiveHandle {
         written
     }
 
-    /// Drops what is held (`at_query`): the posts of the queries that the archive did not reach,
-    /// which a run of the archive alone does not save there either.
-    fn drop_held(&self) {
+    /// The end of a search's formats (`SearchFormats`): unmuted, and what is held (`at_query`)
+    /// dropped, the posts of the queries that the archive did not reach, which a run of the
+    /// archive alone does not save there either.
+    fn end_formats(&self) {
         self.with_state(|state| {
+            state.muted = false;
             state.holding = None;
             state.held.clear();
         });

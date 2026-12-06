@@ -378,6 +378,77 @@ fn multi_format_library_secondary_xml2_shares_open_and_refuses_collision() {
     );
 }
 
+/// A library call of several formats with the BLAST archive after another one (`[6, 11]`,
+/// `[0, 11]`) saves in the archive the messages that `["11"]` alone saves, byte for byte: the
+/// reader's posts of its queries (hyphens, a protein query's digits), which the first format
+/// writes, and none of the posts that exist only because the first format reads the subjects
+/// (its batch prefetch's taxonomy texts, its reads one by one: line WUX, review rvP1b H1, M3),
+/// on databases whose taxonomy reads post (`offset_last_past_end`, `bad_magic`), with reads one
+/// by one (`PRE_FETCH_SEQS_LIMIT=0`) and with a batch per query (`BATCH_SIZE=1`). The first
+/// format's report and the diagnostics are those of the first format alone.
+#[test]
+fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
+    run_multi_format_child("archive_offset", "offset_last_past_end", &[]);
+    run_multi_format_child("archive_magic", "bad_magic", &[]);
+    run_multi_format_child(
+        "archive_one_by_one",
+        "offset_last_past_end",
+        &[("PRE_FETCH_SEQS_LIMIT", "0")],
+    );
+    run_multi_format_child("archive_batches", "bad_magic", &[("BATCH_SIZE", "1")]);
+}
+
+/// `left` and `right` from their first line that differs, a few lines of each.
+fn first_difference(left: &[u8], right: &[u8]) -> String {
+    let (left, right) = (text(left), text(right));
+    let at = left
+        .lines()
+        .zip(right.lines())
+        .position(|(l, r)| l != r)
+        .unwrap_or(left.lines().count().min(right.lines().count()));
+    let from = |side: &str| side.lines().skip(at).take(8).collect::<Vec<_>>().join("\n");
+    format!("line {at}:\n{}\n--- vs ---\n{}", from(&left), from(&right))
+}
+
+/// The archive of `[first, "11"]` on `db` against `["11"]` alone (the same bytes) and the first
+/// format's report and the diagnostics against `[first]` alone (the same bytes): the archive
+/// alone and the first format alone.
+fn assert_archive_after(
+    program: losat::api::Program,
+    db: &Path,
+    query: &[u8],
+    first: &str,
+) -> (losat::api::Outcome, losat::api::Outcome) {
+    let alone = run_db_formats(program, db, query, &["11"]).unwrap();
+    let single_first = run_db_formats(program, db, query, &[first]).unwrap();
+    let both = run_db_formats(program, db, query, &[first, "11"]).unwrap();
+    assert!(
+        both.reports[1].bytes == alone.reports[0].bytes,
+        "{program:?} [{first}, 11] archive vs [11]: {}",
+        first_difference(&both.reports[1].bytes, &alone.reports[0].bytes)
+    );
+    assert!(
+        both.reports[0].bytes == single_first.reports[0].bytes,
+        "{program:?} [{first}, 11] report 0 vs [{first}]"
+    );
+    assert!(
+        both.diagnostics == single_first.diagnostics,
+        "{program:?} [{first}, 11] diagnostics vs [{first}]: {}",
+        first_difference(&both.diagnostics, &single_first.diagnostics)
+    );
+    (alone, single_first)
+}
+
+/// `query`'s records, read for `program`, of which one at least posts on read.
+fn assert_reader_posts(program: losat::api::Program, query: &[u8]) {
+    let search = losat::api::validate(program, &[]).unwrap();
+    let (queries, _) = losat::api::read_inputs(&search, query, b"").unwrap();
+    assert!(
+        queries.iter().any(|query| !query.warnings.is_empty()),
+        "{program:?}: the reader's posts"
+    );
+}
+
 fn first_fasta_record(path: &Path) -> Vec<u8> {
     let raw = fs::read(path).unwrap();
     let second = raw
@@ -639,6 +710,60 @@ fn multi_format_taxdb_child() {
                         &[first, "16"],
                         "2q BATCH_SIZE=1",
                     );
+                }
+            }
+        }
+        "archive_offset" | "archive_magic" | "archive_one_by_one" | "archive_batches" => {
+            // The queries: the database's own and those whose reader posts
+            // (`tests/fasta/outfmt11/arch_*_warn`: hyphens, a protein query's digits).
+            let outfmt11 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt11");
+            let mut prot = prot_q.clone();
+            prot.extend_from_slice(&fs::read(outfmt11.join("arch_bp_warn.faa")).unwrap());
+            let mut nucl = nucl_q.clone();
+            nucl.extend_from_slice(&fs::read(outfmt11.join("arch_tbx_warn.fna")).unwrap());
+            assert_reader_posts(Program::Blastp, &prot);
+            assert_reader_posts(Program::Blastn, &nucl);
+            let searches: &[(Program, &str, &[u8])] = match case.as_str() {
+                // The 6 prefetch's volume-load error (`tm_cache151`, above), which the archive
+                // alone never reads (review rvP1b H1's case).
+                "archive_offset" | "archive_one_by_one" => {
+                    &[(Program::Blastp, "tm_cache151", &prot)]
+                }
+                _ => &[
+                    (Program::Blastp, "tm_cache_gi", &prot),
+                    (Program::Blastn, "tm_cache_ngi", &nucl),
+                    (Program::Tblastn, "tm_cache_ngi", &prot),
+                    (Program::Tblastx, "tm_cache_ngi", &nucl),
+                    (Program::Blastx, "tm_cache_gi", &nucl),
+                ],
+            };
+            let needle = match case.as_str() {
+                "archive_magic" | "archive_batches" => bad_magic_msg,
+                _ => offset_msg,
+            };
+            for &(program, db_name, query) in searches {
+                let db = db_dir.join(db_name);
+                for first in ["6", "0"] {
+                    let (alone, single_first) = assert_archive_after(program, &db, query, first);
+                    let archive = text(&alone.reports[0].bytes);
+                    assert!(
+                        !archive.contains(needle),
+                        "{program:?} [11] {db_name}: the archive alone reads no taxonomy"
+                    );
+                    // The first format's taxonomy texts, which the archive after it must not
+                    // save (blastp's and blastn's prefetches; the others' formats may read none).
+                    if matches!(program, Program::Blastp | Program::Blastn) {
+                        assert!(
+                            text(&single_first.diagnostics).contains(needle),
+                            "{program:?} [{first}] {db_name}: the first format's taxonomy texts"
+                        );
+                    }
+                    if case == "archive_batches" {
+                        assert!(
+                            archive.matches("Blast4-archive ::=").count() > 1,
+                            "{program:?} [11] {db_name}: an archive per batch"
+                        );
+                    }
                 }
             }
         }

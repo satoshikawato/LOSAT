@@ -888,6 +888,20 @@ fn write_run(
             }
         };
         app::check_prefetch_environment(only_archive)?;
+        // The formats mute the archive's handle in turn (as in the other programs); their end,
+        // or an error that returns before it, unmutes it and drops the posts held for the archive
+        // that it did not reach (`SearchFormats`).
+        let search_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
+        // The batch's prefetch reads for the formats: its posts are the first format's own, which
+        // a run of the archive alone does not make (`diag_log::Posts::first_format`), saved only
+        // where the archive is the first format, as in the other programs.
+        if let Some(handle) = archive {
+            let first = resolved
+                .iter()
+                .zip(refusals.iter())
+                .find(|(_, refusal)| !refusal.refused());
+            handle.set_muted(first.is_some_and(|(options, _)| options.outfmt != 11));
+        }
         // A database: the batch's reported sequences, and its hit lists named by their ranks.
         let scope = || batch_scopes.of_batch(queries);
         let mut reported = match database {
@@ -908,6 +922,9 @@ fn write_run(
             )?),
             None => None,
         };
+        if let Some(handle) = archive {
+            handle.set_muted(false);
+        }
         batch_scopes.reported(queries);
         let hits = match made_hits {
             true => Some(
@@ -946,10 +963,6 @@ fn write_run(
         // (`SharedWarnings`; line WQA, 2026-11-20: the flag was read off the refusal, so a format
         // that stopped after a warning left the next one to write the same warning again).
         let mut warned = false;
-        // The formats mute the archive's handle in turn (as in the other programs); their end,
-        // or an error that returns before it, drops the posts held for the archive that it did
-        // not reach (`SearchFormats`).
-        let search_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)

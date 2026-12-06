@@ -26,6 +26,9 @@ pub struct QueryWarnings<'a> {
     /// The texts of the subjects that the reports read one by one (`with_subject_reads`), and
     /// how many of them are written.
     reads: Option<ReadCursor<'a>>,
+    /// The texts of the loads of the held database reports' `Hit`s where NCBI makes each report
+    /// (`with_held_arrivals`), for the first format's writer, as `reads`.
+    held: &'a [crate::report::blast_xml2::HeldArrival],
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
@@ -1275,6 +1278,25 @@ impl<'a> QueryWarnings<'a> {
         self
     }
 
+    /// These warnings with the model's texts of the loads of the held database reports' `Hit`s
+    /// (`blast_xml2::HeldArrival`, by the arrival where NCBI makes each report), which the first
+    /// format's writer posts there (`blast_xml2::Xml2Document::arrive`), as it writes the texts
+    /// of the reads (`with_subject_reads`).
+    pub fn with_held_arrivals(
+        mut self,
+        held: &'a [crate::report::blast_xml2::HeldArrival],
+    ) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// The model's texts of the loads of the held report that NCBI makes at the arrival of the
+    /// call's report `at` (the number of the call's reports: its epilog), if this format posts
+    /// them (`with_held_arrivals`).
+    pub fn held_arrival(&self, at: usize) -> Option<&'a crate::report::blast_xml2::HeldArrival> {
+        self.held.iter().find(|arrival| arrival.at == at)
+    }
+
     /// Whether the reports of query `query` read a subject that writes a text (a writer that
     /// formats into buffers marks its reads only then, `subject_read`).
     pub fn reads_with_texts(&self, query: usize) -> bool {
@@ -1342,6 +1364,7 @@ impl<'a> QueryWarnings<'a> {
             archive,
             sink,
             reads: None,
+            held: &[],
             later: None,
             html_posts: None,
             report: 0,

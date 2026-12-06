@@ -453,7 +453,7 @@ impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
         root: u16,
         steps: impl FnOnce() -> Vec<StackStep<'static>>,
     ) -> std::result::Result<bool, ReadError> {
-        match self.reader.pointer_type(declared) {
+        match self.reader.inp.read_pointer_type() {
             Ok(PointerType::Null) => Ok(false),
             Ok(PointerType::This) => Ok(true),
             Ok(kind) => self.other_pointer(kind, declared, root, steps()),
@@ -495,7 +495,6 @@ impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
             steps,
         } = other;
         let read = self.read_typed_member(root, steps, |r| {
-            r.note_resolved(declared);
             if r.names.registry.is_some() {
                 return r.registered_other(&name, false).map(drop);
             }
@@ -741,9 +740,12 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
 /// information is first asked for (`GetTypeInfo`), and so is registered by its name; building it
 /// asks for none of its members' types. The reader asks for a type where NCBI's does (`resolve`):
 /// each member and variant read or skipped, each absent OPTIONAL `CRef<>` member that a read
-/// passes (`missing`), the type that each `CRef<>` read points to (`CPointerTypeInfo` builds it),
-/// the element of a named list whose value is read (`value`) and the root of each object. What a
-/// program builds before its first read is its starting set (`Names::registry`).
+/// passes (`missing`), the element of a named list whose value is read (`value`) and the root of
+/// each object. A `CRef<>`'s type information is built on the type it points to
+/// (`CRefTypeInfo::GetTypeInfo`), so the member, variant or list element that holds a pointer has
+/// built the pointer's type before `ReadPointer` is given it (`GetPointedType`), and reading the
+/// pointer builds nothing more. What a program builds before its first read is its starting set
+/// (`Names::registry`).
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:132-136
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-263
 // NCBI reference (598d8ae6): c++/include/serial/serialimpl.hpp:287-309
@@ -1282,21 +1284,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// what its process has read before does not show, and refused elsewhere (`other_type`).
     #[inline(always)]
     pub(super) fn begin_pointer(&mut self, declared: u16, skip: bool) -> R<Pointee> {
-        match self.pointer_type(declared)? {
+        match self.inp.read_pointer_type()? {
             PointerType::Null => Ok(Pointee::Null),
             PointerType::This => Ok(Pointee::This),
             other => self.begin_other_pointer(other, declared, skip),
         }
-    }
-
-    /// `ReadPointerType` of a `CRef<>` to a value of the type `declared`, whose type information
-    /// NCBI's `ReadPointer` is given (`CPointerTypeInfo::GetPointedType` builds it, `Built`): the
-    /// start of every pointer that LOSAT reads, by this reader or a hand grammar beside it
-    /// (`ObjectStream::pointer`).
-    #[inline(always)]
-    fn pointer_type(&mut self, declared: u16) -> R<PointerType> {
-        self.note_resolved(declared);
-        self.inp.read_pointer_type()
     }
 
     /// [`begin_pointer`](Self::begin_pointer) of an object index (`@n`) or a value of a named type

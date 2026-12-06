@@ -26,10 +26,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
-    read_bioseq, read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
+    read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -461,7 +460,6 @@ fn shown_sources(
     sources: &mut [SubjectSource],
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
-    request: &Request,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
@@ -471,7 +469,6 @@ fn shown_sources(
         inputs.believe,
         inputs.database.is_some(),
         false,
-        query_sets_taxon(&request.queries),
         inputs.formats(),
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(sources.len());
@@ -702,9 +699,6 @@ pub(super) fn print_object(
     // Queries given as locations: the sequences that NCBI's scope gives for them (the database's
     // or the `-subject` Bioseqs').
     let located = matches!(request.queries, Queries::SeqLocList(_));
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
     if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
         return Err(refused(
@@ -1202,7 +1196,6 @@ pub(super) fn print_object(
                 &mut subjects.sources,
                 &scope,
                 inputs,
-                request,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);

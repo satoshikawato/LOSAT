@@ -602,16 +602,25 @@ impl<'a> ReadAlign<'a> {
     /// its first segment (`segment_scores`). Not 0: the table takes its values from these scores
     /// and reads none of the run's segments (`GetSeqAlignSetCalcParams`).
     pub(crate) fn table_hsp_num(&self) -> Result<i64, ReadStop> {
+        self.table_values().map(|table| table.hsp_num)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+    /// The values that `GetSeqAlignSetCalcParamsFromASN` reads of these scores
+    /// ([`Self::table_hsp_num`]'s reads), and no other score: where their `hsp_num` is not 0, all
+    /// that the description table reads of the subject's run.
+    pub(crate) fn table_values(&self) -> Result<TableValues, ReadStop> {
         let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
             if table_scores(list, &mut table)? {
-                return Ok(table.hsp_num);
+                return Ok(table);
             }
         }
         if let Some(list) = self.segment_scores()? {
             table_scores(list, &mut table)?;
         }
-        Ok(table.hsp_num)
+        Ok(table)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592

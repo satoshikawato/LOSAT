@@ -313,12 +313,15 @@ struct PlannedQuery<'a> {
     /// does not convert is never converted (`PairwiseEdge::unconverted`), where it is read
     /// otherwise.
     unread_from: usize,
-    /// Under `-sorthits` or `-sorthsps`: the Seq-aligns (by index in `aligns`, in that order) that
-    /// the report never converts (`sorted_conversions`), with their values for the sorts, which
-    /// their placeholders carry so that the writer's sort puts them where NCBI's puts the
-    /// Seq-aligns. `end` then names the first of them that the alignment display reaches, and
-    /// the Seq-aligns past it in input order are not all placeholders.
-    sorted_placeholders: Vec<(usize, SortValues)>,
+    /// The Seq-aligns that the report never converts where a Std-seg's ranges or conversion do not
+    /// read (`Placeholders`). Under `-sorthits` or `-sorthsps` those of `sorted_conversions`, with
+    /// their values for the sorts, which their placeholders carry so that the writer's sort puts
+    /// them where NCBI's puts the Seq-aligns; `end` then names the first of them that the
+    /// alignment display reaches, and the Seq-aligns past it in input order are not all
+    /// placeholders. Without a sort those of the runs past `-num_alignments` that no part of the
+    /// report reads (`display_end`), where there is no `end`: none is set after them, and
+    /// `display_end` is not asked after one.
+    placeholders: Placeholders,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
@@ -355,15 +358,15 @@ impl PlannedQuery<'_> {
         }
     }
 
-    /// Whether the report never converts the Seq-align `i` of the query (`end` without a sort, or
-    /// `sorted_placeholders`), and the values that its placeholder carries.
+    /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
+    /// `end` without a sort), and the values that its placeholder carries.
     fn never_converted(&self, i: usize) -> Option<Option<&SortValues>> {
-        if !self.sorted_placeholders.is_empty() {
+        if !self.placeholders.is_empty() {
             return self
-                .sorted_placeholders
+                .placeholders
                 .binary_search_by_key(&i, |(at, _)| *at)
                 .ok()
-                .map(|found| Some(&self.sorted_placeholders[found].1));
+                .map(|found| self.placeholders[found].1.as_ref());
         }
         self.end
             .as_ref()
@@ -892,6 +895,8 @@ pub(super) fn print_object(
         // the sort or the report reaches that conversion (`sorted_conversions`).
         let mut sorted_unsupported: Vec<(usize, &'static str)> = Vec::new();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
+        // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
+        let mut placeholders = Placeholders::new();
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
@@ -968,12 +973,12 @@ pub(super) fn print_object(
                 catch_up_tables!(runs.len());
                 if end.is_none() {
                     end = display_end(
-                        &aligns,
-                        &align_s_idx,
+                        (&aligns, &align_s_idx),
                         runs.len() - 1,
                         formatting.counts.num_alignments,
                         translated == Some(Translated::Tblastx),
-                    )?;
+                        &mut placeholders,
+                    );
                 }
                 unconverted = None;
                 range_failed = false;
@@ -1079,7 +1084,6 @@ pub(super) fn print_object(
             && table_runs
             && num_descriptions > 0
             && !aligns.iter().any(|align| align.is_global());
-        let mut sorted_placeholders = Vec::new();
         if !sorted_failures.is_empty()
             || !range_failures.is_empty()
             || !sorted_unsupported.is_empty()
@@ -1102,12 +1106,12 @@ pub(super) fn print_object(
                 SortedConversions::Display {
                     at,
                     exception,
-                    placeholders,
+                    placeholders: sorted,
                 } => {
                     end = Some((at, exception));
-                    sorted_placeholders = placeholders;
+                    placeholders = sorted;
                 }
-                SortedConversions::Never(placeholders) => sorted_placeholders = placeholders,
+                SortedConversions::Never(sorted) => placeholders = sorted,
             }
         }
         // Without a sort, the table processes the query's last run, with `unconverted`, now
@@ -1121,12 +1125,12 @@ pub(super) fn print_object(
             }
             if end.is_none() {
                 end = display_end(
-                    &aligns,
-                    &align_s_idx,
+                    (&aligns, &align_s_idx),
                     runs.len() - 1,
                     formatting.counts.num_alignments,
                     translated == Some(Translated::Tblastx),
-                )?;
+                    &mut placeholders,
+                );
             }
         }
         let unread_from = if sort.sorts() {
@@ -1153,7 +1157,7 @@ pub(super) fn print_object(
             joined_aligns,
             end,
             unread_from,
-            sorted_placeholders,
+            placeholders,
             query_id: first_query_id,
             run_ids,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
@@ -2546,8 +2550,8 @@ fn validate_object_hits<'r>(
             .zip(&pq.rows)
             .enumerate()
         {
-            // The Seq-aligns from the first that does not convert are never converted (under a
-            // sort, those of `sorted_placeholders`).
+            // The Seq-aligns from the first that does not convert are never converted, or those
+            // of `placeholders` (under a sort, or of a run past `-num_alignments`).
             if pq.never_converted(i).is_some() {
                 continue;
             }
@@ -2923,27 +2927,25 @@ fn disc_display_refusal() -> anyhow::Error {
 /// of its segments (`table_reads`: its first Seq-align gives the table its values, or the query
 /// has no table): the display converts each Seq-align as it reaches it, without a range first,
 /// and the first that throws ends the report there (`PlannedQuery::end`; a stop of another kind
-/// is `validate_object_hits`'). `None` where each conversion passes. A run past
-/// `-num_alignments` is refused: no part of NCBI's report reads its segments, and LOSAT's reads
-/// them.
+/// is `validate_object_hits`'). `None` where each conversion passes. Past `-num_alignments` no
+/// part of NCBI's report reads the run's segments (NCBI BLAST+ 2.17.0 writes the report of the
+/// same archive without the Std-seg that does not read, line WQA item D43, review r6b's M1):
+/// its Seq-aligns are never converted (`placeholders`; where the description table runs, the
+/// run's first gives it its `seq_` scores, `unconverted_hit`), and `None`. `aligns` are the
+/// query's Seq-aligns up to the run's last, with their runs.
 fn display_end(
-    aligns: &[ReadAlign<'_>],
-    align_s_idx: &[u32],
+    (aligns, align_s_idx): (&[ReadAlign<'_>], &[u32]),
     run: usize,
     num_alignments: usize,
     tblastx: bool,
-) -> Result<Option<(usize, crate::ncbi_exception::NcbiException)>> {
-    if run >= num_alignments {
-        return Err(refused(
-            "a Std-seg Seq-align whose ranges or conversion to a Dense-seg NCBI BLAST+ cannot \
-             read, past -num_alignments, among a subject's Seq-aligns whose first carries a \
-             seq_hspnum score other than 0 (from which the description table takes its values) \
-             or in a query without the description table, which no part of NCBI BLAST+'s report \
-             reads",
-        ));
-    }
+    placeholders: &mut Placeholders,
+) -> Option<(usize, crate::ncbi_exception::NcbiException)> {
     let from = align_s_idx.partition_point(|&s_idx| (s_idx as usize) < run);
-    Ok(aligns[from..]
+    if run >= num_alignments {
+        placeholders.extend((from..aligns.len()).map(|at| (at, None)));
+        return None;
+    }
+    aligns[from..]
         .iter()
         .enumerate()
         .find_map(|(at, align)| match align.dense_seg(tblastx) {
@@ -2953,7 +2955,7 @@ fn display_end(
                 Some((from + at, exception))
             }
             _ => None,
-        }))
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
@@ -4190,6 +4192,12 @@ impl SortValues {
     }
 }
 
+/// The Seq-aligns of a query that the report never converts (`PlannedQuery::placeholders`), by
+/// index in its Seq-aligns, in that order, with the values for the sorts of `-sorthits` and
+/// `-sorthsps` that their placeholders carry (`sorted_conversions`), or `None` without a sort
+/// (`display_end`: the placeholder reads its scores, `unconverted_hit`).
+type Placeholders = Vec<(usize, Option<SortValues>)>;
+
 /// What NCBI's report does with a query's Std-seg Seq-aligns that do not convert under
 /// `-sorthits` or `-sorthsps` (`sorted_conversions`).
 enum SortedConversions {
@@ -4201,10 +4209,10 @@ enum SortedConversions {
     Display {
         at: usize,
         exception: crate::ncbi_exception::NcbiException,
-        placeholders: Vec<(usize, SortValues)>,
+        placeholders: Placeholders,
     },
     /// No part of the report converts them (`placeholders`).
-    Never(Vec<(usize, SortValues)>),
+    Never(Placeholders),
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
@@ -4400,7 +4408,7 @@ fn sorted_conversions(
             return take(first?.1);
         }
     }
-    let placeholder = |i: usize| (i, values[i]);
+    let placeholder = |i: usize| (i, Some(values[i]));
     // The placeholders of the Seq-aligns that do not convert but `except`, in their order
     // (`PlannedQuery::never_converted` searches them).
     let unconverted_placeholders = |except: Option<usize>| {
@@ -4443,7 +4451,7 @@ fn sorted_conversions(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
 /// The hit of a Seq-align that the report never converts (`PairwiseEdge::unconverted`): its
 /// query and subject, and its Seq-align scores (for description lines shown before an alignment
-/// display exception, or under a sort the values in `PlannedQuery::sorted_placeholders`).
+/// display exception, or under a sort the values in `PlannedQuery::placeholders`).
 fn unconverted_hit(
     align: &ReadAlign<'_>,
     q_idx: u32,
@@ -4451,26 +4459,18 @@ fn unconverted_hit(
     context: &HitContext<'_>,
     values: Option<&SortValues>,
 ) -> PairwiseHit {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+    // The table reads a placeholder's `seq_` scores as any Seq-align's, without its segments,
+    // and where they give an `hspNum` none of its other scores (where the `seq_` scores of a
+    // run's first do not read, `table_end` ended the report and `sorted_conversions` refused it).
+    if let (Some(sink), Ok(table)) = (context.table, align.table_values()) {
+        sink.take(table);
+    }
     let values = match values {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
-        // The table reads a placeholder's `seq_` scores as any Seq-align's, without its segments
-        // (`sorted_conversions` refused the scores of the runs' firsts that do not read).
-        Some(v) => {
-            if let (Some(sink), Ok((_, table))) = (context.table, align.table_checked_scores()) {
-                sink.take(table);
-            }
-            *v
-        }
+        Some(v) => *v,
         None => {
             let mut v = SortValues::default();
-            let scores = match context.table {
-                Some(sink) => align.table_checked_scores().map(|(scores, values)| {
-                    sink.take(values);
-                    scores
-                }),
-                None => align.scores(),
-            };
-            if let Ok(scores) = scores {
+            if let Ok(scores) = align.scores() {
                 v.bits = scores.bit_score;
                 v.evalue = scores.evalue;
                 v.num_ident = scores.num_ident;

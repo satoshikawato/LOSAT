@@ -243,7 +243,7 @@ fn plan_of(
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
-        sorted_placeholders: Vec::new(),
+        placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
         table_unchecked: false,

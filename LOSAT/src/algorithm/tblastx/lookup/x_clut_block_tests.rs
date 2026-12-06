@@ -201,7 +201,8 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
         let want_blocks = expected_block_ranges(&batch_counts, k_most);
         assert!(
             want_blocks.len() >= 2,
-            "{name}: expected >=2 blocks with k_most={k_most}, counts={batch_counts:?}, got {want_blocks:?}"
+            "{name}: expected >=2 blocks with k_most={k_most}, counts={batch_counts:?}, \
+             got {want_blocks:?}"
         );
 
         let mut tables_by_threads: Vec<(Vec<std::ops::Range<usize>>, Vec<XFlatCompressedLookup>)> =
@@ -729,5 +730,177 @@ fn waved_cut_counts_all_waves_where_wave0_records_fit() {
         let most: Vec<_> = got.iter().map(|&(_, most, _)| most).collect();
         assert_eq!(blocks, want, "{name} t={threads}: blocks");
         assert_eq!(most, want_max, "{name} t={threads}: largest batch");
+    }
+}
+
+// No NCBI counterpart: review R3 finding 1. A batch's words decide only whether a later batch fits
+// (batch 0 and a Case A batch are taken whatever their words, an empty batch with none), and
+// `x_finish_block_waves` takes the largest batch from the finished waves, so Pass 1 counts the
+// later waves only in the batches before the window's last non-empty one. Under a `k_most` that
+// holds every batch (one block, Case A throughout) the build gives the blocks and the largest
+// batch that a count of every batch gives (`expected_block_ranges`, `running_max_batch` on all
+// waves' words), at 1 and 3 threads, and its count on this thread (one part) is the later waves'
+// words of the batches before the last non-empty one: four batches, the same with an empty batch
+// after them, and batch 0 with an empty batch after it (no count). It fails where Pass 1 counts
+// the last non-empty batch too (the sum grows by its later words; batch 0 in the third window),
+// where Case A counts no batch (the sum loses batches 1 and 2), and where the largest batch is
+// Pass 1's alone (the last batch, the largest of all waves, then counts only its records).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn pass1_counts_later_waves_only_before_the_windows_last_batch() {
+    let (word_size, matrix, threshold) = (6usize, ScoringMatrix::Blosum62, 1600);
+    let windows: [(&str, &[usize]); 3] = [
+        ("four", &[110, 120, 130, 220]),
+        ("four-then-empty", &[110, 120, 130, 220, 0]),
+        ("one-then-empty", &[220, 0]),
+    ];
+    for (name, lens) in windows {
+        let (query, locs, batch_ends) = make_query_and_batches(0x5a5a_1234_9876_0f0f, lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+        let wave0 = wave0_words(matrix, word_size, threshold, &query, &batch_locs);
+        let last = batch_locs
+            .iter()
+            .rposition(|locs| !locs.is_empty())
+            .expect("a non-empty batch");
+        let later = |batch: usize| all[batch] - wave0[batch];
+        assert!(
+            later(last) > 0 && all[..last].iter().all(|&words| words < all[last]),
+            "{name}: the last non-empty batch has later words and the most words (all={all:?}, \
+             wave0={wave0:?})"
+        );
+        if last > 1 {
+            assert!(
+                later(1) + later(2) > 0,
+                "{name}: Case A batches have later words"
+            );
+        }
+        let k_most: usize = all.iter().sum();
+        let want = expected_block_ranges(&all, k_most);
+        assert_eq!(want, vec![0..lens.len()], "{name}: one block");
+        let want_most = running_max_batch(&all, &want);
+        let want_counted: usize = (0..last).map(later).sum();
+
+        X_LATER_WAVES_COUNTED.with(|counted| counted.set(0));
+        let fill = XRecordFill {
+            parts: 1,
+            ..XRecordFill::default()
+        };
+        let (built, accepted, most, carry) = x_buckets_block_with::<_, 16, 8>(
+            matrix,
+            word_size,
+            threshold,
+            &query,
+            &batch_locs,
+            0,
+            None,
+            fill,
+            Some(k_most),
+            None,
+        )
+        .expect("block build");
+        let counted = X_LATER_WAVES_COUNTED.with(std::cell::Cell::get);
+        assert!(
+            matches!(built, XFlatBuild::Table(_)) && carry.is_none(),
+            "{name}: one table, no carry"
+        );
+        assert_eq!(accepted, lens.len(), "{name}: every batch in the block");
+        assert_eq!(vec![most], want_most, "{name}: largest batch of all waves");
+        assert_eq!(counted, want_counted, "{name}: later waves counted");
+
+        for threads in [1usize, 3] {
+            let got = build_blocks(
+                name,
+                matrix,
+                word_size,
+                threshold,
+                &query,
+                &batch_locs,
+                Some(k_most),
+                threads,
+            );
+            let blocks: Vec<_> = got.iter().map(|(range, _, _)| range.clone()).collect();
+            let most: Vec<_> = got.iter().map(|&(_, most, _)| most).collect();
+            assert_eq!(blocks, want, "{name} t={threads}: blocks");
+            assert_eq!(most, want_most, "{name} t={threads}: largest batch");
+        }
+    }
+}
+
+// No NCBI counterpart: review R3 finding 1, the `TooLarge` path. With `max_appends` at the
+// window's Wave 0 records, Pass 1 takes every batch (one block, Case A throughout) and the second
+// wave passes it in `x_finish_block_waves` (`TooLarge`). The largest batch is still that of all
+// waves (the last non-empty batch, the largest), at 1 and 3 threads, for the windows of the test
+// above. It fails where the `TooLarge` return takes Pass 1's largest batch, which lacks the last
+// non-empty batch's later waves (Pass 1 counts them only before it), or where finish drops the
+// word starts before the stop (no count).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn later_waves_too_large_keeps_the_largest_batch_of_all_waves() {
+    let (word_size, matrix, threshold) = (6usize, ScoringMatrix::Blosum62, 1600);
+    let windows: [(&str, &[usize]); 3] = [
+        ("four", &[110, 120, 130, 220]),
+        ("four-then-empty", &[110, 120, 130, 220, 0]),
+        ("one-then-empty", &[220, 0]),
+    ];
+    for (name, lens) in windows {
+        let (query, locs, batch_ends) = make_query_and_batches(0x5a5a_1234_9876_0f0f, lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+        let wave0 = wave0_words(matrix, word_size, threshold, &query, &batch_locs);
+        let last = batch_locs
+            .iter()
+            .rposition(|locs| !locs.is_empty())
+            .expect("a non-empty batch");
+        assert!(
+            wave0[last] < all[last] && all[..last].iter().all(|&words| words < all[last]),
+            "{name}: the last non-empty batch has later words and the most words (all={all:?}, \
+             wave0={wave0:?})"
+        );
+        let k_most: usize = all.iter().sum();
+        let max_appends: usize = wave0.iter().sum();
+        for threads in [1usize, 3] {
+            let (built, accepted, most, carry) =
+                crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                    Ok(pool.install(|| {
+                        x_buckets_block_with::<_, 16, 8>(
+                            matrix,
+                            word_size,
+                            threshold,
+                            &query,
+                            &batch_locs,
+                            0,
+                            None,
+                            XRecordFill {
+                                parts: threads,
+                                ..XRecordFill::default()
+                            },
+                            Some(k_most),
+                            Some(max_appends),
+                        )
+                    }))
+                })
+                .expect("pool")
+                .expect("block build");
+            assert!(
+                matches!(built, XFlatBuild::TooLarge) && carry.is_none(),
+                "{name} t={threads}: TooLarge in the later waves, no carry"
+            );
+            assert_eq!(
+                accepted,
+                lens.len(),
+                "{name} t={threads}: every batch in the block"
+            );
+            assert_eq!(
+                most, all[last],
+                "{name} t={threads}: largest batch of all waves"
+            );
+        }
     }
 }

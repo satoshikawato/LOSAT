@@ -1069,17 +1069,17 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
 
 // blastp-fast: the blocks of the block search closed in their builds (`run_compressed_blocks`:
 // Block 0 built from the default state, every later block built ahead in two phases from the state
-// its block before left, `Some(all_batches)`, the record fill on the spare's vectors) hold the
-// values each block's own search builds: the query frames, the table and the contexts, with the
-// Karlin blocks bit for bit, on a pool of three threads, SEG masks included, a batch that NCBI
-// splits among the queries (41,812 letters in 8 batches; the split batch holds 21,005). BLOSUM62 at
-// a threshold of 14 passes the words of a block (4 hits per cell of the 15^5 cells and the largest
+// its block before left, `all_batches`, the record fill on the spare's vectors) hold the values
+// each block's own search builds: the query frames, the table and the contexts, with the Karlin
+// blocks bit for bit, on a pool of three threads, SEG masks included, a batch that NCBI splits
+// among the queries (41,812 letters in 8 batches; the split batch holds 21,005). BLOSUM62 at a
+// threshold of 14 passes the words of a block (4 hits per cell of the 15^5 cells and the largest
 // batch) in the other batches' 20,807 letters, so its blocks close on their words: with no letter
 // bound (two blocks or more), and with blocks of 7,000 letters (letter windows of 3, 1, 3 and 1
 // batches), whose leftover windows are topped up. BLOSUM45 and PAM250 (their contexts have their
-// Karlin blocks before the build) close at least on the letters: the windows before the split batch,
-// with it and after it. Every block after the first takes the values built ahead for it, on the
-// vectors of the table before it.
+// Karlin blocks before the build) close at least on the letters: the windows before the split
+// batch, with it and after it. Every block after the first takes the values built ahead for it, on
+// the vectors of the table before it.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

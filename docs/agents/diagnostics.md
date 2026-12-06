@@ -330,7 +330,8 @@ their variables mean
   in `BPGAP`'s vector alignment, where its costs fit 16 bits; `BPGAP128` only where the AVX2 rows do not run
   (`=2`: in their place) and `BPGAP16` is on; `BPQBLOCK` takes the block path only for one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or 16, or a
   `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
-  (the other reports, `-query_loc`) runs its preliminary stage in the same blocks (see its entry);
+  (the other reports, `-query_loc`) runs its preliminary stage in blocks of the same letters, closed on their words
+  before the search (see its entry);
   `BNSTREAM` only in blastn's `-subject` search at 2 or more threads;
   `TBXNEXT` only in TBLASTX's parallel subject loop (2 or more threads, several subjects; native
   builds and the threaded Wasm module); `TBXBOARD` in native builds with 2 or more threads (every batch: one
@@ -550,10 +551,11 @@ more, built-in 50,000: query letters per block; a value that is not a positive n
 built-in value; a block also ends before a batch whose lookup-table words would take it past the
 most of a block, NCBI's largest table or for the standard table at least 2^22 words, so a block of
 `-word_size 4` holds one batch or a few; the search of all queries, which writes the reports that
-the block search does not take, runs its preliminary stage in the same blocks, each with its own
-lookup table, and joins their hit lists before the redo and the reports, item SC8b-2). With
-`-word_size 4` the blocks take x1.07-1.36 of the time of one table (each block scans every subject
-again) for 66-96 % less memory, all of it below NCBI's, and the default word size 3 is faster
+the block search does not take, runs its preliminary stage in blocks of the same letters, closed on
+their words before the search, each with its own lookup table, and joins their hit lists before the
+redo and the reports, item SC8b-2). With `-word_size 4` the blocks take x1.07-1.36 of the time of
+one table (each block scans every subject again) for 66-96 % less memory, all of it below NCBI's,
+and the default word size 3 is faster
 (x0.60-0.74); the Owner accepted that exchange on 2026-11-15 (Ready for review on pull request
 #1165, which named that as the answer).
 
@@ -2603,11 +2605,14 @@ Rebuilding less:
   table's blocks close: on, each block's build records its entries, 4 bytes each, and closes the block at a
   query batch boundary where its words pass the bound of the count it replaces, four entries per backbone cell
   plus the largest batch (`tblastx/lookup/x_clut_block.rs`; with word sizes 6 and 7 the words of the letters
-  past the first wave are counted, not written, in every window of two or more batches), and with
-  `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases; `=0` closes
-  the blocks before their build by a count of their words (`blastp/blast_engine.rs` `x_word_blocks`), each
-  block builds its own table with the count-and-fill builder, and nothing is built ahead. In the strict set
-  from its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
+  past the first wave are counted, not written, in the batches whose words decide whether a later batch fits),
+  and with `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases;
+  `=0` closes the blocks before their build by a count of their words (`blastp/blast_engine.rs`
+  `x_word_blocks`), each block builds its own table with the count-and-fill builder, and nothing is built
+  ahead at any thread count. Before case 3a the next block's table was built ahead with either setting
+  (`x_flat_ahead`, the count-and-fill builder); case 3a removed that build, so with more than one thread and two
+  or more blocks `=0` is not the run before it: compare against a build from before case 3a there.
+  In the strict set from its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in
@@ -3201,9 +3206,8 @@ Rebuilding less:
   16, or a `run_local` call with several outputs, hit records or an observer (no `-db`; no outfmt 11 or 13 to 16 in
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
-  queries passes 2^30, a query split that LOSAT rejects, or with the compressed table a query batch whose
-  offsets add more than four times NCBI's overflow cells, about 859 million words, counted before the search);
-  otherwise the search of all queries. With `-db` the same, and the blocks run only when every definition line
+  queries passes 2^30, or a query split that LOSAT rejects); otherwise the search of all queries.
+  With `-db` the same, and the blocks run only when every definition line
   of the database reads and none of LOSAT's refusals of a reported title applies (`x_titles_allow_blocks`, one
   pass over the header files in the search pool before the first block); a query whose effective search space
   could pass NCBI's `Int8` (with `-db` or `-dbsize`) or an empty database also takes the search of all queries.
@@ -3247,11 +3251,11 @@ Rebuilding less:
   The output file is created when the first block's rows are written; a run that fails in a later block leaves
   the rows of the blocks before.
   With `LOSAT_TIMING=1` each block prints its own `[TIMING]` lines.
-  The block search's set-up uses its thread pool (no value changes): with `LOSAT_X_BPFFILL=0`, the count of
-  the query batches' words that closes the blocks of the compressed table runs on the pool before the first
-  block (groups of consecutive batches, one counter per group; when it fails nothing has been written and the
-  search of all queries runs; with `LOSAT_X_BPFFILL` on, each block's build closes it, so no count runs
-  before); the subjects are
+  The block search's set-up uses its thread pool (no value changes): with `LOSAT_X_BPCLUT=0` or
+  `LOSAT_X_BPFFILL=0`, the count of the query batches' words that closes the blocks of the compressed table
+  runs on the pool before the first block (groups of consecutive batches, one counter per group; when it fails
+  nothing has been written and the search of all queries runs; with `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` on,
+  each block's build closes it, so no count runs before); the subjects are
   encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's

@@ -58,7 +58,10 @@
 //! Where it acts: the block search, with `-subject` or `-db` (the block loop and the lookup region
 //! are the same; `blast_engine/database.rs` only reads the subjects), on a pool of more than one
 //! thread: for blastp-fast (`CompressedAaLookupTable`) where `LOSAT_X_BPLKPFLAT` acts on the flat
-//! table of `LOSAT_X_BPCLUT` (on, `x_query_blocks::x_bp_lookup_spare`); for exact blastp
+//! table of `LOSAT_X_BPCLUT` (on, `x_query_blocks::x_bp_lookup_spare`) and `LOSAT_X_BPFFILL` is on
+//! (the blocks close in their build, `x_cut_in_build`; at `LOSAT_X_BPFFILL=0` each block builds its
+//! own table and nothing is built ahead; before case 3a the next block's table was built ahead with
+//! either setting, case 3a removed that build); for exact blastp
 //! (`AaLookupTable`) where its table is built in place (`x_query_blocks::x_bp_aa_spares`), not
 //! with `LOSAT_DIAGNOSTICS` (whose reference builder prints its phases, which would come earlier).
 //! Not at one thread or for the search of all queries. The query chunks of a split batch build their

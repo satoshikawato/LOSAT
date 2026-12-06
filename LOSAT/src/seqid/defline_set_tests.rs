@@ -521,14 +521,14 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
             // A `pir` accession alone finds that text, in any case, as the name of an id with
-            // nothing else (`eOnlyName`).
+            // nothing else (`eOnlyName`), here in the `prf` tree (one of its weak keys per tree).
             let name_only = ParsedSeqId::Prf(TextseqId {
                 name: t.accession.as_deref().map(<[u8]>::to_ascii_uppercase),
                 ..TextseqId::default()
             });
             held.clear();
             crate::seqid::relation::name_held_keys(&name_only, &mut held);
-            assert!(held.contains(weak.last().unwrap()), "{id:?}");
+            assert!(weak.iter().any(|key| held.contains(key)), "{id:?}");
         }
     }
 }

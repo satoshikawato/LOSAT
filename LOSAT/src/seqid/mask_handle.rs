@@ -578,6 +578,90 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
     textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
 }
 
+/// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
+/// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
+pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
+    let text = id.textseq()?;
+    if textseq_packs(text) {
+        return None;
+    }
+    let accession = text.accession.as_deref()?;
+    Some((
+        handle_tree(id),
+        accession.to_ascii_uppercase().into_boxed_slice(),
+    ))
+}
+
+/// The handle trees of the text Seq-ids (`handle_tree`): GenBank (with EMBL and DDBJ), PIR,
+/// Swiss-Prot, other, PRF, TPA GenBank, TPA EMBL, TPA DDBJ, gpipe and named annotation track.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
+
+/// The unpacked accessions of NCBI's text trees (`unpacked_accession`) that the handles made so
+/// far hold, sorted by tree and upper-case accession: what decides whether a tree's `FindMatch` of
+/// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
+/// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
+/// one owner of that rule: makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
+/// keys (`seqid::relation::weak_keys_with`).
+///
+/// [`blocks`]: UnpackedAccessions::blocks
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1460
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442, 524
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnpackedAccessions {
+    held: Vec<(u8, Box<[u8]>)>,
+}
+
+impl UnpackedAccessions {
+    /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
+    pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        let mut held: Vec<(u8, Box<[u8]>)> = held.into_iter().collect();
+        held.sort_unstable();
+        held.dedup();
+        UnpackedAccessions { held }
+    }
+
+    /// The set of the unpacked accessions of the Seq-ids `ids`.
+    pub(crate) fn of_ids<'i>(ids: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
+        Self::of(ids.into_iter().filter_map(unpacked_accession))
+    }
+
+    /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since).
+    pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
+        let before = self.held.len();
+        self.held
+            .extend(ids.into_iter().filter_map(unpacked_accession));
+        if self.held.len() > before {
+            self.held.sort_unstable();
+            self.held.dedup();
+        }
+    }
+
+    /// Whether the tree `tree` holds an unpacked accession that starts with `prefix` in any
+    /// letter case: the first accession of the tree at or after `prefix` (`m_ByAcc.lower_bound`,
+    /// a map in `PNocase` order) is one (`GoodPrefix`). In a lexical order of the letters' one
+    /// case those that start with `prefix` follow it at once, so the first one tells.
+    pub(crate) fn blocks(&self, tree: u8, prefix: &[u8]) -> bool {
+        let upper;
+        let prefix = if prefix.iter().any(u8::is_ascii_lowercase) {
+            upper = prefix.to_ascii_uppercase();
+            &upper[..]
+        } else {
+            prefix
+        };
+        let at = self
+            .held
+            .partition_point(|(t, a)| (*t, &a[..]) < (tree, prefix));
+        self.held
+            .get(at)
+            .is_some_and(|(t, a)| *t == tree && a.starts_with(prefix))
+    }
+}
+
 /// The handle's tree (`CSeq_id_Which_Tree::Initialize`, seq_id_tree.cpp:244-275): the alternative,
 /// with GenBank, EMBL and DDBJ in the GenBank tree.
 pub(crate) fn handle_tree(id: &ParsedSeqId) -> u8 {

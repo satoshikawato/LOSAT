@@ -337,8 +337,13 @@ struct PlannedQuery<'a> {
     /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs (the
     /// Seq-align that the sort puts first is not `type global`, `sorted_first_global`): any
     /// Seq-align may come first in its subject's after the sort, so each is read with the table's
-    /// scores (`build_query_hits`, `validate_object_hits`).
+    /// scores (`build_query_hits`, `validate_object_hits`; one whose `seq_` scores do not read is
+    /// the sort's, `TableSink::unread`).
     sorted_table: bool,
+    /// With `sorted_table`, the reads of the sort that fail (`SortFailures`, `sorted_conversions`'),
+    /// where there is one: for the sort's order where a Seq-align's `seq_` scores do not read
+    /// (`sorted_unread_refusal`).
+    sort_failures: Option<Box<SortFailures>>,
     /// `subjects.sources.len()` before this query was planned, for truncating on a deferred stop.
     sources_before: usize,
     row_ids: HashMap<usize, &'a ParsedSeqId>,
@@ -1106,7 +1111,7 @@ pub(super) fn print_object(
             catch_up_tables!(0);
             match sorted_conversions(
                 (&aligns, &align_s_idx),
-                (sorted_failures, range_failures),
+                (&sorted_failures, &range_failures),
                 &sorted_unsupported,
                 sort,
                 translated == Some(Translated::Tblastx),
@@ -1176,6 +1181,17 @@ pub(super) fn print_object(
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
+            sort_failures: (sorted_table
+                && !(sorted_failures.is_empty()
+                    && range_failures.is_empty()
+                    && sorted_unsupported.is_empty()))
+            .then(|| {
+                Box::new(SortFailures {
+                    failures: sorted_failures,
+                    range_failures,
+                    unsupported: sorted_unsupported,
+                })
+            }),
             sources_before,
             row_ids,
             mask_mismatch: mask_check.mismatch,
@@ -2553,9 +2569,11 @@ fn validate_object_hits<'r>(
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
     // The table's values that the reads below find are the writer's (`build_query_hits`).
     let table_unused = RefCell::new(Vec::new());
+    let table_unread = RefCell::new(Vec::new());
 
     for (q, pq) in planned.iter().enumerate() {
         table_unused.borrow_mut().clear();
+        table_unread.borrow_mut().clear();
         for (i, ((align, &s_idx), &row)) in pq
             .aligns
             .iter()
@@ -2578,11 +2596,12 @@ fn validate_object_hits<'r>(
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
             // Under a sort the table reads the scores of the Seq-align that the sort puts first
             // in its subject's (`PlannedQuery::sorted_table`, `build_query_hits`): any of them,
-            // read here with the table's; one whose `seq_` scores do not read is refused, as
-            // whether NCBI reads them is the sort's.
+            // read here with the table's; one whose `seq_` scores do not read is noted, as
+            // whether NCBI reads them is the sort's (`sorted_unread_refusal` below).
             let table_sink = (table_first || pq.sorted_table).then_some(TableSink {
                 index: u32::try_from(i).unwrap_or(u32::MAX),
                 given: &table_unused,
+                unread: pq.sorted_table.then_some(&table_unread),
             });
             let table_err = |stop: ReadStop| {
                 if pq.sorted_table && align.table_hsp_num().is_err() {
@@ -2695,6 +2714,15 @@ fn validate_object_hits<'r>(
                 zero_len_queries[q] = true;
             }
         }
+        if !table_unread.borrow().is_empty() {
+            sorted_unread_refusal(
+                pq,
+                &table_unread.borrow(),
+                report_sort,
+                translated == Some(Translated::Tblastx),
+                num_descriptions,
+            )?;
+        }
     }
 
     if view != PairwiseView::Pairwise {
@@ -2791,6 +2819,9 @@ fn build_query_hits<'r>(
     out: &mut Vec<PairwiseHit>,
 ) -> Result<()> {
     out.clear();
+    // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
+    // that NCBI reads (`sorted_unread_refusal`): the others are read without them.
+    let unread = RefCell::new(Vec::new());
     let keep_count = pq
         .align_s_idx
         .partition_point(|&s_idx| (s_idx as usize) < keep_s_idx_end);
@@ -2830,6 +2861,7 @@ fn build_query_hits<'r>(
                 .map(|given| TableSink {
                     index: u32::try_from(out.len()).unwrap_or(u32::MAX),
                     given,
+                    unread: pq.sorted_table.then_some(&unread),
                 }),
         };
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
@@ -3011,13 +3043,77 @@ fn table_reads(run: &[ReadAlign<'_>]) -> std::result::Result<bool, ReadStop> {
 }
 
 /// The refusal of a Seq-align whose `seq_` scores do not read under `-sorthits` or `-sorthsps`
-/// where the description table runs: whether NCBI reads them is the sort's.
+/// where the description table runs and NCBI reads them (`sorted_unread_refusal`).
 fn sorted_table_scores_refusal() -> anyhow::Error {
     refused(
         "a Seq-align with -sorthits or -sorthsps above 0 whose seq_ scores do not read (NCBI \
-         BLAST+'s description table reads those of the Seq-align that the sort puts first in its \
-         subject's)",
+         BLAST+ reads those of the Seq-align that the sort puts first in its subject's: its \
+         description table, and -sorthits 3 as it compares the subjects)",
     )
+}
+
+/// Under `-sorthits` or `-sorthsps` above 0, the reads of one query's sort that fail
+/// (`sorted_conversions`' inputs, by index in its Seq-aligns, in that order): the Std-segs that
+/// do not convert with their stops, the rows whose ranges do not read (`std_range_stops`) and the
+/// conversions that LOSAT does not write.
+struct SortFailures {
+    failures: Vec<(usize, Stop)>,
+    range_failures: Vec<(usize, [Option<Stop>; 2])>,
+    unsupported: Vec<(usize, &'static str)>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1563-1590
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4490
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+/// Under a sort where the description table runs (`PlannedQuery::sorted_table`), the refusal of
+/// the Seq-aligns `unread` of `pq` (by index in its Seq-aligns, ascending) whose `seq_` scores do
+/// not read, where NCBI reads them (`GetSeqAlignSetCalcParamsFromASN` of a hit reads only its
+/// first Seq-align's): the sort by percent identity (`-sorthits 3`) of the hits it compares, as
+/// they are then (`hit_sort::FailedRead::Scores`), and the table of each of its first
+/// `num_descriptions` hits after the sort. NCBI reads no other's: those are written. Refused too
+/// where the sort's order does not reach its end here.
+fn sorted_unread_refusal(
+    pq: &PlannedQuery<'_>,
+    unread: &[u32],
+    sort: crate::report::hit_sort::ReportSort,
+    tblastx: bool,
+    num_descriptions: usize,
+) -> Result<()> {
+    let no_failures = SortFailures {
+        failures: Vec::new(),
+        range_failures: Vec::new(),
+        unsupported: Vec::new(),
+    };
+    let failed = pq.sort_failures.as_deref().unwrap_or(&no_failures);
+    let values = sort_values(
+        &pq.aligns,
+        (&failed.failures, &failed.range_failures),
+        &failed.unsupported,
+        tblastx,
+    )
+    .map_err(|_| sorted_table_scores_refusal())?;
+    let mut scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    for &i in unread {
+        scores[i as usize].unread_table = true;
+    }
+    let Some((groups, None)) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        &pq.align_s_idx,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    ) else {
+        return Err(sorted_table_scores_refusal());
+    };
+    let table_reads_unread = groups
+        .iter()
+        .take(num_descriptions)
+        .filter_map(|group| group.first())
+        .any(|&first| scores[first].unread_table);
+    if table_reads_unread {
+        return Err(sorted_table_scores_refusal());
+    }
+    Ok(())
 }
 
 /// Replays `table_end` on any earlier planned queries whose description-table check was deferred.
@@ -3872,6 +3968,10 @@ struct HitContext<'c> {
 struct TableSink<'c> {
     index: u32,
     given: &'c RefCell<Vec<(u32, TableValues)>>,
+    /// Under a sort (`PlannedQuery::sorted_table`), where the index of a Seq-align whose `seq_`
+    /// scores do not read goes, its other scores read without them (`hsp_scores`): whether NCBI
+    /// reads them is the sort's (`sorted_unread_refusal`). `None`: their error ends the read.
+    unread: Option<&'c RefCell<Vec<u32>>>,
 }
 
 impl TableSink<'_> {
@@ -3945,18 +4045,28 @@ fn read_aln_row(
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
 /// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
 /// NCBI BLAST+ chooses the definition lines by, is refused. With `table`, read with the
-/// description table's scores (`ReadAlign::table_checked_scores`), whose values it takes.
+/// description table's scores (`ReadAlign::table_checked_scores`), whose values it takes (under a
+/// sort, where only the `seq_` scores do not read, without them: `TableSink::unread`).
 #[inline(always)]
 fn hsp_scores(
     align: &ReadAlign<'_>,
     table: Option<TableSink<'_>>,
 ) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
     let scores = match table {
-        Some(sink) => {
-            let (scores, values) = align.table_checked_scores()?;
-            sink.take(values);
-            scores
-        }
+        Some(sink) => match align.table_checked_scores() {
+            Ok((scores, values)) => {
+                sink.take(values);
+                scores
+            }
+            Err(stop) => match sink.unread {
+                Some(unread) if align.table_values().is_err() => {
+                    let scores = align.scores()?;
+                    unread.borrow_mut().push(sink.index);
+                    scores
+                }
+                _ => return Err(stop),
+            },
+        },
         None => align.scores()?,
     };
     if scores.use_this_gi {
@@ -4383,14 +4493,14 @@ fn sorted_first_global(
 /// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
 fn sorted_conversions(
     (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
-    (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
+    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
     unsupported: &[(usize, &'static str)],
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
     (num_descriptions, num_alignments): (usize, usize),
 ) -> Result<SortedConversions> {
     use crate::report::hit_sort::FailedRead;
-    let values = sort_values(aligns, (&failures, &range_failures), unsupported, tblastx)?;
+    let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx)?;
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
     // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
@@ -4448,6 +4558,8 @@ fn sorted_conversions(
             let stop = range_stop(i, Some(row)).expect("a row that does not read");
             return Ok(SortedConversions::Stop(stop));
         }
+        // No `seq_` scores are marked here (`sorted_unread_refusal`).
+        Some((_, FailedRead::Scores)) => return Err(sorted_table_scores_refusal()),
         None => {}
     }
     for group in groups.iter().take(num_descriptions) {

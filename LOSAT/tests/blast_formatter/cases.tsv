@@ -2327,6 +2327,13 @@ refused_d43_covm1000_sh1	-archive in/d43_covm1000.asn -sorthits 1
 refused_d43_idm100000001_sh1	-archive in/d43_idm100000001.asn -sorthits 1
 refused_d43_id3e9_sh1	-archive in/d43_id3e9.asn -sorthits 1
 refused_d43_idnan_sh1	-archive in/d43_idnan.asn -sorthits 1
+# Rows from pw0_d43_ev2nd_s1_sp1 on (line WQA item D43, review r6a's L1, ad-WQA-47, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/z1/mk_z1.py: in/d43n_hspnum_only.asn with a first score `seq_evalue` of an integer (NCBI reads it as a real: its read throws) in the second Seq-align of Subject_1 (in/d43_ev2nd_s1.asn), of Subject_2 (in/d43_ev2nd_s2.asn) or of Subject_3 (in/d43_ev2nd_s3.asn). NCBI reads the seq_ scores of a hit's first Seq-align only (GetSeqAlignSetCalcParamsFromASN): the description table those of the first after the sort of each hit it shows, and -sorthits 3 (SortHitByPercentIdentityDescendingEx) those of the first of each of the two hits it compares, as they are then (once compared, a hit's Seq-aligns are in their order by percent identity). These rows end as without the score. In refused_d43_ev2nd_s2_sh3 the third hit is compared with the second after that order put the second's second Seq-align first: NCBI ends after the Query= lines with an invalid archive (exit status 1), LOSAT's refusal by name (REFUSED_ROWS).
+pw0_d43_ev2nd_s1_sp1	-archive in/d43_ev2nd_s1.asn -sorthsps 1
+pw0_d43_ev2nd_s1_sh1	-archive in/d43_ev2nd_s1.asn -sorthits 1
+pw0_d43_ev2nd_s2_sh1	-archive in/d43_ev2nd_s2.asn -sorthits 1
+pw0_d43_ev2nd_s1_sh3	-archive in/d43_ev2nd_s1.asn -sorthits 3
+pw0_d43_ev2nd_s3_sh3_sp1	-archive in/d43_ev2nd_s3.asn -sorthits 3 -sorthsps 1
+refused_d43_ev2nd_s2_sh3	-archive in/d43_ev2nd_s2.asn -sorthits 3
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

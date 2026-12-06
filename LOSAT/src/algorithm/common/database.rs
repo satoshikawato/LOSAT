@@ -11429,6 +11429,35 @@ pub(crate) fn pssm_load_texts(
 // without a Bioseq throws after every blob was loaded (`prefetch_gets_no_bioseq`): the texts of
 // the whole batch, then the warning. Either way the prefetch reads no sequence data, which no
 // text comes with (probe of line DBID pfwarn, `R/pfwarn/w0`).
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+/// Which call writes the warning of a query batch's failed prefetch ([`batch_prefetch_reading`]).
+/// deltablast prefetches its round-1 results of a batch of several queries once, where LOSAT holds
+/// a call for each query: the batch's one prefetch fails where a subject of any of them fails it,
+/// and its one warning is written once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrefetchWarning {
+    /// The batch's own subjects decide (every batch but such a deltablast one).
+    #[default]
+    Own,
+    /// The call whose walk makes the batch's one prefetch: its own subjects, or the batch's other
+    /// calls' where `true` (one of them fails the prefetch).
+    Taker(bool),
+    /// Another call of that batch: the taker writes the batch's warning.
+    Other,
+}
+
+impl PrefetchWarning {
+    /// Whether the call writes the warning, where its own subjects fail the prefetch (`own`).
+    fn writes(self, own: bool) -> bool {
+        match self {
+            Self::Own => own,
+            Self::Taker(others) => own || others,
+            Self::Other => false,
+        }
+    }
+}
+
 /// What the stop of a query batch's prefetch ([`prefetch_stop`]) asks of the batch's queries, made
 /// by each program where it prefetches a batch ([`batch_prefetch`]).
 #[derive(Clone, Copy)]
@@ -11462,6 +11491,8 @@ pub(crate) struct PrefetchQueries<'a> {
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,
+    /// Which call writes the warning of the batch's failed prefetch ([`PrefetchWarning`]).
+    warning: PrefetchWarning,
 }
 
 impl<'a> PrefetchQueries<'a> {
@@ -11481,7 +11512,13 @@ impl<'a> PrefetchQueries<'a> {
             reports_unchanged_by_load_throws: false,
             found: Default::default(),
             batch_found: Default::default(),
+            warning: PrefetchWarning::Own,
         }
+    }
+
+    /// The same batch, whose failed prefetch's warning `warning` decides ([`PrefetchWarning`]).
+    pub(crate) fn with_warning(self, warning: PrefetchWarning) -> Self {
+        Self { warning, ..self }
     }
 
     /// The maker of the batch's scope of queries (`new`), which the check of line RG item X7 asks
@@ -11525,6 +11562,7 @@ impl<'a> PrefetchQueries<'a> {
             reports_unchanged_by_load_throws: self.reports_unchanged_by_load_throws,
             found: self.found,
             batch_found: self.batch_found,
+            warning: self.warning,
         }
     }
 
@@ -12113,7 +12151,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     }
     let mut posts = crate::report::diag_log::Posts::new();
     posts.loads(reads);
-    if failed_lookup.is_some() || fails {
+    if queries.warning.writes(failed_lookup.is_some() || fails) {
         posts.lines(&prefetch_warning_of(run.prefix(program).as_deref()));
     }
     Ok(posts)

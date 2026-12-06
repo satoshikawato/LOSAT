@@ -1974,6 +1974,7 @@ impl ListedSubjects {
             seen: Default::default(),
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
+            prefetch_warning: shared::PrefetchWarning::Own,
         })
     }
 }
@@ -2195,6 +2196,9 @@ pub(super) struct ListedTitles<'a> {
     /// Seq-ids shown in the places of subjects without them (`show_ordinals`), by rank
     /// (ascending; `tabular_taxonomy`).
     ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
+    /// Which call writes the warning of its batch's failed prefetch (`shared::PrefetchWarning`:
+    /// deltablast's round-1 calls of a batch of several queries, `HeldTitles::share_prefetch`).
+    prefetch_warning: shared::PrefetchWarning,
 }
 
 /// `ListedTitles` without its borrows of the listed subjects and of the database's OIDs
@@ -2210,6 +2214,7 @@ pub(super) struct HeldTitles {
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
     ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
+    prefetch_warning: shared::PrefetchWarning,
 }
 
 impl ListedTitles<'_> {
@@ -2225,11 +2230,18 @@ impl ListedTitles<'_> {
             seen: self.seen,
             seen_first: self.seen_first,
             ordinal_taxonomy: self.ordinal_taxonomy,
+            prefetch_warning: self.prefetch_warning,
         }
     }
 }
 
 impl HeldTitles {
+    /// The call's part in its batch's one prefetch (`shared::PrefetchWarning`), which decides
+    /// whether it writes the warning of the batch's failed prefetch.
+    pub(super) fn share_prefetch(&mut self, warning: shared::PrefetchWarning) {
+        self.prefetch_warning = warning;
+    }
+
     /// The reported subjects with parsed Seq-ids by rank.
     pub(super) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
         &self.parsed
@@ -2253,6 +2265,7 @@ impl HeldTitles {
             seen: self.seen,
             seen_first: self.seen_first,
             ordinal_taxonomy: self.ordinal_taxonomy,
+            prefetch_warning: self.prefetch_warning,
         }
     }
 }
@@ -3606,7 +3619,7 @@ impl ListedTitles<'_> {
                 &reads,
             ),
             self.program,
-            queries,
+            &queries.with_warning(self.prefetch_warning),
         )
     }
 

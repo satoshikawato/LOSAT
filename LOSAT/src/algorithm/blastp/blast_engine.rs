@@ -7503,7 +7503,7 @@ fn search(
             domain_results: None,
             record_hits: Some(&record_hits),
             batch_pass: &[],
-            batch_seq_aligns: 0,
+            batch_others: BatchOthers::default(),
         };
         run_resolved_in_pool(
             args,
@@ -7926,7 +7926,7 @@ fn search(
                                 domain_results: None,
                                 record_hits: Some(&record_hits),
                                 batch_pass: &[],
-                                batch_seq_aligns: 0,
+                                batch_others: BatchOthers::default(),
                             },
                             x_block,
                         )
@@ -9836,7 +9836,7 @@ fn reports_then_batch_error(
         domain_results: None,
         record_hits: reports.record_hits,
         batch_pass: &[],
-        batch_seq_aligns: 0,
+        batch_others: BatchOthers::default(),
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9982,11 +9982,24 @@ struct BlastpReports<'a> {
     /// (`db_subject::CallReads::batch_pass`, `psi_round`'s `batch_pass`); the batch's first
     /// call's only, empty for every other call.
     batch_pass: &'a [crate::report::db_subject::PassSubject],
-    /// deltablast's round 1 of a batch of several queries: the Seq-aligns of the batch's other
-    /// calls (`blastp_seq_aligns`), which NCBI's `PRE_FETCH_SEQS_LIMIT` counts with this call's
-    /// for the batch's one prefetch, so that every call of the batch takes NCBI's one answer
-    /// (`shared::BatchPrefetch`, the batch counts of `report_prep`); 0 elsewhere.
-    batch_seq_aligns: usize,
+    /// deltablast's round 1 of a batch of several queries: what the batch's other calls give its
+    /// one prefetch ([`BatchOthers`]); none elsewhere.
+    batch_others: BatchOthers,
+}
+
+/// What the other calls of a deltablast batch of several queries give the batch's one prefetch of
+/// its round-1 results, where LOSAT holds a call for each query (`psi_round`'s `batch_pass`), so
+/// that every call of the batch takes NCBI's one answer (`shared::BatchPrefetch`, the batch
+/// counts of `report_prep`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct BatchOthers {
+    /// Their Seq-aligns (`blastp_seq_aligns`), which NCBI's `PRE_FETCH_SEQS_LIMIT` counts with
+    /// the call's.
+    pub(super) seq_aligns: usize,
+    /// Whether a subject of theirs fails the prefetch (a lookup that throws on the id,
+    /// `shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
+    /// load what it did not ([`shared::BatchPrefetch::loads_one_by_one`]).
+    pub(super) prefetch_fails: bool,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -10025,7 +10038,7 @@ impl<'a> BlastpReports<'a> {
             domain_results: None,
             record_hits: None,
             batch_pass: &[],
-            batch_seq_aligns: 0,
+            batch_others: BatchOthers::default(),
         }
     }
 }

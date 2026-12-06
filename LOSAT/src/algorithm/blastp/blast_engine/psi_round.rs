@@ -758,7 +758,7 @@ fn round_reports<'r>(
         domain_results: None,
         record_hits: Some(record_hits),
         batch_pass: &[],
-        batch_seq_aligns: 0,
+        batch_others: super::BatchOthers::default(),
     }
 }
 
@@ -1118,9 +1118,11 @@ impl DeltaCall<'_> {
 /// makes it, the first whose results have a subject with parsed Seq-ids (the calls before load
 /// nothing of `-db`), and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
-/// of the run is XML), and, for each call, the Seq-aligns of the other calls, which the
-/// prefetch's `PRE_FETCH_SEQS_LIMIT` counts with the call's own (`blastp_seq_aligns`,
-/// `BlastpReports::batch_seq_aligns`): NCBI decides once for the batch. None and zeros where the
+/// of the run is XML), and, for each call, what the other calls give the prefetch
+/// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
+/// with the call's own (`blastp_seq_aligns`), and whether a subject of theirs fails it (a lookup
+/// that throws on the id): NCBI decides once for the batch, and writes the warning of its failed
+/// prefetch once, which the taker does (`shared::PrefetchWarning`). None and zeros where the
 /// batch's calls search no database or are one.
 fn batch_pass(
     run: &RoundsRun<'_>,
@@ -1130,17 +1132,34 @@ fn batch_pass(
 ) -> (
     usize,
     Vec<crate::report::db_subject::PassSubject>,
-    Vec<usize>,
+    Vec<super::BatchOthers>,
 ) {
+    use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
     let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
-        return (0, Vec::new(), vec![0; held.len()]);
+        return (0, Vec::new(), vec![Default::default(); held.len()]);
     };
-    let own: Vec<usize> = held
+    let own: Vec<(usize, bool)> = held
         .iter()
-        .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
+        .map(|(_, searched)| {
+            let ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
+            let fails = searched.titles.as_ref().is_some_and(|titles| {
+                BatchPrefetch::prefetch_fails_among(
+                    ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
+                )
+            });
+            let gapped = !searched.args.ungapped;
+            (super::blastp_seq_aligns(&searched.hit_lists, gapped), fails)
+        })
         .collect();
-    let total: usize = own.iter().sum();
-    let others = own.iter().map(|own| total - own).collect();
+    let total: usize = own.iter().map(|&(seq_aligns, _)| seq_aligns).sum();
+    let failing = own.iter().filter(|&&(_, fails)| fails).count();
+    let others: Vec<super::BatchOthers> = own
+        .iter()
+        .map(|&(seq_aligns, fails)| super::BatchOthers {
+            seq_aligns: total - seq_aligns,
+            prefetch_fails: failing > usize::from(fails),
+        })
+        .collect();
     let Some(first) = held.iter().position(|(_, searched)| {
         searched
             .titles
@@ -1149,6 +1168,16 @@ fn batch_pass(
     }) else {
         return (0, Vec::new(), others);
     };
+    // The batch's one prefetch is the taker's: so is the warning where it fails.
+    for (at, (_, searched)) in held.iter_mut().enumerate() {
+        if let Some(titles) = searched.titles.as_mut() {
+            titles.share_prefetch(if at == first {
+                PrefetchWarning::Taker(others[at].prefetch_fails)
+            } else {
+                PrefetchWarning::Other
+            });
+        }
+    }
     let (taker, later) = held.split_at_mut(first + 1);
     // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
     let taker = &taker[first].1;
@@ -1269,7 +1298,7 @@ impl DomainCall<'_> {
             }),
             record_hits: Some(self.record_hits),
             batch_pass: &[],
-            batch_seq_aligns: 0,
+            batch_others: super::BatchOthers::default(),
         }
     }
 }
@@ -1683,7 +1712,7 @@ fn search_delta_batch(
             if at == pass_call {
                 reports.batch_pass = &pass;
             }
-            reports.batch_seq_aligns = others[at];
+            reports.batch_others = others[at];
             let done = prefetch_call(
                 searched,
                 record,

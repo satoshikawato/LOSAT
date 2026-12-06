@@ -1116,12 +1116,12 @@ pub(super) fn prefetch_reported_subjects(
         _ => crate::report::tabular::SubjectFetch::Every,
     });
     // The Seq-aligns of the batch of the searched queries `span` and of a deltablast batch's
-    // other calls (`BlastpReports::batch_seq_aligns`), which `PRE_FETCH_SEQS_LIMIT` counts
+    // other calls (`BlastpReports::batch_others`), which `PRE_FETCH_SEQS_LIMIT` counts
     // (`prefetch_off`, as `batch_prefetch`): one for each HSP, each subject of `-ungapped`
     // (`blastp_seq_aligns`); psiblast's and rpsblast's before the cut (`psiblast_hits_found`).
     let gapped = !args.ungapped;
     let batch_seq_aligns = |span: std::ops::Range<usize>| -> usize {
-        reports.batch_seq_aligns
+        reports.batch_others.seq_aligns
             + match psiblast_hits_found.as_ref() {
                 Some(found) => found[span].iter().sum::<usize>(),
                 None => blastp_seq_aligns(&hit_lists[span], gapped),
@@ -3488,24 +3488,26 @@ pub(super) fn report_values<'a>(
         &batch_ranges,
         (
             // deltablast's round 1 of a batch of several queries: with the batch's other calls'
-            // (`BlastpReports::batch_seq_aligns`), as NCBI's one prefetch of the batch counts them.
+            // (`BlastpReports::batch_others`), as NCBI's one prefetch of the batch counts them.
             |span: Range<usize>| {
                 blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
                     + setup
                         .unlisted
                         .get(span)
                         .map_or(0, |counts| counts.iter().sum())
-                    + setup.reports.batch_seq_aligns
+                    + setup.reports.batch_others.seq_aligns
             },
             // The prefetch reads the subjects of the batch's results before the cut, as the
-            // count.
+            // count; deltablast's one prefetch of a batch fails at another call's too
+            // (`BlastpReports::batch_others`).
             |span: Range<usize>| {
-                listed_titles.as_ref().is_some_and(|titles| {
-                    crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
-                        database::ListedTitles::reported_ranks(&hit_lists[span])
-                            .map(|rank| titles.parsed_subject(rank)),
-                    )
-                })
+                setup.reports.batch_others.prefetch_fails
+                    || listed_titles.as_ref().is_some_and(|titles| {
+                        crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
+                            database::ListedTitles::reported_ranks(&hit_lists[span])
+                                .map(|rank| titles.parsed_subject(rank)),
+                        )
+                    })
             },
         ),
     );

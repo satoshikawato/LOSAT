@@ -101,6 +101,9 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) keep_whole: bool,
     pub(crate) around: usize,
     pub(crate) keep_skipped: bool,
+    /// Whether each record that the range skips is kept whole too (`SkippedRecord::held`,
+    /// `QueryStream::hold_skipped`).
+    pub(crate) hold_skipped: bool,
     pub(crate) batch_size: usize,
     pub(crate) count: Option<BatchCount>,
     /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
@@ -143,9 +146,6 @@ pub(crate) struct BatchCutter<'r> {
     read: usize,
     /// Whether a batch has been delivered.
     delivered: bool,
-    /// When true, an `IdScope` already marked every uncut record during reading, so `-query_loc`
-    /// cuts/skips do not need to hash uncut letters a second time.
-    skip_cut_mark: bool,
 }
 
 impl<'r> BatchCutter<'r> {
@@ -157,13 +157,7 @@ impl<'r> BatchCutter<'r> {
             letters: 0,
             read: 0,
             delivered: false,
-            skip_cut_mark: false,
         }
-    }
-
-    pub(crate) fn with_skip_cut_mark(mut self, skip: bool) -> Self {
-        self.skip_cut_mark = skip;
-        self
     }
 
     /// The next record read: cut to its interval and added to the batch, which is delivered when
@@ -186,19 +180,11 @@ impl<'r> BatchCutter<'r> {
                 // The letter before the interval is the only one outside it that a split query's
                 // chunks read (`split::x_chunk_masks`); a record keeps its whole letters for it.
                 let keep_whole = settings.keep_whole || record.lower_case_before(from);
-                let cut_mark = (!keep_whole && !self.skip_cut_mark)
-                    .then(|| record.uncut_query_mark())
-                    .flatten();
                 record.keep_around(from, to + 1, settings.around);
-                record.note_cut_mark(cut_mark);
                 record.cut_in_place(from, to + 1, keep_whole);
                 self.batch.push(record);
             }
             Some(RecordInterval::Empty) => {
-                let cut_mark = (!settings.keep_whole && !self.skip_cut_mark)
-                    .then(|| record.uncut_query_mark())
-                    .flatten();
-                record.note_cut_mark(cut_mark);
                 record.cut_in_place(length, length, settings.keep_whole);
                 self.batch.push(record);
             }
@@ -207,7 +193,7 @@ impl<'r> BatchCutter<'r> {
                     self.skipped.push(SkippedRecord::of(
                         &record,
                         self.batch.len(),
-                        !self.skip_cut_mark,
+                        settings.hold_skipped,
                     ));
                 }
             }
@@ -289,36 +275,26 @@ impl QueryStreamSettings {
             // The records that `-query_loc` skips join the scopes of the queries
             // (`input::scope_records`).
             keep_skipped: self.parse_deflines,
+            hold_skipped: false,
             batch_count: self.batch_count.clone(),
-            has_id_scope: self.id_scope.is_some(),
         }
     }
 
     /// A stream of the query file for a read before the search: its ids go to a copy of the
     /// search's (`IdScope::copy`), so that it stops at the record the search refuses (a query
     /// with the id of a subject) and the search reads its records into its ids as before.
-    #[cfg(test)]
+    /// `keep_defline` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
+        keep_defline: bool,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
-        let scope = self
-            .id_scope
-            .as_deref()
-            .map(|scope| std::sync::Arc::new(scope.copy()));
-        self.stream_before_search_with_id_scope(file, scope)
-    }
-
-    /// `stream_before_search` using an explicit `id_scope` copy so `prescan_queries` can share
-    /// the same copy between the reader and `QueryScopes`.
-    pub(crate) fn stream_before_search_with_id_scope(
-        &self,
-        file: impl Into<crate::blastinput::input_files::InputFile>,
-        id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-    ) -> QueryStream<crate::blastinput::input_files::InputFile> {
-        let mut stream = self.stream(file, false);
-        stream.has_id_scope = id_scope.is_some();
-        stream.source.set_id_scope(id_scope);
+        let mut stream = self.stream(file, keep_defline);
+        stream.source.set_id_scope(
+            self.id_scope
+                .as_deref()
+                .map(|scope| std::sync::Arc::new(scope.copy())),
+        );
         stream
     }
 }
@@ -338,11 +314,13 @@ pub(crate) struct QueryStream<R: Read> {
     /// a prefetch of the run can stop (`BlastxDatabase::prefetch_can_stop`; review 5 of line DBID
     /// loadord, L2).
     pub(crate) keep_skipped: bool,
+    /// Whether the reader keeps each record that it keeps for the scopes (`keep_skipped`) whole
+    /// too (`SkippedRecord::held`): a later record with its ids reads its title, Seq-ids and
+    /// letters where the run cannot read the query input again (`batch_views::query_read_again`).
+    pub(crate) hold_skipped: bool,
     /// Under `-parse_deflines`, NCBI's count of the records into the reader batches
     /// (`BatchCount`); `None` counts each record by its own letters.
     batch_count: Option<BatchCount>,
-    /// Whether an `IdScope` is attached to `source` (already marks uncut records).
-    has_id_scope: bool,
 }
 
 impl<R: Read + Seek> QueryStream<R> {
@@ -391,14 +369,15 @@ impl<R: Read> QueryStream<R> {
             keep_whole: self.keep_whole,
             around: self.around,
             keep_skipped: self.keep_skipped,
+            hold_skipped: self.hold_skipped,
             batch_size,
             count: self.batch_count.take(),
             blank_batch: true,
         };
-        read_source_batches_with_cutter(
+        read_source_batches(
             &mut self.source,
             lowercase,
-            BatchCutter::new(settings).with_skip_cut_mark(self.has_id_scope),
+            settings,
             deliver,
             warn,
             wait,
@@ -421,31 +400,10 @@ impl<R: Read> QueryStream<R> {
 /// batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
 /// input that has not ended gives one batch without a query (NCBI's query factory refuses it,
 /// `Empty CBlastQueryVector`).
-#[cfg(any(losat_web_abi_v1, test))]
 pub(crate) fn read_source_batches<R: Read>(
     source: &mut FastaInputSource<R>,
     lowercase: bool,
     settings: CutSettings<'_>,
-    deliver: Deliver<'_>,
-    warn: &mut dyn FnMut(&[u8]) -> Result<()>,
-    wait: Wait<'_>,
-    error: fn(ReadError) -> anyhow::Error,
-) -> Result<()> {
-    read_source_batches_with_cutter(
-        source,
-        lowercase,
-        BatchCutter::new(settings),
-        deliver,
-        warn,
-        wait,
-        error,
-    )
-}
-
-fn read_source_batches_with_cutter<R: Read>(
-    source: &mut FastaInputSource<R>,
-    lowercase: bool,
-    mut cutter: BatchCutter<'_>,
     deliver: Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     wait: Wait<'_>,
@@ -458,9 +416,10 @@ fn read_source_batches_with_cutter<R: Read>(
         return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
-    if cutter.settings.batch_size == 0 {
+    if settings.batch_size == 0 {
         return deliver(&[]);
     }
+    let mut cutter = BatchCutter::new(settings);
     while !source.end() {
         match next_record(source, lowercase, warn) {
             Ok(Some(record)) => {
@@ -551,6 +510,7 @@ pub(crate) fn read_web_queries(
         keep_whole: false,
         around: 0,
         keep_skipped: false,
+        hold_skipped: false,
         batch_size,
         count: None,
         blank_batch: false,

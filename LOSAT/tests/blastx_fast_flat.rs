@@ -6,8 +6,9 @@
 //! of `x_clut_direct.rs`), so the property under test is that the report does not depend on the
 //! switch, for subjects read from FASTA (`-subject`) and from a database (`-db`), on one thread
 //! and on several. That reports equal NCBI's is the business of the BLASTX fixtures. The same for
-//! the units searched at a time with this table (`LOSAT_X_BXCLUTCAP`, `blastx/x_bx_mem.rs`), which
-//! is scheduling only, and the side of its rule each run takes; and the memory of the tables and of
+//! the units searched at a time with this table (`LOSAT_X_BXW4CAP`, one at a time with any number
+//! of subjects: Owner, 2026-11-30; `blastx/x_bx_mem.rs`), which is scheduling only, and that its K
+//! holds with many subjects and with one; and the memory of the tables and of
 //! a batch's end (`LOSAT_X_BXCLUTPOOL`, `LOSAT_X_BXENDMEM`), and the chunks of a split query made
 //! without a copy of it (`LOSAT_X_BXCHUNKSLICE`).
 //!
@@ -22,7 +23,7 @@ mod temp_support;
 use temp_support::TempPath;
 
 const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
-const NO_UNIT_RULE: (&str, &str) = ("LOSAT_X_BXCLUTCAP", "0");
+const NO_UNIT_RULE: (&str, &str) = ("LOSAT_X_BXW4CAP", "0");
 const NO_KEPT_VECTORS: (&str, &str) = ("LOSAT_X_BXCLUTPOOL", "0");
 const COPY_OF_THE_QUERY: (&str, &str) = ("LOSAT_X_BXCHUNKSLICE", "0");
 const WORD_TABLE_AND_COPY: (&str, &str) = ("LOSAT_X_BXENDMEM", "0");
@@ -136,7 +137,8 @@ fn make_db(dir: &Path, subject: &Path) -> PathBuf {
     db
 }
 
-/// The sides of `LOSAT_X_BXCLUTCAP` a search recorded: (its own K, K raised for few subjects).
+/// The sides of `LOSAT_X_BXW4CAP` a search recorded: (its own K, the reference side, which this
+/// rule no longer has).
 fn unit_rule_sides(dir: &Path, query: &Path, target: &[&str], threads: &str) -> (bool, bool) {
     let reach = dir.join(format!("reach-{threads}"));
     let _ = std::fs::remove_dir_all(&reach);
@@ -153,7 +155,7 @@ fn unit_rule_sides(dir: &Path, query: &Path, target: &[&str], threads: &str) -> 
         let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
         for line in text.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
-            if fields[0] == "LOSAT_X_BXCLUTCAP" {
+            if fields[0] == "LOSAT_X_BXW4CAP" {
                 sides.0 |= fields[1] == "1";
                 sides.1 |= fields[2] == "1";
             }
@@ -220,14 +222,15 @@ fn the_units_at_a_time_do_not_change_the_report() {
                 &[][..],
                 &[REFERENCE_TABLE][..],
                 &[NO_UNIT_RULE][..],
-                &[("LOSAT_X_BXCLUTCAP", "3")][..],
+                &[("LOSAT_X_BXW4CAP", "3")][..],
             ] {
                 let got = search(env, &dir, &query, &target, threads);
                 assert_eq!(got, reference, "{target:?} n{threads} {env:?}");
             }
         }
     }
-    // Many subjects: the rule's own K. One subject: K rises to the threads.
+    // Many subjects and one subject: the rule's own K (no `ceil(threads / subjects)` clause since
+    // the Owner's 2026-11-30 answer).
     assert_eq!(
         unit_rule_sides(&dir, &query, &["-db", db], "4"),
         (true, false)
@@ -238,6 +241,24 @@ fn the_units_at_a_time_do_not_change_the_report() {
     std::fs::write(&one, &proteins[..second]).unwrap();
     assert_eq!(
         unit_rule_sides(&dir, &query, &["-subject", one.to_str().unwrap()], "4"),
-        (false, true)
+        (true, false)
     );
+}
+
+#[test]
+fn k1_reports_match_one_thread_at_4_and_32_threads() {
+    let dir = temp_dir("k1_threads");
+    let subject = fixture("AP027133.faa");
+    let db = make_db(&dir, &subject);
+    let query = write_query(&dir);
+    let subject = subject.to_str().unwrap();
+    let db = db.to_str().unwrap();
+    for target in [["-subject", subject], ["-db", db]] {
+        let serial = search(&[], &dir, &query, &target, "1");
+        assert!(!serial.is_empty(), "{target:?}: no hits");
+        for threads in ["4", "32"] {
+            let got = search(&[], &dir, &query, &target, threads);
+            assert_eq!(got, serial, "{target:?} n{threads}");
+        }
+    }
 }

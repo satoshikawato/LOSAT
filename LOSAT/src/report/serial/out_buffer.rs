@@ -230,8 +230,8 @@ impl PassSink for FailedWindow<'_> {
             }
             Keep::Whole => {}
             Keep::Tail(at) => {
+                self.next = end;
                 if end <= *at {
-                    self.next = end;
                     // The bytes before the piece's end are no longer the tail's.
                     let drop = (end - from).min(self.bytes.len() as u64) as usize;
                     self.bytes.drain(..drop);

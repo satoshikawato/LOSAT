@@ -18,8 +18,8 @@ use super::blast_engine::query_rows::QueryRows;
 use std::sync::Arc;
 
 use super::held_report::{
-    with_head_params, write_held_report, HeldOf, HeldRecord, HeldRecords, HeldRun, HeldSearch,
-    HeldSearchHit, KeptRecords,
+    with_head_params, write_held_report, HeldForm, HeldOf, HeldRecord, HeldRecords, HeldRun,
+    HeldSearch, HeldSearchHit, KeptRecords, MadeHolders,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
@@ -81,6 +81,9 @@ pub(crate) struct BlastpXml<'a> {
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
     /// `Hit`s' and those of the kept `Search`es of that database.
     pub held_of: HeldOf,
+    /// What makes the form of a kept `Hit` whose answer where the report is made gives another
+    /// record than the call that found it wrote (`held_report::MadeHolders`).
+    pub holders: &'a dyn MadeHolders,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -619,12 +622,14 @@ struct KeptSearch<'q> {
     query: XmlQuery<'q>,
 }
 
-/// A kept `Search` where the report is made: the `Search`, its `Hit`s, and the database whose walk
-/// loads them (`of`, `HeldSearch::of`).
+/// A kept `Search` where the report is made: the `Search`, its `Hit`s, the database whose walk
+/// loads them (`of`, `HeldSearch::of`), and the `Search` that a call before kept (`kept`; `None`
+/// for the call's own).
 struct MadeSearch<'c> {
     query: XmlQuery<'c>,
     hits: Vec<MadeHit<'c>>,
     of: HeldOf,
+    kept: Option<&'c HeldSearch>,
 }
 
 /// A `Hit` of a kept `Search`: one of the call's (`Call`: its subject, the HSP lists that it shows
@@ -646,16 +651,19 @@ impl<'c> MadeSearch<'c> {
             query: search.xml_query(),
             hits: search.hits.iter().map(MadeHit::Kept).collect(),
             of: search.of,
+            kept: Some(search),
         }
     }
 }
 
 /// What a held report reads where a call makes it (`BlastpXml::made`): the call's subjects and
 /// the names that it made of them before the first byte for the call's `Hit`s; for those that a
-/// call before kept, what they keep (`held_report::KeptRecords`).
+/// call before kept, what they keep (`held_report::KeptRecords`, with the forms that `holders`
+/// makes of another record).
 struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
+    holders: &'c dyn MadeHolders,
 }
 
 impl MadeRecords<'_> {
@@ -752,7 +760,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     fn record(&self, hit: &MadeHit<'c>, answer: Option<HitLoad>) -> Result<HeldRecord> {
         let s_idx = match *hit {
             MadeHit::Call { s_idx, .. } => s_idx,
-            MadeHit::Kept(hit) => return KeptRecords.record(hit, answer),
+            MadeHit::Kept(hit) => return KeptRecords(self.holders).record(hit, answer),
         };
         let written = match self.subjects {
             XmlSubjects::Database { loads, .. } => loads.written_holder(s_idx),
@@ -770,6 +778,21 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         Ok(record)
     }
 
+    fn form(
+        &self,
+        search: &MadeSearch<'c>,
+        hit: &MadeHit<'c>,
+        record: HeldRecord,
+    ) -> Result<Option<HeldForm>> {
+        match (hit, search.kept) {
+            (MadeHit::Call { .. }, _) => Ok(None),
+            (MadeHit::Kept(hit), Some(kept)) => KeptRecords(self.holders).form(kept, hit, record),
+            (MadeHit::Kept(_), None) => {
+                bail!("LOSAT internal error: a kept Hit of the held report is the call's own")
+            }
+        }
+    }
+
     fn hit<'s>(
         &'s self,
         hit: &'s MadeHit<'c>,
@@ -780,7 +803,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
                 let names = self.names.made(s_idx)?.names()?;
                 Ok((XmlHit::of(names, self.subjects.length(s_idx)), rows))
             }
-            MadeHit::Kept(hit) => KeptRecords.hit(hit, record),
+            MadeHit::Kept(hit) => KeptRecords(self.holders).hit(hit, record),
         }
     }
 
@@ -790,7 +813,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
                 .iter()
                 .flat_map(|hsp_list| &hsp_list.hsps)
                 .try_for_each(each),
-            MadeHit::Kept(hit) => KeptRecords.hsps(hit, each),
+            MadeHit::Kept(hit) => KeptRecords(self.holders).hsps(hit, each),
         }
     }
 }
@@ -881,6 +904,7 @@ fn make_kept<W: StructuredXml>(
                     query: search.query,
                     hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
                     of: xml.held_of,
+                    kept: None,
                 }),
         )
         .collect();
@@ -895,6 +919,7 @@ fn make_kept<W: StructuredXml>(
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
+        holders: xml.holders,
     };
     // The head of the report: its first `Search`'s call's run (the making call's own where the
     // report starts in the call).
@@ -911,8 +936,17 @@ fn make_kept<W: StructuredXml>(
             Some((xml.held_of, made)),
             flags,
             buf,
-            |hit, written| {
+            |hit, written, made| {
                 match *hit {
+                    // A `Hit` that writes another record than its call wrote posts the lookups of
+                    // that record's names here (`HeldRecords::form`).
+                    MadeHit::Kept(_) if made.is_some() => {
+                        if let Some(names) =
+                            made.filter(|_| posting && written.lookup_throws.is_none())
+                        {
+                            texts.push(taxdb_printer.held_hit(names)?);
+                        }
+                    }
                     MadeHit::Kept(hit) => texts.extend(hit.text.clone()),
                     // A held report's reads of the definition lines post nothing: psiblast and
                     // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
@@ -953,6 +987,7 @@ fn hand_on_kept<W: StructuredXml>(
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
+        holders: xml.holders,
     };
     for search in kept {
         let hit_list = hit_lists[search.q_idx].as_ref();
@@ -964,6 +999,7 @@ fn hand_on_kept<W: StructuredXml>(
             query: search.query,
             hits: call_hits(&xml.subjects, hit_list, hit_rows),
             of: xml.held_of,
+            kept: None,
         };
         held.push(records.keep(&made, &run, |names, hit| {
             // A held report's reads of the definition lines post nothing (`make_kept`).

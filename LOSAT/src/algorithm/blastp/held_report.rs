@@ -21,7 +21,7 @@ use anyhow::{bail, Result};
 use super::blast_xml::write_hsp;
 use super::hsp::BlastpHsp;
 use crate::report::blast_xml::matrix::FormattingMatrix;
-use crate::report::blast_xml::subjects::HitNames;
+use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
@@ -309,12 +309,49 @@ impl HeldSearchHit {
     }
 }
 
-/// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]): each `Hit` writes what the call that
-/// found it wrote, where the answer at the made point gives that record
-/// (`BlastpDatabase::check_held_in` refuses the others before the report is made).
-pub(crate) struct KeptRecords;
+/// The form in which a held report's `Hit` that an earlier call found writes a record other than
+/// the one that call wrote (`HeldSearchHit::record`), as NCBI writes it where it makes the report
+/// ([`MadeHolders::form`]): the record's names and length (`Hit_len`), the rows of the `Hit`'s
+/// HSPs on the record's letters, and its HSPs counted again on them.
+pub(crate) struct HeldForm {
+    pub names: SubjectNames,
+    pub len: i32,
+    pub rows: Vec<PairwiseHit>,
+    pub hsps: Vec<BlastpHsp>,
+}
 
-impl HeldRecords for KeptRecords {
+/// What makes the form of a held report's `Hit` whose answer where NCBI makes the report gives
+/// another record than the call that found it wrote ([`HeldForm`]), built where the database is.
+pub(crate) trait MadeHolders {
+    /// The form of `hit` of the kept `Search` `search` with the record `record`.
+    fn form(
+        &self,
+        search: &HeldSearch,
+        hit: &HeldSearchHit,
+        record: HeldRecord,
+    ) -> Result<HeldForm>;
+}
+
+/// No form of another record: LOSAT's error (`BlastpDatabase::check_held_in` refuses such an
+/// answer before the report is made).
+pub(crate) struct NoForms;
+
+impl MadeHolders for NoForms {
+    fn form(&self, _: &HeldSearch, hit: &HeldSearchHit, _: HeldRecord) -> Result<HeldForm> {
+        bail!(
+            "LOSAT internal error: the held report's Hit of database sequence {} writes another \
+             record where NCBI makes the report",
+            hit.ordinal
+        )
+    }
+}
+
+/// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]): each `Hit` writes the record that its
+/// answer at the made point gives ([`HeldRecord::of`]), as the call that found it wrote it where
+/// that is its record, else in the form that the holders make (`MadeHolders::form`).
+pub(crate) struct KeptRecords<'h>(pub &'h dyn MadeHolders);
+
+impl HeldRecords for KeptRecords<'_> {
     type Search = HeldSearch;
     type Hit = HeldSearchHit;
 
@@ -333,21 +370,25 @@ impl HeldRecords for KeptRecords {
         if answer.is_none() {
             return Ok(hit.record);
         }
-        let record = hit.record(answer, |reason| {
+        hit.record(answer, |reason| {
             anyhow::anyhow!(
                 "LOSAT internal error: the held report's Hit of database sequence {} is refused \
                  where NCBI makes the report: {reason}",
                 hit.ordinal
             )
-        })?;
-        if record != hit.record {
-            bail!(
-                "LOSAT internal error: the held report's Hit of database sequence {} writes \
-                 another record where NCBI makes the report",
-                hit.ordinal
-            );
+        })
+    }
+
+    fn form(
+        &self,
+        search: &HeldSearch,
+        hit: &HeldSearchHit,
+        record: HeldRecord,
+    ) -> Result<Option<HeldForm>> {
+        if record == hit.record {
+            return Ok(None);
         }
-        Ok(record)
+        self.0.form(search, hit, record).map(Some)
     }
 
     fn hit<'s>(
@@ -386,6 +427,17 @@ pub(crate) trait HeldRecords {
     /// earlier call found, or LOSAT's refusal (the words of `ParsedSubject::fetched`).
     fn record(&self, hit: &Self::Hit, answer: Option<HitLoad>) -> Result<HeldRecord>;
 
+    /// The form of `hit` of `search` with the record `record` where it is not the one that `hit`
+    /// keeps ([`HeldForm`], `MadeHolders::form`); `None`: `hit` writes as `hit` and `hsps` read it.
+    fn form(
+        &self,
+        _search: &Self::Search,
+        _hit: &Self::Hit,
+        _record: HeldRecord,
+    ) -> Result<Option<HeldForm>> {
+        Ok(None)
+    }
+
     /// The `Hit` that `hit` writes with the record `record`, and the rows of its HSPs in order:
     /// the holder's record, length and letters for a holder (`common::database::ShownHolders`,
     /// `HeldLetters`).
@@ -410,7 +462,8 @@ pub(crate) trait HeldRecords {
 /// ([`HeldRecords::record`]) as `records` reads it, its HSPs
 /// as a round's document writes them (`blast_xml::write_hsp`, with `flags`:
 /// `BlastpXml::query_other_coding` and `BlastpXml::program_type`), after `made_hit` took the `Hit`
-/// (the texts of its lookups, `StructuredXml::hold_hits`). A `Hit` whose lookup throws fails the
+/// (the texts of its lookups, `StructuredXml::hold_hits`; with the names of its made form, where it
+/// writes one, [`HeldRecords::form`]). A `Hit` whose lookup throws fails the
 /// report there (`XmlHit::lookup_throws`, `HeldMade::thrown`): no `Hit` after it is made.
 pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
@@ -418,7 +471,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     made: Option<(HeldOf, &HeldMade)>,
     flags: (Option<i32>, Option<crate::report::record::ProgramType>),
     out: &mut Vec<u8>,
-    mut made_hit: impl FnMut(&R::Hit, &XmlHit<'_>) -> Result<()>,
+    mut made_hit: impl FnMut(&R::Hit, &XmlHit<'_>, Option<&SubjectNames>) -> Result<()>,
 ) -> Result<()> {
     let answered = |search: &R::Search| made.is_some_and(|(of, _)| records.of(search) == of);
     if let Some((_, made)) = made {
@@ -445,11 +498,19 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             for hit in hits {
                 let answer = if answered { answers.next() } else { None };
                 let record = records.record(hit, answer)?;
-                let (written, rows) = records.hit(hit, record)?;
-                made_hit(hit, &written)?;
+                let form = records.form(search, hit, record)?;
+                let (written, rows) = match &form {
+                    Some(form) => (XmlHit::of(&form.names, form.len), &form.rows[..]),
+                    None => records.hit(hit, record)?,
+                };
+                made_hit(hit, &written, form.as_ref().map(|form| &form.names))?;
                 sink.hit(&written, |hsps| {
                     let mut rows = rows.iter();
-                    records.hsps(hit, |hsp| write_hsp(hsps, hsp, rows.next(), flags))
+                    let write = |hsp: &BlastpHsp| write_hsp(hsps, hsp, rows.next(), flags);
+                    match &form {
+                        Some(form) => form.hsps.iter().try_for_each(write),
+                        None => records.hsps(hit, write),
+                    }
                 })?;
             }
             Ok(())

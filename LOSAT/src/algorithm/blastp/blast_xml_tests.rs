@@ -1,6 +1,7 @@
 //! Unit tests of BLASTP's BLAST XML adapter: PHI-BLAST's results (`XmlResult`).
 
 use super::*;
+use crate::algorithm::blastp::held_report::NoForms;
 
 // Line PS, PS15b-4: the results of one query's pattern occurrences join the held report of the
 // first (a `-subject` search writes them as one report, NCBI BLAST+ 2.17.0 `PS/ps15b4/ncbi_phi`
@@ -95,6 +96,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let records = MadeRecords {
         subjects: &subjects,
         names: &names,
+        holders: &NoForms,
     };
     let call = MadeSearch {
         query: XmlQuery {
@@ -113,6 +115,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             rows: &rows,
         }],
         of: HeldOf::Db,
+        kept: None,
     };
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(&matrix);
@@ -136,7 +139,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
                 Some((HeldOf::Db, &made)),
                 (None, None),
                 &mut out,
-                |_, _| Ok(()),
+                |_, _, _| Ok(()),
             )
             .unwrap();
             document.hold_hits(Vec::new());

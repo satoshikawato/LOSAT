@@ -313,7 +313,7 @@ fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
         Some((HeldOf::Db, &made)),
         (None, None),
         &mut out,
-        |_, _| Ok(()),
+        |_, _, _| Ok(()),
     )?;
     document.finish(&mut out)?;
     Ok(out)
@@ -404,7 +404,7 @@ fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
         Some((HeldOf::Db, &made)),
         (None, None),
         &mut Vec::new(),
-        |_, _| Ok(()),
+        |_, _, _| Ok(()),
     );
     assert!(kept_fewer.is_err());
 }
@@ -430,7 +430,7 @@ fn write_kept(
         Some((HeldOf::Db, &made)),
         (None, None),
         out,
-        |_, _| Ok(()),
+        |_, _, _| Ok(()),
     )?;
     document.hold_hits(Vec::new());
     Ok(())
@@ -508,18 +508,100 @@ fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() 
         assert_eq!(
             held_bytes_of(
                 kind,
-                &KeptRecords,
+                &KeptRecords(&NoForms),
                 &search,
                 vec![HitLoad::Loaded, HitLoad::Placed]
             )
             .unwrap(),
             round_bytes(kind, [own(), own()])
         );
-        let other = held_bytes_of(kind, &KeptRecords, &search, vec![HitLoad::Loaded, holder]);
+        let other = held_bytes_of(
+            kind,
+            &KeptRecords(&NoForms),
+            &search,
+            vec![HitLoad::Loaded, holder],
+        );
         assert!(other
             .unwrap_err()
             .to_string()
             .contains("writes another record"));
+    }
+}
+
+/// The forms of the test's database (`MadeHolders`): H's (the holder of S's Seq-align id) record,
+/// length and rows in S's place (`Records::holder_hit`), with the kept HSPs.
+struct TestHolders;
+
+impl MadeHolders for TestHolders {
+    fn form(&self, _: &HeldSearch, hit: &HeldSearchHit, record: HeldRecord) -> Result<HeldForm> {
+        if record != HeldRecord::Holder(DbSequence::of_unrestricted(0), 0) {
+            bail!("no other holder in the test's database");
+        }
+        let holder = Records::holder_hit();
+        Ok(HeldForm {
+            names: SubjectNames {
+                id: holder.id.to_vec(),
+                title: holder.title.to_vec(),
+                ..own_names()
+            },
+            len: holder.len,
+            rows: Records::new().holder.to_vec(),
+            hsps: hit.hsps.clone(),
+        })
+    }
+}
+
+// Line PS, PS15b-7 S3b3b (U6): a kept `Hit` whose answer where the report is made gives another
+// record than the call that found it wrote writes that record in the form that the holders make
+// (`MadeHolders::form`: H's names, length and rows in S's place), as the round's report writes a
+// holder's `Hit`; the made form's names go to the writer's take of the `Hit` (its lookups). XML2
+// and JSON alike.
+#[test]
+fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made() {
+    let records = Records::new();
+    let holder = HitLoad::Shown(ShownInstead::new(
+        Some(DbSequence::of_unrestricted(0)),
+        ShownBy::Holder,
+        0,
+    ));
+    let search = search(false);
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let own = (Records::own_hit(), &records.own[..]);
+        let held = (Records::holder_hit(), &records.holder[..]);
+        let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+        let run = run(&matrix);
+        let mut document = writer(kind);
+        let made = HeldMade {
+            at: 1,
+            hits: vec![HeldKey::Carried(0), HeldKey::Carried(1)],
+            answers: vec![HitLoad::Loaded, holder],
+            thrown: None,
+            exception: None,
+        };
+        let mut out = Vec::new();
+        let mut taken = Vec::new();
+        write_held_report(
+            (&mut document, &run),
+            (&KeptRecords(&TestHolders), std::slice::from_ref(&search)),
+            Some((HeldOf::Db, &made)),
+            (None, None),
+            &mut out,
+            |_, written, form| {
+                taken.push((written.id.to_vec(), form.map(|names| names.id.clone())));
+                Ok(())
+            },
+        )
+        .unwrap();
+        document.finish(&mut out).unwrap();
+        assert_eq!(out, round_bytes(kind, [own, held]));
+        let holder_id = Records::holder_hit().id.to_vec();
+        assert_eq!(
+            taken,
+            [
+                (Records::own_hit().id.to_vec(), None),
+                (holder_id.clone(), Some(holder_id))
+            ]
+        );
     }
 }
 
@@ -593,11 +675,11 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
             with_head_params(&mut document, head, |document| {
                 write_held_report(
                     (document, &run),
-                    (&KeptRecords, std::slice::from_ref(&search)),
+                    (&KeptRecords(&NoForms), std::slice::from_ref(&search)),
                     Some((HeldOf::Db, &made)),
                     (None, None),
                     &mut out,
-                    |hit, _| {
+                    |hit, _, _| {
                         texts.extend(hit.text.clone());
                         Ok(())
                     },

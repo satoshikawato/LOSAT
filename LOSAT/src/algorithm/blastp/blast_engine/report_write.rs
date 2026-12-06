@@ -777,6 +777,7 @@ fn write_xml_of<const PHI: bool>(
         // Every call makes its held reports where NCBI makes them, with its walk's answers.
         made: hit_loads.made(),
         held_of: reports.held_of(),
+        holders: &crate::algorithm::blastp::held_report::NoForms,
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -1173,7 +1174,7 @@ pub(super) fn write_xml2_round_end(
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),
-                (&held_report::KeptRecords, &kept),
+                (&held_report::KeptRecords(&held_report::NoForms), &kept),
                 match made {
                     Some(made) => Some((held_report::HeldOf::Db, made)),
                     None if failure.is_some() => None,
@@ -1181,8 +1182,16 @@ pub(super) fn write_xml2_round_end(
                 },
                 head.flags,
                 &mut buf,
-                |hit, _| {
-                    texts.extend(hit.text.clone());
+                |hit, _, made| {
+                    // The epilog posts no lookups of a made form's names (`HeldRecords::form`).
+                    if made.is_some() && hit.text.is_some() {
+                        anyhow::bail!(
+                            "LOSAT internal error: the held report's Hit of database sequence {} \
+                             writes another record at the epilog",
+                            hit.ordinal
+                        );
+                    }
+                    texts.extend(hit.text.clone().filter(|_| made.is_none()));
                     Ok(())
                 },
             )

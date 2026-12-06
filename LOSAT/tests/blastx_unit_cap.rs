@@ -158,8 +158,8 @@ fn blastx(query: &Path, args: &[&str], threads: u32, env: &[(&str, &str)]) -> Ve
 
 /// `blastx` with `LOSAT_X_STATS`: the report and `[pooled, own, lent]` of the one
 /// `[X_STATS] WIDEPOOL` line (`LOSAT_X_WIDEPOOL`, `src/algorithm/tblastx/lookup/x_pair_lut_wide.rs`:
-/// the joint builds that took the pools' buffers, those that made their own, and the buffers the
-/// pools lent).
+/// the joint builds that took the pool's buffers, those that made their own, and the lists'
+/// buffers the pool lent).
 fn blastx_wide_pool(
     query: &Path,
     args: &[&str],
@@ -436,8 +436,8 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         reference.iter().filter(|&&b| b == b'\n').count() > 20,
         "too few hits to test"
     );
-    // The builds took the pools' buffers by default only (`[X_STATS] WIDEPOOL`), and the pools lent
-    // some where they keep any (64-bit Linux with glibc): a build's ranges, more than its threads,
+    // The builds took the pool's buffers by default only (`[X_STATS] WIDEPOOL`), and the pool lent
+    // some where it keeps any (64-bit Linux with glibc): a build's ranges, more than its threads,
     // take the lists' buffers the ranges before gave back.
     let keeps = cfg!(all(
         target_os = "linux",

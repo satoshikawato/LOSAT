@@ -1223,8 +1223,9 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
     }
-    // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1), TBLASTX's too
-    // (d-2), and TBLASTN's (d-3); their query-anchored formats keep the refusal.
+    // BLASTX's (and RPSTBLASTN's) pairwise report writes them (PR-D slice d-1), and its
+    // query-anchored formats (d-4a); TBLASTX's pairwise report too (d-2), and TBLASTN's (d-3),
+    // whose query-anchored formats keep the refusal.
     for program in [Program::Blastx, Program::Tblastx, Program::Tblastn] {
         let lifted = pairwise(program, WrittenFinds::All);
         assert_eq!(lifted.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
@@ -1238,7 +1239,11 @@ fn the_pairwise_report_writes_blastp_finds() {
         );
         assert_eq!(
             anchored.finds_of(&FoundWriter::Anchored),
-            WrittenFinds::Refused,
+            if program == Program::Blastx {
+                WrittenFinds::All
+            } else {
+                WrittenFinds::Refused
+            },
             "{program:?}"
         );
     }
@@ -1282,7 +1287,7 @@ fn a_blastp_anchored_report_writes_finds() {
         search_reads,
         finds,
     };
-    for program in [Program::Blastp, Program::Blastn] {
+    for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
         let writes = anchored(program, WrittenFinds::All, SearchReads::None);
         assert_eq!(
             writes.finds_of(&FoundWriter::Anchored),
@@ -1311,8 +1316,8 @@ fn a_blastp_anchored_report_writes_finds() {
         assert!(!rounds.shows_shown());
         assert!(!rounds.describes_found());
     }
-    // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
-    for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
+    // TBLASTN's and TBLASTX's anchored formats keep the refusal (PR-D).
+    for program in [Program::Tblastn, Program::Tblastx] {
         let other = anchored(program, WrittenFinds::All, SearchReads::None);
         assert_eq!(
             other.finds_of(&FoundWriter::Anchored),

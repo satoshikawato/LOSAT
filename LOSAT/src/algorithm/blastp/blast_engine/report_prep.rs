@@ -873,10 +873,11 @@ pub(super) fn prefetch_reported_subjects(
     // The run's one carry of the held report's `Hit`s (`HeldCarries::take_held_hits`), which every
     // call whose reports are held takes and hands on, in the order NCBI's formatter receives their
     // results: psiblast's rounds, deltablast's results of round 1 and its later rounds (`-db`'s
-    // `Hit`s), and deltablast's domain sections of `-show_domain_hits` (the domain database's,
-    // which the domain database's walk loads: NCBI makes them with their query's `-db` results,
-    // before them, at the next query's first arrival, a domain section's or the epilog; the `-db`
-    // part, after them, at the next `-db` call's arrival, which no load comes between).
+    // `Hit`s), and deltablast's domain sections of `-show_domain_hits` (the domain database's, its
+    // walk's loads: a section joins its query's `-db` results in one report, before them; another
+    // query's result or the epilog makes it: with one round the next query's domain section, before
+    // which no `-db` load comes; with rounds, the batch's sections come in a row, each making the
+    // one before, and the first query's result of round 1 makes the last).
     let held_of = if reports.domain_results.is_some() {
         crate::algorithm::blastp::held_report::HeldOf::Domain
     } else {

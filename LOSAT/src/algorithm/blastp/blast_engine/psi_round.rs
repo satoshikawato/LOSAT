@@ -1835,8 +1835,9 @@ fn run_queries(
     // formatter holds a query's report across its rounds (`Xml2Carries`), and the `Hit`s of the
     // report held across the calls, which the next query's first result or the epilog makes
     // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
-    // `-db` of the run takes and hands them on, deltablast's results of round 1 too (not its domain
-    // sections, whose `Hit`s are the domain database's).
+    // `-db` of the run takes and hands them on, deltablast's results of round 1 too, and its
+    // domain sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the
+    // domain database's, which join their query's `-db` report, before its `Hit`s).
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();

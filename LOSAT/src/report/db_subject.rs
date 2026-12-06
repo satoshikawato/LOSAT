@@ -10834,6 +10834,16 @@ impl HitLoads {
         loads
     }
 
+    /// Loads of a walk that made the held reports `made` ([`HitLoads::made`]; the checks of
+    /// their `Hit`s' loads, `BlastpDatabase::check_held_in`).
+    #[cfg(test)]
+    pub(crate) fn making(made: Vec<HeldMade>) -> Self {
+        Self {
+            made,
+            ..Self::default()
+        }
+    }
+
     /// The subject whose row the subject `key` shares ([`HitLoads::join_copies`] keeps every
     /// answer a subject that keeps its own row), or `key` itself.
     fn row_of(&self, key: usize) -> usize {

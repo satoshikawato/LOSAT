@@ -27,6 +27,7 @@ impl Sequences for Probe {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(_) => self.subject,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend_from_slice(&letters[from as usize..=to as usize]);
     }
@@ -35,6 +36,7 @@ impl Sequences for Probe {
         out.extend_from_slice(match seq {
             SeqKey::Query => b"Query_1",
             SeqKey::Subject(_) => b"0",
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         });
     }
 
@@ -95,6 +97,7 @@ fn subject_hsps_at(
             )
         };
         hsps.push_dense_seg(
+            SeqKey::Query,
             subject,
             segments.starts(),
             segments.lens(),

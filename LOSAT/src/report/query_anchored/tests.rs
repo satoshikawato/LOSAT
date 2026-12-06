@@ -65,6 +65,7 @@ impl Sequences for Probe {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(
             letters[from as usize..=to as usize]
@@ -77,6 +78,7 @@ impl Sequences for Probe {
         out.extend_from_slice(match seq {
             SeqKey::Query => self.query_label.as_bytes(),
             SeqKey::Subject(index) => self.subjects[index as usize].1.as_bytes(),
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         });
     }
 
@@ -84,6 +86,7 @@ impl Sequences for Probe {
         let masks = match seq {
             SeqKey::Query => &self.query_masks,
             SeqKey::Subject(index) => &self.subject_masks[index as usize],
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
@@ -146,7 +149,15 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
         }
         index += run as usize;
     }
-    hsps.push_dense_seg(subject, &starts, &lens, 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        SeqKey::Query,
+        subject,
+        &starts,
+        &lens,
+        0,
+        0,
+        HspStrands::default(),
+    );
 }
 
 /// The section of the HSPs `rows` (subject index, qstart, sstart, BTOP) in format `format`.
@@ -1107,8 +1118,17 @@ fn html_spans_cover_a_query_mask_and_its_gaps() {
 fn subject_starts_past_int4_merge_as_their_values() {
     let far: SubjectPos = (1 << 33) + 5;
     let mut hsps = Hsps::default();
-    hsps.push_dense_seg(0, &[0, far], &[5], 0, 0, HspStrands::default());
     hsps.push_dense_seg(
+        SeqKey::Query,
+        0,
+        &[0, far],
+        &[5],
+        0,
+        0,
+        HspStrands::default(),
+    );
+    hsps.push_dense_seg(
+        SeqKey::Query,
         1,
         &[0, 7, 3, -1, 4, 10],
         &[3, 1, 1],
@@ -1125,6 +1145,56 @@ fn subject_starts_past_int4_merge_as_their_values() {
         denseg.full_starts(),
         [0, far, near + 7, 3, far + 3, -1, 4, far + 4, near + 10]
     );
+}
+
+// The rows of a match swap with their starts when the second row is the refseq (`m_AlnSeq2`,
+// `aln_mix::merge`): a start past 2^32 of a subject row travels with its row, so the merged
+// Dense-seg's starts are the ones of a start of 0 moved by that start, for the subject's cells
+// only (a start of 1 << 33 moves no query or other-subject cell).
+#[test]
+fn subject_starts_past_int4_travel_with_their_rows_in_a_swap() {
+    let merged = |base: SubjectPos| {
+        let mut hsps = Hsps::default();
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            0,
+            &[0, base + 2],
+            &[6],
+            0,
+            0,
+            HspStrands::default(),
+        );
+        // Row 0 is subject 1 and row 1 is subject 0: on the pass whose refseq is subject 0 the
+        // match's rows are swapped.
+        hsps.push_dense_seg(
+            SeqKey::Subject(1),
+            0,
+            &[10, base + 4],
+            &[3],
+            0,
+            0,
+            HspStrands::default(),
+        );
+        super::aln_mix::merge(&hsps, &[0, 1])
+            .expect("a merge")
+            .expect("a Dense-seg")
+    };
+    let near = merged(0);
+    let base: SubjectPos = 1 << 33;
+    let far = merged(base);
+    assert_eq!(far.lens, near.lens);
+    let (near_starts, far_starts) = (near.full_starts(), far.full_starts());
+    assert_eq!(near_starts.len(), far_starts.len());
+    let mut moved = 0;
+    for (cell, (&a, &b)) in near_starts.iter().zip(&far_starts).enumerate() {
+        if far.ids[cell % far.ids.len()] == SeqKey::Subject(0) && a >= 0 {
+            assert_eq!(b, a + base, "cell {cell}");
+            moved += 1;
+        } else {
+            assert_eq!(b, a, "cell {cell}");
+        }
+    }
+    assert!(moved > 0);
 }
 
 /// `Probe`'s sequences with its subjects' letters moved to start at `base` (a subject of more
@@ -1164,7 +1234,15 @@ fn subject_coordinates_past_int4_are_their_values() {
     for first in [1u64 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
         let base = first - 1;
         let mut hsps = Hsps::default();
-        hsps.push_dense_seg(0, &[0, 0], &[12], 0, base, HspStrands::default());
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            0,
+            &[0, 0],
+            &[12],
+            0,
+            base,
+            HspStrands::default(),
+        );
         let far = FarProbe {
             probe: &probe,
             base,
@@ -1209,6 +1287,7 @@ fn a_subject_row_below_and_past_the_escape_writes_its_values() {
     let section = |base: u64, format: u8, line_length: usize| {
         let mut hsps = Hsps::default();
         hsps.push_dense_seg(
+            SeqKey::Query,
             0,
             &[0, 0, -1, 6, 6, 9],
             &[6, 3, 6],
@@ -1272,6 +1351,7 @@ impl Sequences for ShiftedLetters {
         let (letters, base): (&[u8], u64) = match seq {
             SeqKey::Query => (b"STUVWXYZS", 0),
             SeqKey::Subject(_) => (b"ABCDEFGHIJKLMNOPQR", self.0),
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend_from_slice(&letters[(from - base) as usize..=(to - base) as usize]);
     }
@@ -1368,16 +1448,6 @@ fn merged_minus_strand_insertions_keep_their_escaped_starts() {
 fn per_hsp_and_per_row_entries_keep_dev_sizes() {
     assert_eq!(std::mem::size_of::<super::HspMeta>(), 16);
     assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
-}
-
-// The size of one match of a section's merge (`aln_mix::MixMatch`, one per segment of the
-// section's HSPs), storing subject starts as `subject_pos::narrow` does (escaped ones in
-// `Mix::wide_match_starts`; line RG-D2 item ls; the table of the types:
-// core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e, 36 here.
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn widened_mix_match_has_the_measured_size() {
-    assert_eq!(std::mem::size_of::<super::aln_mix::MixMatch>(), 36);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
@@ -1634,6 +1704,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
             match seq {
                 SeqKey::Query => out.extend_from_slice(b"Query_1"),
                 SeqKey::Subject(i) => out.extend_from_slice(format!("Subject_{i}").as_bytes()),
+                SeqKey::Row(_) => unreachable!("no query row of another sequence"),
             }
         }
         fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
@@ -1651,7 +1722,15 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
             [low, high]
         };
         for (starts, lens) in pair {
-            hsps.push_dense_seg(0, &starts, &lens, 0, 0, HspStrands::default());
+            hsps.push_dense_seg(
+                SeqKey::Query,
+                0,
+                &starts,
+                &lens,
+                0,
+                0,
+                HspStrands::default(),
+            );
         }
         let mut out = Vec::new();
         write_section(
@@ -1682,6 +1761,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     //    `aln_mix::merge`, `Denseg`, and `RowString` preserve the exact 64-bit positions.
     let mut hsps = Hsps::of_translated_subjects();
     hsps.push_dense_seg(
+        SeqKey::Query,
         0,
         &[0, 0, 20, 4_500_000_000],
         &[10, 10],

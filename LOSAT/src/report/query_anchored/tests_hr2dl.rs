@@ -19,6 +19,7 @@ impl Sequences for Held {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(_) => self.holder,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         let end = (to as usize + 1).min(letters.len());
         out.extend_from_slice(letters.get(from as usize..end).unwrap_or_default());
@@ -28,6 +29,7 @@ impl Sequences for Held {
         match seq {
             SeqKey::Query => None,
             SeqKey::Subject(_) => self.size,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         }
     }
 

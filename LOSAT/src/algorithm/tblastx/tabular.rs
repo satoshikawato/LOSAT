@@ -118,7 +118,10 @@ pub(super) struct TblastxTabular<'a, 'r> {
 /// Writes the report of every query of `tab.run` to `writer`: outfmt 20's header line first
 /// (for the run's first queries), then for each query its warnings (and the taxonomy database's
 /// warning of its formatter) before its lines, and outfmt 7's last line after the last query when
-/// `run.epilog`. `probe` marks each row (the format observer).
+/// `run.epilog`. `probe` marks each row (the format observer). Out of line, so that its row loop
+/// keeps its values in registers rather than share them with the other formats' writers in the
+/// caller (no NCBI counterpart: code placement only).
+#[inline(never)]
 pub(super) fn write_tblastx_tabular(
     tab: &TblastxTabular<'_, '_>,
     writer: &mut crate::cli::NcbiOstream<'_>,
@@ -179,8 +182,9 @@ pub(super) fn write_tblastx_tabular(
         },
     };
     let names = run.tabular_names;
-    // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
-    // with `-query_loc` (as outfmt 0's).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+    // Outfmt 18, the organism report: the `Query=` block shows the length of the query's Bioseq
+    // as outfmt 0's (`TblastxReportRun::query_bioseq_length`).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         let mut queries: Vec<crate::report::tax_report::TaxQuery<'_>> = run
             .queries
@@ -188,7 +192,7 @@ pub(super) fn write_tblastx_tabular(
             .enumerate()
             .map(|(q_idx, query)| crate::report::tax_report::TaxQuery {
                 title: tab.query_titles[q_idx],
-                length: run.ranges.input.placements.length(q_idx, query.seq().len()),
+                length: run.query_bioseq_length(q_idx, query.seq().len()),
                 // A query of a batch that NCBI did not search has no Seq-align-set.
                 hsps: (!tab.unsearched[q_idx]).then(Vec::new),
             })
@@ -285,13 +289,12 @@ pub(super) fn write_tblastx_tabular(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let query_letters = query.seq();
         let searched_length = query_letters.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-        // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as given,
-        // else the nucleotide record's.
-        let query_length = run.ranges.input.range_length.unwrap_or(searched_length);
-        // The record's length, which the frames are read in (`GetFrame`).
-        let query_record_length = run.ranges.input.placements.length(q_idx, searched_length);
+        // The query Bioseq's length (`GetBioseqLength`), which the frames are read in (`GetFrame`)
+        // and which `qlen` and `qcovs` use when no `-query_loc` range is given.
+        let query_record_length = run.query_bioseq_length(q_idx, searched_length);
+        let query_length = run.ranges.input.range_length.unwrap_or(query_record_length);
         let tabular_query = TabularQuery::of_ids(
             run.queries[q_idx].believed(),
             run.query_ids[q_idx].as_ref(),

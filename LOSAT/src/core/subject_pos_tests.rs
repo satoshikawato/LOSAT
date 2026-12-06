@@ -131,7 +131,9 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // stays 16 and a row's `RowString` 120 (per-line `scrn_lefts` / `scrn_rights` 4 and inserts 12
 // bytes; escaped ones in one `WideRows` per section), `Denseg::starts` 4 bytes per cell (escaped
 // cells in `Denseg::wide`), Mask stays 12 (`(u32, u32, i8)` as in dev; query and database masks
-// are 32-bit positions), and `aln_mix::MixMatch` shrinks from 48 to 36 (query_anchored/tests.rs).
+// are 32-bit positions), and the merge's `aln_mix::MixMatch` stays dev's 40 and `MixSeq` 120
+// (starts stored by `narrow`, escaped ones in `Mix::wide_match_starts`;
+// query_anchored/aln_mix_tests.rs).
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_types_have_the_measured_sizes() {

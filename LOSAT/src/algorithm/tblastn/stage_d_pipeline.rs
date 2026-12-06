@@ -86,6 +86,13 @@ pub(super) struct LocalStageDProfile<'a> {
     /// empty: each query is its record, from 0): the lower-case runs of the record mask a split
     /// query's chunks (`protein_chunk_part_in_record`).
     pub query_records: &'a [(&'a [u8], usize)],
+    /// The run's query scopes and the number of the batch's first searched query in them
+    /// (`(None, 0)` where no query repeats an earlier record): each query's repeat
+    /// (`QueryScopes::repeat`), whose messages are of its set-up (`SetupEngineError::unknown_matrix`).
+    pub query_repeats: (
+        Option<&'a crate::blastinput::query_batch::QueryScopes>,
+        usize,
+    ),
     /// The numbers of the subject set that the statistics read (a database's, `-dbsize`).
     pub subject_set: SubjectSetNumbers,
     /// The Seq-aligns are requested (outfmt 8, 12; `ReportNeeds::seqalign`): the HSPs of a
@@ -1184,14 +1191,21 @@ impl SetupEngineError {
     /// with the messages of the queries' set-up: the text of each of `queries`
     /// (`common::unknown_matrix::unknown_matrix_message_of`), with its warnings of no letters and of O read
     /// as X (`query_warnings::query_messages`; the score block's own come later; NCBI BLAST+
-    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c).
-    pub(crate) fn unknown_matrix(queries: &[Vec<u8>]) -> Self {
-        use crate::report::query_warnings::query_messages;
+    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c), or, for a query read past
+    /// the end of the earlier record whose ids it repeats (`repeat`, by query of `queries`), the
+    /// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
+    pub(crate) fn unknown_matrix(
+        queries: &[Vec<u8>],
+        (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
+    ) -> Self {
+        use crate::blastinput::query_batch::QueryScopes;
+        use crate::report::query_warnings::{messages_of, QueryRead};
+        let repeat = |at: usize| QueryScopes::repeat(scopes, first + at);
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-                queries
-                    .iter()
-                    .map(|query| query_messages(query, true, false, false)),
+                queries.iter().enumerate().map(|(at, query)| {
+                    messages_of(query, QueryRead::Protein, repeat(at), true, false, false)
+                }),
             ),
         ))
     }
@@ -1352,7 +1366,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // unknown matrix fails every batch there (`tblastn_app::search` fails the first searched one
     // with NCBI's engine error).
     if scoring.unknown_matrix {
-        return Err(SetupEngineError::unknown_matrix(queries).into());
+        return Err(SetupEngineError::unknown_matrix(queries, profile.query_repeats).into());
     }
     let code = GeneticCode::try_from_id(profile.genetic_code).map_err(anyhow::Error::msg)?;
     // The set's numbers: a database's, or those of the FASTA subjects (`SubjectSetNumbers`).

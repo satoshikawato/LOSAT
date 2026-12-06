@@ -166,9 +166,16 @@ pub(crate) struct Query {
     /// The `seq-data` of the literals of `inst.ext delta`, in order (literals without data or
     /// with `gap` data and `loc` items are left out, as `Get1LetterSeqData` skips them).
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
-    /// A `NULL` `Seq-id` or `Seqdesc` element in `Bioseq.id` or `Bioseq.descr` (NCBI dereferences
-    /// it with a stack trace).
+    /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
     pub(crate) null_element: Option<&'static str>,
+    /// The positions in `Bioseq.descr` of the first `NULL` `Seqdesc`, of the first `title`, and of
+    /// the first `source` whose `org` gives a non-zero taxid: NCBI dereferences each descriptor
+    /// up to the first title (`GetDescrTitleFromBioseq`) and up to that source
+    /// (`CBioseq::GetTaxId`), and every descriptor of a query with a local id
+    /// (`ObtainUserDeflineFromBioseq`), so a `NULL` after both is never reached.
+    pub(crate) descr_null: Option<usize>,
+    pub(crate) descr_title: Option<usize>,
+    pub(crate) descr_taxid_source: Option<usize>,
     /// A `NULL` `User-field` element inside a `CFastaReader` `User-object` (NCBI dereferences it
     /// in `ObtainUserDeflineFromBioseq` when the query has a local id).
     pub(crate) cfasta_null: bool,
@@ -665,6 +672,21 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         }
     }
 
+    /// [`typed_member`](Self::typed_member) of a value that rpsbproc uses: kept and returned
+    /// (`ObjectStream::read_kept_value`).
+    #[cold]
+    #[inline(never)]
+    fn typed_kept_member(&mut self, parent: u16, at: &Frame<'_>) -> Result<Value> {
+        let ty = Self::member_type(parent, at);
+        match self
+            .objects
+            .read_kept_value(ty, named::BLAST4_ARCHIVE, at.steps())
+        {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.typed_failure(error)),
+        }
+    }
+
     /// The type of the member or variant of the frame `at` of the SEQUENCE or CHOICE `parent`.
     fn member_type(parent: u16, at: &Frame<'_>) -> u16 {
         let name = at.name().expect("a member or variant is being read");
@@ -1025,7 +1047,6 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                     self.r().end_block()?;
                 }
-                5 => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
                 _ => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
             }
         }
@@ -1552,12 +1573,11 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut count = 0usize;
         let mut items = self.r().begin_list(at)?;
         while self.r().next_item(&mut items)? {
+            let position = count;
             count += 1;
             if !self.pointer(named::SEQDESC, items.at())? {
                 if track_null {
-                    query
-                        .null_element
-                        .get_or_insert("a NULL Seqdesc in Bioseq.descr");
+                    query.descr_null.get_or_insert(position);
                 }
                 continue;
             }
@@ -1567,6 +1587,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let title = self.string(&variant)?;
                     if query.title.is_none() {
                         query.title = Some(title);
+                        query.descr_title = Some(position);
+                    }
+                }
+                "source" if track_null => {
+                    let source = self.typed_kept_member(named::SEQDESC, &variant)?;
+                    if query.descr_taxid_source.is_none() && source_taxid(&source) != 0 {
+                        query.descr_taxid_source = Some(position);
                     }
                 }
                 "user" => {
@@ -2023,6 +2050,30 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 /// the first matching feature title (`Gene-ref.desc` when `is_na`, else the first `Prot-ref.name`)
 /// or the first `NULL` `Seq-feat` reached while `found` is `AnnotTitle::None`.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:325-361
+/// `COrg_ref::GetTaxId` of the `org` of a `BioSource` value: the `id` of the first `Dbtag` of
+/// `org.db` named `taxon` whose tag is an `id` (`NULL` elements passed over), else 0.
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
+// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:184-195
+fn source_taxid(source: &Value) -> i64 {
+    let Some(Value::List(tags)) = source
+        .member(member::bio_source::ORG.index())
+        .and_then(|org| org.member(member::org_ref::DB.index()))
+    else {
+        return 0;
+    };
+    for tag in tags {
+        if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db == b"taxon") {
+            continue;
+        }
+        if let Some(Value::Choice(0, id)) = tag.member(member::dbtag::TAG.index()) {
+            if let Value::Int(id) = **id {
+                return id;
+            }
+        }
+    }
+    0
+}
+
 fn read_ftable_title<I: Input, P: PostSink>(
     r: &mut TypedReader<I, P>,
     ftable_ty: u16,

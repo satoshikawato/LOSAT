@@ -132,14 +132,22 @@ fn multi_data_pre_read_variant(variant: usize, frames: &[Frame]) -> R<()> {
     Ok(())
 }
 
-/// Whether a hook of the type `ty` reads its value: the members read so far (`pre_read_member`
-/// of a Dense-seg), the whole value (`post_read` of a Seq-descr and a Variation-ref, which fail
-/// or post by it). Such a value is read whole where the reader keeps no value
-/// (`read::ObjectStream::read_value`).
+/// Whether a hook of the type `ty`, or LOSAT's reading of a subject row's positions, reads its
+/// value: the members read so far (`pre_read_member` of a Dense-seg), the whole value
+/// (`post_read` of a Seq-descr and a Variation-ref, which fail or post by it), the `dim` of a
+/// Dense-seg, a Dense-diag or a Std-seg and the place of a Std-seg's location (whether a
+/// position past NCBI's storage is a subject row's: `read::wide_start`, `read::wide_interval`,
+/// Owner 2026-11-30 Q-LS-OUT=A). Such a value is read whole where the reader keeps no value
+/// (`read::ObjectStream::read_value`, `ArchiveReader::next_request`'s results), so that a read
+/// that keeps no value takes and refuses the positions that a read that keeps them does.
 pub(super) fn reads_its_value(ty: u16) -> bool {
     matches!(
         ty,
-        named::DENSE_SEG | named::SEQ_DESCR | named::VARIATION_REF
+        named::DENSE_SEG
+            | named::DENSE_DIAG
+            | named::STD_SEG
+            | named::SEQ_DESCR
+            | named::VARIATION_REF
     )
 }
 

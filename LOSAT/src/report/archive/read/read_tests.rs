@@ -1575,8 +1575,8 @@ fn first_dense_seg_starts(archive: &Value) -> &Value {
 /// 1 or 3 of a Dense-seg of two segments), read from text and from binary; `Int4`'s least,
 /// -2^31, is a start, and a start below it, or a query row's start past 2^31 - 1, before or
 /// after a wide one, is NCBI's overflow, on its line. The requests' read of the same archives
-/// (`ArchiveReader::next_request`: the results read and not kept, `TypedReader::unkept_positions`)
-/// takes and refuses the same starts.
+/// (`ArchiveReader::next_request`: the results read alone and not kept, a Dense-seg in them read
+/// whole, `hooks::reads_its_value`) takes and refuses the same starts.
 #[test]
 fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
     let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
@@ -1673,11 +1673,18 @@ fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
     }
 }
 
-/// The first error of reading the requests of the archives of the text `text`
-/// (`ArchiveReader::next_request`), if any.
-fn request_error(text: &[u8]) -> Option<ReadError> {
-    let guessed = guess_encoding(text);
-    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+/// The first error of reading the requests of the archives of `bytes` (ASN.1 text, ASN.1 binary
+/// or XML: `ArchiveReader::next_request`), if any.
+fn request_error(bytes: &[u8]) -> Option<ReadError> {
+    let guessed = guess_encoding(bytes);
+    let mut reader = match guessed.encoding {
+        Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
+        Ok(Encoding::Binary) => ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE)),
+        Ok(Encoding::Xml) => {
+            ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
+        }
+        other => panic!("{other:?}"),
+    };
     while let Some(read) = reader.next_request() {
         if let Err(error) = read {
             return Some(error);
@@ -1690,10 +1697,12 @@ fn request_error(text: &[u8]) -> Option<ReadError> {
 /// read in text, and its first archive written in binary, read back (the binary reader's
 /// `read_unsigned_position` and `Storage::Position`) and written in text as the first was. (The
 /// values read from text and from binary differ where nothing written differs, such as the kept
-/// bytes of a delayed member: the text written is what is compared.)
+/// bytes of a delayed member: the text written is what is compared.) The requests' read of the
+/// text and of the binary (`ArchiveReader::next_request`) takes them too.
 fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
     let (read, error) = archives(edited.as_bytes());
     assert_eq!(error, None, "{label}");
+    assert_eq!(request_error(edited.as_bytes()), None, "{label}: requests");
     let text = |value: &Value| {
         let mut out = Vec::new();
         let mut enc = AsnTextEncoder::new(&mut out);
@@ -1728,6 +1737,7 @@ fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
         text(&again) == text(&first),
         "{label}: binary read back as written"
     );
+    assert_eq!(request_error(&binary), None, "{label}: binary requests");
     read
 }
 
@@ -1895,7 +1905,8 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
 /// of 2^32 or more, a subject row's Dense-seg start below -2^31) ends the read in NCBI's
 /// overflow exception, as NCBI's reader throws it there (`TypedReader::read_integer`,
 /// `TypedReader::positions`): "number overflow in line N", the line of the number's digits. NCBI's
-/// largest positions there read, and so does a subject row's past them beside them.
+/// largest positions there read, and so does a subject row's past them beside them. The requests'
+/// read of each archive (`ArchiveReader::next_request`) takes and refuses the same.
 #[test]
 fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
     let read = |edited: &str, label: &str| {
@@ -1908,9 +1919,12 @@ fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
         let (read, error) = archives(edited.as_bytes());
         assert!(read.is_empty(), "{label}");
         assert_eq!(overflow_line(error), line, "{label}");
+        let error = request_error(edited.as_bytes());
+        assert_eq!(overflow_line(error), line, "{label}: requests");
     };
     let line_of = |text: &str, at: usize| 1 + text[..at].matches('\n').count();
     let taken = |edited: &str, label: &str| {
+        assert_eq!(request_error(edited.as_bytes()), None, "{label}: requests");
         let archive = read(edited, label);
         assert!(
             archive.search.is_ok(),
@@ -2007,6 +2021,8 @@ enum Ber {
 /// INTEGER of `MARK` replaced by one of the content bytes `content`, read back from memory and
 /// through a source that reads one byte per fill (the reader's path of its kept bytes and its
 /// byte-by-byte path give the same): what was read in place of `MARK`, everything else as written.
+/// The requests' read of the same binary (`ArchiveReader::next_request`) takes the INTEGER or
+/// throws at the same byte.
 fn ber_integer(marked: &str, content: &[u8]) -> Ber {
     use crate::report::serial::asn_text_reader::{tests::one_byte_per_fill, SliceSource};
     use crate::report::serial::asn_types::read::ObjectStream;
@@ -2082,6 +2098,11 @@ fn ber_integer(marked: &str, content: &[u8]) -> Ber {
         .read_object(named::BLAST4_ARCHIVE);
     let read = outcome(from_memory.0);
     assert_eq!(read, outcome(from_stream.0), "kept bytes and byte by byte");
+    match (&read, request_error(&patched)) {
+        (Ber::Read(_), None) => {}
+        (Ber::Thrown(..), Some(error)) => assert_eq!(outcome(Err(error)), read, "requests"),
+        (read, error) => panic!("requests: {read:?}, {error:?}"),
+    }
     read
 }
 
@@ -2289,15 +2310,23 @@ fn a_binary_position_is_ncbis_integer_or_a_subject_rows_wider_one() {
 /// archive's binary, a Dense-seg's of `dim 3` is NCBI's `Int4`.
 #[test]
 fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
+    // The report that ends the read, the same as the requests' read's (`next_request`).
     let what = |edited: &str, label: &str| {
         let (read, error) = archives(edited.as_bytes());
         assert!(read.is_empty(), "{label}");
-        match error {
+        let what = |error: Option<ReadError>| match error {
             Some(ReadError::Exception(e) | ReadError::Serial(e)) => {
                 String::from_utf8_lossy(&e.what()).into_owned()
             }
             other => panic!("{label}: {other:?}"),
-        }
+        };
+        let report = what(error);
+        assert_eq!(
+            what(request_error(edited.as_bytes())),
+            report,
+            "{label}: requests"
+        );
+        report
     };
     let line_of = |text: &str, at: usize| 1 + text[..at].matches('\n').count();
     // A Dense-seg (probe D3 and its controls).
@@ -2334,6 +2363,7 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
         );
         let (read, error) = archives(edited.as_bytes());
         assert_eq!(error, None, "{label}");
+        assert_eq!(request_error(edited.as_bytes()), None, "{label}: requests");
         let aligns = search_of(&read[0]).results.alignments();
         let ds = read_set(&aligns[..1], false)[0]
             .pair_dense_seg()
@@ -2402,7 +2432,8 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
 
 /// A Dense-seg start in an archive's XML: the subject row's of 2^31 is read (a long subject's,
 /// Owner 2026-11-30 Q-LS-OUT=A); the query row's of 2^31 and the subject row's below -2^31 end
-/// the read in NCBI's "number overflow" on their line.
+/// the read in NCBI's "number overflow" on their line, and so do they the requests' read
+/// (`ArchiveReader::next_request`).
 #[test]
 fn an_xml_dense_seg_start_is_read_as_its_text_is() {
     let xml = String::from_utf8(fixture("blastn_multi.xml")).expect("an XML fixture");
@@ -2423,6 +2454,13 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
         assert!(posts.is_empty(), "{posts:?}");
         archive
     };
+    let requests = |query: i64, subject: i64| {
+        request_error(
+            xml.replacen(&starts(0, 50), &starts(query, subject), 1)
+                .as_bytes(),
+        )
+    };
+    assert_eq!(requests(0, 1 << 31), None);
     let archive = read(0, 1 << 31).expect("a subject start of 2^31");
     let aligns = search_of(&archive).results.alignments();
     let ds = read_set(&aligns[..1], false)[0]
@@ -2437,6 +2475,11 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
         let what = String::from_utf8_lossy(&what);
         let overflow = format!("number overflow in line {line}");
         assert!(what.contains(&overflow), "{query}, {subject}: {what}");
+        assert_eq!(
+            overflow_line(requests(query, subject)),
+            line,
+            "{query}, {subject}"
+        );
     }
 }
 

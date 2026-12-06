@@ -604,8 +604,8 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// Where the posts go when they are made (`Posts`).
     posts: Posts<P>,
     /// Whether the values read are kept: not in a value that a hand grammar does not use
-    /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
-    /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
+    /// (`ObjectStream::read_value`), except those that a hook or the reading of a subject row's
+    /// positions reads (`hooks::reads_its_value`), which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
     /// its errors and its frames are the same.
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
@@ -768,10 +768,15 @@ fn prev_held<'a>(open: &'a [Open], cursor: &mut usize) -> Option<&'a Open> {
     None
 }
 
-/// Whether the remaining frames above `cursor` form `Blast4-archive.results.alignments` (or a
-/// `disc` Seq-align-set inside it at any depth).
+/// Whether the remaining frames above `cursor` form the `alignments` of a
+/// `Blast4-get-search-results-reply` (or a `disc` Seq-align-set inside it at any depth): in a
+/// BLAST archive, the document's root that the caller asks first, that reply is the archive's
+/// `results`, the only member of its type. The walk ends at the reply, so it is the same whether
+/// the archive itself is a value being read (`ObjectStream::read_object`) or the class that a
+/// hand grammar reads around the reply (`ArchiveReader::next_request`: `typed::class`, which
+/// opens no `Open`).
 fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
-    use super::table::member::{blast4_archive, blast4_get_search_results_reply as reply};
+    use super::table::member::blast4_get_search_results_reply as reply;
     use super::table::member::{seq_align, seq_align::segs};
     loop {
         let in_set = prev_held(open, &mut cursor).is_some_and(|align| align.reads(seq_align::SEGS))
@@ -781,12 +786,10 @@ fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
         }
         match prev_held(open, &mut cursor) {
             Some(disc) if disc.is_choice(segs::DISC) => continue,
-            Some(results) if results.reads(reply::ALIGNMENTS) => break,
-            _ => return false,
+            Some(results) => return results.reads(reply::ALIGNMENTS),
+            None => return false,
         }
     }
-    prev_held(open, &mut cursor).is_some_and(|archive| archive.reads(blast4_archive::RESULTS))
-        && prev_held(open, &mut cursor).is_none()
 }
 
 /// Whether the `from` or `to` being read (`Storage::UnsignedPosition` past 2^32 - 1) is a
@@ -1516,7 +1519,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 self.open.push(Open::Named { count });
             }
         }
-        // A value that a hook reads is kept inside one that is not.
+        // A value that a hook or the reading of a subject row's positions reads is kept inside
+        // one that is not.
         let kept = !self.keep && !skip && super::hooks::reads_its_value(target);
         self.keep |= kept;
         // The end of `ReadObject` waits for the value only where it does something: a skip's

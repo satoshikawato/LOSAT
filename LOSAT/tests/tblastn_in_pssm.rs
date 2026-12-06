@@ -5,6 +5,8 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+mod temp_support;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// `losat tblastn -db tests/db_search/tslice -outfmt 6 -num_threads 1 <args>` from `LOSAT/`, without
@@ -21,14 +23,21 @@ fn tblastn_on(
     args: &[&str],
     stdin: Stdio,
 ) -> std::process::Output {
-    let mut command = Command::new(BIN);
-    command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("tblastn")
+    losat_tblastn()
         .args(subjects)
         .args(["-outfmt", "6", "-num_threads", threads])
         .args(args)
-        .stdin(stdin);
+        .stdin(stdin)
+        .output()
+        .expect("run LOSAT CLI")
+}
+
+/// `losat tblastn` from `LOSAT/`, without the variables that change a search.
+fn losat_tblastn() -> Command {
+    let mut command = Command::new(BIN);
+    command
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .arg("tblastn");
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name == "LOSAT_TIMING"
@@ -42,7 +51,7 @@ fn tblastn_on(
             command.env_remove(name);
         }
     }
-    command.output().expect("run LOSAT CLI")
+    command
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-721
@@ -113,4 +122,91 @@ fn mt_mode_1_with_threads_and_a_database_is_refused() {
         (&subject_mt1.stdout, subject_mt1.status.code()),
         (&subject_one.stdout, Some(0))
     );
+}
+
+/// NCBI 2.17.0's frozen file `name` (tests/fixtures/db_search), as NCBI wrote it.
+#[cfg(target_os = "linux")]
+fn ncbi_file(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/db_search")
+            .join(name),
+    )
+    .unwrap()
+}
+
+// NCBI 2.17.0 (probes t.file, t.full, t.full11 of I-D48s2, t.file11 of I-D48t2, line WQA D48,
+// 2026-12-06): `-export_search_strategy` of the XML PSSM whose delayed member's read fails (rows
+// `db.xml.tbn.dl_ovf.*`). NCBI's object stream throws in the request's member and its `Close`
+// flushes the 420 bytes before it (`/dev/full`: the chain of four errors); the run ends with the
+// exception, status 255, after the prolog and before the search. With `-outfmt 11` that is NCBI's
+// error archive: LOSAT's refusal of tblastn's `-in_pssm` archive is of a run that searches
+// (`PsiSearch::searches`). The file rows' standard error is that of row
+// `db.xml.tbn.dl_ovf.strat` (`-export_search_strategy /dev/null`), their request psiblast's of
+// row `db.xml.ps.dl_ovf.strat`: the same bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() {
+    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_strat_unwound");
+    let file = dir.join("s.asn");
+    let target = file.to_str().unwrap();
+    let rows: [(&str, &[&str], &str, &str); 4] = [
+        (
+            target,
+            &[],
+            "db.xml.tbn.dl_ovf.strat.out",
+            "db.xml.tbn.dl_ovf.strat.err",
+        ),
+        (
+            target,
+            &["-outfmt", "11"],
+            "db.xml.tbn.dl_ovf.strat.file11.out",
+            "db.xml.tbn.dl_ovf.strat.err",
+        ),
+        (
+            "/dev/full",
+            &[],
+            "db.xml.tbn.dl_ovf.strat.out",
+            "db.xml.tbn.dl_ovf.strat.full.err",
+        ),
+        (
+            "/dev/full",
+            &["-outfmt", "11"],
+            "db.xml.tbn.dl_ovf.strat.full11.out",
+            "db.xml.tbn.dl_ovf.strat.full.err",
+        ),
+    ];
+    for (target, args, out, err) in rows {
+        std::fs::remove_file(&file).ok();
+        let output = losat_tblastn()
+            .args(["-db", "tests/db_search/tslice"])
+            .args(["-in_pssm", "tests/fixtures/pssm/ps9_xml_dl_ovf.xml"])
+            .args(["-num_threads", "1", "-export_search_strategy", target])
+            .args(args)
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{target} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            temp_support::expected_losat_bytes(ncbi_file(out)),
+            "{target} {args:?}"
+        );
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_file(err)),
+            "{target} {args:?}"
+        );
+        if target != "/dev/full" {
+            assert_eq!(
+                std::fs::read(&file).unwrap(),
+                ncbi_file("db.xml.ps.dl_ovf.strat.asn"),
+                "{args:?}"
+            );
+        }
+    }
 }

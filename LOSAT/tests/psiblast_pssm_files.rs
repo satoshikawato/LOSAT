@@ -1279,3 +1279,267 @@ fn a_pssm_file_that_fails_at_ncbis_throw_ends_with_the_throw_alone() {
     }
     assert_eq!(names(&dir), ["f.asn"]);
 }
+
+/// The file `name` of NCBI 2.17.0's frozen bytes (tests/fixtures/db_search), as NCBI wrote it.
+#[cfg(target_os = "linux")]
+fn ncbi_file(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/db_search")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// `losat <program> -db tests/db_search/paja -in_pssm tests/fixtures/pssm/ps9_xml_dl_ovf.xml
+/// -num_threads 1 <args>`: the XML PSSM whose delayed member's read fails (an INTEGER past Int4;
+/// rows `db.xml.ps.dl_ovf.*`).
+#[cfg(target_os = "linux")]
+fn dl_ovf(args: &[&str], home: &Path) -> Output {
+    losat_psiblast(home)
+        .args(["-db", "tests/db_search/paja"])
+        .args(["-in_pssm", "tests/fixtures/pssm/ps9_xml_dl_ovf.xml"])
+        .args(["-num_threads", "1"])
+        .args(args)
+        .output()
+        .expect("run LOSAT CLI")
+}
+
+// NCBI 2.17.0 (probes D.file, D.full, D.nodir, D.full11 of review r2, line WQA D48, 2026-12-06):
+// `-out_pssm` of the XML PSSM whose delayed member's read fails. NCBI's object stream reads the
+// member as round 1 writes the input PSSM's file and throws there; the throw unwinds the stream,
+// whose `Close` flushes the 282 bytes before the member. A file that takes them keeps them; one
+// that fails there gets the flush's posts (`/dev/full`: the chain of four errors, a missing
+// folder: the write fault) before the exception's, and the run ends with status 255 alike
+// (`-outfmt 11`: the error archive after the prolog). The file rows' standard error is that of
+// row `db.xml.ps.dl_ovf.outpssm` (`-outfmt 6`), their standard output the prolog of row
+// `db.xml.ps.dl_ovf.strat`: the same bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_unwound_by_a_failed_read_gets_its_close_posts_before_the_exception() {
+    let (_base, dir, home) = scratch("unwound");
+    let (file, missing) = (dir.join("f.asn"), dir.join("nodir").join("p.asn"));
+    let rows: [(&str, &[&str], &str, &str); 4] = [
+        (
+            path(&file),
+            &[],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.outpssm",
+        ),
+        (
+            "/dev/full",
+            &[],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.outpssm.full",
+        ),
+        (
+            path(&missing),
+            &[],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.outpssm.nodir",
+        ),
+        (
+            "/dev/full",
+            &["-outfmt", "11"],
+            "db.xml.ps.dl_ovf.outpssm.full11",
+            "db.xml.ps.dl_ovf.outpssm.full",
+        ),
+    ];
+    for (target, args, out, err) in rows {
+        let rounds = [
+            "-comp_based_stats",
+            "0",
+            "-num_iterations",
+            "1",
+            "-out_pssm",
+            target,
+        ];
+        let output = dl_ovf(&[&rounds[..], args].concat(), &home);
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{target} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out(out), "{target} {args:?}");
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_err(err)),
+            "{target} {args:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.ps.dl_ovf.outpssm.asn")
+    );
+    assert_eq!(names(&dir), ["f.asn"]);
+}
+
+// NCBI 2.17.0 (probes p.file, p.full of I-D48s2, p.full11 of I-D48t2, p.dang of I-D48u, line WQA
+// D48, 2026-12-06): `-export_search_strategy` of the same PSSM. NCBI's object stream throws in the
+// request's member (`SaveSearchStrategy`, psiblast_app.cpp:340) and its `Close` flushes the 420
+// bytes before it (`/dev/full`: the chain of four errors); the run ends with the exception, status
+// 255, before the rounds: no PSSM file is opened (`CAutoOutputFileReset::GetStream` in
+// `SavePssmToFile`, blast_input_aux.cpp:50-66), so an `-out_pssm` that LOSAT refuses in a run that
+// searches (a symbolic link to no file) stays as it was. Row p.file is row
+// `db.xml.ps.dl_ovf.strat`; p.dang has its bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_files() {
+    let (_base, dir, home) = scratch("strat_unwound");
+    let (file, again, link) = (dir.join("s.asn"), dir.join("s2.asn"), dir.join("dang"));
+    std::os::unix::fs::symlink("nowhere/p.asn", &link).unwrap();
+    let rows: [(&str, &[&str], &str, &str); 4] = [
+        (
+            path(&file),
+            &[],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.strat",
+        ),
+        (
+            "/dev/full",
+            &[],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.strat.full",
+        ),
+        (
+            "/dev/full",
+            &["-outfmt", "11"],
+            "db.xml.ps.dl_ovf.strat.full11",
+            "db.xml.ps.dl_ovf.strat.full",
+        ),
+        (
+            path(&again),
+            &["-out_pssm", path(&link)],
+            "db.xml.ps.dl_ovf.strat",
+            "db.xml.ps.dl_ovf.strat",
+        ),
+    ];
+    for (target, args, out, err) in rows {
+        let output = dl_ovf(
+            &[&["-export_search_strategy", target][..], args].concat(),
+            &home,
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{target} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out(out), "{target} {args:?}");
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_err(err)),
+            "{target} {args:?}"
+        );
+    }
+    let request = ncbi_file("db.xml.ps.dl_ovf.strat.asn");
+    assert_eq!(std::fs::read(&file).unwrap(), request);
+    assert_eq!(std::fs::read(&again).unwrap(), request);
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        PathBuf::from("nowhere/p.asn")
+    );
+    assert_eq!(names(&dir), ["dang", "s.asn", "s2.asn"]);
+}
+
+// NCBI 2.17.0 (probe B.full11 of I-D48u, line WQA D48, 2026-12-06: the row of
+// `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on` with `-outfmt
+// 11`, run from `LOSAT/` with the test's paths, which the archive's request holds): the archive
+// holds each post of the two chains as one message. LOSAT's run ends as the command line's, with
+// `BLAST failed to write output` after NCBI's posts and as the archive's last message, status 6
+// (Owner 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_only_at_its_close_puts_ncbis_posts_in_the_archive() {
+    let (_base, _dir, home) = scratch("close11");
+    let output = dlpost_last("/dev/full", &["-outfmt", "11"], &home);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let archive = ncbi_out("db.ps15b.dlpost.last.full11");
+    let end: &[u8] = b"    }\n  }\n}\n";
+    assert!(archive.ends_with(end));
+    let want = [
+        &archive[..archive.len() - end.len()],
+        b"    },\n    {\n      code 2,\n      message \"BLAST failed to write output\"\n    }\n  }\n}\n",
+    ]
+    .concat();
+    assert_eq!(output.stdout, want);
+    let mut want = temp_support::expected_losat_bytes(ncbi_err("db.ps15b.dlpost.last.full11"));
+    want.extend_from_slice(b"BLAST failed to write output\n");
+    assert_eq!(output.stderr, want);
+}
+
+// NCBI 2.17.0 (probes L.file, L.full, L.nodir, L.sfile, L.sfull of review r2, line WQA D48,
+// 2026-12-06): `-in_pssm` of a PSSM whose query has a 12,000-letter title before an element stated
+// as NULL. NCBI's object stream writes its buffer out before it reaches the element: a file that
+// fails there (`/dev/full` at byte 12,128; a folder that is missing at byte 4,096, where the file
+// is first written) gets the write fault, and NCBI's run ends without the element's exception,
+// status 0 (LOSAT's: then `BLAST failed to write output`, status 6, RGCUT-1); a file that takes
+// the bytes gets them up to the element and the run ends with the exception, status 255. The
+// `-out_pssm` and `-export_search_strategy` files alike.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_text_that_fails_before_its_null_element_ends_with_the_write_fault() {
+    use std::io::Read;
+    let (base, dir, home) = scratch("long_null");
+    let pssm = base.join("d3b_descr_long_title_null.asn");
+    let mut text = Vec::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/pssm/d3b_descr_long_title_null.asn.gz"),
+        )
+        .unwrap(),
+    )
+    .read_to_end(&mut text)
+    .unwrap();
+    std::fs::write(&pssm, text).unwrap();
+    let (file, missing, strategy) = (
+        dir.join("f.asn"),
+        dir.join("nodir").join("p.asn"),
+        dir.join("s.asn"),
+    );
+    let rows = [
+        ("-out_pssm", path(&file), "file", 255),
+        ("-out_pssm", "/dev/full", "full", 6),
+        ("-out_pssm", path(&missing), "nodir", 6),
+        ("-export_search_strategy", path(&strategy), "strat", 255),
+        ("-export_search_strategy", "/dev/full", "full", 6),
+    ];
+    for (option, target, row, rc) in rows {
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja", "-in_pssm", path(&pssm)])
+            .args(["-comp_based_stats", "0", "-evalue", "1000", "-outfmt", "6"])
+            .args(["-num_threads", "1", option, target])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(rc),
+            "{option} {target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty(), "{option} {target}");
+        let mut want = temp_support::expected_losat_bytes(ncbi_err(&format!(
+            "db.ptr.ps.descr_long_title_null.{row}"
+        )));
+        if rc == 6 {
+            want.extend_from_slice(b"BLAST failed to write output\n");
+        }
+        assert_eq!(output.stderr, want, "{option} {target}");
+    }
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.ptr.ps.descr_long_title_null.file.asn")
+    );
+    assert_eq!(
+        std::fs::read(&strategy).unwrap(),
+        ncbi_file("db.ptr.ps.descr_long_title_null.strat.asn")
+    );
+    assert_eq!(names(&dir), ["f.asn", "s.asn"]);
+}

@@ -5,7 +5,19 @@ Blast4-archive ::= {
       program "blastn",
       service "megablast",
       queries bioseq-set {
-        descr { source { org { taxname "Homo sapiens", db { { db "taxon", tag id 9606 } } } } },
+        descr {
+          source {
+            org {
+              taxname "Homo sapiens",
+              db {
+                {
+                  db "taxon",
+                  tag id 9606
+                }
+              }
+            }
+          }
+        },
         seq-set {
           seq {
             id {

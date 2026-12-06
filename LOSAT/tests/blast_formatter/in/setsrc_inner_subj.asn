@@ -6,34 +6,52 @@ Blast4-archive ::= {
       service "megablast",
       queries bioseq-set {
         seq-set {
-set { descr { source { org { taxname "Homo sapiens", db { { db "taxon", tag id 9606 } } } } }, seq-set {           seq {
-            id {
-              genbank {
-                accession "AB000011",
-                version 1
-              }
-            },
+          set {
             descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">gb|AB000011.1| nuc one"
+              source {
+                org {
+                  taxname "Homo sapiens",
+                  db {
+                    {
+                      db "taxon",
+                      tag id 9606
+                    }
                   }
                 }
-              },
-              title "nuc one"
+              }
             },
-            inst {
-              repr raw,
-              mol na,
-              length 400,
-              seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBA
-C02F64BEACFB5890D6735F0B211ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187
-BAF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+            seq-set {
+              seq {
+                id {
+                  genbank {
+                    accession "AB000011",
+                    version 1
+                  }
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">gb|AB000011.1| nuc one"
+                      }
+                    }
+                  },
+                  title "nuc one"
+                },
+                inst {
+                  repr raw,
+                  mol na,
+                  length 400,
+                  seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D88421
+4FBAC02F64BEACFB5890D6735F0B211ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB
+6187BAF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0
+B9'H
+                }
+              }
             }
-          } } },
+          },
           seq {
             id {
               local str "n2"

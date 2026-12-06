@@ -6,29 +6,46 @@ Blast4-archive ::= {
       service "plain",
       queries bioseq-set {
         seq-set {
-set { descr { source { org { taxname "Homo sapiens", db { { db "taxon", tag id 9606 } } } } }, seq-set {           seq {
-            id {
-              local str "seq1"
-            },
+          set {
             descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">seq1 protein one"
+              source {
+                org {
+                  taxname "Homo sapiens",
+                  db {
+                    {
+                      db "taxon",
+                      tag id 9606
+                    }
                   }
                 }
-              },
-              title "protein one"
+              }
             },
-            inst {
-              repr raw,
-              mol aa,
-              length 40,
-              seq-data ncbieaa "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV"
+            seq-set {
+              seq {
+                id {
+                  local str "seq1"
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">seq1 protein one"
+                      }
+                    }
+                  },
+                  title "protein one"
+                },
+                inst {
+                  repr raw,
+                  mol aa,
+                  length 40,
+                  seq-data ncbieaa "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV"
+                }
+              }
             }
-          } } },
+          },
           seq {
             id {
               swissprot {

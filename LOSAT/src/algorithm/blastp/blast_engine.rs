@@ -7503,6 +7503,7 @@ fn search(
             domain_results: None,
             record_hits: Some(&record_hits),
             batch_pass: &[],
+            pass_made: false,
             batch_others: BatchOthers::default(),
         };
         run_resolved_in_pool(
@@ -7926,6 +7927,7 @@ fn search(
                                 domain_results: None,
                                 record_hits: Some(&record_hits),
                                 batch_pass: &[],
+                                pass_made: false,
                                 batch_others: BatchOthers::default(),
                             },
                             x_block,
@@ -9836,6 +9838,7 @@ fn reports_then_batch_error(
         domain_results: None,
         record_hits: reports.record_hits,
         batch_pass: &[],
+        pass_made: false,
         batch_others: BatchOthers::default(),
     };
     if let Err(error) = run_resolved_in_pool(
@@ -9982,6 +9985,10 @@ struct BlastpReports<'a> {
     /// (`db_subject::CallReads::batch_pass`, `psi_round`'s `batch_pass`); the batch's first
     /// call's only, empty for every other call.
     batch_pass: &'a [crate::report::db_subject::PassSubject],
+    /// deltablast's one round, its queries' ids local: NCBI's one prefetch of the batch makes the
+    /// handle of each Seq-align id that it resolves, in their `CSeq_id::CompareOrdered` order
+    /// (`db_subject::CallReads::pass_made`); false elsewhere.
+    pass_made: bool,
     /// deltablast's round 1 of a batch of several queries: what the batch's other calls give its
     /// one prefetch ([`BatchOthers`]); none elsewhere.
     batch_others: BatchOthers,
@@ -10038,6 +10045,7 @@ impl<'a> BlastpReports<'a> {
             domain_results: None,
             record_hits: None,
             batch_pass: &[],
+            pass_made: false,
             batch_others: BatchOthers::default(),
         }
     }

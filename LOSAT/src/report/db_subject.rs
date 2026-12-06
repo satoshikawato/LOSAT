@@ -399,6 +399,64 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
     }
 }
 
+/// The first Seq-align id (in `CSeq_id::CompareOrdered` order) of each handle info
+/// (`seqid::mask_handle::mask_info_key`) among the ids of a prefetch, `keyed`: the id whose handle
+/// made the info ([`ScopeWalk::bulk_made`]); `None` where that order has no answer.
+type MadeInfos<'p> = rustc_hash::FxHashMap<Vec<u8>, Option<&'p ParsedSeqId>>;
+
+/// [`MadeInfos`] of the ids of `keyed`.
+fn made_infos<'p>(keyed: &[BulkEntry<'p>]) -> MadeInfos<'p> {
+    let mut infos = MadeInfos::default();
+    for &(_, _, _, subject) in keyed {
+        let id = &subject.alignment_id;
+        let Ok(Some(info)) = crate::seqid::mask_handle::mask_info_key(id) else {
+            continue;
+        };
+        infos
+            .entry(info)
+            .and_modify(|kept| {
+                *kept = kept.and_then(|kept| {
+                    match crate::seqid::defline_set::compare_ordered(id, kept)? {
+                        std::cmp::Ordering::Less => Some(id),
+                        _ => Some(kept),
+                    }
+                })
+            })
+            .or_insert(Some(id));
+    }
+    infos
+}
+
+/// The order of a group of [`ScopeWalk::bulk_sorted`] (the indices of `group`) where its ids have
+/// one packed number and NCBI's prefetch made their handles ([`ScopeWalk::bulk_made`]): by the
+/// first id of each one's info ([`MadeInfos`]), in `CSeq_id::CompareOrdered` order. `None` where
+/// an id has no handle that LOSAT knows or no packed number, where their numbers differ (pieces
+/// that LOSAT cannot tell apart, [`pass_places`]), and where that order does not tell two handles
+/// apart.
+fn made_order(group: &[BulkEntry<'_>], infos: &MadeInfos<'_>) -> Option<Vec<usize>> {
+    use crate::seqid::mask_handle::{mask_handle_packed, mask_info_key};
+    let packed = mask_handle_packed(&group.first()?.3.alignment_id);
+    let mut made = Vec::with_capacity(group.len());
+    for (at, &(_, handle, _, subject)) in group.iter().enumerate() {
+        let id = &subject.alignment_id;
+        if handle.is_none() || packed == 0 || mask_handle_packed(id) != packed {
+            return None;
+        }
+        let first = (*infos.get(&mask_info_key(id).ok()??)?)?;
+        made.push((at, handle, first));
+    }
+    made.sort_by(|a, b| {
+        crate::seqid::defline_set::compare_ordered(a.2, b.2).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    made.windows(2)
+        .all(|pair| {
+            pair[0].1 == pair[1].1
+                || crate::seqid::defline_set::compare_ordered(pair[0].2, pair[1].2)
+                    == Some(std::cmp::Ordering::Less)
+        })
+        .then(|| made.into_iter().map(|(at, ..)| at).collect())
+}
+
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
@@ -3844,6 +3902,39 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
     ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
+        self.bulk_keyed(subjects, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+    // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:201-207
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364
+    // `s_ExtractSeqidsAndRanges` makes the handle of every Seq-align id of the prefetch
+    // (`CSeq_id_Handle::GetHandle`) in the order of its map (`CConstRefCSeqId_LessThan`, which is
+    // `CSeq_id::CompareOrdered`) before the bulk loads any; handles of one packed number compare
+    // by their infos' addresses. That an info made later has the higher address is not in the
+    // code: it rests on deltablast's one-round runs, whose order held in every run under other
+    // malloc settings and title lengths, while the rounds' prefetch (deltablast_app.cpp:490), after
+    // the iterations' own uses of the ids, flips from run to run.
+    /// [`ScopeWalk::bulk`] of a prefetch that makes the handle of each Seq-align id of `subjects`,
+    /// in `CSeq_id::CompareOrdered` order, before it loads any (`made`: deltablast's one round,
+    /// [`CallReads::pass_made`]): where the walk holds no handle before (the run's first scope;
+    /// [`ScopeWalk::holds_no_handle`]), ids of one packed number but different handles resolve in
+    /// the order in which their infos were made ([`made_order`]), as ids of different places do;
+    /// elsewhere, and where that order has no answer, [`ScopeWalk::bulk_ties`].
+    pub fn bulk_made<'p>(
+        &mut self,
+        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
+        made: bool,
+    ) -> std::collections::HashMap<usize, HitLoad> {
+        self.bulk_keyed(subjects, made).1
+    }
+
+    /// [`ScopeWalk::bulk_in_order`], with the ties of `made` ([`ScopeWalk::bulk_made`]).
+    fn bulk_keyed<'p>(
+        &mut self,
+        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
+        made: bool,
+    ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
         let mut keyed: Vec<BulkEntry<'_>> = subjects
             .into_iter()
             .map(|(key, subject)| {
@@ -3854,15 +3945,28 @@ impl ScopeWalk {
         pass_places(&mut keyed);
         keyed.sort_unstable_by_key(|&(place, _, key, _)| (place, key));
         let order = keyed.iter().map(|&(_, _, key, _)| key).collect();
-        (order, self.bulk_sorted(&keyed))
+        (order, self.bulk_sorted(&keyed, made))
     }
 
-    /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects.
+    /// Whether the walk holds no handle yet: no load of the run came before (the record's or its
+    /// own), so the handles of a prefetch are its own.
+    fn holds_no_handle(&self) -> bool {
+        self.before.loads == 0
+            && !self.before.unrecorded
+            && self.ids.entries.is_empty()
+            && self.blob_ids.is_empty()
+            && self.scope.cache.is_empty()
+    }
+
+    /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects (`made`:
+    /// [`ScopeWalk::bulk_made`]).
     fn bulk_sorted(
         &mut self,
         keyed: &[BulkEntry<'_>],
+        made: bool,
     ) -> std::collections::HashMap<usize, HitLoad> {
         let mut answers = std::collections::HashMap::with_capacity(keyed.len());
+        let infos = (made && self.holds_no_handle()).then(|| made_infos(keyed));
         let mut at = 0;
         while at < keyed.len() {
             let order = keyed[at].0;
@@ -3878,13 +3982,19 @@ impl ScopeWalk {
                     let resolved = self.resolve(subject, false);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
+            } else if let Some(made) = infos.as_ref().and_then(|infos| made_order(group, infos)) {
+                for at in made {
+                    let (_, _, key, subject) = group[at];
+                    let resolved = self.resolve(subject, false);
+                    answers.insert(key, Self::answer(subject, resolved));
+                }
             } else {
                 self.bulk_ties(group, &mut answers);
             }
             at = end;
         }
         if let Some(other) = &mut self.other {
-            let others = other.bulk_sorted(keyed);
+            let others = other.bulk_sorted(keyed, made);
             for (key, answer) in &mut answers {
                 if let Some(&other) = others.get(key) {
                     *answer = Self::either(*answer, other);
@@ -8725,6 +8835,11 @@ pub struct CallReads {
     /// loads (`HitLoads::batch_pass`), so that the later calls find their answers in the batch's
     /// scope. Empty elsewhere.
     pub batch_pass: Vec<PassSubject>,
+    /// Whether NCBI's one prefetch of the batch ([`CallReads::batch_pass`]) makes the handle of
+    /// each Seq-align id that it resolves, in their `CSeq_id::CompareOrdered` order, before any
+    /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
+    /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
+    pub pass_made: bool,
 }
 
 /// A subject of another call of a query batch that the batch's one prefetch loads
@@ -9260,10 +9375,12 @@ impl HitLoads {
                         .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                         .collect();
                     let pass = loads.batch_pass.iter().enumerate();
-                    let answers =
-                        walk.bulk(subjects.iter().copied().chain(
+                    let answers = walk.bulk_made(
+                        subjects.iter().copied().chain(
                             pass.map(|(at, (_, subject))| (PASS_KEYS + at, subject.as_ref())),
-                        ));
+                        ),
+                        call.pass_made,
+                    );
                     for (&key, &answer) in answers.iter().filter(|(&key, _)| key < PASS_KEYS) {
                         loads.note_prefetched(read.batch, key, answer);
                         // A held report reads its `Hit`s when it is made, in a later scope

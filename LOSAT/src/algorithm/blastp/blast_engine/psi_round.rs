@@ -758,6 +758,7 @@ fn round_reports<'r>(
         domain_results: None,
         record_hits: Some(record_hits),
         batch_pass: &[],
+        pass_made: false,
         batch_others: super::BatchOthers::default(),
     }
 }
@@ -1303,6 +1304,7 @@ impl DomainCall<'_> {
             }),
             record_hits: Some(self.record_hits),
             batch_pass: &[],
+            pass_made: false,
             batch_others: super::BatchOthers::default(),
         }
     }
@@ -1759,6 +1761,15 @@ fn search_delta_batch(
             );
             if at == pass_call {
                 reports.batch_pass = &pass;
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364 (one round)
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490 (rounds)
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+                // The one round's prefetch makes the handle of each Seq-align id of the batch in
+                // `CSeq_id::CompareOrdered` order before any load; queries read without
+                // `-parse_deflines` have local ids, which no packed handle shares. The rounds'
+                // prefetch follows the iterations' own uses of the ids, whose order LOSAT does
+                // not know (`ScopeWalk::bulk_made`).
+                reports.pass_made = one_round && !args.parse_deflines;
             }
             reports.batch_others = others[at];
             let done = prefetch_call(

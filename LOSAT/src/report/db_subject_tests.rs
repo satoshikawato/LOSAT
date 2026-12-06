@@ -2175,69 +2175,89 @@ fn a_call_without_subjects_takes_its_batchs_pass_before_the_held_report() {
 // A. The first call's walk takes the later call's subjects (`CallReads::batch_pass`) into its
 // prefetch, and its note gives the later call A; without them the note held B for A's id. Where
 // the two ids have one packed number (`gb|BB000001.1|`), NCBI orders them by their infos'
-// addresses, which LOSAT does not know (`ScopeWalk::bulk_ties`): the later call's load is not
-// written as A's.
+// addresses: where its prefetch made both handles (deltablast's one round,
+// `CallReads::pass_made`), in `CSeq_id::CompareOrdered` order, so A's id comes first and the later
+// call writes A (rows `c1.g1.*.it1.*`); elsewhere LOSAT does not know that order
+// (`ScopeWalk::bulk_ties`) and the later call's load is not written as A's. With the ids swapped
+// (A `gb|BB000001.1|`, B `gb|AA000001.1|` holding A's id on its second line; rows `c1.s1.*.it1.*`)
+// B's id comes first, its blob registers A's id, and the later call writes B: the order is the
+// ids', not the queries'.
 #[test]
 fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
-    let a = sequence(vec![gb("AA000001", 1)], 0);
-    let holder = |own: &str| {
-        lines(vec![vec![gb(own, 1)], vec![gb("AA000001", 1)]])
-            .in_database(DbSequence::of_unrestricted(1))
-    };
+    let later_load = |pass: bool, own: &str| later_pass_load(pass, false, "AA000001", own);
+    assert_eq!(later_load(true, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(false, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(true, "BB000001"), HitLoad::Loaded);
+    assert_eq!(
+        later_pass_load(true, true, "AA000001", "BB000001"),
+        HitLoad::Loaded
+    );
+    let holder = DbSequence::of_unrestricted(1);
+    assert!(matches!(
+        later_pass_load(true, true, "BB000001", "AA000001"),
+        HitLoad::Shown(shown) if shown.holder() == Some(holder) && shown.by() != ShownBy::Order
+    ));
+    assert_ne!(
+        later_pass_load(true, false, "BB000001", "AA000001"),
+        HitLoad::Loaded
+    );
+}
+
+/// The load of A (`gb|<a>.1|`) by the later call of a batch whose first call reports B
+/// (`gb|<own>.1|`, which holds A's id on its second line), with the later call's subjects in the
+/// first call's prefetch (`pass`) and that prefetch making their handles (`made`).
+fn later_pass_load(pass: bool, made: bool, a: &str, own: &str) -> HitLoad {
+    let b =
+        lines(vec![vec![gb(own, 1)], vec![gb(a, 1)]]).in_database(DbSequence::of_unrestricted(1));
+    let a = sequence(vec![gb(a, 1)], 0);
     let read = ReportRead {
         one_by_one: false,
         batch: Some(0),
         prefetch_fails: false,
     };
     let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
-    let later_load = |pass: bool, own: &str| {
-        let b = holder(own);
-        let record: SharedRecord =
-            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
-        record.write().unwrap().set_keeps_scope(Some(false));
-        let call = CallReads {
-            batch_pass: if pass {
-                vec![(0, std::sync::Arc::new(a.clone()))]
-            } else {
-                Vec::new()
-            },
-            ..CallReads::default()
-        };
-        let (first, walk) = HitLoads::of_noted(
-            LoadsBefore::new(&record, Some(0), false),
-            run(),
-            [(read, vec![Some(1)])],
-            |key| (key == 1).then_some(&b),
-            |_, _| 0,
-            (&call, NO_HOLDER_LINES),
-        );
-        assert_eq!(first.batch_pass().len(), usize::from(pass));
-        assert_eq!(first.load(1), HitLoad::Loaded);
-        let noted: Vec<&ParsedSubject> = std::iter::once(&b)
-            .chain(
-                first
-                    .batch_pass()
-                    .iter()
-                    .map(|(_, subject)| subject.as_ref()),
-            )
-            .collect();
-        record
-            .write()
-            .unwrap()
-            .note_with(0, noted, &first.held_loads(0..1), walk);
-        let (later, _) = HitLoads::of_noted(
-            LoadsBefore::new(&record, Some(0), false),
-            run(),
-            [(read, vec![Some(0)])],
-            |key| (key == 0).then_some(&a),
-            |_, _| 0,
-            (&CallReads::default(), NO_HOLDER_LINES),
-        );
-        later.load(0)
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    let call = CallReads {
+        batch_pass: if pass {
+            vec![(0, std::sync::Arc::new(a.clone()))]
+        } else {
+            Vec::new()
+        },
+        pass_made: made,
+        ..CallReads::default()
     };
-    assert_eq!(later_load(true, "BB000003"), HitLoad::Loaded);
-    assert_ne!(later_load(false, "BB000003"), HitLoad::Loaded);
-    assert_ne!(later_load(true, "BB000001"), HitLoad::Loaded);
+    let (first, walk) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(0), false),
+        run(),
+        [(read, vec![Some(1)])],
+        |key| (key == 1).then_some(&b),
+        |_, _| 0,
+        (&call, NO_HOLDER_LINES),
+    );
+    assert_eq!(first.batch_pass().len(), usize::from(pass));
+    assert_eq!(first.load(1), HitLoad::Loaded);
+    let noted: Vec<&ParsedSubject> = std::iter::once(&b)
+        .chain(
+            first
+                .batch_pass()
+                .iter()
+                .map(|(_, subject)| subject.as_ref()),
+        )
+        .collect();
+    record
+        .write()
+        .unwrap()
+        .note_with(0, noted, &first.held_loads(0..1), walk);
+    let (later, _) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(0), false),
+        run(),
+        [(read, vec![Some(0)])],
+        |key| (key == 0).then_some(&a),
+        |_, _| 0,
+        (&CallReads::default(), NO_HOLDER_LINES),
+    );
+    later.load(0)
 }
 
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw

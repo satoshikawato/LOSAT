@@ -924,6 +924,7 @@ pub(super) fn prefetch_reported_subjects(
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
         batch_pass: reports.batch_pass.to_vec(),
+        pass_made: reports.pass_made,
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
     // A domain section whose arrival makes the held report before its batch's `-db` prefetch

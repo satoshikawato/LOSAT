@@ -8308,7 +8308,7 @@ fn the_archive_refuses_the_reads_around_it() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(EARLIER_BEFORE_ARCHIVE),
+        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
         "{error}"
     );
     // blastn's, blastx's, tblastn's and tblastx's calls, whose batches read one by one, carry it
@@ -8415,16 +8415,6 @@ fn the_archive_refuses_the_reads_around_it() {
         vec![(false, vec![0], vec![0]), (false, vec![1], vec![1])]
     )
     .is_ok());
-    // A record that an earlier call loaded names that call's reads, not the prefetch.
-    let mut earlier_gb = RecordHits::default();
-    earlier_gb.add([2]);
-    let error = refuse_after(&family, &mut earlier_gb, vec![(true, vec![], vec![])])
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains(EARLIER_BEFORE_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
-        "{error}"
-    );
     // Versions (probe vmpspf, `R/ad77/s7dl/p2/`: `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
     // all with hits): the archive lists the record without a version as `gb|LOCUSV.2|` at the
     // default prefetch, as itself after psiblast's prefetch.
@@ -8515,7 +8505,9 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
 // round 1 prefetches all of the batch's results, each a call of LOSAT's, before the batch's one
 // archive. A result's call before the batch's last (`archive_written` false) checks no load and
 // fixes no listing; the last call checks the loads of all of them, by the run's records, and
-// names the record that its own prefetch loaded or that an earlier result loaded.
+// names the batch's prefetch whichever result loaded the record (line DBID s7dl review 6, S1,
+// cells i0.p2.B.pm.f11 and i0.pUV.B.pm.f11 of `blastdb-ids-20261021/R/ad84/s7dlrv6/`: NCBI's one
+// prefetch of the batch loads both records; LOSAT had named an earlier query batch's reads).
 #[test]
 fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
     let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
@@ -8549,18 +8541,13 @@ fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
     assert!(call(&mut run, false, vec![0]).is_ok());
     assert!(!run.archived, "the batch's archive is not written yet");
     let error = call(&mut run, true, vec![1]).unwrap_err();
-    assert!(
-        error.contains(PREFETCH_BEFORE_ARCHIVE) && !error.contains(EARLIER_BEFORE_ARCHIVE),
-        "{error}"
-    );
-    // The other way round: the earlier result loaded `pir|ABCD|`.
+    assert!(error.contains(PREFETCH_BEFORE_ARCHIVE), "{error}");
+    // The other way round: the earlier result loaded `pir|ABCD|`, which the refusal names, by the
+    // batch's prefetch too.
     let mut run = RecordHits::default();
     assert!(call(&mut run, false, vec![1]).is_ok());
     let error = call(&mut run, true, vec![0]).unwrap_err();
-    assert!(
-        error.contains(EARLIER_BEFORE_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
-        "{error}"
-    );
+    assert!(error.contains(PREFETCH_BEFORE_ARCHIVE), "{error}");
     // `pir||ABCD` alone loaded: as `archive_listed` lists them (`pir|ABCD|` finds `pir||ABCD`
     // before it).
     let mut run = RecordHits::default();

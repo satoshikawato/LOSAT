@@ -3694,10 +3694,19 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   tests/db_search/delta/deltatest -outfmt 11`: round 1's archive of the query batch lists for `gb|LOCUSV|` the record
   that the order of NCBI's scope's handles gives (`tpg|LOCUSV.2|`), as BLASTP's, which LOSAT refuses by name
   (`db.x7.s7.dl.vo.f11.reject`); and `q_pf.fa` against `s_pb.fa` with DELTABLAST `PRE_FETCH_SEQS_LIMIT=2147483647
-  -parse_deflines -evalue 10 -num_iterations 2 -outfmt 11`: the batch's prefetch of all of its results (each query
-  against each subject) loads both records before round 1's archive, which lists each as itself, so LOSAT refuses
-  (`db.x7.s7.dl.pm.f11.reject`). Line DBID item s7dl + a11 merge, review 5 B1, probes `w.dl.i1.vo.f11` and
-  `x.dl.i2.B.pm.f11` of `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`.
+  -parse_deflines -evalue 10 -num_iterations 2 -outfmt 11`: the prefetch of the query batch (`qa` alone, as
+  `-num_iterations` 2 makes each query a batch; its result against each subject) loads both records before round 1's
+  archive, which lists each as itself, so LOSAT refuses (`db.x7.s7.dl.pm.f11.reject`). Line DBID item s7dl + a11
+  merge, review 5 B1, probes `w.dl.i1.vo.f11` and `x.dl.i2.B.pm.f11` of `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`.
+- `q_pf.fa` and `q_pvu.fa` against `s_pb.fa` with DELTABLAST `PRE_FETCH_SEQS_LIMIT=2147483647 -parse_deflines
+  -num_iterations 0 -outfmt 11` (`-evalue 10` and `1e-50`): `-num_iterations 0` keeps both queries in one query batch,
+  whose one prefetch of all of its results loads both records before round 1's archive, which lists each as itself, so
+  LOSAT refuses, naming the batch's prefetch (`db.x7.s7.dl.i0.pm.f11.reject`; `qa`'s result against `pir|ABCD|` loads
+  it before the batch's last result, and LOSAT had named the reads of an earlier query batch). With `q_pvu.fa`, `qa`
+  loads `pir||ABCD` alone and `qw` then `pir|ABCD|`, so the check waits for the batch's last result
+  (`db.x7.s7.dl.i0.vu.f11.reject`; one at `qa`'s last result would refuse nothing and list `pir||ABCD` for both). Line
+  DBID item s7dl + a11 merge, review 6 S1 and N3, probes `i0.p2.B.pm.f11` and `i0.pVU.B.pm.f11` of
+  `blastdb-ids-20261021/R/ad84/s7dlrv6/work/` (outputs in `R/ad84/s7dl/p/out/`).
 - `q_pvu.fa` (`qa`, the letters of `pir||ABCD s`, then `qw`, those of `pir|ABCD| w`) against `s_pa.fa` (`pir|ABCD| w`,
   then `pir||ABCD s`) with PSIBLAST `-parse_deflines -evalue 1e-50 -save_pssm_after_last_round -outfmt 11`: `qa` hits
   `pir||ABCD` alone and `qw` `pir|ABCD|` alone; `qa`'s PSSM reads `pir||ABCD` before `qw`'s archive, which NCBI writes as

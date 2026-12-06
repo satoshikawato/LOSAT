@@ -7507,8 +7507,10 @@ pub fn refuse_weak_batches(
 /// (`deltablast_app.cpp:490-497`), so the loads before it are checked at the last result's call,
 /// with `records` the run's and `earlier` holding the loads of the batch's earlier results, and
 /// only that call's archive fixes the run's listing (`RecordHits::archived`; line DBID s7dl
-/// review 5, B1). An earlier result's call checks only its PSSM's reads, which come after the
-/// batch's archive (`deltablast_app.cpp:518-533`).
+/// review 5, B1). An earlier result's call checks no load and fixes no listing: it refuses where
+/// `archive_listed` of its own records (the first result's, the run's) is not sure of NCBI's
+/// choice, and its PSSM's reads, which come after the batch's archive
+/// (`deltablast_app.cpp:518-533`), against that listing (line DBID s7dl review 6, N2).
 pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,
@@ -7687,14 +7689,23 @@ fn refuse_archive_reads(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:715-772
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
 /// `refuse_archive_reads`'s refusal of the records loaded before the call's first archive (those
 /// that `held` holds), where NCBI's listing may differ from `archive_listed` of `records`
 /// (`listed`): a loaded record listed as another (NCBI lists it as itself), and a record that is
 /// not loaded whose best id finds weakly (`seqid::relation::weak_keys` among the loaded records'
 /// `kind_keys`) a loaded record that `archive_listed` does not find for it, one after it or one
 /// before it that it lists as another (NCBI's scope holds every loaded record). A refusal names
-/// what loaded the record: the prefetch of the call's first batch, or the reads of an earlier call
-/// (`HeldBefore::earlier`).
+/// the prefetch, which loads every record held before the run's first archive: that of the
+/// call's first batch, or, in deltablast, that of the batch's earlier results, held as an earlier
+/// call's (`refuse_weak_reads`'s `archive_written`; NCBI's one prefetch of the batch). No other
+/// call holds a load before the run's first archive: every other program's first call with a
+/// batch fixes the listing (`RecordHits::archived`), and a PSSM search's archive is NCBI's engine
+/// error, which ends the run (blastp's `report_write::psi_archive_fails`). Line DBID s7dl review
+/// 6, S1 (`blastdb-ids-20261021/R/ad84/s7dlrv6/`, cells i0.p2.B.pm.f11 and i0.pUV.B.pm.f11 of
+/// `-num_iterations 0`, one batch of two queries): LOSAT had named the earlier result's loads as
+/// an earlier query batch's.
 fn refuse_loaded_before_archive(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     listed: &[usize],
@@ -7707,13 +7718,6 @@ fn refuse_loaded_before_archive(
     if loads.is_empty() {
         return Ok(());
     }
-    let loaded_by = |index: usize| {
-        if held.earlier_holds(index) {
-            EARLIER_BEFORE_ARCHIVE
-        } else {
-            PREFETCH_BEFORE_ARCHIVE
-        }
-    };
     if let Some(&index) = loads
         .iter()
         .find(|&&index| listed.get(index).is_some_and(|&found| found != index))
@@ -7722,7 +7726,7 @@ fn refuse_loaded_before_archive(
             records,
             index,
             listed[index],
-            loaded_by(index),
+            PREFETCH_BEFORE_ARCHIVE,
             program,
         ));
     }
@@ -7774,7 +7778,7 @@ fn refuse_loaded_before_archive(
             records,
             index,
             found,
-            loaded_by(found),
+            PREFETCH_BEFORE_ARCHIVE,
             program,
         )),
         None => Ok(()),
@@ -7890,13 +7894,9 @@ fn refuse_batch_reads(
 /// one by one (`weak_refusal`'s `where_`).
 const PREFETCH_OFF_SHOWN: &str = "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show";
 
-/// Where NCBI's archive may list a record otherwise after psiblast's prefetch
+/// Where NCBI's archive may list a record otherwise after the prefetch of psiblast or deltablast
 /// (`refuse_loaded_before_archive`).
 const PREFETCH_BEFORE_ARCHIVE: &str = "where the prefetch of a query batch (PRE_FETCH_SEQS_LIMIT=2147483647) loads either before the archive (-outfmt 11) looks them up, the archive lists each loaded one as itself and may list";
-
-/// `PREFETCH_BEFORE_ARCHIVE` of a record that the run's earlier calls loaded
-/// (`HeldBefore::earlier`, by their reports, prefetch or PSSM).
-const EARLIER_BEFORE_ARCHIVE: &str = "where the reads of an earlier query batch (its reports, prefetch or PSSM) load either before the archive (-outfmt 11) looks them up, the archive lists each loaded one as itself and may list";
 
 /// Where NCBI's PSSM made after the archive takes a record found weakly (`refuse_archive_reads`).
 const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as the other and a PSSM made after it and written to -out_pssm or -out_ascii_pssm (the next round's, -num_iterations, or the last round's, -save_pssm_after_last_round) reads that one, the PSSM takes the letters of";

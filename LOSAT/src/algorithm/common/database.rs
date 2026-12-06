@@ -4920,8 +4920,9 @@ where
 /// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
 /// `-parse_deflines` or a TBLASTN `-in_pssm` query shown with its ids, `believed_queries`), whose
 /// queries are every record of a batch, those that a `-query_loc` range skips too (NCBI's scope
-/// holds them: a sequence whose display id is a skipped record's shows that record's title, which
-/// LOSAT does not write, so the refusal is the same as for a searched query's); else the
+/// holds them: a sequence whose display id is a skipped record's shows that record's title, as for
+/// a searched query's; BLASTN's description lines write it, `found_records`, and ask only for the
+/// other sequences, `pairwise_unshown_ranks`; BLASTX, TBLASTN and TBLASTX refuse it); else the
 /// generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
 /// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
 /// `shown` never have any: the callers of the four builders (BLASTN `report_write`, BLASTX

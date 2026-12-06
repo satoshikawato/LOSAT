@@ -300,3 +300,41 @@ fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that
     assert_eq!(names.descriptions.len(), 1);
     assert_eq!(names.descriptions[0].id, b"lcl|Query_1".to_vec());
 }
+
+// Line PS item PS15b-7 (probe p28, NCBI BLAST+ 2.17.0 with `-subject -parse_deflines`): the XML
+// ids of a `-subject` record that holds an `lcl|Subject_` id among other ids put the generated
+// title's first word in its place (`GetSeqIdList`), as the tabular formats do; the XML2 accession
+// is of the best listed id and the outfmt 5 `Hit_accession` of the record's own best id.
+#[test]
+fn a_subject_record_s_xml_ids_put_the_title_s_first_word_for_an_lcl_subject_id_among_others() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    let names = |text: &str, title: &[u8]| {
+        let believed = BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        SubjectNames::of_believed(&believed, title, true).unwrap()
+    };
+    let one = names("gi|123|lcl|Subject_1", b"myword rest of title");
+    assert_eq!(one.id, b"gi|123|myword".to_vec());
+    assert_eq!(one.accession, b"Subject_1".to_vec());
+    assert!(one.descriptions.is_empty());
+    let two = names("gnl|lcl|Subject_2", b"other words here");
+    assert_eq!(two.id, b"other".to_vec());
+    assert_eq!(two.accession, b"Subject_2".to_vec());
+    assert!(two.descriptions.is_empty());
+    let three = names("ref|NP_000001.1|lcl|Subject_3", b"w3 three");
+    assert_eq!(three.id, b"ref|NP_000001.1|".to_vec());
+    assert_eq!(three.accession, b"NP_000001".to_vec());
+    assert_eq!(three.descriptions.len(), 1);
+    assert_eq!(three.descriptions[0].accession, b"NP_000001".to_vec());
+    let four = names("gi|124|lcl|Subject_4", b"");
+    assert_eq!(four.id, b"gi|124|unnamed".to_vec());
+    assert_eq!(four.title, b"unnamed protein product".to_vec());
+    assert_eq!(four.accession, b"Subject_4".to_vec());
+    assert!(four.descriptions.is_empty());
+}

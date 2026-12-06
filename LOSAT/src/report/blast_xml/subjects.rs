@@ -227,7 +227,8 @@ impl SubjectNames {
     }
 
     /// The names of a `-subject` record whose ids `-parse_deflines` read (`ParsedSubject::of_record`):
-    /// its id list, its generated title and the accession of its best id; those of `of_record` for a
+    /// its id list with the title's first word for an `lcl|Subject_` id among them, its generated
+    /// title and the accessions of `ParsedSubject::record_xml_ids`; those of `of_record` for a
     /// record shown as one without the option (`ParsedSubject::shown_as_record`). Like a record
     /// without the option it has one `HitDescr` of these (no definition lines).
     pub fn of_believed(
@@ -239,30 +240,29 @@ impl SubjectNames {
             return Self::of_record(ids.bare_id().as_bytes(), title, protein);
         }
         let subject = ParsedSubject::of_record(ids, title);
-        let (id, accession) = subject.record_xml_ids();
         let Ok(title) = subject.bioseq_title(protein, false) else {
             return Ok(Self::of_unknown(names::fasta_id(b"", Some(ids))));
         };
         if title.reads_past_end {
             return Err(Refusal::ReadsPastEnd);
         }
+        let xml_ids = subject.record_xml_ids(&title.text);
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-        // The XML2 `HitDescr` of a record whose best id is not local has its accession too.
-        let descriptions = if subject.has_local_best_id() {
-            Vec::new()
-        } else {
-            vec![HitDescription {
-                id: id.clone(),
-                accession: accession.clone(),
+        // The XML2 `HitDescr` of a record whose best listed id is not local has its accession too.
+        let descriptions = match xml_ids.listed_accession {
+            None => Vec::new(),
+            Some(accession) => vec![HitDescription {
+                id: xml_ids.id.clone(),
+                accession,
                 title: Some(title.text.clone()),
                 taxid: 0,
                 taxonomy: HitTaxonomy::Unnamed,
-            }]
+            }],
         };
         Ok(SubjectNames {
-            id,
+            id: xml_ids.id,
             title: title.text,
-            accession,
+            accession: xml_ids.accession,
             taxid: 0,
             taxonomy: HitTaxonomy::Unnamed,
             descriptions,

@@ -4651,6 +4651,18 @@ pub struct HitDescription {
     pub taxonomy: HitTaxonomy,
 }
 
+/// The XML ids of a `-subject` record (`ParsedSubject::record_xml_ids`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordXmlIds {
+    /// The outfmt 5 `Hit_id` and the XML2 `HitDescr` id.
+    pub id: Vec<u8>,
+    /// The outfmt 5 `Hit_accession`.
+    pub accession: Vec<u8>,
+    /// The XML2 `HitDescr` accession; `None` where the best listed id is local (the `HitDescr`
+    /// then has no accession).
+    pub listed_accession: Option<Vec<u8>>,
+}
+
 impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:390-395
     // NCBI's formatters find the subject's sequence again from its Seq-align id, by the lookup that
@@ -6273,12 +6285,7 @@ impl ParsedSubject {
                 crate::report::defline::punctuation_title!()
             ));
         }
-        let end = defline
-            .text
-            .iter()
-            .position(|&byte| byte == b' ')
-            .unwrap_or(defline.text.len());
-        Ok(Some(defline.text[..end].to_vec()))
+        Ok(Some(first_word(&defline.text).to_vec()))
     }
 
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
@@ -6821,25 +6828,39 @@ impl ParsedSubject {
         })
     }
 
-    /// Whether the `Score`-best id of the subject Bioseq is a local id (XML2 then writes no
-    /// accession of a `-subject` record, `SubjectNames::of_believed`).
-    pub fn has_local_best_id(&self) -> bool {
-        matches!(
-            find_best(&self.target().ids, text_score),
-            Some(ParsedSeqId::Local(_))
-        )
-    }
-
-    /// The XML `Hit_id` and `Hit_accession` of a `-subject` record (`of_record`; `Hit_def` is the
-    /// generated title, `bioseq_title`).
-    pub fn record_xml_ids(&self) -> (Vec<u8>, Vec<u8>) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
+    // NCBI BLAST+ 2.17.0 writes `gi|123|myword` for the record `gi|123|lcl|Subject_1 myword ...`,
+    // `other` (XML2: no accession) for `gnl|lcl|Subject_2 other ...` and `gi|124|unnamed` for
+    // an untitled protein `gi|124|lcl|Subject_4`, while its outfmt 5 `Hit_accession` stays
+    // `Subject_1`, `Subject_2` and `Subject_4` (probe p28 of line PS, item PS15b-7).
+    /// The XML ids of a `-subject` record (`of_record`) whose generated title (`bioseq_title`) is
+    /// `title`: its ids after `seq_id_list` with the title's first word (an `lcl|Subject_` id among
+    /// them takes the word, as in the tabular formats) make the outfmt 5 `Hit_id` and the XML2
+    /// `HitDescr` id (`GetSeqIdListString` with the GI), and the XML2 accession, the label of their
+    /// `Score`-best id, none where that id is local; the outfmt 5 `Hit_accession` is the label of
+    /// the best of the record's own ids (`sequence::GetId` with `eGetId_Best`).
+    pub fn record_xml_ids(&self, title: &[u8]) -> RecordXmlIds {
+        let own = &self.target().ids;
+        let listed = seq_id_list(own, first_word(title));
         let mut id = Vec::new();
-        label::seqid_list_string(&self.target().ids, true, &mut id);
-        let mut accession = Vec::new();
-        if let Some(best) = find_best(&self.target().ids, text_score) {
-            label::format_label(best, false, &mut accession);
+        label::seqid_list_string(&listed, true, &mut id);
+        let label_of = |best: Option<&ParsedSeqId>| {
+            let mut out = Vec::new();
+            if let Some(best) = best {
+                label::format_label(best, false, &mut out);
+            }
+            out
+        };
+        let listed_accession = match find_best(&listed, text_score) {
+            Some(ParsedSeqId::Local(_)) => None,
+            best => Some(label_of(best)),
+        };
+        RecordXmlIds {
+            id,
+            accession: label_of(find_best(own, text_score)),
+            listed_accession,
         }
-        (id, accession)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2196-2202
@@ -7050,6 +7071,16 @@ enum HandleLookup {
     /// load reads the ids (one definition line with the chains 321 and 65: its first pdb id is not
     /// the handle's): the load throws (`ParsedSubject::bioseq_load_throws`).
     Throws,
+}
+
+/// The first word of a generated title (the bytes before its first space), which `seq_id_list`
+/// puts in the place of a replaced id.
+fn first_word(title: &[u8]) -> &[u8] {
+    let end = title
+        .iter()
+        .position(|&byte| byte == b' ')
+        .unwrap_or(title.len());
+    &title[..end]
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:386-431

@@ -2368,13 +2368,19 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
     }
 }
 
+/// The query Bioseq that the scope of a call's query finds for a reported subject, whether it is
+/// that query itself, and the subject's Seq-align id text (`database::ListedTitles::found_at`,
+/// `ListedTitles::alignment_id_text`; `HeldLetters::recounted`).
+pub(super) type FoundAt<'f> = (&'f crate::report::shown_bioseq::FoundBioseq, bool, Vec<u8>);
+
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`
     /// (deltablast's domain sequences from the domain database, `domain`, and the domain
     /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
     /// query, with whether that query is the call's query itself,
-    /// `database::ListedTitles::found_at`; `None` where the scope finds no reported subject, so
+    /// `database::ListedTitles::found_at`, and the subject's Seq-align id text,
+    /// `ListedTitles::alignment_id_text`; `None` where the scope finds no reported subject, so
     /// that other calls pay one test; `described`: the records of the subjects whose
     /// description lines write a found query's title, `database::ListedTitles::described_records`,
     /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
@@ -2405,7 +2411,7 @@ impl HeldLetters {
         ),
     ) -> Result<Self>
     where
-        F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+        F: Fn(usize, usize) -> Option<FoundAt<'f>>,
     {
         let program = args.app.name();
         let (found, mut found_records, own) = found.map_or_else(Default::default, |found| {
@@ -2543,15 +2549,13 @@ impl HeldLetters {
     /// `psiblast::pssm::ncbistdaa_letters`); and their records (`FoundBioseq::record`) in the same
     /// order, as the pairwise report of a run with or without `-show_gis` shows them
     /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
-    /// not a GI, line RG item X7-3); and the pairs whose found query is the pair's query itself
-    /// (`HeldLetters::found_is_query`).
+    /// not a GI, line RG item X7-3) and with the subject's Seq-align id text, which NCBI's line in
+    /// place of an alignment names (`pairwise::found_record`); and the pairs whose found query is
+    /// the pair's query itself (`HeldLetters::found_is_query`).
     #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],
-        found: &dyn Fn(
-            usize,
-            usize,
-        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+        found: &dyn Fn(usize, usize) -> Option<FoundAt<'f>>,
         show_gis: bool,
     ) -> (
         Vec<((u32, u32), EncodedProtein)>,
@@ -2568,7 +2572,7 @@ impl HeldLetters {
                 let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
                     continue;
                 };
-                let Some((bioseq, own)) = found(query, rank) else {
+                let Some((bioseq, own, alignment_id)) = found(query, rank) else {
                     continue;
                 };
                 let end = hsp_list
@@ -2583,7 +2587,7 @@ impl HeldLetters {
                     (query as u32, rank as u32),
                     (
                         shown_residues(&residues, end),
-                        crate::report::pairwise::found_record(bioseq, show_gis),
+                        crate::report::pairwise::found_record(bioseq, show_gis, alignment_id),
                         own,
                     ),
                 ));

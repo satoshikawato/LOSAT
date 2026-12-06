@@ -6750,6 +6750,18 @@ impl ParsedSubject {
         })
     }
 
+    /// This record with `id` as the Seq-id text of the Seq-align id (`skipped_id`): a query's
+    /// record written in the place of a subject that NCBI's scope finds as that query
+    /// (`report::pairwise::found_record`) keeps the subject's Seq-align id, which the line in
+    /// place of each alignment names (`GetSeqIdString` of the alignment's id, not of the Bioseq
+    /// that the scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
+    pub(crate) fn with_skipped_id(self, id: Vec<u8>) -> Self {
+        Self {
+            skipped_id: std::sync::OnceLock::from(id),
+            ..self
+        }
+    }
+
     /// Whether the `Score`-best id of the subject Bioseq is a local id (XML2 then writes no
     /// accession of a `-subject` record, `SubjectNames::of_believed`).
     pub fn has_local_best_id(&self) -> bool {

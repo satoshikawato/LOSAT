@@ -5178,18 +5178,28 @@ pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usiz
 /// A record by (the call's query, subject index), ascending (`FoundRecords`).
 pub(crate) type FoundRecord = ((u32, u32), Arc<crate::report::db_subject::ParsedSubject>);
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
 /// The record that the pairwise report writes for a subject whose Bioseq NCBI's scope finds as
 /// the query `bioseq` by its Seq-align id (`FoundRecords`): that query's record, with its GIs
-/// under `-show_gis` (`show_gis`; the subjects' own records carry it already).
+/// under `-show_gis` (`show_gis`; the subjects' own records carry it already), and with the
+/// subject's Seq-align id text `alignment_id` (`subject_skipped_id`), which NCBI's line in place
+/// of an alignment names (`ParsedSubject::with_skipped_id`; the query's own where the scope
+/// finds it by that very text, a copy only where it finds it by another id of the query).
 pub(crate) fn found_record(
     bioseq: &crate::report::shown_bioseq::FoundBioseq,
     show_gis: bool,
+    alignment_id: Vec<u8>,
 ) -> Arc<crate::report::db_subject::ParsedSubject> {
-    if show_gis {
-        Arc::new(crate::report::db_subject::ParsedSubject::clone(&bioseq.record).showing_gis(true))
-    } else {
-        Arc::clone(&bioseq.record)
+    if !show_gis && bioseq.record.skipped_id() == alignment_id.as_slice() {
+        return Arc::clone(&bioseq.record);
     }
+    let record = crate::report::db_subject::ParsedSubject::clone(&bioseq.record);
+    let record = if show_gis {
+        record.showing_gis(true)
+    } else {
+        record
+    };
+    Arc::new(record.with_skipped_id(alignment_id))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
@@ -5378,7 +5388,8 @@ impl<'a> ReportedFinds<'a> {
     /// The records that the pairwise report writes in the places of the reported sequences of
     /// the pairs `pairs` (the call's query, rank), by pair, ascending ([`FoundRecords::new`]):
     /// the record of the query Bioseq that the scope finds by a sequence's Seq-align id
-    /// ([`found_record`], with its GIs under `-show_gis`, `show_gis`), or the sequence's own with
+    /// ([`found_record`], with its GIs under `-show_gis`, `show_gis`, and the sequence's Seq-align
+    /// id text, `subject_skipped_id` of its record or ordinal id), or the sequence's own with
     /// the title of the query that its display id names ([`described_record`], `protein` for a
     /// protein query; not where the record written is a holder's, [`Self::holds_other`]). Empty,
     /// without a walk of `pairs`, where the scope finds and describes none, which costs one test.
@@ -5404,7 +5415,11 @@ impl<'a> ReportedFinds<'a> {
             };
             let record = match self.seen.shown_query(q_idx, ordinal) {
                 None => continue,
-                Some(ShownQuery::Found(bioseq)) => found_record(bioseq, show_gis),
+                Some(ShownQuery::Found(bioseq)) => found_record(
+                    bioseq,
+                    show_gis,
+                    subject_skipped_id(self.parsed, Some(self.ordinals), pair.1),
+                ),
                 Some(ShownQuery::Described(bioseq)) => {
                     let Some(subject) = self
                         .parsed
@@ -5441,7 +5456,7 @@ fn parsed_subject(
 /// `Subject_9` of `lcl|Subject_9`); a database sequence without them (`oids`, the OIDs of the
 /// listed subjects) the general id `BL_ORD_ID:<oid>`; a `-subject` record the local id
 /// `Subject_N` (N = `s_idx` + 1).
-fn subject_skipped_id(
+pub(crate) fn subject_skipped_id(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
     s_idx: u32,

@@ -12375,7 +12375,11 @@ fn prefetch_call<'a>(
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
     // both rows; asked only where the scope finds some (`finds_queries`).
     let finding = listed_titles.as_ref().filter(|_| finds_queries);
-    let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
+    let found_at = |query: usize, rank: usize| {
+        let titles = finding?;
+        let (bioseq, own) = titles.found_at(query, rank)?;
+        Some((bioseq, own, titles.alignment_id_text(rank)))
+    };
     let found = finding.map(|_| &found_at);
     let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
         titles.described_records(&hit_lists, &prefetched.shown_records)

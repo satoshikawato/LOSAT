@@ -90,13 +90,14 @@ fn a_failed_write_leaves_the_later_entries_of_a_batch_and_their_errors() {
     assert!(written.starts_with(b">"));
     assert_eq!(run_on(&words, batch, &mut FullDisk), expected);
     // A closed pipe ends NCBI's process by SIGPIPE (exit status 141) outside Windows before
-    // the `Skipped` line, as `cerr`'s tie flushes the output first: the retrieval ends with
-    // exit status 0 and no message (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). On
-    // Windows it is a failed write like the others.
+    // the `Skipped` line, as `cerr`'s tie flushes the output first: the retrieval ends there,
+    // with LOSAT's text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+    // exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04). On Windows it is a failed
+    // write like the others.
     let closed = if cfg!(windows) {
         expected
     } else {
-        (0, String::new())
+        (6, "BLAST failed to write output\n".to_string())
     };
     assert_eq!(run_on(&words, batch, &mut ClosedPipe), closed);
 }
@@ -183,8 +184,10 @@ fn diagnostics_come_after_the_output_written_before_them() {
 // that its serializer holds whole fails at the flush of `json_out->Flush()`, which `CATCH_ALL`
 // reports, exit status 6. On a terminal `crate::cli::NcbiBuffer` writes each line, so the
 // serializer's write of the document fails first and its destructor posts that, exit status 0:
-// the model's result (no NCBI run had a terminal whose writes fail). The `-out` file and the
-// documents longer than the buffers are `tests/blastdbcmd_metadata_failures.rs`.
+// the model's result (no NCBI run had a terminal whose writes fail), which LOSAT ends with its
+// text of a failed write and exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A). The
+// `-out` file and the documents longer than the buffers are
+// `tests/blastdbcmd_metadata_failures.rs`.
 #[test]
 fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
     let db = fixture_db("dustmasker/db/basic");
@@ -195,13 +198,14 @@ fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
     let expected = if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         let at = written.len() - 1;
         (
-            0,
-            // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+            6,
+            // NCBI's text in LOSAT's words (`crate::wording::losat_text`), then LOSAT's end.
             crate::wording::losat_text(&format!(
                 "Error: (802.5) [blastdbcmd] CObjectOStream: error at byte {at}: stack is empty: \
                  write fault\n"
             ))
-            .into_owned(),
+            .into_owned()
+                + "BLAST failed to write output\n",
         )
     } else {
         (
@@ -211,9 +215,14 @@ fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
         )
     };
     assert_eq!(run_on(&words, "", &mut FullDisk), expected);
-    // A closed pipe ends the program silently outside Windows, where SIGPIPE ends NCBI's.
+    // A closed pipe, where SIGPIPE ends NCBI's program outside Windows, ends LOSAT's with its
+    // text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10,
+    // the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
     if !cfg!(windows) {
-        assert_eq!(run_on(&words, "", &mut ClosedPipe), (0, String::new()));
+        assert_eq!(
+            run_on(&words, "", &mut ClosedPipe),
+            (6, "BLAST failed to write output\n".to_string())
+        );
     }
 }
 

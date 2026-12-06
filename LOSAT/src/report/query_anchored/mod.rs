@@ -669,16 +669,23 @@ pub(crate) trait ReportSequences: Sync {
     /// Whether subject `s_idx` is query `q_idx`'s own Bioseq (`Hsps::set_query_bioseq`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
 
-    /// The size of subject `s_idx`'s sequence vector where its rows can read past its end
-    /// (`Sequences::size`).
-    fn subject_size(&self, _s_idx: u32) -> Option<u32> {
+    /// The letters `from..=to` of subject `s_idx` in query `q_idx`'s section: the Bioseq that
+    /// NCBI's scope of that query gives for the subject's Seq-align id (a query's where it finds
+    /// one, line RG item X7-3).
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+
+    /// The size of subject `s_idx`'s sequence vector in query `q_idx`'s section where its rows
+    /// can read past its end (`Sequences::size`).
+    fn subject_size(&self, _q_idx: usize, _s_idx: u32) -> Option<u32> {
         None
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
+
+    /// The label of subject `s_idx`'s rows in query `q_idx`'s section (`x_FillSeqid` of the
+    /// Bioseq that the scope of that query gives for its Seq-align id, as `subject_letters`).
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
 
@@ -730,7 +737,9 @@ impl Sequences for OfQuery<'_> {
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
+            SeqKey::Subject(s_idx) => self
+                .sequences
+                .subject_letters(self.q_idx, s_idx, from, to, out),
             SeqKey::Row(row) => self.sequences.row_letters(row, from, to, out),
         }
     }
@@ -738,14 +747,14 @@ impl Sequences for OfQuery<'_> {
     fn size(&self, seq: SeqKey) -> Option<u32> {
         match seq {
             SeqKey::Query | SeqKey::Row(_) => None,
-            SeqKey::Subject(s_idx) => self.sequences.subject_size(s_idx),
+            SeqKey::Subject(s_idx) => self.sequences.subject_size(self.q_idx, s_idx),
         }
     }
 
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_label(s_idx, out),
+            SeqKey::Subject(s_idx) => self.sequences.subject_label(self.q_idx, s_idx, out),
             SeqKey::Row(row) => self.sequences.row_label(row, out),
         }
     }

@@ -535,7 +535,7 @@ impl Drop for Stream {
         }
         let off = self.off.map_or("none", Off::name);
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] RPTSTREAM batches={} queries={} off={off} one_batch={} check_s={:.4}",
                 self.batches,
                 self.queries,

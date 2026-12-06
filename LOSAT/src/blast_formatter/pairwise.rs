@@ -1689,6 +1689,7 @@ fn write_query_range(
                 anchored,
                 row_masks,
                 loads,
+                crate::report::pairwise::FoundRecords::default(),
             );
         }
     }
@@ -1837,6 +1838,7 @@ fn write_query_range(
                 found_before: None,
             },
             anchored,
+            crate::report::pairwise::FoundRecords::default(),
         )?;
         if epilog {
             write_psiblast_epilog(out, blastp_report, database, config.html.is_some())?;
@@ -1863,6 +1865,7 @@ fn write_query_range(
         anchored,
         row_masks,
         loads,
+        crate::report::pairwise::FoundRecords::default(),
     )?;
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
@@ -1980,6 +1983,7 @@ fn write_blastn_epilog(
         anchored,
         row_masks,
         loads,
+        crate::report::pairwise::FoundRecords::default(),
     )
 }
 
@@ -2646,7 +2650,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache
@@ -2720,7 +2724,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         out.extend_from_slice(&self.query_label);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         match self.sources[at] {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(

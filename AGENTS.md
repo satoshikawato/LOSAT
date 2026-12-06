@@ -55,30 +55,36 @@ authoritative, current guidance for agent behavior in LOSAT.
      statistical formulas, or formatting is permitted. This does not expand
      the TBLASTX exception or authorize NCBI as a runtime/build dependency.
    - Approved CLI exceptions outside the search results, for every program
-     (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`): with `-subject`, LOSAT honors `-num_threads` and does not print NCBI's
+     (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`; an exception approved since the record took fragments
+     is summarised in its own fragment, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.d/<PR number>.md` in
+     `docs/product_decisions/`, not appended here): with `-subject`, LOSAT honors `-num_threads` and does not print NCBI's
      two thread warnings; an allocation failure aborts (NCBI: "BLAST ran out of
      memory", exit 4); a write to a closed pipe, where NCBI is ended by SIGPIPE, ends as
      that format's failed write on standard output (outfmt 0-4 and 18: "BLAST failed to
      write output", exit 6, outfmt 0-4 abort where the alignments' flush fails; 5, 8, 9,
-     11, 12, 15, 16 and 6/7/10 abort; SAM exit 0), a closed pipe on standard error as
-     NCBI's failed write there (the messages are lost and the run goes on), and a closed
+     11, 12, 15, 16 and 6/7/10 abort; SAM too: "BLAST failed to write output", exit 6), a
+     closed pipe on standard error as NCBI's failed write there (the messages are lost
+     and the run goes on), and a closed
      pipe that LOSAT's completed writes do not reach ends LOSAT with exit 0 (timing: a
      write fails only when it comes after the reader closes, and LOSAT makes up to 8 KiB
      of NCBI's writes together, so a short report is one write at the run's end, which
-     succeeds when it lands before the close), as does one reached only by the writes
-     after the formatter (NCBI does not report a failed device there);
+     succeeds when it lands before the close); a failed write of a report or a
+     tool's output that NCBI ends with exit 0 (SAM's records, the writes after the
+     formatter, where NCBI does not report a failed device), and a closed pipe that
+     the tools' outputs meet, end with `BLAST failed to write output`, exit 6, as the
+     searches do (exceptions 5, 9, 10 and 17 name any path not yet so);
      a standard output closed at the start (`>&-`), where NCBI's first write
      fails (outfmt 0 exit 6, outfmt 6/7 abort), is the `/dev/null` that the
      Rust runtime opens before `main`, so LOSAT discards the report and exits
      as the search ends; a `-query` or `-subject` whose name ends in `.gz`,
      `.bz2` or `.zst` is inflated before it is read (NCBI reads the file as
      text and stops at its first line; exception 8); exception 9 is withdrawn (PD 1.38:
-     `losat rpsbproc`'s failed writes are NCBI's); a closed pipe in
-     `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, makeblastdb's
-     log, `makembindex`, `makeprofiledb`, `rpsbproc`'s report and standard error,
-     `blastdb_aliastool`, `blastdbcheck`, those tools' messages to a closed standard error or
-     `-logfile`, and version/help/argument errors stops with exit 0 or
-     ignores the closed pipe (exception 10); on a terminal, the command line's
+     `losat rpsbproc`'s failed writes are NCBI's, but a run that NCBI ends with exit 0
+     ends with exit 6, PD 1.50); a closed pipe in the tools' outputs and messages
+     (`blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`,
+     makeblastdb, `makembindex`, `makeprofiledb`, `rpsbproc`, `blastdb_aliastool`,
+     `blastdbcheck`) and in every program's version and help texts ends the run at
+     once with exit 6 (exception 10); on a terminal, the command line's
      `blastn` draws a progress bar on the standard error while it searches with `-num_threads` 2
      or more against two subjects or more and clears it when each batch's search ends; a standard
      error sent to a file or a pipe gets none of it (exception 11); messages use
@@ -110,7 +116,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      makeblastdb's also lists `-randomize`), and on the command line `-xmlhelp` (NCBI's XML
      without the options LOSAT refuses by name), `-logfile`, `-conffile` and `-dryrun`,
      run as in NCBI (README, NCBI C++ Toolkit options).
-   - Approved exceptions for NCBI defects (`PD-LOSAT-NCBI-DEFECTS`): where
+   - Approved exceptions for NCBI defects (`PD-LOSAT-NCBI-DEFECTS`; an exception approved since the
+     record took fragments is summarised in its own fragment, `PD-LOSAT-NCBI-DEFECTS.d/<PR number>.md`
+     in `docs/product_decisions/`, not appended here): where
      NCBI BLAST+ fails (a crash, a debug-only assumption, a read past a buffer)
      and LOSAT's result was shown to equal NCBI's output for a nearby input
      that does not reach the defect. BLASTN: a query chunk that NCBI would
@@ -639,8 +647,11 @@ remains subject to all the requirements above.
 - Explain every deviation from the NCBI implementation, and every performance
   optimization and why it is safe, in a code comment.
 - A line or stage ID (`DI-8f`, `SF S3`) or an Owner decision that the repository cites for the
-  first time gets its row in `docs/decisions/` (`LINE_IDS.md`, `OWNER_DECISIONS.md`) in the same
-  pull request.
+  first time gets its row in the same pull request, in that pull request's own file next to the
+  registry: `docs/decisions/LINE_IDS.d/<PR number>.md` or `docs/decisions/OWNER_DECISIONS.d/<PR number>.md`
+  (open the draft pull request first to know its number; `docs/decisions/README.md`). A Product
+  Decision's new entry goes the same way into `docs/product_decisions/<record>.d/<PR number>.md`
+  (`docs/product_decisions/README.md`).
 
 ---
 

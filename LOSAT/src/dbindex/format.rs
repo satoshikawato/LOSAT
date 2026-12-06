@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{SeqNum, Word, OFFSET_COMBINED, UNCOMPRESSED, VERSION, WIDTH_32};
+use crate::report::ostream::StreamEnd;
 
 /// `<base>.<NN>.idx`: the name of index volume `volume` (two digits at least).
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:105-112
@@ -33,24 +34,27 @@ const SUPER_HEADER_SIZE: u64 = 16;
 impl SuperHeader {
     /// `Save` of the `CIndexSuperHeader` of index format version 1 (`INDEX_FORMAT_VERSION_1`) to
     /// `fname`: the endianness (0, little), the format version (1), the number of sequences and the
-    /// number of volumes, each a 32-bit word. A non-pipe failure is not reported (`CheckStream`
-    /// tests `bad()` only, and a stream that did not open is only `fail()`); returns whether the
-    /// write met a closed pipe where SIGPIPE ends NCBI's process (`ncbi_app::files::Ostream`).
+    /// number of volumes, each a 32-bit word. NCBI reports no failure other than at a closed pipe
+    /// (`CheckStream` tests `bad()` only, and a stream that did not open is only `fail()`), where
+    /// SIGPIPE ends NCBI's process (`ncbi_app::files::Ostream`); how the write ended: `Closed`
+    /// there, `Failed` where the file did not open or a write failed otherwise, which ends LOSAT's
+    /// run with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04
+    /// Q-RGCUT=A).
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:196-203
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
-    pub(crate) fn save(&self, fname: &[u8]) -> bool {
+    pub(crate) fn save(&self, fname: &[u8]) -> StreamEnd {
         let Ok(mut file) = std::fs::File::create(crate::utils::os_bytes::path_of_bytes(fname))
         else {
-            return false;
+            return StreamEnd::Failed;
         };
         self.save_to(&mut file)
     }
 
-    /// Writes the version-1 super header to `writer` through `Ostream`; returns whether the write
-    /// met a closed pipe where SIGPIPE ends NCBI's process.
+    /// Writes the version-1 super header to `writer` through `Ostream`; how the write ended
+    /// (`save`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:196-203
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
-    pub(crate) fn save_to(&self, writer: &mut dyn Write) -> bool {
+    pub(crate) fn save_to(&self, writer: &mut dyn Write) -> StreamEnd {
         let mut stream = crate::ncbi_app::files::Ostream::new(writer);
         let mut out = std::io::BufWriter::new(&mut stream);
         for word in [0u32, 1, self.num_seq, self.num_vol] {
@@ -60,7 +64,13 @@ impl SuperHeader {
         }
         let _ = out.flush();
         drop(out);
-        stream.closed()
+        if stream.closed() {
+            StreamEnd::Closed
+        } else if stream.bad() {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Written
+        }
     }
 
     /// `GetIndexSuperHeader` of `fname`: the super header in the file `fname`, or `None` where NCBI

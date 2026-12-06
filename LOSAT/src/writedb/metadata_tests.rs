@@ -83,8 +83,12 @@ fn metadata(volumes: usize, pad: usize) -> DbMetadata {
 }
 
 /// The metadata file's text (when it is a regular file: `/dev/full` reads without end), its
-/// messages and the exception that ends makeblastdb.
-fn written(path: &str, metadata: &DbMetadata) -> (Option<Vec<u8>>, String, Option<&'static str>) {
+/// messages and how the write ended: the exception that ends makeblastdb, or the end of the
+/// file's stream.
+fn written(
+    path: &str,
+    metadata: &DbMetadata,
+) -> (Option<Vec<u8>>, String, Result<StreamEnd, &'static str>) {
     let mut err = Vec::new();
     let escaped = write_metadata_file(path.as_bytes(), true, metadata, &mut err);
     let pjs = format!("{path}.pjs");
@@ -104,7 +108,7 @@ fn the_metadata_file_holds_the_object_and_a_line_feed() {
         let metadata = metadata(volumes, 3);
         let (text, err, escaped) = written(&db_path(&tmp), &metadata);
         assert_eq!(text, Some(metadata.to_json()), "{volumes}");
-        assert_eq!((err.as_str(), escaped), ("", None));
+        assert_eq!((err.as_str(), escaped), ("", Ok(StreamEnd::Written)));
     }
 }
 
@@ -128,7 +132,7 @@ fn a_metadata_file_that_cannot_be_opened_reports_a_write_fault() {
                      empty: write fault\n"
             ))
         );
-        assert_eq!(escaped, None);
+        assert_eq!(escaped, Ok(StreamEnd::Failed));
     }
 }
 
@@ -183,7 +187,7 @@ fn a_metadata_file_on_a_full_device_cannot_be_written() {
                  (CSerialException::eIoError) byte {at}: cannot close output stream\n"
         ))
     );
-    assert_eq!(escaped, Some("COStreamBuffer::Flush: failed"));
+    assert_eq!(escaped, Err("COStreamBuffer::Flush: failed"));
     let (_, err, escaped) = written(&db_path(&tmp), &metadata(130, 3));
     // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
@@ -193,5 +197,5 @@ fn a_metadata_file_on_a_full_device_cannot_be_written() {
              write fault\n"
         )
     );
-    assert_eq!(escaped, None);
+    assert_eq!(escaped, Ok(StreamEnd::Failed));
 }

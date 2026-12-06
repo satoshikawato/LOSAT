@@ -246,6 +246,38 @@ impl<'a> BatchScopes<'a> {
             ),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// Whether the scope of the call's query `at`, whose report's arrival makes the held report,
+    /// finds a query for the Seq-align id of a `Hit` that the calls before handed on (`subject`):
+    /// NCBI makes that report in the formatter's scope, which then holds that query's batch alone
+    /// (the loop reset it after the query before), and asks it for the `Hit`'s Bioseq. The scope's
+    /// one lookup, as the check of line RG item X7 asks it for the call's own subjects
+    /// (`query_bioseq::check`): by the `-parse_deflines` ids (`QueryFinds::found`, own and weak
+    /// keys), else by a generated id (`GeneratedQueries::found`).
+    pub(super) fn arrival_finds(
+        self,
+        at: usize,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        if let Some(scopes) = self.reports.query_scopes {
+            return scopes.of_query(at).found(subject.reported_keys()).is_some();
+        }
+        self.query_batches
+            .iter()
+            .find(|batch| batch.searched.contains(&at))
+            .is_some_and(|batch| {
+                let scope = || self.batch_scope(&batch.searched, true);
+                crate::blastinput::query_batch::GeneratedQueries::new(
+                    &scope,
+                    None,
+                    self.prefetch_end(&batch.searched),
+                )
+                .found(subject)
+                .is_some()
+            })
+    }
 }
 
 /// Queries read without `-parse_deflines`: notes, in each batch, the subjects with parsed Seq-ids
@@ -952,6 +984,10 @@ pub(super) fn prefetch_reported_subjects(
             .then(|| args.app.name());
         let (reads, words, tables) = subject_reads(format_plans);
         let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+        let scopes = prep.batch_scopes();
+        let arrival = |at: usize, subject: &crate::report::db_subject::ParsedSubject| {
+            scopes.arrival_finds(at, subject)
+        };
         let making = database::HeldMaking {
             reads,
             words,
@@ -961,6 +997,7 @@ pub(super) fn prefetch_reported_subjects(
                 .as_ref()
                 .map(|titles| titles.seen())
                 .unwrap_or_default(),
+            arrival: &arrival,
         };
         made_records =
             database.check_held_in(&call_reads.held_in, &hit_loads, others_made, Some(&making))?;

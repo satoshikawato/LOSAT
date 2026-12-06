@@ -150,7 +150,7 @@ fn queries_without_a_record_are_one_call() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/psiblast");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast");
     let read = |role: crate::api::Role, name: &str| {
         let bytes = std::fs::read(fixture.join(name)).unwrap();
         crate::api::read_fasta(Program::Psiblast, role, &bytes).unwrap()

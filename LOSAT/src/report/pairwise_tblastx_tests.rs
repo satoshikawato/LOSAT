@@ -885,8 +885,9 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     let refused = |values: TableValues| {
         let error = table(values, true).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let text = error.to_string();
         assert!(is_sort_column_refusal(&error.into()));
-        error.to_string()
+        text
     };
     // The widest that NCBI writes: 4 characters of cover, 9 of identity (-99999999, from
     // -100000000), 99 for every identity above 100 in `int`.

@@ -870,9 +870,7 @@ fn write_xml_of<const PHI: bool>(
         Some(kind) => {
             // A psiblast round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm`
             // and `-in_msa` (a later round searches a PSSM of either, `PsiRoundIo::fasta_query`).
-            let fasta_queries = reports
-                .psi_round
-                .map_or(args.psi_search.is_none(), |io| io.fasta_query);
+            let fasta_queries = reports.fasta_queries(args);
             // Its report is made after NCBI drops its batch where it is the batch's last report
             // (`ScopeRecords::dropped`).
             let last_of_batch = reports.made_after_drop(ranges);

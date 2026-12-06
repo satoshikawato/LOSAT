@@ -926,9 +926,9 @@ pub(super) fn prefetch_reported_subjects(
         // The call that makes it makes it after NCBI drops this call's batch where its report is
         // the batch's last and the loop of queries resets the scope (`hand_held_on` makes its
         // bytes in a scope of its own); psiblast's PSSM query of `-in_pssm` or `-in_msa` stays in
-        // the scope (`report_write::scope_reset_after_batch`), where the rounds' epilog makes it.
-        dropped: reports.made_after_drop(ranges)
-            && super::report_write::scope_reset_after_batch(args),
+        // the scope, where the rounds' epilog makes it (`BlastpReports::fasta_queries`, the
+        // document's answer: a round's `args` carry the PSSM it searches).
+        dropped: reports.made_after_drop(ranges) && reports.fasta_queries(args),
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
         // Set from the scope of the arrival that makes the held report (`arrival_finds`).

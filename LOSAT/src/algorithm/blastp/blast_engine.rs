@@ -10060,11 +10060,22 @@ impl<'a> BlastpReports<'a> {
     /// where the call's batches are its own (no `scope_records`), or its report is its batch's
     /// last (`ScopeRecords::dropped`). The one rule of the documents' query records
     /// (`blast_xml2::queries_dropped`) and of the walk that makes the report's bytes
-    /// (`CallReads::dropped`), both where the loop of queries resets the scope (FASTA queries; not
-    /// psiblast's PSSM query of `-in_pssm` or `-in_msa`).
+    /// (`CallReads::dropped`), both where the loop of queries resets the scope (`fasta_queries`).
     fn made_after_drop(&self, ranges: &BlastpRanges<'_>) -> bool {
         self.scope_records
             .is_none_or(|scope| scope.dropped == Some(ranges.searched_base))
+    }
+
+    /// Whether the call's queries are FASTA queries, which NCBI's loop of queries adds to the
+    /// scope and drops from it after their batch (`ResetScopeHistory`): the run's own queries
+    /// (`args`), and a psiblast or deltablast round's query as its run gives it
+    /// (`PsiRoundIo::fasta_query`: a round's `args` carry the PSSM it searches); not psiblast's
+    /// PSSM query of `-in_pssm` or `-in_msa`, which the rounds' epilog makes in the last round's
+    /// scope. The one answer of the document's query records (`report_write::blastp_xml2_run`)
+    /// and of the walk that makes the held report's bytes (`CallReads::dropped`).
+    fn fasta_queries(&self, args: &ResolvedBlastpArgs) -> bool {
+        self.psi_round
+            .map_or(args.psi_search.is_none(), |io| io.fasta_query)
     }
 
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the

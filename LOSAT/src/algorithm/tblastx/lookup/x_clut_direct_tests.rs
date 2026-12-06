@@ -1676,6 +1676,10 @@ fn x_appends_made_in_order(at: &[usize], runs: &[Vec<usize>], bound: usize) -> O
 // offset whose appends exceed the second run's first (the bound: the appends before that offset and
 // the second run's first), which `appended` leaves at the bound, so that the second run stops
 // before its second query offset with appends (`None` where either run has no such offset).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 fn x_bound_stopped_by_another_run(at: &[usize], runs: &[Vec<usize>]) -> Option<usize> {
     let [first_run, second_run, ..] = runs else {
         return None;

@@ -217,6 +217,43 @@ impl BlastpDatabase {
         self.taxdb.reset_scope();
     }
 
+    /// LOSAT's check of the dropped queries (`dropped`) of the batch whose searched queries are
+    /// `batch` against this database's sequences that the batch loads
+    /// (`report::query_bioseq::DroppedQueries::refuse_batch_loads`, the one owner of its rule: once
+    /// per batch, at its end): `call_loads`, the OIDs that the call loads for the batch, and
+    /// `ends_batch`, whether the batch ends with the call; in a run of one batch the check adds the
+    /// run's record of the database's loads (`shared::TaxdbRun::loaded`, noted by every psiblast
+    /// and deltablast round call before its reports, `ListedTitles::note_loaded`).
+    pub(super) fn refuse_dropped_loads(
+        &self,
+        dropped: &crate::report::query_bioseq::DroppedQueries,
+        batch: std::ops::Range<usize>,
+        call_loads: impl FnOnce() -> Vec<u32>,
+        ends_batch: bool,
+    ) -> Result<()> {
+        dropped.refuse_batch_loads(
+            batch,
+            call_loads,
+            ends_batch,
+            &crate::report::query_bioseq::ScopeDatabase {
+                sequence: crate::report::query_bioseq::DATABASE_SEQUENCE,
+                seqdb: &self.db,
+                lookup: None,
+                indexed: None,
+                other_database: None,
+            },
+            || {
+                let oids = self.oid_map();
+                let recorded = self.taxdb.loaded();
+                recorded
+                    .into_iter()
+                    .map(|ordinal| oids.oid(ordinal).get())
+                    .collect()
+            },
+            self.program,
+        )
+    }
+
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors, which name `program`.
     #[cfg(test)]
@@ -2247,55 +2284,13 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
-    /// LOSAT's refusals of the call's queries whose XML2 and JSON reports NCBI makes after it
-    /// dropped them from its scope, where `-db` (`database`) holds the query's Seq-id in a
-    /// sequence that its batch loads, other than the one that `-db`'s loader served for it before
-    /// the search (`report::query_bioseq::DroppedQuery::refuse_loaded`): `loads`, the ranks that
-    /// each call query's batch loads in this call (`report_prep::ReportedPrefetch::dropped_loads`),
-    /// and in a run of one searched query batch (`record`, `-db`'s handle there,
-    /// `report::query_bioseq::DroppedQueries::one_batch`) the sequences of the run's record of
-    /// `-db`'s loads (`shared::TaxdbRun::loaded`, noted by every psiblast and deltablast call
-    /// before its report, `ListedTitles::note_loaded`): NCBI's prefetch of a batch is one for all
-    /// its queries, where LOSAT's deltablast makes one call for each query, so the last query's
-    /// call reads the loads of the batch's earlier queries there (cells `g1a.dl.f15` and
-    /// `g1b.dl.f15` of review 37 of line RG item X7-2c, F1d, NCBI BLAST+ 2.17.0: the last query
-    /// `lcl|AB000001` shown as `gb|BB000001.1|`, which only the first query's hit loads). The
-    /// record of a run of one batch holds that batch's loads alone, which NCBI's loader loads too:
-    /// each recorded sequence's header is read once for each of the batch's dropped queries (the
-    /// batch's trailing joined run, `QueryBatches::dropped_run`: as many as the run's queries). In a run of several batches the check before the search refused every other
-    /// holder of the id (`report::query_bioseq::LoaderLoads::OtherBatches`), so the record, which
-    /// grows with each batch, adds nothing and is not read. `query(q)`, the run's record of the
-    /// call's query `q`.
-    pub(super) fn refuse_dropped_loads<'r>(
-        &self,
-        record: Option<&BlastpDatabase>,
-        database: &crate::report::query_bioseq::ScopeDatabase<'_, '_>,
-        loads: &[(usize, Vec<usize>)],
-        query: impl Fn(usize) -> Option<&'r crate::report::query_bioseq::DroppedQuery>,
-    ) -> Result<()> {
-        let mut recorded: Option<Vec<u32>> = None;
-        for (q, ranks) in loads {
-            if let Some(dropped) = query(*q) {
-                let recorded = recorded
-                    .get_or_insert_with(|| record.map_or_else(Vec::new, |run| run.taxdb.loaded()));
-                let mut ordinals: Vec<u32> = ranks
-                    .iter()
-                    .map(|&rank| self.listed.ordinals[rank])
-                    .chain(recorded.iter().copied())
-                    .collect();
-                ordinals.sort_unstable();
-                ordinals.dedup();
-                dropped.refuse_loaded(
-                    database,
-                    ordinals
-                        .into_iter()
-                        .map(|ordinal| self.oids.oid(ordinal).get()),
-                    self.program,
-                )?;
-            }
-        }
-        Ok(())
+    /// The OIDs of the subjects of ranks `ranks` (`report_prep::ReportedPrefetch::dropped_loads`, a
+    /// call's loads for a batch of dropped queries; `BlastpDatabase::refuse_dropped_loads`).
+    pub(super) fn loaded_oids(&self, ranks: &[usize]) -> Vec<u32> {
+        ranks
+            .iter()
+            .map(|&rank| self.oids.oid(self.listed.ordinals[rank]).get())
+            .collect()
     }
 
     /// Queries read without `-parse_deflines`: notes in `seen` each subject with parsed Seq-ids of

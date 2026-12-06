@@ -8941,9 +8941,9 @@ impl TaxdbRun {
 
     /// The sequences whose blobs the run's record registered, by ordinal id, in order: the
     /// sequences whose ids NCBI's BLAST database data loader may hold in `m_Ids` after the loads
-    /// recorded so far (`ScopeRecord::registered_sequences`), which the check of a dropped query's
-    /// Seq-id after the search reads in a run of one query batch
-    /// (`ListedTitles::refuse_dropped_loads` of BLASTP, review 37 of line RG item X7-2c, F1d).
+    /// recorded so far (`ScopeRecord::registered_sequences`), which the check of a batch's dropped
+    /// queries' Seq-ids at the end of the batch reads in a run of one query batch
+    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, review 37 of line RG item X7-2c, F1d).
     pub(crate) fn loaded(&self) -> Vec<u32> {
         self.loaded
             .read()
@@ -14200,9 +14200,10 @@ impl KeptHeader {
 /// earlier loads registered (`m_Ids`, which `x_GetOid` answers first) are the caller's: the
 /// dropped query's find asks them before the search where several batches are searched (every
 /// other sequence that holds an id of the handle, `ScopeDatabase::other_holder`), and after the
-/// search of the sequences that the query's batch loaded (`ScopeDatabase::loaded_holder`, from
-/// `ListedTitles::refuse_dropped_loads`); the domain loader (`ListedTitles::loader_shown`) asks
-/// none yet (line DBID item dlzmid). `Err`: the read of the header fails.
+/// search, at the end of the query's batch, of the sequences that the batch loaded
+/// (`ScopeDatabase::loaded_holder`, from `DroppedQueries::refuse_batch_loads`); the domain
+/// loader (`ListedTitles::loader_shown`) asks none yet (line DBID item dlzmid). `Err`: the read
+/// of the header fails.
 pub(crate) fn loader_oid(
     db: &SeqDb,
     lookup: &crate::seqdb::lookup::SeqidLookup<'_>,

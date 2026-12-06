@@ -7037,9 +7037,9 @@ fn refuse_held_xml2_reports(
                 )?),
                 None => None,
             };
-            // `-db`'s answer (the last of `databases`), which the call checks against its
-            // batch's loads after the search (`DroppedQuery::refuse_loaded`); none where the
-            // domain database served the query.
+            // `-db`'s answer (the last of `databases`), which the run checks against its
+            // batch's loads at the end of the batch (`DroppedQueries::refuse_batch_loads`); none
+            // where the domain database served the query.
             let database_answer = match found {
                 Some((source, oid)) => (source + 1 == databases.len()).then_some(Some(oid)),
                 None => Some(None),
@@ -7131,6 +7131,38 @@ fn held_report_maker(
     Some(after + maker)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
+/// The call's part of LOSAT's check of the dropped queries' Seq-ids against `-db`'s loads
+/// (`BlastpDatabase::refuse_dropped_loads`; the rule's owner is
+/// `report::query_bioseq::DroppedQueries::refuse_batch_loads`: once per batch, at its end): the
+/// call hands on, for each batch of the run that its queries are of, the OIDs that it loads for
+/// that batch (`loads`, `ReportedPrefetch::dropped_loads`, by rank of the call's `titles`), and
+/// where the call holds its batches whole (`ends_batch`: not a round call of psiblast or
+/// deltablast, whose batches `psi_round::run_queries` ends) the batch ends here.
+#[cold]
+#[inline(never)]
+fn refuse_dropped_loads(
+    args: &ResolvedBlastpArgs,
+    database: Option<&database::BlastpDatabase>,
+    titles: Option<&database::ListedTitles<'_>>,
+    loads: &[(std::ops::Range<usize>, Vec<usize>)],
+    ends_batch: bool,
+) -> Result<()> {
+    let Some(database) = database else {
+        return Ok(());
+    };
+    for (batch, ranks) in loads {
+        database.refuse_dropped_loads(
+            &args.dropped_queries,
+            batch.clone(),
+            || titles.map_or_else(Vec::new, |titles| titles.loaded_oids(ranks)),
+            ends_batch,
+        )?;
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 /// The prefetch's refusals of the sequences that the call's XML2 and JSON reports show, which
@@ -7143,11 +7175,9 @@ fn held_report_maker(
 /// (`blast_xml::SubjectNameCache::dropped_hit`). `first`: the run's searched query of the call's
 /// first query (`BlastpRanges::searched_base`); `database`: the call's `-db`, whose posts of
 /// NCBI's warning of a UTF8String header the domain database's asks take into account
-/// (`ScopeDatabase::other_database`). Before the reported sequences, the queries themselves:
-/// the report asks the scope for the query first, which `-db`'s loader answers with a sequence
-/// that the query's batch loaded where it holds the query's Seq-id (`dropped_loads`,
-/// `ReportedPrefetch::dropped_loads`; `ListedTitles::refuse_dropped_loads`, review 37 of line RG
-/// item X7-2c, F1).
+/// (`ScopeDatabase::other_database`). The report asks the scope for the query itself first, which
+/// `-db`'s loader answers with a sequence that the query's batch loaded where it holds the query's
+/// Seq-id: the run checks that once per batch, at its end (`refuse_dropped_loads`, before this).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_hits(
@@ -7158,29 +7188,10 @@ fn refuse_dropped_hits(
     query_records: &[FastaRecord],
     first: usize,
     reports: &BlastpReports<'_>,
-    dropped_loads: &[(usize, Vec<usize>)],
 ) -> Result<()> {
     use crate::report::query_bioseq::{
-        DroppedReport, ReportMaker, ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
+        DroppedReport, ReportMaker, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE,
     };
-    if let (Some(database), false) = (database, dropped_loads.is_empty()) {
-        titles.refuse_dropped_loads(
-            args.dropped_queries.one_batch().then_some(database),
-            &ScopeDatabase {
-                sequence: DATABASE_SEQUENCE,
-                seqdb: database.seqdb(),
-                lookup: None,
-                indexed: None,
-                other_database: None,
-            },
-            dropped_loads,
-            |query| {
-                query_records
-                    .get(query)
-                    .and_then(|_| args.dropped_queries.of(first + query))
-            },
-        )?;
-    }
     if titles.parsed.is_empty() {
         return Ok(());
     }
@@ -10143,6 +10154,23 @@ struct BlastpReports<'a> {
     record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
 }
 
+impl BlastpReports<'_> {
+    /// The run's searched queries of the batch that the call's queries `span` (numbered from the
+    /// call's first, the run's searched query `searched_base`) are of: a round call's
+    /// (`scope_records`: psiblast's round of a query, deltablast's call of a query of its batch)
+    /// from the run's batches, else the call's own (a call holds its batches whole).
+    fn run_batch(
+        &self,
+        searched_base: usize,
+        span: std::ops::Range<usize>,
+    ) -> std::ops::Range<usize> {
+        match (self.scope_records, self.run_batches) {
+            (Some(_), Some(batches)) => batches.searched_span(searched_base + span.start),
+            _ => searched_base + span.start..searched_base + span.end,
+        }
+    }
+}
+
 impl<'a> BlastpReports<'a> {
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the
     /// whole query or of all queries writes them, and the archive). `x_prolog`: an error of the
@@ -12593,6 +12621,15 @@ fn prefetch_call<'a>(
     // reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
     report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records)
+        .and_then(|()| {
+            refuse_dropped_loads(
+                &args,
+                database,
+                listed_titles.as_ref(),
+                &prefetched.dropped_loads,
+                reports.scope_records.is_none(),
+            )
+        })
         .and_then(|()| match &listed_titles {
             Some(titles) if dropped => refuse_dropped_hits(
                 titles,
@@ -12602,7 +12639,6 @@ fn prefetch_call<'a>(
                 query_records,
                 ranges.searched_base,
                 reports,
-                &prefetched.dropped_loads,
             ),
             _ => Ok(()),
         })

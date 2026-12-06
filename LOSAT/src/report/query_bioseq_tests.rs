@@ -3630,8 +3630,9 @@ fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holde
 /// query's handle (`lcl|555` at OID 1, where the lookup gives OID 0; `lcl|Abc`, which differs from
 /// OID 4's `lcl|abc` in letter case alone) refuses the query (`Unsure::Loaded`), as one that the
 /// loader served nothing for (`lcl|555` at OID 0); no load, the served sequence alone, or a
-/// sequence that holds no id of the handle (OID 3, `gb|FFF00032.1|`) keeps the first-OID rule. A
-/// query that the domain database served asks `-db` nothing.
+/// sequence that holds no id of the handle (OID 3, `gb|FFF00032.1|`) keeps the first-OID rule.
+/// Several queries are checked in one walk of the loads, the first of them that a load holds
+/// coming first.
 #[test]
 fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
     let shared = open_protein_db("ids/pshare_v5");
@@ -3644,8 +3645,12 @@ fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
     };
     let loaded = |text: &str, served: Option<u32>, oids: &[u32]| {
         database
-            .loaded_holder(&id(text), served, oids.iter().copied())
+            .loaded_holder(&[(&id(text), served)], oids.iter().copied())
             .unwrap()
+            .map(|(query, unsure)| {
+                assert_eq!(query, 0);
+                unsure
+            })
     };
     for oids in [&[][..], &[0], &[0, 3], &[3, 0]] {
         assert_eq!(loaded("lcl|555", Some(0), oids), None, "{oids:?}");
@@ -3675,37 +3680,163 @@ fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
     };
     assert_eq!(
         generated
-            .loaded_holder(&id("lcl|Query_1"), None, [1, 2, 0])
+            .loaded_holder(&[(&id("lcl|Query_1"), None)], [1, 2, 0])
             .unwrap(),
-        Some(Unsure::Loaded(0))
+        Some((0, Unsure::Loaded(0)))
     );
     assert_eq!(
         generated
-            .loaded_holder(&id("lcl|Query_3"), None, [0, 1, 2])
+            .loaded_holder(&[(&id("lcl|Query_3"), None)], [0, 1, 2])
             .unwrap(),
         None
     );
-    let query = DroppedQuery::new(&id("lcl|555"), None, Some(Some(0)));
-    assert!(query.refuse_loaded(&database, [0, 3], "psiblast").is_ok());
-    let refusal = query
-        .refuse_loaded(&database, [0, 1], "psiblast")
-        .unwrap_err()
-        .to_string();
+    // Several queries in one walk (review 38 of X7-2c, A3): the first query (in their order)
+    // that a loaded sequence holds, with its first holder, even where a later query's holder
+    // comes earlier among the loads (`lcl|555` held by OID 1 before `lcl|Abc` by OID 4).
+    let (zzz, abc, own) = (id("lcl|zzz"), id("lcl|Abc"), id("lcl|555"));
+    let queries = [(&zzz, None), (&abc, None), (&own, Some(0))];
     assert_eq!(
-        refusal,
-        "the query lcl|555 has the Seq-id of the database sequence 1, which holds the id or one \
-         that the search takes as the same id, such as one that differs from it in letter case \
-         alone or the same accession under GenBank, EMBL or DDBJ, and which the query's batch \
-         loads for its reports (NCBI BLAST+'s data loader gives a sequence that it has loaded \
-         for each id that it holds, before its lookup): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to \
-         16) of psiblast's and deltablast's FASTA queries against a database after it drops the \
-         query from its scope, and can show that database sequence for the query; this is not \
-         supported by LOSAT's psiblast"
+        database.loaded_holder(&queries, [3, 0, 1, 4]).unwrap(),
+        Some((1, Unsure::Loaded(4)))
     );
-    let domain_served = DroppedQuery::new(&id("lcl|555"), None, None);
-    assert!(domain_served
-        .refuse_loaded(&database, [0, 1], "psiblast")
+    assert_eq!(
+        database.loaded_holder(&queries, [3, 0, 1]).unwrap(),
+        Some((2, Unsure::Loaded(1)))
+    );
+    assert_eq!(database.loaded_holder(&queries, [3, 0]).unwrap(), None);
+    // Once a query is found, a later query that a later load holds does not take its place.
+    assert_eq!(
+        database.loaded_holder(&queries[1..], [4, 1]).unwrap(),
+        Some((0, Unsure::Loaded(4)))
+    );
+    assert_eq!(database.loaded_holder(&[], [0, 1, 3, 4]).unwrap(), None);
+}
+
+/// A dropped query's Seq-id against the sequences of `-db` that its batch loads, checked once at
+/// the end of the batch (`DroppedQueries::refuse_batch_loads`, review 38 of line RG item X7-2c, A1
+/// and A3; `ids/pshare_v5`: `lcl|555` at OIDs 0 and 1, `gb|FFF00032.1|` at OID 3): a batch of
+/// two queries (deltablast's one call for each) where the first query's Seq-id is served OID 0
+/// and only the second query's call loads OID 1, which holds the first query's id, refuses the
+/// first query at the batch's end, as NCBI, whose one prefetch of the batch comes before the
+/// first query's report, can show OID 1 for it; no call before the end refuses, the end empties
+/// the batch's loads, a batch without a query that asks `-db` makes no loads and reads nothing,
+/// and the run's record of `-db`'s loads is read in a run of one batch alone.
+#[test]
+fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
+    let shared = open_protein_db("ids/pshare_v5");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: None,
+        indexed: None,
+        other_database: None,
+    };
+    let refusal = |result: anyhow::Result<()>| result.unwrap_err().to_string();
+    let expected = "the query lcl|555 has the Seq-id of the database sequence 1, which holds the \
+                    id or one that the search takes as the same id, such as one that differs \
+                    from it in letter case alone or the same accession under GenBank, EMBL or \
+                    DDBJ, and which the query's batch loads for its reports (NCBI BLAST+'s data \
+                    loader gives a sequence that it has loaded for each id that it holds, \
+                    before its lookup): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 \
+                    to 16) of psiblast's and deltablast's FASTA queries against a database after \
+                    it drops the query from its scope, and can show that database sequence for \
+                    the query; this is not supported by LOSAT's deltablast";
+    let batch = |one_batch: bool| {
+        let dropped = DroppedQueries::default();
+        dropped.set(
+            vec![
+                (0, DroppedQuery::new(&id("lcl|555"), None, Some(Some(0)))),
+                (1, DroppedQuery::new(&id("lcl|zz"), None, Some(None))),
+                // A query that the domain database served asks `-db` nothing.
+                (2, DroppedQuery::new(&id("lcl|555"), None, None)),
+            ],
+            one_batch,
+        );
+        dropped
+    };
+    let unread = || -> Vec<u32> { unreachable!("no loads are made or read") };
+    let dropped = batch(true);
+    assert!(dropped.asks_database(0..2));
+    assert!(!dropped.asks_database(2..3));
+    // The first query's call loads its served sequence alone, the second's OID 1.
+    assert!(dropped
+        .refuse_batch_loads(0..2, || vec![0], false, &database, unread, "deltablast")
         .is_ok());
+    assert!(dropped
+        .refuse_batch_loads(0..2, || vec![1], false, &database, unread, "deltablast")
+        .is_ok());
+    assert_eq!(
+        refusal(dropped.refuse_batch_loads(
+            0..2,
+            Vec::new,
+            true,
+            &database,
+            Vec::new,
+            "deltablast"
+        )),
+        expected
+    );
+    // The end emptied the batch's loads.
+    assert!(dropped
+        .refuse_batch_loads(0..2, Vec::new, true, &database, Vec::new, "deltablast")
+        .is_ok());
+    // A batch whose dropped queries ask `-db` nothing makes no loads and reads no record.
+    for ends_batch in [false, true] {
+        assert!(dropped
+            .refuse_batch_loads(2..3, unread, ends_batch, &database, unread, "deltablast")
+            .is_ok());
+    }
+    // A call that holds the batch whole ends it; in a run of one batch the run's record of
+    // `-db`'s loads (the calls before) holds the holder too.
+    assert_eq!(
+        refusal(dropped.refuse_batch_loads(
+            0..2,
+            || vec![0, 1],
+            true,
+            &database,
+            Vec::new,
+            "deltablast"
+        )),
+        expected
+    );
+    assert_eq!(
+        refusal(dropped.refuse_batch_loads(
+            0..2,
+            || vec![0, 3],
+            true,
+            &database,
+            || vec![1],
+            "deltablast"
+        )),
+        expected
+    );
+    assert!(dropped
+        .refuse_batch_loads(
+            0..2,
+            || vec![0, 3],
+            true,
+            &database,
+            || vec![0, 3],
+            "deltablast"
+        )
+        .is_ok());
+    // In a run of several batches the check before the search refused every other holder, and
+    // the record, which grows with each batch, is not read.
+    let several = batch(false);
+    assert!(several
+        .refuse_batch_loads(0..2, || vec![0, 3], true, &database, unread, "deltablast")
+        .is_ok());
+    assert_eq!(
+        refusal(several.refuse_batch_loads(
+            0..2,
+            || vec![3, 1],
+            true,
+            &database,
+            unread,
+            "deltablast"
+        )),
+        expected
+    );
 }
 
 /// deltablast's domain database with `-show_domain_hits` (review 37 of line RG item X7-2c, F1d):

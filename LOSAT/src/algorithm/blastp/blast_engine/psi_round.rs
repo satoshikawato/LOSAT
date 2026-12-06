@@ -2263,8 +2263,18 @@ fn run_queries(
             strategy.note_searched(batch_queries.clone(), searched)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+        // The batch's end, after its last call has handed on its loads: the one check of its
+        // dropped queries' Seq-ids against them (`BlastpDatabase::refuse_dropped_loads`), whose
+        // reports NCBI makes after this, then the scope's reset.
         if let Some(database) = subject_source.database() {
+            database.refuse_dropped_loads(
+                &args.dropped_queries,
+                batches.searched_span(first_query),
+                Vec::new,
+                true,
+            )?;
             database.reset_scope();
         }
     }

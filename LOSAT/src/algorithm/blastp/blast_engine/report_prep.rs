@@ -573,15 +573,16 @@ pub(super) struct ReportedPrefetch {
     /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
     /// whose records are its sequences' (`DomainRecords`); `None` where none is.
     pub(super) domain: Option<DomainRecords>,
-    /// The subjects, by rank, that `-db`'s data loader loads for the batch of each call query
-    /// whose XML2 and JSON report NCBI makes after it dropped the query from its scope, by the
-    /// call query, for the check of the query's Seq-id after the search
-    /// (`query_bioseq::DroppedQuery::refuse_loaded`): the batch's loads (`LoadedBefore::subjects`),
-    /// but those that deltablast's `-show_domain_hits` shows from the domain database, whose loader
-    /// loads them (`DomainRecords`). Only the queries whose record holds `-db`'s answer, of the
-    /// calls of `-db` (not a domain section's). This call's loads alone: the check adds those of
-    /// the calls before from the run's record (`ListedTitles::refuse_dropped_loads`).
-    pub(super) dropped_loads: Vec<(usize, Vec<usize>)>,
+    /// The subjects, by rank, that `-db`'s data loader loads in this call for each of its batches
+    /// that holds a query whose XML2 and JSON report NCBI makes after it dropped the query from
+    /// its scope, by the run's searched queries of that batch (`BlastpReports::run_batch`), for
+    /// the check of those queries' Seq-ids once per batch, at its end
+    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, which gathers the loads of the batch's
+    /// calls): the batch's loads (`LoadedBefore::subjects`), but those that deltablast's
+    /// `-show_domain_hits` shows from the domain database, whose loader loads them
+    /// (`DomainRecords`). Only the batches with a query whose record holds `-db`'s answer, of the
+    /// calls of `-db` (not a domain section's).
+    pub(super) dropped_loads: Vec<(Range<usize>, Vec<usize>)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -1682,7 +1683,7 @@ pub(super) fn prefetch_reported_subjects(
     // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1).
     let dropped_loads = dropped_loads(
         (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
-        ranges.searched_base..ranges.searched_base + query_records.len().min(hit_lists.len()),
+        |span| reports.run_batch(ranges.searched_base, span),
         batch_ranges,
         || {
             loaded(hit_lists.len())
@@ -1707,49 +1708,41 @@ pub(super) fn prefetch_reported_subjects(
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
-/// The loads of each dropped query's batch, whose ids `-db`'s loader answers for the query's
-/// Seq-id before its lookup when the report asks for the query (review 37 of line RG item X7-2c,
-/// F1; `ReportedPrefetch::dropped_loads`): of the call's queries (those with hit lists, by their
-/// numbers among the run's searched queries, `searched`: from `BlastpRanges::searched_base`),
-/// those of the run's dropped queries `dropped` (`None` where the call is a domain section's or
-/// has no `-db`; keyed by those numbers, `query_bioseq::DroppedQueries`) whose record holds
-/// `-db`'s answer (`query_bioseq::DroppedQuery::asks_database`), each by its call's number with
-/// the ranks that its batch (of `batch_ranges`) loads, of `batch_loads` (`(batch start, rank)`
-/// pairs; made only where such a query is).
+/// The loads of the batches of dropped queries, whose ids `-db`'s loader answers for a dropped
+/// query's Seq-id before its lookup when the report asks for the query (review 37 of line RG item
+/// X7-2c, F1; `ReportedPrefetch::dropped_loads`): of each of the call's batches (`batch_ranges`)
+/// whose batch of the run (`run_batch`: the run's searched queries of the batch that the call's
+/// queries of the span are of) holds a dropped query of `dropped` (`None` where the call is a
+/// domain section's or has no `-db`) whose record holds `-db`'s answer
+/// (`query_bioseq::DroppedQueries::asks_database`), that batch of the run with the ranks that the
+/// call's batch loads, of `batch_loads` (`(batch start, rank)` pairs; made only where such a batch
+/// is).
 fn dropped_loads(
     dropped: Option<&crate::report::query_bioseq::DroppedQueries>,
-    searched: Range<usize>,
+    run_batch: impl Fn(Range<usize>) -> Range<usize>,
     batch_ranges: &[Range<usize>],
     batch_loads: impl FnOnce() -> Vec<(usize, usize)>,
-) -> Vec<(usize, Vec<usize>)> {
-    let dropped_queries: Vec<usize> = dropped.map_or_else(Vec::new, |dropped| {
-        searched
-            .clone()
-            .filter(|&query| {
-                dropped
-                    .of(query)
-                    .is_some_and(crate::report::query_bioseq::DroppedQuery::asks_database)
-            })
-            .map(|query| query - searched.start)
+) -> Vec<(Range<usize>, Vec<usize>)> {
+    let batches: Vec<(usize, Range<usize>)> = dropped.map_or_else(Vec::new, |dropped| {
+        batch_ranges
+            .iter()
+            .map(|span| (span.start, run_batch(span.clone())))
+            .filter(|(_, batch)| dropped.asks_database(batch.clone()))
             .collect()
     });
-    if dropped_queries.is_empty() {
+    if batches.is_empty() {
         return Vec::new();
     }
     let batch_loads = batch_loads();
-    dropped_queries
+    batches
         .into_iter()
-        .map(|query| {
-            let number = batch_ranges
-                .iter()
-                .find(|span| span.contains(&query))
-                .map(|span| span.start);
+        .map(|(start, batch)| {
             let ranks = batch_loads
                 .iter()
-                .filter(|&&(batch, _)| Some(batch) == number)
+                .filter(|&&(loaded, _)| loaded == start)
                 .map(|&(_, rank)| rank)
                 .collect();
-            (query, ranks)
+            (batch, ranks)
         })
         .collect()
 }

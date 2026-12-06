@@ -1787,9 +1787,9 @@ pub(crate) fn check(
 /// id, NCBI's lookup tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of review 36 of line RG
 /// item X7-2c, m1); a query that no loader serves is `Ok(None)`. `x_GetOid` answers first the
 /// ids that the loader's loads registered: where the query's batch loads another sequence of
-/// `-db` that holds the id, NCBI shows that one, which the call refuses after its search
-/// (`DroppedQuery::refuse_loaded`, review 37 of X7-2c, F1; the loads of the batch's other calls,
-/// deltablast's one call for each query, from the run's record of `-db`'s loads, F1d). The domain
+/// `-db` that holds the id, NCBI shows that one, which the run refuses at the end of the batch
+/// (`DroppedQueries::refuse_batch_loads`, review 37 of X7-2c, F1; with the loads of every call of
+/// the batch, deltablast's one call for each query: F1d, and review 38 of X7-2c, A1). The domain
 /// database of `-show_domain_hits` is refused likewise where another of its sequences holds the
 /// id (`ScopeDatabase::other_holder`, `Unsure::DomainLoaded`: LOSAT records none of the domain
 /// loader's loads, cells `g2a.dl.f15` and `g2b.dl.f15` of review 37 of X7-2c, F1d), and so is
@@ -1992,8 +1992,9 @@ impl DroppedFind {
 /// (`found_dropped_query`), as the run checked it before its search: the database sequence that
 /// the scope gives for its Seq-id (`find`), the own key of that Seq-id (the Seq-loc's,
 /// `defline_set::scope_keys`), by which the scope's handle of the id ties a reported sequence to
-/// the dropped query (`hit`), and the Seq-id with `-db`'s answer for it, which the call checks
-/// after its search against the sequences that the query's batch loads (`refuse_loaded`).
+/// the dropped query (`hit`), and the Seq-id with `-db`'s answer for it, which the run checks at
+/// the end of the query's batch against the sequences that the batch loads
+/// (`DroppedQueries::refuse_batch_loads`).
 #[derive(Debug)]
 pub(crate) struct DroppedQuery {
     /// The database sequence that the report shows for the query, if any.
@@ -2105,38 +2106,10 @@ impl DroppedQuery {
     }
 
     /// Whether NCBI's scope asks `-db`'s data loader for the query's Seq-id
-    /// ([`DroppedQuery::database`]), so that the call checks it against its batch's loads
-    /// (`refuse_loaded`).
+    /// ([`DroppedQuery::database`]), so that the run checks it against its batch's loads
+    /// (`DroppedQueries::refuse_batch_loads`).
     pub(crate) fn asks_database(&self) -> bool {
         self.database.is_some()
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
-    /// LOSAT's refusal of the query where a sequence of `-db` (`database`) that the query's batch
-    /// loads for its reports (`loaded`, OIDs: the call's loads with the run's record of the calls
-    /// before, `ListedTitles::refuse_dropped_loads` of BLASTP), other than the one that `-db`'s
-    /// loader served for its Seq-id before the search, holds an id of that Seq-id's handle
-    /// ([`ScopeDatabase::loaded_holder`]): NCBI's loader answers the id with that sequence once
-    /// the batch has loaded it, and the report can show it for the query. `Ok` where `-db`'s
-    /// loader was not asked (deltablast's domain database served the query).
-    pub(crate) fn refuse_loaded(
-        &self,
-        database: &ScopeDatabase<'_, '_>,
-        loaded: impl IntoIterator<Item = u32>,
-        program: &str,
-    ) -> anyhow::Result<()> {
-        let Some(served) = self.database else {
-            return Ok(());
-        };
-        match database.loaded_holder(&self.id, served, loaded)? {
-            None => Ok(()),
-            Some(unsure) => {
-                let mut id = Vec::new();
-                crate::seqid::label::fasta(&self.id, &mut id);
-                Err(database.unsure_refusal(&String::from_utf8_lossy(&id), unsure, 1, program))
-            }
-        }
     }
 }
 
@@ -2296,9 +2269,20 @@ impl DroppedReport<'_> {
 /// (`blastp::blast_xml`, by `BlastpXml::searched_base` and the call's query) and its calls'
 /// checks (`blast_engine::refuse_dropped_hits`, by `BlastpRanges::searched_base` and the call's
 /// query); a run of the resolved options shares them with its rounds. With them, whether the run
-/// searches one query batch alone (`one_batch`).
+/// searches one query batch alone (`one_batch`), and the loads of the open batch's calls so far
+/// (`batch_loads`). The rule of the check of their Seq-ids against `-db`'s loads after the search
+/// (review 38 of line RG item X7-2c, A1 and A3): a batch's dropped queries that ask `-db` are
+/// checked once, at the end of the batch, against the loads of every call of the batch (and in a
+/// run of one batch the run's record of `-db`'s loads), in one walk of those sequences
+/// (`refuse_batch_loads`).
 #[derive(Debug, Default)]
-pub(crate) struct DroppedQueries(std::sync::OnceLock<(Vec<(usize, DroppedQuery)>, bool)>);
+pub(crate) struct DroppedQueries {
+    /// The dropped queries by their number among the run's searched queries, and `one_batch`.
+    queries: std::sync::OnceLock<(Vec<(usize, DroppedQuery)>, bool)>,
+    /// The open batch's first searched query and the OIDs of `-db` that its calls have loaded so
+    /// far (`refuse_batch_loads`); `None` between batches.
+    batch_loads: std::sync::Mutex<Option<(usize, Vec<u32>)>>,
+}
 
 impl DroppedQueries {
     /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
@@ -2310,13 +2294,13 @@ impl DroppedQueries {
             queries.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "one entry per searched query"
         );
-        let _ = self.0.set((queries, one_batch));
+        let _ = self.queries.set((queries, one_batch));
     }
 
     /// The dropped query whose number among the run's searched queries is `query`, if the run
     /// checked it.
     pub(crate) fn of(&self, query: usize) -> Option<&DroppedQuery> {
-        let queries = &self.0.get()?.0;
+        let queries = &self.queries.get()?.0;
         let index = queries
             .binary_search_by_key(&query, |&(number, _)| number)
             .ok()?;
@@ -2324,16 +2308,107 @@ impl DroppedQueries {
     }
 
     /// Whether the run searches one query batch alone (`false` before the queries are set): there
-    /// the check of a dropped query after the search reads the run's record of `-db`'s loads
-    /// (`ListedTitles::refuse_dropped_loads` of BLASTP); in a run of several, the check before the
-    /// search refuses every other holder of the query's id (`LoaderLoads::OtherBatches`).
+    /// the check of a batch's dropped queries after the search reads the run's record of `-db`'s
+    /// loads too (`refuse_batch_loads`); in a run of several, the check before the search refuses
+    /// every other holder of the query's id (`LoaderLoads::OtherBatches`).
     pub(crate) fn one_batch(&self) -> bool {
-        self.0.get().is_some_and(|&(_, one_batch)| one_batch)
+        self.queries.get().is_some_and(|&(_, one_batch)| one_batch)
     }
 
     /// The find of the query whose number among the run's searched queries is `query`, if any.
     pub(crate) fn find(&self, query: usize) -> Option<&DroppedFind> {
         self.of(query)?.find.as_ref()
+    }
+
+    /// The dropped queries of the batch whose searched queries are `batch`, by their numbers.
+    fn of_batch(&self, batch: std::ops::Range<usize>) -> &[(usize, DroppedQuery)] {
+        let Some((queries, _)) = self.queries.get() else {
+            return &[];
+        };
+        let start = queries.partition_point(|&(query, _)| query < batch.start);
+        let end = queries.partition_point(|&(query, _)| query < batch.end);
+        &queries[start..end.max(start)]
+    }
+
+    /// Whether a dropped query of the batch whose searched queries are `batch` asks `-db`'s loader
+    /// for its Seq-id (`DroppedQuery::asks_database`): only then do the batch's calls make their
+    /// loads for `refuse_batch_loads`.
+    pub(crate) fn asks_database(&self, batch: std::ops::Range<usize>) -> bool {
+        self.of_batch(batch)
+            .iter()
+            .any(|(_, query)| query.asks_database())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
+    /// LOSAT's refusal of a dropped query of the batch whose searched queries are `batch` where a
+    /// sequence of `-db` (`database`) that the batch loads, other than the one that `-db`'s loader
+    /// served for the query's Seq-id before the search, holds an id of that Seq-id's handle
+    /// (`ScopeDatabase::loaded_holder`): NCBI's prefetch registers every id of the sequences it
+    /// loads (`RegisterIds`), `x_GetOid` answers those ids before its lookup, and NCBI makes the
+    /// query's report after the batch, so that report can show that sequence for the query.
+    /// The rule: a batch's dropped queries that ask `-db` are checked once, at the end of the
+    /// batch (`ends_batch`: the call that holds the batch whole, else the end of psiblast's query
+    /// after its last round or of a deltablast batch after its last call), against the loads of
+    /// every call of the batch (`call_loads`, OIDs, which each call of the batch hands on here,
+    /// made only where such a query is) and in a run of one batch the run's record of `-db`'s
+    /// loads (`record`, OIDs), in one walk of those sequences that reads each header at most
+    /// once. NCBI prefetches a deltablast batch once for all its queries before their reports
+    /// (cells `sd.dl.f15`, `sc.dl.f15` and `sr.dl.f15` of review 38 of line RG item X7-2c, A1,
+    /// NCBI BLAST+ 2.17.0: the first query `gb|AB000001|` shown as the database's sequence 1,
+    /// `gb|AB000001|` on its second definition line, which only the second query's hit loads),
+    /// where LOSAT makes a call for each query, and LOSAT's check in each call read every loaded
+    /// header again (A3). The refusal names the batch's first such query with its first holder
+    /// (`Unsure::Loaded`).
+    pub(crate) fn refuse_batch_loads(
+        &self,
+        batch: std::ops::Range<usize>,
+        call_loads: impl FnOnce() -> Vec<u32>,
+        ends_batch: bool,
+        database: &ScopeDatabase<'_, '_>,
+        record: impl FnOnce() -> Vec<u32>,
+        program: &str,
+    ) -> anyhow::Result<()> {
+        let queries = self.of_batch(batch.clone());
+        if !queries.iter().any(|(_, query)| query.asks_database()) {
+            return Ok(());
+        }
+        let mut loads = {
+            let mut open = self.batch_loads.lock().expect("the open batch's loads");
+            let mut loads = match open.take() {
+                Some((start, loads)) if start == batch.start => loads,
+                before => {
+                    debug_assert!(before.is_none(), "the batch before was checked at its end");
+                    Vec::new()
+                }
+            };
+            loads.extend(call_loads());
+            if !ends_batch {
+                *open = Some((batch.start, loads));
+                return Ok(());
+            }
+            loads
+        };
+        if self.one_batch() {
+            loads.extend(record());
+        }
+        loads.sort_unstable();
+        loads.dedup();
+        let asking: Vec<(&crate::seqid::ParsedSeqId, Option<u32>)> = queries
+            .iter()
+            .filter_map(|(_, query)| Some((&query.id, query.database?)))
+            .collect();
+        match database.loaded_holder(&asking, loads)? {
+            None => Ok(()),
+            Some((query, unsure)) => {
+                let mut id = Vec::new();
+                crate::seqid::label::fasta(asking[query].0, &mut id);
+                Err(database.unsure_refusal(&String::from_utf8_lossy(&id), unsure, 1, program))
+            }
+        }
     }
 }
 
@@ -2348,14 +2423,15 @@ const HOLDS_THE_ID: &str = "which holds the id or one that the search takes as t
                             under GenBank, EMBL or DDBJ";
 
 /// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
-/// ([`found_dropped_query`], and after the search [`DroppedQuery::refuse_loaded`], which reads
-/// `seqdb` alone) and for a reported sequence's Seq-align id (`DroppedReport::domain`):
-/// the database (`seqdb`), the lookup of its ids (`lookup`, `None` where its lookup files do not
-/// open), that lookup in its files with the accession table (`indexed`), the words that name its
-/// sequences in the refusal (`sequence`: [`DATABASE_SEQUENCE`] for `-db`), and the scope's other
-/// database (`other_database`: deltablast's `-db` for its domain database and the domain database
-/// for `-db`; `None` for psiblast's `-db`), whose reads post NCBI's warning of a UTF8String header
-/// too (once per process; `Unsure::Utf8`).
+/// ([`found_dropped_query`], and at the end of the query's batch
+/// [`DroppedQueries::refuse_batch_loads`], which reads `seqdb` alone) and for a reported
+/// sequence's Seq-align id (`DroppedReport::domain`): the database (`seqdb`), the lookup of its
+/// ids (`lookup`, `None` where its lookup files do not open), that lookup in its files with the
+/// accession table (`indexed`), the words that name its sequences in the refusal (`sequence`:
+/// [`DATABASE_SEQUENCE`] for `-db`), and the scope's other database (`other_database`:
+/// deltablast's `-db` for its domain database and the domain database for `-db`; `None` for
+/// psiblast's `-db`), whose reads post NCBI's warning of a UTF8String header too (once per
+/// process; `Unsure::Utf8`).
 pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) sequence: &'static str,
     pub(crate) seqdb: &'l crate::seqdb::SeqDb,
@@ -2433,7 +2509,7 @@ pub(crate) enum Unsure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoaderLoads {
     /// `-db`'s loads in a run of one query batch, which the search tells
-    /// (`ScopeDatabase::loaded_holder`, `DroppedQuery::refuse_loaded`).
+    /// (`ScopeDatabase::loaded_holder`, `DroppedQueries::refuse_batch_loads`).
     AfterSearch,
     /// The loads of the other batches of a run of several query batches (`Unsure::OtherBatch`).
     OtherBatches,
@@ -2625,26 +2701,68 @@ impl ScopeDatabase<'_, '_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
-    /// The first of the sequences `loaded` (OIDs), other than `served` (the one that the loader's
-    /// lookup gives for `id` and the scope takes, if any), that holds an id of the handle of `id`
-    /// (`handle_holder`, the test of `other_holder`): the loads of the batch of a dropped query
-    /// (its prefetch, or the reads of its reports and PSSM where the prefetch is off) register
-    /// every id of each sequence they load (`RegisterIds`), and `x_GetOid` answers those ids
-    /// before its lookup, so NCBI's scope can take that sequence for the dropped query in its
+    /// The first of `queries` (in their order; each a dropped query's Seq-id with the sequence
+    /// that the loader's lookup gives for it and the scope takes, if any) for which one of the
+    /// sequences `loaded` (OIDs), other than that served one, holds an id of the handle of its
+    /// Seq-id (the test of `handle_holder` and `other_holder`), by its index in `queries`, with
+    /// the first such sequence of `loaded` (`Unsure::Loaded`): the loads of the batch of a dropped
+    /// query (its prefetch, or the reads of its reports and PSSM where the prefetch is off)
+    /// register every id of each sequence they load (`RegisterIds`), and `x_GetOid` answers those
+    /// ids before its lookup, so NCBI's scope can take that sequence for the dropped query in its
     /// report (cells `m1b.ps.f15`, `m1a.ps.f15`, `m1b.dl.f15` and `m1a.dl.f15` of review 37 of
     /// line RG item X7-2c, F1, NCBI BLAST+ 2.17.0: the query `lcl|AB000001` shown as the
-    /// database's `gb|BB000001.1|`, whose second definition line holds that id).
-    /// `Unsure::Loaded` of that sequence; `Err`: the read of a header fails.
+    /// database's `gb|BB000001.1|`, whose second definition line holds that id). One walk of
+    /// `loaded` for all the queries: each header is read at most once, and only while a query
+    /// whose test reads it can still come first (review 38 of X7-2c, A3). `Err`: the read of a
+    /// header fails.
     pub(crate) fn loaded_holder(
         &self,
-        id: &crate::seqid::ParsedSeqId,
-        served: Option<u32>,
+        queries: &[(&crate::seqid::ParsedSeqId, Option<u32>)],
         loaded: impl IntoIterator<Item = u32>,
-    ) -> Result<Option<Unsure>, crate::seqdb::SeqDbError> {
-        let key = crate::seqid::mask_handle::mask_handle_key(id);
-        Ok(self
-            .handle_holder(&key, loaded, served)?
-            .map(Unsure::Loaded))
+    ) -> Result<Option<(usize, Unsure)>, crate::seqdb::SeqDbError> {
+        let keys: Vec<_> = queries
+            .iter()
+            .map(|&(id, served)| (crate::seqid::mask_handle::mask_handle_key(id), served))
+            .collect();
+        // The queries that can still come first, by index: none whose Seq-id has no handle of its
+        // own (`handle_holder`).
+        let mut open: Vec<usize> = (0..keys.len())
+            .filter(|&query| !matches!(keys[query].0, Ok(None)))
+            .collect();
+        let mut found = None;
+        for oid in loaded {
+            if open.is_empty() {
+                break;
+            }
+            let mut header = None;
+            for &query in &open {
+                let (key, served) = &keys[query];
+                if Some(oid) == *served {
+                    continue;
+                }
+                let holds = match key {
+                    Ok(Some(key)) => {
+                        if header.is_none() {
+                            header = Some(self.seqdb.read_header(self.seqdb.ordinal_of(oid))?);
+                        }
+                        header.as_ref().is_some_and(|header| {
+                            crate::algorithm::common::database::header_holds_handle(header, key)
+                        })
+                    }
+                    // No pure key names the Seq-id (a `giim` id): each sequence may hold it.
+                    _ => true,
+                };
+                if holds {
+                    found = Some((query, Unsure::Loaded(oid)));
+                    break;
+                }
+            }
+            // A later query than the one found can no longer come first.
+            if let Some((first, _)) = found {
+                open.retain(|&query| query < first);
+            }
+        }
+        Ok(found)
     }
 
     /// The first of `oids`, other than `served`, whose header holds an id of the handle whose key
@@ -2679,7 +2797,7 @@ impl ScopeDatabase<'_, '_> {
     /// LOSAT's refusal of the dropped query whose Seq-id (`id`, its FASTA label) this database's
     /// data loader answers with what LOSAT cannot decide (`unsure`: [`found_dropped_query`]'s,
     /// in a run of `batches` searched query batches, which `Unsure::OtherBatch` names, and
-    /// [`DroppedQuery::refuse_loaded`]'s).
+    /// [`DroppedQueries::refuse_batch_loads`]'s).
     fn unsure_refusal(
         &self,
         id: &str,

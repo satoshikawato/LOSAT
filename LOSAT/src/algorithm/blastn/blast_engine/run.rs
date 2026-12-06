@@ -45,8 +45,8 @@ use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
     chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, DustApart, LookupTables,
-    MaskError, QueryLetters, SequenceData, SubjectMetadata,
+    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
+    QueryLetters, SequenceData, SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -8980,7 +8980,6 @@ fn run_in_pool(
                 lengths: &[],
                 unsearched: &[],
                 query_masks: &[],
-                dust_apart: &[],
                 repeat_hits: &[],
                 context_karlin: &[],
                 query_eff_searchsp: &[],
@@ -9043,14 +9042,6 @@ fn run_in_pool(
     let keeps_repeat_hits =
         args.repeat_filter.is_some() && output_formats.contains(&BlastnOutputFormat::Archive);
     let mut repeat_hits: Vec<Vec<(usize, usize)>> = Vec::new();
-    // EXPERIMENT (LOSAT_X_ARCHDUST): with the BLAST archive, the batches keep the DUST masks of
-    // their queries whose masks other masks joined (`coordination::DustApart`), which the archive
-    // reads instead of making them again (`BatchResults::dust_apart`): `dust_apart` with run-wide
-    // indices, as `query_masks`', and `batch_dust_apart` those of the batch, made by its set-up
-    // (`-filtering_db`) or its search. Without the archive or with `=0` nothing is kept or moved.
-    let archive_dust = output_formats.contains(&BlastnOutputFormat::Archive) && x_archive_dust();
-    let mut dust_apart: DustApart = Vec::new();
-    let mut batch_dust_apart: DustApart = Vec::new();
     let mut context_karlin = Vec::with_capacity(2 * hold_cap);
     // The warnings written before each query's report (`QueryWarnings`), held across batches only
     // when the reports are written after the loop.
@@ -9218,7 +9209,6 @@ fn run_in_pool(
                             lengths: &lengths[..start],
                             unsearched: &unsearched,
                             query_masks: &query_masks,
-                            dust_apart: &dust_apart,
                             repeat_hits: &repeat_hits,
                             context_karlin: &context_karlin,
                             query_eff_searchsp: &query_eff_searchsp,
@@ -9363,8 +9353,7 @@ fn run_in_pool(
                     .collect()
             });
             let searched = batch_records.searched();
-            let apart = archive_dust.then_some(&mut batch_dust_apart);
-            match repeat_batch_masks(&args, filter, searched, ranged, parallel_pool, apart)? {
+            match repeat_batch_masks(&args, filter, searched, ranged, parallel_pool)? {
                 Ok((masks, outside, hits)) => {
                     window_masker_masks = Some(masks);
                     masks_outside = outside;
@@ -9557,7 +9546,6 @@ fn run_in_pool(
                 &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
-                archive_dust.then_some(&mut batch_dust_apart),
             )
         } else {
             search_query_batch::<false>(
@@ -9580,7 +9568,6 @@ fn run_in_pool(
                 &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
-                archive_dust.then_some(&mut batch_dust_apart),
             )
         };
         // After the wait, before the posts of the batch's search: the search start's posts.
@@ -10163,7 +10150,6 @@ fn run_in_pool(
                         lengths: &batch_lengths,
                         unsearched: &streamed_unsearched,
                         query_masks: &batch.query_masks,
-                        dust_apart: &batch_dust_apart,
                         repeat_hits: &batch_repeat_hits,
                         context_karlin: &batch.context_karlin,
                         query_eff_searchsp: &batch.query_eff_searchsp,
@@ -10177,9 +10163,6 @@ fn run_in_pool(
                     x_pool,
                 )
             })?;
-            if archive_dust {
-                batch_dust_apart.clear();
-            }
         } else {
             // The batch numbers its queries from 0.
             let first = start as u32;
@@ -10196,14 +10179,6 @@ fn run_in_pool(
             }));
             batch_spans.push(start..end);
             unsearched.extend(std::iter::repeat_n(!batch.searched, count));
-            if archive_dust {
-                let first_mask = query_masks.len();
-                dust_apart.extend(
-                    batch_dust_apart
-                        .drain(..)
-                        .map(|(index, masks)| (first_mask + index, masks)),
-                );
-            }
             query_masks.extend(batch.query_masks);
             repeat_hits.extend(batch_repeat_hits);
             context_karlin.extend(batch.context_karlin);
@@ -10242,7 +10217,6 @@ fn run_in_pool(
                 lengths: &lengths,
                 unsearched: &unsearched,
                 query_masks: &query_masks,
-                dust_apart: &dust_apart,
                 repeat_hits: &repeat_hits,
                 context_karlin: &context_karlin,
                 query_eff_searchsp: &query_eff_searchsp,
@@ -10274,7 +10248,6 @@ fn run_in_pool(
                 lengths: &[],
                 unsearched: &[],
                 query_masks: &[],
-                dust_apart: &[],
                 repeat_hits: &[],
                 context_karlin: &[],
                 query_eff_searchsp: &[],
@@ -10449,10 +10422,6 @@ struct BatchResults<'a> {
     lengths: &'a [usize],
     unsearched: &'a [bool],
     query_masks: &'a [Vec<MaskedInterval>],
-    /// EXPERIMENT (LOSAT_X_ARCHDUST): with the BLAST archive, the DUST masks of the queries whose
-    /// masks (`query_masks`) the lower case or the repeat hits joined, by query (indices as
-    /// `query_masks`', sorted; `coordination::DustApart`); empty otherwise.
-    dust_apart: &'a [(usize, Vec<MaskedInterval>)],
     /// With `-filtering_db` and the BLAST archive, each query's repeat hits that its batch's
     /// set-up found (`repeat_batch_masks`; 0-based, inclusive, in the searched letters), which
     /// the archive's masks join (`archive::CallBatches::repeat_hits`); empty otherwise.
@@ -10723,18 +10692,26 @@ fn write_reports_untimed(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:456-459
     // (`ExtractUserSpecifiedMasks`, which the archive's request reads, remote_blast.cpp:1358-1359:
     // the query vector's masks after `x_CalculateMasks`, both frames of every interval.)
-    // EXPERIMENT (LOSAT_X_ARCHDUST): those the search made, which the batches kept (the search's masks
-    // of each query, or where the lower case or the repeat hits joined them its DUST masks,
-    // `BatchResults::dust_apart`); with `=0` they are made again here, for every query.
+    // EXPERIMENT (LOSAT_X_ARCHDUST): the masks that the search made (`BatchResults::query_masks`)
+    // where they give the archive the same `LCaseMask` (`archive::search_masks_serve`), and DUST
+    // made again here only for the other queries (`archive::dust_again`); with `=0` (the previous
+    // code, below) DUST is made again for every query.
     let writes_archive = output_formats.contains(&BlastnOutputFormat::Archive);
-    let x_kept = writes_archive && x_archive_dust();
-    if x_kept {
-        super::super::coordination::x_archive_dust_count(
-            query_records.len(),
-            results.dust_apart.len(),
+    let x_search_masks = writes_archive && x_archive_dust();
+    let x_dust_again = if x_search_masks {
+        let serial = crate::utils::threading::SearchPool::x_serial();
+        let again = archive::dust_again(
+            args,
+            query_records,
+            &ranges.queries.placements,
+            x_pool.unwrap_or(&serial),
         );
-    }
-    let archive_dust = if writes_archive && !x_kept {
+        super::super::coordination::x_archive_dust_count(query_records.len(), again.len());
+        again
+    } else {
+        Vec::new()
+    };
+    let archive_dust = if writes_archive && !x_search_masks {
         match &args.window_masker {
             Some(window_masker) => {
                 let minus = QueryStrand::from_option(&args.strand) == QueryStrand::Minus;
@@ -10857,15 +10834,15 @@ fn write_reports_untimed(
         subjects: subject_letters,
         ranges,
         query_masks: results.query_masks,
-        archive_dust: if x_kept {
+        archive_dust: if x_search_masks {
             archive::DustMasks {
                 masks: results.query_masks,
-                apart: results.dust_apart,
+                again: &x_dust_again,
             }
         } else {
             archive::DustMasks {
                 masks: &archive_dust,
-                apart: &[],
+                again: &[],
             }
         },
         // With `-filtering_db` the query vector's masks of a query with repeat hits are its masks
@@ -11047,9 +11024,7 @@ fn window_masker_rejection(
 /// `-query_loc` and `-lcase_masking` (`ranged`: each query's record and the start of its
 /// interval) the lower case next to the intervals that they join (`repeat_filter::MasksOutside`),
 /// and the repeat hits of each query (`RepeatFilter::add_masks`), which the batch's BLAST archive
-/// reads (`BatchResults::repeat_hits`); EXPERIMENT (LOSAT_X_ARCHDUST) `dust_apart`, given only with
-/// the BLAST archive and the switch on, receives the DUST masks that the other masks joined
-/// (`coordination::query_masks`).
+/// reads (`BatchResults::repeat_hits`).
 /// NCBI makes them in the set-up of the batch's queries: an error of the repeat search that it
 /// reports fails each query of the batch (`Ok(Err(..))`, `repeat_filter::batch_error`).
 #[allow(clippy::type_complexity)]
@@ -11059,7 +11034,6 @@ fn repeat_batch_masks(
     searched: &[FastaRecord],
     ranged: Option<Vec<(&FastaRecord, usize)>>,
     pool: &crate::utils::threading::SearchPool<'_>,
-    dust_apart: Option<&mut DustApart>,
 ) -> Result<
     std::result::Result<
         (
@@ -11078,7 +11052,7 @@ fn repeat_batch_masks(
             MasksOutside::lower_case(record.seq(), offset, part.seq().len())
         })
         .collect();
-    match super::super::coordination::query_masks(args, searched, &mut outside, pool, dust_apart) {
+    match super::super::coordination::query_masks(args, searched, &mut outside, pool) {
         Ok((masks, hits)) => Ok(Ok((masks, outside, hits))),
         Err(MaskError::Repeats(error)) => {
             match super::super::repeat_filter::batch_error(&error, searched.len()) {
@@ -11310,7 +11284,7 @@ fn refused_batch_setup_error(
             .iter()
             .map(|&query| masks[query - start].clone())
             .collect(),
-        None => match query_masks(args, records.as_slice(), &mut [], parallel_pool, None) {
+        None => match query_masks(args, records.as_slice(), &mut [], parallel_pool) {
             Ok((masks, _)) => masks,
             Err(error) => return Some(mask_rejection(args, error)),
         },
@@ -11368,7 +11342,6 @@ fn refused_batch_setup_error(
             posts,
             None,
             query_keep,
-            None,
         )
     } else {
         search_query_batch::<false>(
@@ -11383,7 +11356,6 @@ fn refused_batch_setup_error(
             posts,
             None,
             query_keep,
-            None,
         )
     };
     let any_valid_context = match set_up {
@@ -11458,7 +11430,6 @@ fn refused_batch_setup_error(
             None,
             query_keep,
             Some((chunk, &mut steps)),
-            None,
         );
         if let Err(error) = set_up {
             match error.downcast::<SetUpOnly>() {
@@ -11537,10 +11508,7 @@ fn run_chunk_split_steps(
 /// megablast table is built on and goes back to (`lookup::x_mb_lut_keep`). `posts`: what NCBI has
 /// posted for the batch so far (the batch loop's warnings before its first query), to which the
 /// search adds what NCBI posts while it searches it (the masks of a split batch's chunks,
-/// `search_query_chunks`), also when the search then fails. EXPERIMENT (LOSAT_X_ARCHDUST)
-/// `dust_apart`: given only where the batch loop writes the BLAST archive with the switch on;
-/// where the search makes the batch's masks, it receives the DUST masks that the lower case
-/// joined (`coordination::query_masks`).
+/// `search_query_chunks`), also when the search then fails.
 #[allow(clippy::too_many_arguments)]
 fn search_query_batch<const UNGAPPED: bool>(
     args: &BlastnArgs,
@@ -11554,7 +11522,6 @@ fn search_query_batch<const UNGAPPED: bool>(
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
     query_keep: &mut Vec<u8>,
-    dust_apart: Option<&mut DustApart>,
 ) -> Result<QueryBatch> {
     search_query_batch_inner::<UNGAPPED>(
         args,
@@ -11569,7 +11536,6 @@ fn search_query_batch<const UNGAPPED: bool>(
         x_keep,
         query_keep,
         None,
-        dust_apart,
     )
 }
 
@@ -11587,7 +11553,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
     query_keep: &mut Vec<u8>,
     split_steps: Option<(&QueryChunk, &mut SplitBatchSteps<'_>)>,
-    dust_apart: Option<&mut DustApart>,
 ) -> Result<QueryBatch> {
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
@@ -11645,18 +11610,14 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:445-446
     // The batch loop made the masks of `-window_masker_db` when it set the batch up (the
     // errors stop the batch there); the search takes them.
-    // EXPERIMENT (LOSAT_X_ARCHDUST): where the search makes the masks, `dust_apart` (given only
-    // with the BLAST archive) receives the DUST masks that the lower case joined.
     let masks = match stage {
         BatchStage::Search {
             query_masks: Some(masks),
             ..
         } => masks.to_vec(),
-        BatchStage::Search { .. } => {
-            query_masks(args, &letters, &mut [], parallel_pool, dust_apart)
-                .map(|(masks, _)| masks)
-                .map_err(|error| mask_rejection(args, error))?
-        }
+        BatchStage::Search { .. } => query_masks(args, &letters, &mut [], parallel_pool)
+            .map(|(masks, _)| masks)
+            .map_err(|error| mask_rejection(args, error))?,
         BatchStage::ChunkPrelim { query_masks, .. } => query_masks.to_vec(),
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
@@ -12621,7 +12582,6 @@ fn search_query_chunks(
             x_keep,
             &mut query_keep,
             Some((chunk, &mut steps)),
-            None,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:174-178
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:519-522

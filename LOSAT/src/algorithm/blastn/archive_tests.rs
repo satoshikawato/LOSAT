@@ -434,7 +434,6 @@ fn the_search_masks_give_the_archive_masks_with_the_lower_case() {
                 &letters[..],
                 &mut [],
                 pool,
-                None,
             )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
             let dust = crate::algorithm::blastn::coordination::apply_dust_masking(
@@ -480,7 +479,9 @@ fn the_search_masks_give_the_archive_masks_with_the_lower_case() {
 // same intervals as joining the lower case, the hits and the DUST masks. The queries: the
 // repeat of `-filtering_db`'s `rep` with lower case and a DUST run less than 5 letters before
 // and after it, and cut to `-query_loc` intervals with lower case less than 5 letters outside
-// them; with and without `-lcase_masking`, on each strand.
+// them, and cut 1 letter before or after the repeat with lower case right outside; with and
+// without `-lcase_masking`, on each strand (with `-strand minus` the repeat search finds no hit
+// in these queries).
 #[test]
 fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -524,6 +525,12 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
         (lower_case(plain.clone(), &[27..28, 190..192]), 30..186),
         (lower_case(dusted.clone(), &[15..19]), 20..dusted.len() - 10),
         (lower_case(random.letters(120), &[10..30]), 5..110),
+        // Cut 1 letter before the repeat's start or after its end (`plain`: 30..=179; `dusted`:
+        // 20..=169), with lower case right outside: the gap that the join bridges lies partly
+        // inside the interval, so the masks outside change the join.
+        (lower_case(plain.clone(), &[25..29]), 29..plain.len()),
+        (lower_case(plain.clone(), &[181..185]), 0..181),
+        (lower_case(dusted.clone(), &[15..18]), 19..dusted.len() - 10),
     ];
     let records: Vec<FastaRecord> = wholes
         .iter()
@@ -563,7 +570,6 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
                 &letters[..],
                 &mut outsides,
                 pool,
-                None,
             )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
             let (joined, _) = crate::algorithm::blastn::coordination::query_masks(
@@ -571,7 +577,6 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
                 &letters[..],
                 &mut [],
                 pool,
-                None,
             )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
             let dust = crate::algorithm::blastn::coordination::apply_dust_masking(
@@ -617,12 +622,17 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
                     reached += usize::from(join != without);
                 }
             }
+            // With `-strand minus` the repeat search reads the minus strand, where these queries
+            // hold no repeat: no hits, so the search's masks are those before (asserted above).
+            if extra.contains(&"minus") {
+                return Ok(());
+            }
             assert!(hit >= 9, "{extra:?}: {hit} queries with hits");
             assert!(linked >= 3, "{extra:?}: {linked} joins beyond the parts");
             if args.lcase_masking {
                 assert!(
                     reached >= 2,
-                    "{extra:?}: {reached} joins of the masks outside"
+                    "{extra:?}: {reached} joins of the masks outside; hits {hits:?}"
                 );
             }
             Ok(())
@@ -700,7 +710,6 @@ fn the_search_masks_give_the_archive_masks_at_random() {
                 &letters[..],
                 &mut [],
                 pool,
-                None,
             )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
             let dust = crate::algorithm::blastn::coordination::apply_dust_masking(
@@ -786,14 +795,9 @@ fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
     let letters: Vec<&[u8]> = records.iter().map(FastaRecord::seq).collect();
     let args = search_args(&["-lcase_masking"]);
     crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        let (masks, _) = crate::algorithm::blastn::coordination::query_masks(
-            &args,
-            &letters[..],
-            &mut [],
-            pool,
-            None,
-        )
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let (masks, _) =
+            crate::algorithm::blastn::coordination::query_masks(&args, &letters[..], &mut [], pool)
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         let dust =
             crate::algorithm::blastn::coordination::apply_dust_masking(&args, &letters[..], pool);
         for (index, record) in records.iter().enumerate() {
@@ -806,4 +810,131 @@ fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
         Ok(())
     })
     .unwrap();
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST). The reports take a query's search masks for
+// the archive where they serve (`search_masks_serve`) and make DUST again only for the other
+// queries (`dust_again`), which `DustMasks::of` reads in their place, so every query's `LCaseMask`
+// is the one that DUST made again for every query (`=0`) gives. The queries: plain, lower case
+// over the DUST run, cut to an interval with its whole letters kept, a repeated-id view whose
+// letters are an earlier record's (`RecordSource::own_runs`), and a record cut without a source;
+// with and without `-lcase_masking`, on each strand.
+#[test]
+fn the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let base = [random.letters(60), b"CA".repeat(40), random.letters(60)].concat();
+    let lower = lower_case(base.clone(), &[50..75, 130..150]);
+    let mut view = FastaRecord::new("Query_4", b"q", &lower);
+    let mut source = crate::blastinput::fasta_reader::RecordSource {
+        defline: b">q".to_vec(),
+        ..Default::default()
+    };
+    source.set_repeat_uncut(lower.clone(), vec![(0, 9)]);
+    view.source = Some(Box::new(source));
+    let bare = FastaRecord::new("Query_5", b"q", &lower).cut(40, 180);
+    assert!(bare.source.is_none());
+    let records = vec![
+        source_record(0, &base, 0..base.len()),
+        source_record(1, &lower, 0..lower.len()),
+        source_record(2, &lower, 40..180),
+        view,
+        bare,
+    ];
+    let offsets = [0, 0, 40, 0, 40];
+    let placements = crate::blastinput::seq_range::Placements(
+        records
+            .iter()
+            .zip(offsets)
+            .map(
+                |(record, offset)| crate::blastinput::seq_range::RecordPlacement {
+                    offset,
+                    length: record.archive_letters().len(),
+                },
+            )
+            .collect(),
+    );
+    // With `-window_masker_db` the search's masks are WindowMasker's as they are.
+    for (index, record) in records.iter().enumerate() {
+        assert!(search_masks_serve(record, offsets[index], true, true));
+        assert!(search_masks_serve(record, offsets[index], false, false));
+    }
+    let letters: Vec<&[u8]> = records.iter().map(FastaRecord::seq).collect();
+    for lcase in [false, true] {
+        for strand in ["both", "plus", "minus"] {
+            let mut extra = vec!["-strand", strand];
+            if lcase {
+                extra.push("-lcase_masking");
+            }
+            let args = search_args(&extra);
+            let serve: Vec<bool> = records
+                .iter()
+                .zip(offsets)
+                .map(|(record, offset)| search_masks_serve(record, offset, lcase, false))
+                .collect();
+            let expected = if lcase {
+                vec![true, true, true, false, false]
+            } else {
+                vec![true; 5]
+            };
+            assert_eq!(serve, expected, "{extra:?}");
+            for threads in [1, 2] {
+                crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                    let (masks, _) = crate::algorithm::blastn::coordination::query_masks(
+                        &args,
+                        &letters[..],
+                        &mut [],
+                        pool,
+                    )
+                    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                    let dust = crate::algorithm::blastn::coordination::apply_dust_masking(
+                        &args,
+                        &letters[..],
+                        pool,
+                    );
+                    let again = dust_again(&args, &records, &placements, pool);
+                    let indices: Vec<usize> = again.iter().map(|(index, _)| *index).collect();
+                    let expected: Vec<usize> = if lcase { vec![3, 4] } else { Vec::new() };
+                    assert_eq!(indices, expected, "{extra:?}");
+                    for (index, made) in &again {
+                        assert_eq!(made, &dust[*index], "{extra:?} query {index}");
+                    }
+                    let read = DustMasks {
+                        masks: &masks,
+                        again: &again,
+                    };
+                    for (index, record) in records.iter().enumerate() {
+                        assert_eq!(
+                            archive_mask(record, read.of(index), offsets[index], &args, &[]),
+                            archive_mask(record, &dust[index], offsets[index], &args, &[]),
+                            "{extra:?} query {index}"
+                        );
+                    }
+                    if lcase {
+                        // Without `dust_again`, the view and the bare cut would differ.
+                        for index in [3, 4] {
+                            assert_ne!(
+                                archive_mask(
+                                    &records[index],
+                                    &masks[index],
+                                    offsets[index],
+                                    &args,
+                                    &[]
+                                ),
+                                archive_mask(
+                                    &records[index],
+                                    &dust[index],
+                                    offsets[index],
+                                    &args,
+                                    &[]
+                                ),
+                                "{extra:?} query {index}"
+                            );
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+    }
 }

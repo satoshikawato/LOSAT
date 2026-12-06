@@ -1,6 +1,6 @@
 //! The DUST masks of the BLAST archive (outfmt 11, each query's `LCaseMask`) that the search of the
 //! query's batch made (`LOSAT_X_ARCHDUST`, `src/algorithm/blastn/coordination.rs` `query_masks`,
-//! `src/algorithm/blastn/archive.rs` `DustMasks`).
+//! `src/algorithm/blastn/archive.rs` `search_masks_serve`, `dust_again`, `DustMasks`).
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHDUST` is
 //! `0`, which runs DUST again on every query when the reports are written (WindowMasker with
@@ -9,20 +9,22 @@
 //! status do not depend on the switch. BLASTN with `-subject`, queries with DUST's runs (in upper
 //! and lower case), lower-case runs inside, across and outside them, ambiguity codes, a query all in
 //! lower case, a query of one letter and a query that holds a repeat of `-filtering_db`: as they
-//! are, with `-lcase_masking` (whose lower case joins the search's masks, so that the archive reads
-//! the DUST masks that the batch kept apart), `-strand minus`, `-query_loc`, `-dust no` and other
-//! DUST parameters, several batches (`BATCH_SIZE`; with `-soft_masking false` a batch whose only
-//! query has no valid context), a batch split into query chunks (`CHUNK_SIZE`), two threads,
-//! `-soft_masking false`, `-ungapped`, `-window_masker_db` and `-filtering_db` (whose repeat hits
-//! join the masks, also of the `-query_loc` parts and of several batches). The batch cases run with
-//! the reports written as each batch ends (standard output) and after the search (`-out`, where
-//! the reports do not stream: the batches' kept masks are joined run-wide). That the kept masks
-//! are the DUST masks made again, query by query, is the unit test
-//! `the_kept_dust_masks_are_the_dust_masks_made_again` (`coordination_tests.rs`); that the
+//! are, with `-lcase_masking` (whose lower case joins the search's masks), `-strand minus`,
+//! `-query_loc`, `-dust no` and other DUST parameters, several batches (`BATCH_SIZE`; with
+//! `-soft_masking false` a batch whose only query has no valid context), a batch split into query
+//! chunks (`CHUNK_SIZE`), two threads, `-soft_masking false`, `-ungapped`, `-window_masker_db` and
+//! `-filtering_db` (whose repeat hits join the masks, also of the `-query_loc` parts and of several
+//! batches); and `-parse_deflines -lcase_masking` with a query id that repeats an earlier record's
+//! (whose search reads the earlier record's letters, so its DUST masks are made again,
+//! `RecordSource::own_runs`). The batch cases run with the archive written to standard output and
+//! to `-out`; both stream the reports batch by batch (`x_rpt_stream`). That the search's masks
+//! give the archive the masks that DUST made again gives, query by query, are the unit tests of
+//! `archive_tests.rs` (`the_search_masks_give_the_archive_masks_*`,
+//! `the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere`); that the
 //! archive's bytes equal NCBI's is the business of the outfmt 11 fixtures. With the `xstats`
-//! feature (`cargo test --all-features`) the `[X_STATS] ARCHDUST queries=N apart=M` line shows
-//! that the default took the search's masks (N > 0, and M > 0 where the lower case or the repeat
-//! hits joined them) and that `=0` did not (no line).
+//! feature (`cargo test --all-features`) the `[X_STATS] ARCHDUST queries=N again=M` line shows
+//! that the default took the search's masks (N > 0, and M > 0 only for the repeated id, whose DUST
+//! masks the reports made again) and that `=0` did not (no line).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -126,13 +128,13 @@ fn blastn(args: &[&str], env: &[(&str, &str)], out: Option<&Path>) -> Run {
     }
 }
 
-/// The counts of the `[X_STATS] ARCHDUST queries=N apart=M` line of `stderr`; `None` when it has
+/// The counts of the `[X_STATS] ARCHDUST queries=N again=M` line of `stderr`; `None` when it has
 /// none.
 fn archdust_counts(stderr: &[u8]) -> Option<(u64, u64)> {
     String::from_utf8_lossy(stderr).lines().find_map(|line| {
         let counts = line.strip_prefix("[X_STATS] ARCHDUST queries=")?;
-        let (queries, apart) = counts.split_once(" apart=")?;
-        Some((queries.parse().ok()?, apart.parse().ok()?))
+        let (queries, again) = counts.split_once(" again=")?;
+        Some((queries.parse().ok()?, again.parse().ok()?))
     })
 }
 
@@ -207,6 +209,32 @@ fn the_archive_does_not_depend_on_the_switch() {
         .concat(),
         &[100..900, 6500..7000],
     );
+    // `-parse_deflines` with a repeated id (dev's RG-KB 7d shape, wux3a dust/in/mk_d2.py
+    // `pdl_rep`): `q1` twice, the second with other letters and other lower case.
+    let s2 = letters(13, 3000);
+    let repeated = vec![
+        ("q0 first", lower(s2[500..650].to_vec(), &[20..50])),
+        (
+            "q1 a",
+            lower(
+                [s2[..300].to_vec(), repeat(b"CA", 100)].concat(),
+                &[50..80, 320..340],
+            ),
+        ),
+        ("q1 b", lower(letters(14, 100), &[10..40])),
+        (
+            "q2 last",
+            lower(
+                [
+                    s2[1000..1100].to_vec(),
+                    repeat(b"A", 60),
+                    s2[1100..1140].to_vec(),
+                ]
+                .concat(),
+                &[90..120],
+            ),
+        ),
+    ];
     let mut long = vec![("big", big)];
     long.extend(queries[..2].iter().cloned());
     let subjects = [
@@ -224,20 +252,23 @@ fn the_archive_does_not_depend_on_the_switch() {
             [letters(13, 3000), letters(14, 3000), letters(15, 3000)].concat(),
         ),
     ];
-    let (query, short_query, long_query, subject) = (
+    let (query, short_query, long_query, repeated_query, subject) = (
         dir.join("q.fa"),
         dir.join("qs.fa"),
         dir.join("qbig.fa"),
+        dir.join("qrep.fa"),
         dir.join("s.fa"),
     );
     write_fasta(&query, &queries);
     write_fasta(&short_query, &short);
     write_fasta(&long_query, &long);
+    write_fasta(&repeated_query, &repeated);
     write_fasta(&subject, &subjects);
-    let (query, short_query, long_query, subject) = (
+    let (query, short_query, long_query, repeated_query, subject) = (
         query.to_str().unwrap(),
         short_query.to_str().unwrap(),
         long_query.to_str().unwrap(),
+        repeated_query.to_str().unwrap(),
         subject.to_str().unwrap(),
     );
     let window_masker = engine().join("tests/winmask/counts/mg1655_u9.obinary");
@@ -302,13 +333,24 @@ fn the_archive_does_not_depend_on_the_switch() {
             vec!["-filtering_db", repeats, lcase],
             batches,
         ),
+        (
+            "repeated_id",
+            repeated_query,
+            vec![lcase, "-parse_deflines"],
+            &[],
+        ),
+        (
+            "repeated_id_batches",
+            repeated_query,
+            vec![lcase, "-parse_deflines"],
+            &[("BATCH_SIZE", "450")],
+        ),
     ];
     let out = dir.join("archive.asn");
     for (label, query, options, env) in cases {
-        // The batches keep DUST masks apart where the lower case or the repeat hits join them;
-        // WindowMasker's masks are the batch's masks as they are.
-        let joined = !options.contains(&"-window_masker_db")
-            && (options.contains(&lcase) || options.contains(&"-filtering_db"));
+        // The reports make DUST masks again only for a query whose letters are an earlier
+        // record's (`-parse_deflines -lcase_masking`, `archive::search_masks_serve`).
+        let again_expected = label.starts_with("repeated_id");
         let mut args = vec!["-query", query, "-subject", subject];
         args.extend(options);
         let mut sinks = vec![None];
@@ -332,10 +374,10 @@ fn the_archive_does_not_depend_on_the_switch() {
             if cfg!(feature = "xstats") {
                 let stats_on: Vec<(&str, &str)> = env.iter().copied().chain([STATS]).collect();
                 let stats_off: Vec<(&str, &str)> = off_env.iter().copied().chain([STATS]).collect();
-                let (queries, apart) = archdust_counts(&blastn(&args, &stats_on, sink).stderr)
+                let (queries, again) = archdust_counts(&blastn(&args, &stats_on, sink).stderr)
                     .unwrap_or_else(|| panic!("{what}: no [X_STATS] ARCHDUST line"));
                 assert!(queries > 0, "{what}: queries={queries}");
-                assert_eq!(apart > 0, joined, "{what}: apart={apart}");
+                assert_eq!(again > 0, again_expected, "{what}: again={again}");
                 assert_eq!(
                     archdust_counts(&blastn(&args, &stats_off, sink).stderr),
                     None,

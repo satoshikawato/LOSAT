@@ -924,68 +924,57 @@ pub(crate) enum MaskError {
 // No NCBI counterpart: reads the switch once (LOSAT_X_ARCHDUST is a strict-set switch: on unless
 // it is `0`). It chooses between two LOSAT code paths with the same masks and changes no value
 // NCBI computes.
-/// EXPERIMENT (LOSAT_X_ARCHDUST): whether the BLAST archive (outfmt 11) reads the DUST masks
-/// that the search made (`DustApart`, `query_masks`'s `dust_apart`) instead of running DUST
-/// again on every query (`=0`). Read only where the archive is written.
+/// EXPERIMENT (LOSAT_X_ARCHDUST): whether the BLAST archive (outfmt 11) reads the masks that the
+/// search made (`query_masks`) where they give its DUST masks' `LCaseMask`
+/// (`archive::search_masks_serve`), and runs DUST again only for the other queries
+/// (`archive::dust_again`), instead of running DUST again on every query (`=0`). Read only where
+/// the archive is written.
 pub(crate) fn x_archive_dust() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_ARCHDUST"))
 }
 
 // No NCBI counterpart: counters (with the `xstats` feature) of the queries whose archive masks the
-// reports took from the search (`x_archive_dust_count`), and of the DUST masks among them that the
-// batches kept apart (`DustApart`), for the line at exit; they change no value.
+// reports took from the search (`x_archive_dust_count`), and of those among them whose DUST masks
+// the reports made again (`archive::dust_again`), for the line at exit; they change no value.
 static X_ARCHDUST_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static X_ARCHDUST_APART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_ARCHDUST_AGAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// EXPERIMENT (LOSAT_X_ARCHDUST): counts (with the `xstats` feature) a report call whose BLAST
-/// archive reads the masks of its `queries` queries that the search made, `apart` of them DUST
-/// masks that the batches kept apart (`DustApart`).
+/// archive reads the masks of its `queries` queries that the search made, `again` of them DUST
+/// masks that the reports made again (`archive::dust_again`).
 // No NCBI counterpart: adds to counters; it does not change any value NCBI computes.
-pub(crate) fn x_archive_dust_count(queries: usize, apart: usize) {
+pub(crate) fn x_archive_dust_count(queries: usize, again: usize) {
     crate::utils::xstats::add(&X_ARCHDUST_QUERIES, queries as u64);
-    crate::utils::xstats::add(&X_ARCHDUST_APART, apart as u64);
+    crate::utils::xstats::add(&X_ARCHDUST_AGAIN, again as u64);
 }
 
-/// LOSAT_X_ARCHDUST: with LOSAT_X_STATS, the `[X_STATS] ARCHDUST queries=N apart=M` line at exit
-/// (only when N is not zero): the queries whose archive masks the search made, and the DUST masks
-/// among them that the batches kept apart; none with `LOSAT_X_ARCHDUST=0`.
+/// LOSAT_X_ARCHDUST: with LOSAT_X_STATS, the `[X_STATS] ARCHDUST queries=N again=M` line at exit
+/// (only when N is not zero): the queries whose archive masks the search made, and those among
+/// them whose DUST masks the reports made again; none with `LOSAT_X_ARCHDUST=0`.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_archive_dust_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
         return;
     }
     let queries = X_ARCHDUST_QUERIES.load(std::sync::atomic::Ordering::Relaxed);
-    let apart = X_ARCHDUST_APART.load(std::sync::atomic::Ordering::Relaxed);
+    let again = X_ARCHDUST_AGAIN.load(std::sync::atomic::Ordering::Relaxed);
     if queries > 0 {
-        crate::report::ostream::diag_line!("[X_STATS] ARCHDUST queries={queries} apart={apart}");
+        crate::report::ostream::diag_line!("[X_STATS] ARCHDUST queries={queries} again={again}");
     }
 }
-
-/// EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks of a batch's queries that the batch's masks
-/// do not hold as they are, because the lower case (`-lcase_masking`) or the repeat search's
-/// hits (`-filtering_db`) joined them: the query's index in the batch and its DUST masks, by
-/// index. The BLAST archive's `LCaseMask` reads these, and the batch's masks for every other
-/// query (`archive::DustMasks::of`). Empty with `-window_masker_db`, whose masks the batch holds
-/// as they are, and without the archive.
-pub(crate) type DustApart = Vec<(usize, Vec<MaskedInterval>)>;
 
 /// The masks of the queries: their DUST masks and, with `-lcase_masking`, their lower-case
 /// letters, then with `-filtering_db` the hits of the repeat search (`repeat_filter`); with
 /// `-window_masker_db` the masks of WindowMasker, which replace DUST's and the lower case
 /// (`window_masker`; the options exclude `-filtering_db`). With the masks, the repeat search's
 /// hits of each query (`RepeatFilter::add_masks`; empty without `-filtering_db`).
-///
-/// EXPERIMENT (LOSAT_X_ARCHDUST) `dust_apart`: given only where the BLAST archive is written and
-/// the switch is on, it receives the DUST masks of the queries whose masks the lower case or the
-/// repeat hits joined (`DustApart`, which it must hold empty); `None` runs the previous code.
 #[allow(clippy::type_complexity)]
 pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
     args: &BlastnArgs,
     queries: &L,
     outside: &mut [super::repeat_filter::MasksOutside],
     pool: &SearchPool<'_>,
-    mut dust_apart: Option<&mut DustApart>,
 ) -> Result<(Vec<Vec<MaskedInterval>>, Vec<Vec<(usize, usize)>>), MaskError> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:216-224
     // After DUST, and `SetMaskedRegions` of the query with `mqr` (winmask_filter.cpp:311) replaces the
@@ -1003,45 +992,18 @@ pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-128
     if args.lcase_masking {
         let lcase_masks = collect_lowercase_masks_for_records(queries);
-        match dust_apart.as_deref_mut() {
-            None => {
-                for (dust_masks, lcase) in query_masks.iter_mut().zip(lcase_masks) {
-                    if !lcase.is_empty() {
-                        dust_masks.extend(lcase);
-                        let merged = merge_mask_intervals(std::mem::take(dust_masks));
-                        *dust_masks = merged;
-                    }
-                }
-            }
-            // EXPERIMENT (LOSAT_X_ARCHDUST): where the lower case changes a query's DUST masks,
-            // its DUST masks move to `dust_apart`, by query, for the BLAST archive. No NCBI
-            // counterpart (NCBI keeps the masks on its query vector).
-            Some(apart) => {
-                for (index, (dust_masks, lcase)) in
-                    query_masks.iter_mut().zip(lcase_masks).enumerate()
-                {
-                    if !lcase.is_empty() {
-                        let merged =
-                            merge_mask_intervals(dust_masks.iter().cloned().chain(lcase).collect());
-                        if merged != *dust_masks {
-                            apart.push((index, std::mem::replace(dust_masks, merged)));
-                        }
-                    }
-                }
+        for (dust_masks, lcase) in query_masks.iter_mut().zip(lcase_masks) {
+            if !lcase.is_empty() {
+                dust_masks.extend(lcase);
+                let merged = merge_mask_intervals(std::mem::take(dust_masks));
+                *dust_masks = merged;
             }
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-214
     let repeat_hits = match &args.repeat_filter {
         Some(filter) => filter
-            .add_masks(
-                &args.strand,
-                queries,
-                &mut query_masks,
-                outside,
-                pool,
-                dust_apart,
-            )
+            .add_masks(&args.strand, queries, &mut query_masks, outside, pool)
             .map_err(MaskError::Repeats)?,
         None => Vec::new(),
     };
@@ -1070,7 +1032,7 @@ pub(crate) fn chunk_query_masks<R: InputRecord + Sync>(
     // A chunk's query data is made with the options (`MakeLocalQueryData` with `m_Options`), so its
     // query source calculates the masks of the chunk's parts again, WindowMasker last.
     if args.window_masker.is_some() {
-        return query_masks(args, parts, &mut [], pool, None).map(|(masks, _)| masks);
+        return query_masks(args, parts, &mut [], pool).map(|(masks, _)| masks);
     }
     let mut masks: Vec<Vec<MaskedInterval>> = apply_dust_masking(args, parts, pool)
         .into_iter()
@@ -1083,7 +1045,7 @@ pub(crate) fn chunk_query_masks<R: InputRecord + Sync>(
     // The chunk's hits are its parts' own: the archive reads those of the batch (`query_masks`).
     if let Some(filter) = &args.repeat_filter {
         filter
-            .add_masks(&args.strand, parts, &mut masks, outside, pool, None)
+            .add_masks(&args.strand, parts, &mut masks, outside, pool)
             .map_err(MaskError::Repeats)?;
     }
     Ok(masks)

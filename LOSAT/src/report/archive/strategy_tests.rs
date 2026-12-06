@@ -25,7 +25,9 @@ impl StrategySink for Sink {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        _pieces: &[crate::report::serial::encoder::BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: crate::report::ostream::DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {

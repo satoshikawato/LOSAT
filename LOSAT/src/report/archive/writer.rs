@@ -762,6 +762,8 @@ pub(super) struct EncodedStrategyRequest {
     pub(super) pieces: Vec<crate::report::serial::encoder::BufferPiece>,
     pub(super) posts: Vec<(u64, Vec<u8>)>,
     pub(super) thrown: Option<crate::cli::NativeError>,
+    /// How NCBI's stream ended the request (`ostream::DocumentEnd::of` its throw).
+    pub(super) end: crate::report::ostream::DocumentEnd,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:635-651
@@ -778,7 +780,7 @@ pub(super) fn encode_strategy_request(
 ) -> Result<EncodedStrategyRequest> {
     let mut bytes = Vec::new();
     let mut buf = Vec::new();
-    let (pieces, posts, thrown) = {
+    let (pieces, posts, thrown, end) = {
         let mut out = ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut bytes);
         let source = BatchRequest {
             request,
@@ -788,6 +790,7 @@ pub(super) fn encode_strategy_request(
         };
         write_strategy_document(&mut out, &source);
         let thrown = out.enc.take_thrown();
+        let end = crate::report::ostream::DocumentEnd::of(thrown.as_deref());
         let pieces = out.enc.pieces().to_vec();
         if thrown.is_some() {
             out.enc.flush_to(out.sink, true)?;
@@ -813,10 +816,11 @@ pub(super) fn encode_strategy_request(
                     request.application,
                     &thrown,
                 )),
+                end,
             )
         } else {
             out.finish()?;
-            (pieces, posts, None)
+            (pieces, posts, None, end)
         }
     };
     Ok(EncodedStrategyRequest {
@@ -824,6 +828,7 @@ pub(super) fn encode_strategy_request(
         pieces,
         posts,
         thrown,
+        end,
     })
 }
 

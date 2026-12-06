@@ -1336,6 +1336,64 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
         .contains("error at byte 975: stack is empty: write fault"));
 }
 
+#[test]
+fn strategy_stream_partial_request_ends_by_its_document_end() {
+    // NCBI BLAST+ 2.17.0 (`tblastn` and `psiblast -in_pssm` of a PSSM whose delayed member's number
+    // passes Int4, `-export_search_strategy /dev/full`): the delay buffer's throw unwinds, and
+    // `Close`'s flush of the 420 bytes written posts NCBI's chain at byte 420; the run goes on to
+    // the exception.
+    let doc = vec![b'a'; 420];
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    let mut diag = Vec::new();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    let mut chain = Vec::new();
+    for line in close_failure_posts("tblastn", 420) {
+        post_strategy_error(&mut chain, None, &line).unwrap();
+    }
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        String::from_utf8(chain).unwrap()
+    );
+    assert!(stream.failed());
+    // On the stream that is bad now, `Close`'s write of the bytes fails at once: its write fault
+    // (`InGoodState`), posted, no `StrategyWriteFault`.
+    diag.clear();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 420: stack is empty: write fault\n"
+        )
+    );
+    // `Close`'s write of more bytes than the file's buffer holds reaches the device: its write
+    // fault at the request's length.
+    let long = vec![b'b'; 9000];
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    diag.clear();
+    stream
+        .write_partial(&long, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 9000: stack is empty: write fault\n"
+        )
+    );
+    assert!(stream.failed());
+    // The stream's own throw (`DocumentEnd::Thrown`): the flush's failure is swallowed.
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    diag.clear();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Thrown, &mut diag, None)
+        .unwrap();
+    assert!(diag.is_empty(), "{}", String::from_utf8_lossy(&diag));
+    assert!(stream.failed());
+}
+
 fn full_asn_piece() -> BufferPiece {
     BufferPiece::new(4016, 80)
 }

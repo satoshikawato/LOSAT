@@ -58,7 +58,9 @@ use super::options::OptionInputs;
 use super::writer::{encode_strategy_request, EncodedStrategyRequest, RequestInputs};
 use super::{ArchiveHandle, ArchiveRequest, HandleCarry, OptionsHandle, SearchedContext0};
 use crate::report::diag_log::{Posts, ERROR};
-use crate::report::ostream::{emit_strategy_posts, CoutStrategy, RequestPoint, StrategyStream};
+use crate::report::ostream::{
+    emit_strategy_posts, CoutStrategy, DocumentEnd, RequestPoint, StrategyStream,
+};
 use crate::report::run_files::{
     Opening, RunFileName, RunFiles, SharedOpening, StrategyTarget as Target,
 };
@@ -87,12 +89,13 @@ pub trait StrategySink: Send {
     /// Writes the request `bytes` that NCBI's object stream wrote before it threw (an element
     /// stated as `NULL`, `encoder::NullElement`; or a delay buffer's read that failed), its writes
     /// of its buffer before the throw `pieces` and its `803.7` posts `posts`
-    /// (`ostream::StrategyStream::write_partial`).
+    /// (`ostream::StrategyStream::write_partial`), which the stream ended as `end`.
     fn write_partial(
         &mut self,
         bytes: &[u8],
         pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()>;
@@ -138,6 +141,7 @@ impl StrategySink for NoSink {
         _bytes: &[u8],
         _pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -163,10 +167,11 @@ impl StrategySink for CoutStrategy {
         bytes: &[u8],
         pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        CoutStrategy::write_partial(self, bytes, pieces, posts, diagnostics, archive)
+        CoutStrategy::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
     }
 
     fn attach(&mut self, report: &RequestPoint) {
@@ -195,10 +200,11 @@ impl StrategySink for StrategyStream {
         bytes: &[u8],
         pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        StrategyStream::write_partial(self, bytes, pieces, posts, diagnostics, archive)
+        StrategyStream::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
     }
 
     fn failed(&self) -> bool {
@@ -249,6 +255,7 @@ impl StrategySink for ReceivedFile {
         bytes: &[u8],
         pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -257,7 +264,7 @@ impl StrategySink for ReceivedFile {
             "a write of the strategy file after its run ended"
         );
         match self.0.as_mut() {
-            Some(stream) => stream.write_partial(bytes, pieces, posts, diagnostics, archive),
+            Some(stream) => stream.write_partial(bytes, pieces, posts, end, diagnostics, archive),
             None => Ok(()),
         }
     }
@@ -268,6 +275,24 @@ impl StrategySink for ReceivedFile {
 
     fn failed(&self) -> bool {
         self.0.as_ref().is_some_and(StrategyStream::failed)
+    }
+}
+
+// No NCBI counterpart: the posts of a write of a request that NCBI's stream threw in
+// (`StrategyExport::write_with`), kept for the run's error.
+/// The posts that a sink writes to its diagnostics, each one write: without an archive, each post
+/// of the strategy's streams is one write (`ostream::post_strategy_error`).
+#[derive(Default)]
+struct WrittenPosts(Vec<Vec<u8>>);
+
+impl Write for WrittenPosts {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -355,6 +380,7 @@ impl HeldSink {
                         &encoded.bytes,
                         &encoded.pieces,
                         &encoded.posts,
+                        encoded.end,
                         diagnostics,
                         archive,
                     )?,
@@ -837,29 +863,29 @@ impl StrategyExport {
                 // NCBI's stream threw while it wrote this request (an element stated as `NULL` in a
                 // PSSM query, `encoder::NullElement`; or a delay buffer's read that failed): NCBI's
                 // error ends the run there, after the bytes its stream wrote, so those go to the
-                // sink now, and the request's posts go with the run's error. A write of them that
-                // fails (`StrategyWriteFault`, which NCBI's `CATCH_ALL` swallows: exit status 0)
-                // ends the run as a failed write instead, after the posts made up to it and its
-                // write fault (`cli::NativeError::write_failure_after`, exit status 6; Owner
-                // decision RGCUT-1, 2026-12-04, Q-RGCUT=A); none of the request's posts waits then.
+                // sink now, and the posts of the write (the request's `803.7` posts; an unwound
+                // request's `Close` failure, `ostream::DocumentEnd::Unwound`) go with the run's
+                // error. A write of the stream's that fails (`StrategyWriteFault`, which NCBI's
+                // `CATCH_ALL` swallows: exit status 0) ends the run as a failed write instead,
+                // after the posts made up to it and its write fault
+                // (`cli::NativeError::write_failure_after`, exit status 6; Owner decision RGCUT-1,
+                // 2026-12-04, Q-RGCUT=A); none of the posts waits then.
                 if let Some(thrown) = encoded.thrown.take() {
                     shared.write_held(|at| at < queries.start, &mut std::io::sink(), None)?;
-                    let texts: Vec<Vec<u8>> =
-                        encoded.posts.iter().map(|(_, text)| text.clone()).collect();
                     hook_lock(&shared.held)
                         .requests
                         .push_back((queries.start, HeldRequest::Partial(encoded)));
-                    let mut fault = Vec::new();
-                    return match shared.write_held(|at| at <= queries.start, &mut fault, None) {
+                    let mut written = WrittenPosts::default();
+                    return match shared.write_held(|at| at <= queries.start, &mut written, None) {
                         Ok(()) => {
-                            has_posts |= !texts.is_empty();
-                            for text in texts {
+                            for text in written.0 {
                                 posts.post(ERROR, text);
                             }
                             Err(thrown.into())
                         }
                         Err(error) if crate::report::ostream::is_strategy_write_fault(&error) => {
-                            Err(crate::cli::NativeError::write_failure_after(&fault).into())
+                            Err(crate::cli::NativeError::write_failure_after(&written.0.concat())
+                                .into())
                         }
                         Err(error) => Err(error.into()),
                     };

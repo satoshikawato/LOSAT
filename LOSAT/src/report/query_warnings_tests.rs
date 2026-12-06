@@ -886,7 +886,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         fn write_partial(
             &mut self,
             _bytes: &[u8],
+            _pieces: &[crate::report::serial::encoder::BufferPiece],
             _posts: &[(u64, Vec<u8>)],
+            _end: crate::report::ostream::DocumentEnd,
             _diagnostics: &mut dyn Write,
             _archive: Option<&ArchiveHandle>,
         ) -> io::Result<()> {

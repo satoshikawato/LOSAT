@@ -4015,35 +4015,7 @@ impl StrategyStream {
             if piece.size == 0 {
                 continue;
             }
-            let chunk = &bytes[pos..pos + piece.size];
-            let failed = if self.bad {
-                true
-            } else {
-                let before = self.buffer.held();
-                // The piece's bytes: standard output's buffer on a terminal writes at its newlines.
-                self.buffer.sputn(piece.size, chunk);
-                let kept = self.buffer.held();
-                if kept < before + piece.size {
-                    // The buffer writes what it held and the piece's first bytes, and keeps the
-                    // piece's last `kept` (none for a file's buffer; standard output's keeps what
-                    // passes its last block).
-                    debug_assert!(kept <= chunk.len());
-                    let (out, rest) = chunk.split_at(chunk.len() - kept);
-                    let written = write_device2(&mut *self.device, landed, held, out)
-                        .and_then(|()| self.device.flush());
-                    held.clear();
-                    held.extend_from_slice(rest);
-                    if written.is_err() {
-                        held.clear();
-                        self.buffer.flush();
-                    }
-                    written.is_err()
-                } else {
-                    held.extend_from_slice(chunk);
-                    false
-                }
-            };
-            if failed {
+            if self.write_piece(&bytes[pos..pos + piece.size], held, landed) {
                 let fault = write_fault_post(self.program, bytes, pos + piece.size, piece);
                 return self.fail_write(&fault, diagnostics, archive).map(|()| pos);
             }
@@ -4053,20 +4025,62 @@ impl StrategyStream {
         Ok(pos)
     }
 
+    /// One of NCBI's writes of its object stream's buffer, `chunk`, into the stream's buffer: the
+    /// bytes that the buffer holds after it are `held`, those that reach the device are added to
+    /// `landed`. Returns whether the write failed (any, on a stream already `bad`).
+    fn write_piece(&mut self, chunk: &[u8], held: &mut Vec<u8>, landed: &mut u64) -> bool {
+        if self.bad {
+            return true;
+        }
+        let before = self.buffer.held();
+        // The piece's bytes: standard output's buffer on a terminal writes at its newlines.
+        self.buffer.sputn(chunk.len(), chunk);
+        let kept = self.buffer.held();
+        if kept < before + chunk.len() {
+            // The buffer writes what it held and the piece's first bytes, and keeps the piece's
+            // last `kept` (none for a file's buffer; standard output's keeps what passes its last
+            // block).
+            debug_assert!(kept <= chunk.len());
+            let (out, rest) = chunk.split_at(chunk.len() - kept);
+            let written = write_device2(&mut *self.device, landed, held, out)
+                .and_then(|()| self.device.flush());
+            held.clear();
+            held.extend_from_slice(rest);
+            if written.is_err() {
+                held.clear();
+                self.buffer.flush();
+            }
+            written.is_err()
+        } else {
+            held.extend_from_slice(chunk);
+            false
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:578-605
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-355, :527-531 (`ThrowError1`)
-    /// Writes the request `bytes` that NCBI's object stream wrote before it threw (an element
-    /// stated as `NULL`, `encoder::NullElement`; or a delay buffer's read that failed): its writes
-    /// of its buffer before the throw, `pieces`, with its `803.7` posts `posts`, as a complete
-    /// request's (`write_pieces`: a write that fails posts its write fault and returns
-    /// `StrategyWriteFault`), then the flush of the bytes after them, whose failure is swallowed
-    /// (`ThrowError1`'s flush is inside a handler that catches every exception, and `Close` does
-    /// not flush a stream that is not in a good state).
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-355, :527-531 (`ThrowError1`)
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-918
+    /// Writes the request `bytes` that NCBI's object stream wrote before it threw, ending it as
+    /// `end`: its writes of its buffer before the throw, `pieces`, with its `803.7` posts `posts`,
+    /// as a complete request's (`write_pieces`: a write that fails posts its write fault and
+    /// returns `StrategyWriteFault`), then the bytes after them:
+    /// - `DocumentEnd::Thrown` (an element stated as `NULL`, `encoder::NullElement`): the stream's
+    ///   flush of them, whose failure is swallowed (`ThrowError1`'s flush is inside a handler that
+    ///   catches every exception, and `Close` does not flush a stream that is not in a good
+    ///   state).
+    /// - `DocumentEnd::Unwound` (a delay buffer's read that failed): `Close`'s write of them, one
+    ///   more write of the buffer, whose failure posts its write fault at the request's length
+    ///   (`InGoodState`); then its flush of the stream, whose failure posts NCBI's chain there
+    ///   (`close_failure_posts`, as `write_object`'s; NCBI BLAST+ 2.17.0, `tblastn` and `psiblast
+    ///   -in_pssm` of a PSSM whose delayed member's number passes Int4 with
+    ///   `-export_search_strategy /dev/full`: the chain at byte 420, then the exception, exit
+    ///   status 255). Either is posted and the run goes on to the exception.
     pub fn write_partial(
         &mut self,
         bytes: &[u8],
         pieces: &[crate::report::serial::encoder::BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn std::io::Write,
         archive: StrategyArchive<'_>,
     ) -> std::io::Result<()> {
@@ -4082,8 +4096,21 @@ impl StrategyStream {
             diagnostics,
             archive,
         )?;
+        let unwound = end == DocumentEnd::Unwound;
+        if unwound {
+            let mut walked = pieces.to_vec();
+            if let Some(closing) = end.closing(bytes.len(), &mut walked) {
+                if self.write_piece(&bytes[pos..], &mut held, &mut landed) {
+                    self.bad = true;
+                    let fault =
+                        write_fault_post(self.program, bytes, bytes.len(), &walked[closing]);
+                    return post_strategy_error(diagnostics, archive, &fault);
+                }
+            }
+        } else {
+            held.extend_from_slice(&bytes[pos..]);
+        }
         self.buffer.flush();
-        held.extend_from_slice(&bytes[pos..]);
         if !self.bad
             && !held.is_empty()
             && write_device(&mut *self.device, &mut landed, &held)
@@ -4091,6 +4118,11 @@ impl StrategyStream {
                 .is_err()
         {
             self.bad = true;
+            if unwound {
+                for line in close_failure_posts(self.program, bytes.len()) {
+                    post_strategy_error(diagnostics, archive, &line)?;
+                }
+            }
         }
         Ok(())
     }
@@ -4207,6 +4239,7 @@ impl CoutStrategy {
         bytes: &[u8],
         pieces: &[crate::report::serial::encoder::BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn std::io::Write,
         archive: StrategyArchive<'_>,
     ) -> std::io::Result<()> {
@@ -4219,7 +4252,7 @@ impl CoutStrategy {
                 None => Ok(()),
             },
             CoutObject::Own(stream) => {
-                stream.write_partial(bytes, pieces, posts, diagnostics, archive)
+                stream.write_partial(bytes, pieces, posts, end, diagnostics, archive)
             }
             CoutObject::Unattached => Ok(()),
         }

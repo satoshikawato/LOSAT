@@ -274,6 +274,56 @@ impl SubjectNames {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:156-190,212-243
+    /// The names that XML2 and JSON write for a `Hit` whose Seq-align id (of FASTA form
+    /// `alignment_fasta`) NCBI's scope answers with the Bioseq of the query `query` (a protein
+    /// where `protein`): a Bioseq without Blast-def-lines, so one `HitDescr` of its ids
+    /// (`GetSeqIdList`, which takes the title's first word for an `lcl|Subject_` id alone, and
+    /// `GetSeqIdListString`: a local best id's content, e.g. `Query_1` of a generated id), the
+    /// accession of a best id that is not local, and its generated title (`GenerateDefline`),
+    /// without taxid. Where `GenerateDefline` throws, the `catch`'s `HitDescr` of the Seq-align
+    /// id alone. The caller writes the query's length (`GetBioseqLength`, `sequence::GetLength`
+    /// in the `catch`).
+    pub fn of_found_query(
+        query: crate::report::query_bioseq::QueryRecordRef<'_>,
+        protein: bool,
+        alignment_fasta: Vec<u8>,
+    ) -> Result<Self, Refusal> {
+        let names = match query.believed {
+            Some(ids) => Self::of_believed(ids, query.title, protein)?,
+            None => match names::xml_query_title(query.title, protein)? {
+                Some(title) => SubjectNames {
+                    id: query.local_id.as_bytes().to_vec(),
+                    title,
+                    descriptions: Vec::new(),
+                    defline_thrown: false,
+                    ..Self::of_unknown(Vec::new())
+                },
+                None => return Ok(Self::of_unknown(alignment_fasta)),
+            },
+        };
+        if names.defline_thrown {
+            return Ok(Self::of_unknown(alignment_fasta));
+        }
+        if !names.descriptions.is_empty() {
+            return Ok(names);
+        }
+        // A local best id: no accession (blastxml2_format.cpp:395-401).
+        Ok(SubjectNames {
+            descriptions: vec![HitDescription {
+                id: names.id.clone(),
+                accession: Vec::new(),
+                title: Some(names.title.clone()),
+                taxid: 0,
+                taxonomy: HitTaxonomy::Unnamed,
+            }],
+            defline_thrown: false,
+            accession: Vec::new(),
+            ..names
+        })
+    }
+
     /// The names of the database sequence `oid` with the stored title `title`
     /// (`gnl|BL_ORD_ID|n`, the title as stored: showdefline.cpp:265-303 reads the Blast-def-line's
     /// title).

@@ -753,10 +753,15 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     // `BlastpDatabase::check_held_in` leaves a call's own `Hit`s to them: a `Hit` writes the record
     // that the call's reports write for its subject (`HitLoads::written_holder`), which the answer
     // where NCBI makes the report gives. A kept `Hit`'s answer was checked by `check_held_in`.
-    fn record(&self, hit: &MadeHit<'c>, answer: Option<HitLoad>) -> Result<HeldRecord> {
+    fn record(
+        &self,
+        hit: &MadeHit<'c>,
+        answer: Option<HitLoad>,
+        key: Option<HeldKey>,
+    ) -> Result<HeldRecord> {
         let s_idx = match *hit {
             MadeHit::Call { s_idx, .. } => s_idx,
-            MadeHit::Kept(hit) => return KeptRecords(self.holders).record(hit, answer),
+            MadeHit::Kept(hit) => return KeptRecords(self.holders).record(hit, answer, key),
         };
         let written = match self.subjects {
             XmlSubjects::Database { loads, .. } => loads.written_holder(s_idx),

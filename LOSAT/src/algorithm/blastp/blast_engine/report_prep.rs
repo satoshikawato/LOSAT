@@ -247,36 +247,52 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-    /// Whether the scope of the call's query `at`, whose report's arrival makes the held report,
-    /// finds a query for the Seq-align id of a `Hit` that the calls before handed on (`subject`):
+    /// The query that the scope of the call's query `at`, whose report's arrival makes the held
+    /// report, finds for the Seq-align id of a `Hit` that the calls before handed on (`subject`):
     /// NCBI makes that report in the formatter's scope, which then holds that query's batch alone
     /// (the loop reset it after the query before), and asks it for the `Hit`'s Bioseq. The scope's
     /// one lookup, as the check of line RG item X7 asks it for the call's own subjects
     /// (`query_bioseq::check`): by the `-parse_deflines` ids (`QueryFinds::found`, own and weak
-    /// keys), else by a generated id (`GeneratedQueries::found`).
-    pub(super) fn arrival_finds(
+    /// keys), else by a generated id (`GeneratedQueries::found`); the query is the one that the
+    /// batch's numbered scope finds (`batch_scope`, `found_record`). `None`: no query is found;
+    /// `Some(None)`: several queries of the batch, or none that the numbered scope names.
+    pub(super) fn arrival_found(
         self,
         at: usize,
         subject: &crate::report::db_subject::ParsedSubject,
-    ) -> bool {
-        if let Some(scopes) = self.reports.query_scopes {
-            return scopes.of_query(at).found(subject.reported_keys()).is_some();
-        }
-        self.query_batches
+    ) -> Option<Option<crate::report::query_bioseq::QueryRecordRef<'a>>> {
+        use crate::seqid::relation::Found;
+        let keys = subject.reported_keys();
+        let batch = self
+            .query_batches
             .iter()
-            .find(|batch| batch.searched.contains(&at))
-            .is_some_and(|batch| {
+            .find(|batch| batch.searched.contains(&at));
+        let numbered = match (self.reports.query_scopes, batch) {
+            (Some(scopes), batch) => {
+                scopes.of_query(at).found(keys)?;
+                batch.and_then(|batch| self.batch_scope(&batch.searched, true).found(keys))
+            }
+            (None, Some(batch)) => {
                 let scope = || self.batch_scope(&batch.searched, true);
-                crate::blastinput::query_batch::GeneratedQueries::new(
-                    &scope,
-                    None,
-                    self.prefetch_end(&batch.searched),
+                Some(
+                    crate::blastinput::query_batch::GeneratedQueries::new(
+                        &scope,
+                        None,
+                        self.prefetch_end(&batch.searched),
+                    )
+                    .found(subject)?,
                 )
-                .found(subject)
-                .is_some()
-            })
+            }
+            (None, None) => return None,
+        };
+        Some(match (numbered, batch) {
+            (Some(Found::Query { item, .. }), Some(batch)) => {
+                self.found_record(&batch.searched, item)
+            }
+            _ => None,
+        })
     }
 }
 
@@ -946,6 +962,7 @@ pub(super) fn prefetch_reported_subjects(
         held_in: held_carry
             .map(|carries| carries.take_held_hits(held_of).hits)
             .unwrap_or_default(),
+        held_found: Default::default(),
     };
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
@@ -968,6 +985,8 @@ pub(super) fn prefetch_reported_subjects(
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
+    let arrival = arrival_finds(prep, &call_reads, reported_lists.len());
+    call_reads.held_found = arrival.iter().map(|find| (find.at, find.place)).collect();
     let (hit_loads, walk) = call_hit_loads(
         prep,
         reported_lists,
@@ -977,7 +996,7 @@ pub(super) fn prefetch_reported_subjects(
     // A `Hit` that the calls before handed on and whose load here gives another record than the
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`MadeForms`).
-    let made_records = held_made_records(prep, (&call_reads, &hit_loads), held_of)?;
+    let made_records = held_made_records(prep, (&call_reads, &hit_loads, &arrival), held_of)?;
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -1006,7 +1025,7 @@ pub(super) fn prefetch_reported_subjects(
                 .report_read(made.at, ranges.batch_base())
                 .batch
         });
-        held_arrivals.push(database.held_arrival(made, &hits, batch)?);
+        held_arrivals.push(database.held_arrival(made, &hits, batch, &call_reads.held_found)?);
         Ok(())
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
@@ -1725,15 +1744,46 @@ pub(super) fn prefetch_reported_subjects(
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+/// The `Hit`s that the calls before handed on (`CallReads::held_in`) whose Seq-align id the scope
+/// of the call's query whose report's arrival makes their held report (`CallReads::held_arrival`)
+/// finds as a query (`BatchScopes::arrival_found`, the one lookup): the walk leaves them out of
+/// its loads (`CallReads::held_found`), and the check writes that query's record for them
+/// (`database::HeldMaking::arrival`). None where the call has no database or makes no such report.
+fn arrival_finds<'p>(
+    prep: &'p ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    reports: usize,
+) -> Vec<database::ArrivalFind<'p>> {
+    let Some(at) = call_reads
+        .held_arrival(reports)
+        .filter(|_| prep.database.is_some())
+    else {
+        return Vec::new();
+    };
+    let scopes = prep.batch_scopes();
+    call_reads
+        .held_in
+        .iter()
+        .enumerate()
+        .filter_map(|(place, hit)| {
+            let query = scopes.arrival_found(at, hit.subject.as_deref()?)?;
+            Some(database::ArrivalFind { at, place, query })
+        })
+        .collect()
+}
+
 /// The records that the loads of the `Hit`s that the calls before handed on give where the call
-/// makes their report, where they differ from the ones that the calls of their reports wrote
+/// makes their report, where they differ from the ones that the calls of their reports wrote, and
+/// those of the queries that the scope there finds for them (`arrival`, `arrival_finds`)
 /// (`BlastpDatabase::check_held_in`, which refuses what LOSAT does not write as NCBI does), for
 /// the writer (`held_report::MadeForms`); none where the call has no such `Hit`s.
 fn held_made_records(
     prep: &ReportPrep<'_, '_>,
-    (call_reads, hit_loads): (
+    (call_reads, hit_loads, arrival): (
         &crate::report::db_subject::CallReads,
         &crate::report::db_subject::HitLoads,
+        &[database::ArrivalFind<'_>],
     ),
     held_of: crate::algorithm::blastp::held_report::HeldOf,
 ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
@@ -1753,10 +1803,6 @@ fn held_made_records(
         (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
     let (reads, words, tables) = subject_reads(format_plans);
     let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
-    let scopes = prep.batch_scopes();
-    let arrival = |at: usize, subject: &crate::report::db_subject::ParsedSubject| {
-        scopes.arrival_finds(at, subject)
-    };
     let making = database::HeldMaking {
         reads,
         words,
@@ -1766,7 +1812,7 @@ fn held_made_records(
             .as_ref()
             .map(|titles| titles.seen())
             .unwrap_or_default(),
-        arrival: &arrival,
+        arrival,
     };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
 }

@@ -245,12 +245,15 @@ impl HeldCarries {
 }
 
 /// The record that a held report's `Hit` writes where NCBI makes the report: the subject's own,
-/// or a holder's, another sequence whose Bioseq the `Hit`'s load gave and whose record LOSAT
-/// writes (`ShownInstead::written`: the holder and its line).
+/// a holder's, another sequence whose Bioseq the `Hit`'s load gave and whose record LOSAT
+/// writes (`ShownInstead::written`: the holder and its line), or that of the query that the
+/// scope where the report is made finds for the `Hit`'s Seq-align id (`Found`: nothing of the
+/// database sequence is loaded there, `CallReads::held_found`; [`MadeRecord::of_found`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeldRecord {
     Own,
     Holder(DbSequence, usize),
+    Found,
 }
 
 impl HeldRecord {
@@ -325,6 +328,10 @@ pub(crate) struct HeldForm {
 /// What makes the form of a held report's `Hit` whose answer where NCBI makes the report gives
 /// another record than the call that found it wrote ([`HeldForm`]), built where the database is.
 pub(crate) trait MadeHolders {
+    /// Whether the scope where the report is made answers the `Hit` at `key` of the walk that
+    /// made it with a query (`HeldRecord::Found`).
+    fn found(&self, key: HeldKey) -> bool;
+
     /// The form of `hit` of the kept `Search` `search` with the record `record`, the `Hit` at
     /// `key` of the walk that made the report (`HeldMade::hits`).
     fn form(
@@ -341,6 +348,10 @@ pub(crate) trait MadeHolders {
 pub(crate) struct NoForms;
 
 impl MadeHolders for NoForms {
+    fn found(&self, _: HeldKey) -> bool {
+        false
+    }
+
     fn form(
         &self,
         _: &HeldSearch,
@@ -368,11 +379,57 @@ pub(crate) struct MadeRecord {
     pub len: i32,
 }
 
+impl MadeRecord {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+    /// The record of the `Hit` at place `place` of those that the calls before handed on, whose
+    /// Seq-align id (of FASTA form `alignment_fasta`) the scope where its report is made finds as
+    /// the query `query` (`None`: as several queries): that query's names
+    /// (`SubjectNames::of_found_query`) and length. Where the scope finds several queries, NCBI
+    /// takes the better weak match or throws its conflict of TSEs, which LOSAT does not tell
+    /// apart: the `Err` is the end of LOSAT's refusal of the `Hit`'s database sequence.
+    pub(crate) fn of_found(
+        place: usize,
+        query: Option<crate::report::query_bioseq::QueryRecordRef<'_>>,
+        alignment_fasta: Vec<u8>,
+    ) -> Result<Self, String> {
+        let Some(query) = query else {
+            return Err("has a Seq-align id that the scope of the query whose report arrives \
+                        where NCBI BLAST+ makes the held XML2 or JSON report (outfmt 13 to 16) \
+                        finds as several queries of its batch: NCBI BLAST+ 2.17.0 then writes \
+                        the record of one of them or stops, which LOSAT does not tell apart"
+                .to_string());
+        };
+        let names = SubjectNames::of_found_query(query, true, alignment_fasta).map_err(|refusal| {
+            format!(
+                "is found as a query whose title has {} where NCBI BLAST+ makes the held XML2 \
+                 or JSON report (outfmt 13 to 16)",
+                refusal.describe()
+            )
+        })?;
+        Ok(MadeRecord {
+            place,
+            record: HeldRecord::Found,
+            names,
+            len: i32::try_from(query.length).map_err(|error| error.to_string())?,
+        })
+    }
+}
+
 /// The [`MadeHolders`] of a call: the records that its walk gives the `Hit`s that the calls before
 /// handed on where it made their report (`MadeRecord`, by place).
 pub(crate) struct MadeForms<'r>(pub &'r [MadeRecord]);
 
 impl MadeHolders for MadeForms<'_> {
+    fn found(&self, key: HeldKey) -> bool {
+        let HeldKey::Carried(place) = key else {
+            return false;
+        };
+        self.0
+            .iter()
+            .any(|made| made.place == place && made.record == HeldRecord::Found)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
     // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
     // identities and positives again on the record's letters: LOSAT does not write that form.
@@ -434,7 +491,15 @@ impl HeldRecords for KeptRecords<'_> {
     // A `Hit` without an answer writes the record of the call that found it: a run whose formats
     // refuse a lookup that throws loads nothing (`HitLoads::held_unordered`), and a failed
     // report's `Hit`s past the throw load nothing.
-    fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
+    fn record(
+        &self,
+        hit: &HeldSearchHit,
+        answer: Option<HitLoad>,
+        key: Option<HeldKey>,
+    ) -> Result<HeldRecord> {
+        if key.is_some_and(|key| self.0.found(key)) {
+            return Ok(HeldRecord::Found);
+        }
         if answer.is_none() {
             return Ok(hit.record);
         }
@@ -494,10 +559,17 @@ pub(crate) trait HeldRecords {
         HeldOf::Db
     }
 
-    /// The record that `hit` writes where NCBI makes the report, whose load there gave `answer`
-    /// (`HeldMade::answers`; `None` past the answers): [`HeldRecord::of`] for a `Hit` that an
+    /// The record that `hit` writes where NCBI makes the report, the `Hit` at `key` of the walk
+    /// that made it (`None`: no walk answered it there), whose load there gave `answer`
+    /// (`HeldMade::answers`; `None` past the answers): the found query's where the scope there
+    /// finds one for it (`MadeHolders::found`), else [`HeldRecord::of`] for a `Hit` that an
     /// earlier call found, or LOSAT's refusal (the words of `ParsedSubject::fetched`).
-    fn record(&self, hit: &Self::Hit, answer: Option<HitLoad>) -> Result<HeldRecord>;
+    fn record(
+        &self,
+        hit: &Self::Hit,
+        answer: Option<HitLoad>,
+        key: Option<HeldKey>,
+    ) -> Result<HeldRecord>;
 
     /// The form of `hit` of `search` with the record `record` where it is not the one that `hit`
     /// keeps ([`HeldForm`], `MadeHolders::form`), the `Hit` at `key` of the walk that made the
@@ -579,7 +651,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
                     true => (answers.next(), keys.next()),
                     false => (None, None),
                 };
-                let record = records.record(hit, answer)?;
+                let record = records.record(hit, answer, key)?;
                 let form = records.form(search, hit, record, key)?;
                 let (kept, rows) = records.hit(hit, record)?;
                 let written = form

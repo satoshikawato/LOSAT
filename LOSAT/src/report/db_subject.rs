@@ -8714,6 +8714,10 @@ pub struct CallReads {
     pub domain: std::collections::HashSet<usize>,
     pub held: bool,
     pub held_in: Vec<HeldHit>,
+    /// The `Hit`s of `held_in` (arrival report, place) whose Seq-align id the scope of the query
+    /// whose report's arrival makes their held report finds as a query: NCBI loads nothing of
+    /// them there and writes that query's record ([`CallReads::held_found`]).
+    pub held_found: std::collections::HashSet<(usize, usize)>,
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
@@ -8906,6 +8910,22 @@ impl CallReads {
     /// ([`CallReads::found`]): the walk leaves it out of its loads.
     fn found(&self, report: usize, key: usize) -> bool {
         !self.found.is_empty() && self.found.contains(&(report, key))
+    }
+
+    /// The report of the `reports` given whose arrival makes the held report of the `Hit`s that
+    /// the calls before handed on (`held_in`): the first whose arrival makes a held report
+    /// ([`CallReads::arrival_makes_held`]); `None` where none does (its epilog or a later call
+    /// makes it).
+    pub fn held_arrival(&self, reports: usize) -> Option<usize> {
+        (0..reports).find(|&report| self.arrival_makes_held(report))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+    /// Whether the scope of the arrival of report `at`, which makes the held report, finds a
+    /// query for the `Hit` at `place` of those that the calls before handed on
+    /// ([`CallReads::held_found`]): the walk leaves it out of its loads.
+    fn held_found(&self, at: usize, place: usize) -> bool {
+        !self.held_found.is_empty() && self.held_found.contains(&(at, place))
     }
 }
 
@@ -9774,6 +9794,14 @@ impl HitLoads {
             }
             let subject = match hit {
                 HeldKey::Key(key) => parsed(key),
+                // The scope of the arrival gives a query for the id: no load, nothing held,
+                // nothing thrown (`CallReads::held_found`).
+                HeldKey::Carried(carried) if call.held_found(at, carried) => {
+                    answers.push(HitLoad::Unread);
+                    self.carried[carried] = HitLoad::Unread;
+                    loaded.extend(keys);
+                    continue;
+                }
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
             let (Some(run), Some(subject)) = (run, subject) else {

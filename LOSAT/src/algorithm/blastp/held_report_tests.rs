@@ -173,7 +173,12 @@ impl HeldRecords for Records {
         (search.xml_query(), &search.hits)
     }
 
-    fn record(&self, hit: &HeldSearchHit, answer: Option<HitLoad>) -> Result<HeldRecord> {
+    fn record(
+        &self,
+        hit: &HeldSearchHit,
+        answer: Option<HitLoad>,
+        _: Option<HeldKey>,
+    ) -> Result<HeldRecord> {
         hit.record(answer, |reason| {
             anyhow::anyhow!("database sequence {} {reason}", hit.ordinal)
         })
@@ -189,7 +194,9 @@ impl HeldRecords for Records {
             HeldRecord::Holder(holder, 0) if holder == DbSequence::of_unrestricted(0) => {
                 (Self::holder_hit(), &self.holder[..])
             }
-            HeldRecord::Holder(..) => bail!("no other holder in the test's database"),
+            HeldRecord::Holder(..) | HeldRecord::Found => {
+                bail!("no other holder in the test's database")
+            }
         })
     }
 

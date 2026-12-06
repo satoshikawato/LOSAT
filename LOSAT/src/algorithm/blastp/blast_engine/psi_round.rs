@@ -2592,7 +2592,7 @@ fn write_round_epilogs(
                             crate::report::db_subject::HeldKey::Key(_) => None,
                         })
                         .collect();
-                    Some(database.held_arrival(made, &hits, None)?)
+                    Some(database.held_arrival(made, &hits, None, &Default::default())?)
                 }
                 None => None,
             };

@@ -224,20 +224,27 @@ impl BlastpDatabase {
         made: &crate::report::db_subject::HeldMade,
         hits: &[crate::report::db_subject::HeldHit],
         batch: Option<usize>,
+        held_found: &std::collections::HashSet<(usize, usize)>,
     ) -> Result<crate::report::blast_xml2::HeldArrival> {
         let made_hits = &hits[..made
             .thrown
             .map_or(hits.len(), |thrown| thrown + 1)
             .min(hits.len())];
+        // A carried `Hit` that the arrival's scope finds as a query loads nothing
+        // (`CallReads::held_found`); a call's own `Hit` that its scope finds is LOSAT's refusal
+        // before the search (`refuse_held_xml2_reports`).
+        let found = |place: usize| {
+            matches!(made.hits.get(place), Some(&crate::report::db_subject::HeldKey::Carried(carried))
+                if held_found.contains(&(made.at, carried)))
+        };
         let reads = shared::subject_read_texts(
             &self.db,
             &self.taxdb,
             made_hits
                 .iter()
                 .enumerate()
+                .filter(|&(place, _)| !found(place))
                 .map(|(place, hit)| (place as u32, hit.ordinal, hit.subject.as_deref())),
-            // A `Hit` that the scope finds as a query is LOSAT's refusal before the search
-            // (`refuse_held_xml2_reports`): every held `Hit` loads its subject.
             (shared::RowLookups::Taxids, &shared::nothing_found),
             self.program,
         )?;
@@ -249,9 +256,13 @@ impl BlastpDatabase {
             self.taxdb.note_loaded_with(
                 batch,
                 || {
-                    loaded.iter().map(|hit| {
-                        shared::PrefetchSubject::unflipped(hit.ordinal, hit.subject.as_deref())
-                    })
+                    loaded
+                        .iter()
+                        .enumerate()
+                        .filter(|&(place, _)| !found(place))
+                        .map(|(_, hit)| {
+                            shared::PrefetchSubject::unflipped(hit.ordinal, hit.subject.as_deref())
+                        })
                 },
                 (&[], None),
             );
@@ -295,7 +306,7 @@ impl BlastpDatabase {
         others_made: Option<&str>,
         making: Option<&HeldMaking<'_>>,
     ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
-        use crate::algorithm::blastp::held_report::HeldRecord;
+        use crate::algorithm::blastp::held_report::{HeldRecord, MadeRecord};
         use crate::report::db_subject::HeldHitCheck;
         let holders = making.map(|making| {
             shared::ShownHolders::new(
@@ -318,9 +329,6 @@ impl BlastpDatabase {
                      this is not supported by LOSAT's {program}"
                 );
             }
-            if let Some(making) = making {
-                self.refuse_arrival_finds(held_in, made, making)?;
-            }
             let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];
             for &key in loaded {
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {
@@ -334,6 +342,23 @@ impl BlastpDatabase {
                 let refused = |reason: &str| {
                     shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
                 };
+                // The scope of the arrival finds a query for the `Hit`'s Seq-align id: nothing of
+                // the database sequence is loaded (`CallReads::held_found`), and the report
+                // writes the query's record.
+                let found = making.and_then(|making| {
+                    making
+                        .arrival
+                        .iter()
+                        .find(|find| find.at == made.at && find.place == place)
+                });
+                if let Some(find) = found {
+                    let record = MadeRecord::of_found(place, find.query, subject.alignment_fasta())
+                        .map_err(|reason| refused(&reason))?;
+                    if made.thrown.is_none() {
+                        records.push(record);
+                    }
+                    continue;
+                }
                 match hit.check_load(load, made.thrown.is_some()) {
                     HeldHitCheck::Nothing => {}
                     HeldHitCheck::Texts => shared::check_prefetched_parsed(
@@ -368,44 +393,6 @@ impl BlastpDatabase {
         Ok(records)
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-    /// Refuses a `Hit` that the calls before handed on whose Seq-align id the scope of the query
-    /// whose report's arrival makes the held report (`made.at`) finds as a query (`making.arrival`):
-    /// NCBI's scope then answers it with that query, so that NCBI loads nothing of the database
-    /// sequence and writes the query's record for the `Hit`, where LOSAT's walk loads it and its
-    /// report writes the record that the call that found it wrote. Asked of the `Hit`s up to the one
-    /// whose load throws in LOSAT's walk (NCBI's scope answers before any data loader is asked).
-    fn refuse_arrival_finds(
-        &self,
-        held_in: &[crate::report::db_subject::HeldHit],
-        made: &crate::report::db_subject::HeldMade,
-        making: &HeldMaking<'_>,
-    ) -> Result<()> {
-        let asked = made.thrown.map_or(made.hits.len(), |thrown| thrown + 1);
-        for &key in made.hits.iter().take(asked) {
-            let crate::report::db_subject::HeldKey::Carried(place) = key else {
-                continue;
-            };
-            let hit = &held_in[place];
-            if hit
-                .subject
-                .as_deref()
-                .is_some_and(|subject| (making.arrival)(made.at, subject))
-            {
-                return Err(shared::parsed_refusal(
-                    self.oid_map().oid(hit.ordinal),
-                    "has a Seq-align id that the scope of the query whose report arrives where \
-                     NCBI BLAST+ makes the held XML2 or JSON report (outfmt 13 to 16) finds as a \
-                     query: NCBI BLAST+ 2.17.0 then loads nothing of the database sequence and \
-                     writes that query's record for its Hit",
-                    self.program,
-                ));
-            }
-        }
-        Ok(())
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
     /// The record that the load of the `Hit` at place `place` of those that the calls before handed
@@ -437,6 +424,9 @@ impl BlastpDatabase {
         let finds = making.seen.scope_finds([at], ordinal);
         let shown = match record {
             HeldRecord::Own => None,
+            HeldRecord::Found => anyhow::bail!(
+                "LOSAT internal error: a found query's record is made from a database sequence's load"
+            ),
             HeldRecord::Holder(holder, line) => {
                 let shown = holders.shown_holder(
                     (
@@ -2452,16 +2442,28 @@ enum LoaderShown {
 /// (`ListedTitles::check_parsed_reports`): what the formats that read a Bioseq write of it
 /// (`reads`), the ids that a table prints (`words`), what the tables read of a holder (`tables`),
 /// the call's reports as line RG item X7 sorts them (`writers`), the query Bioseqs that the
-/// scopes of the call's queries find (`seen`, `ListedTitles::seen`), and whether the scope of the
-/// call's query whose report's arrival makes the held report finds a query for a carried `Hit`'s
-/// subject (`arrival`, `report_prep::BatchScopes::arrival_finds`).
+/// scopes of the call's queries find (`seen`, `ListedTitles::seen`), and the carried `Hit`s for
+/// which the scope of the call's query whose report's arrival makes the held report finds a query
+/// (`arrival`, `report_prep::arrival_finds`).
 pub(super) struct HeldMaking<'m> {
     pub(super) reads: crate::report::db_subject::BioseqReads,
     pub(super) words: crate::report::tabular::PrintedIds,
     pub(super) tables: shared::HolderTables,
     pub(super) writers: &'m crate::report::query_bioseq::FoundWriters<'m>,
     pub(super) seen: crate::report::query_bioseq::FoundFrom<'m>,
-    pub(super) arrival: &'m dyn Fn(usize, &crate::report::db_subject::ParsedSubject) -> bool,
+    pub(super) arrival: &'m [ArrivalFind<'m>],
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
+/// A `Hit` that the calls before handed on (at `place` of `CallReads::held_in`) whose Seq-align id
+/// the scope of the call's query whose report's arrival (`at`) makes its held report finds as a
+/// query (`report_prep::BatchScopes::arrival_found`, the one lookup): that query's record
+/// (`None`: several queries of the batch, which LOSAT refuses, `MadeRecord::of_found`).
+#[derive(Clone, Copy)]
+pub(super) struct ArrivalFind<'m> {
+    pub(super) at: usize,
+    pub(super) place: usize,
+    pub(super) query: Option<crate::report::query_bioseq::QueryRecordRef<'m>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414

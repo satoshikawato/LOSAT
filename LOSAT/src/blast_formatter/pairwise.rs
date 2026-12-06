@@ -2281,8 +2281,12 @@ fn validate_object_hits<'r>(
             // or a subject's): NCBI's `CAlnMix` identifies each row by its Seq-id, while LOSAT's
             // translated sections read every HSP on the block query's row (`*_section_hsps`,
             // `refuse_anchored_aborts`). Only a made-up archive has one: NCBI BLAST+'s searches
-            // write the block's own location id (line RG-KB item X7-3 PR-D review D1 LOW-1; a
-            // made-up input refused, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+            // write the block's own location id, and the cut of the results per query
+            // (`Results::alignment_sets`) keeps in a block only query ids that `CSeq_id::Compare`
+            // finds equal to its first, as is the location's id: an id without version and
+            // another version of it (blast_formatter row kbd4c_tn_mix_1, where NCBI's alignment
+            // merge throws; line RG-KB item X7-3 PR-D review D1 LOW-1; a made-up input refused,
+            // line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
             if translated.is_some() && pq.hsp_queries.iter().any(|&query| query != SeqKey::Query) {
                 return Err(refused(
                     "a blastx, tblastn or tblastx Seq-align in the query-anchored output formats \

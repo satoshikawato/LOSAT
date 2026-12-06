@@ -1,0 +1,66 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= kcd8 q disp pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb7 kc12c disp better                                                426     1e-156
+
+
+
+kcd8  1    EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN  60
+kcb7  1    ............................................................  180
+
+kcd8  61   EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG  120
+kcb7  181  ............................................................  360
+
+kcd8  121  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+kcb7  361  ............................................................  540
+
+kcd8  181  RHGWLSTWENRHYYHAHEQQEYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGN  240
+kcb7  541  ....................                                          600
+kcd8  1                        ........................................  120
+
+kcd8  241  ESNQNCKNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQ  300
+kcd8  121  ............................................................  300
+
+kcd8  301  DNADMACDQKENTPFIQRFV  320
+kcd8  301  ....................  360
+
+
+Lambda      K        H        a         alpha
+   0.322    0.134    0.467    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

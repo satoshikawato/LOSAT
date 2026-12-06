@@ -1,0 +1,68 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= NM_912002.1 q own_ref pos2
+
+Length=241
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb1 kc12c own_ref better                                             155     5e-51
+NM_912002.1 q own_ref pos2                                            110     1e-34
+
+
+
+NM_912002.1  1    YMKCTWHCNMHKNKTWVDYTKAYNKYRHVMVVWMTGVRCSWVTTVGRADVHTHSSRDMAG  60
+kcb1         1    ............F.............................I..........E.QSAQ.  237
+                         \    \         \ \        \     \   \             \  
+                         |    |         | |        |     |   |             |  
+                         L INPP         P Q       LP     I FTE        ERDQMI
+
+NM_912002.1  61   RAHHWRYAWKYDCRRGTSCSYYDGCMDWMTWWYTNTDKWNTGCCKSTDWRDMHKWTNKDT  120
+kcb1         238  .P....LE........SPLP........TQ..............................  480
+                    \     \     \ \     \     \     \    \  \       \         
+                    |     |     | |     |     |     |    |  |       |         
+                  QAE   YAL     L ITSPC PQ   EM     I    F LP       E
+
+NM_912002.1  121  HCTSKKMCGRRTKGDMRAWCRTDCAGRM  148
+kcb1         481  .....................E.....L  591
+                   \     \   \     \ \ \      
+                   |     |   |     | | |      
+                   E     L   Q     F PL|
+                                       |      
+                                     FFT
+
+
+Lambda      K        H        a         alpha
+   0.326    0.132    0.525    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 482400
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

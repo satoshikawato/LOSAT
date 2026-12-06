@@ -2974,6 +2974,9 @@ impl ScopeWalk {
     /// before): where it is another batch, NCBI's formatter emptied the scope at the end of that
     /// one (`ResetScopeHistory`), but where the run keeps one scope.
     pub fn enter(&mut self, batch: Option<usize>) {
+        if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+            eprintln!("DBG enter {:?} from {:?} keeps={} other={} in_record={}", batch, self.batch, self.keeps_scope, self.other.is_some(), self.in_record);
+        }
         if let Some(other) = &mut self.other {
             other.enter(batch);
         }
@@ -3347,6 +3350,9 @@ impl ScopeWalk {
     /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
     /// ([`ScopeWalk::held_blob`]).
     fn loader(&mut self, subject: &ParsedSubject, handle: Option<HandleKey>) -> Option<Resolved> {
+        if std::env::var_os("LOSAT_DBG_HELD").is_some() {
+            eprintln!("DBG   loader held={:?} unrecorded={} looked_up={:?} before.batch={:?} before.blobs={} scope_holders={:?}", handle.map(|h| self.ids.held(h)), self.before.unrecorded, self.looked_up(subject), self.before.batch, self.before.blobs, self.scope.first_of(&self.scope.holders(&subject.id_keys(), true)));
+        }
         if let Some(handle) = handle {
             let registrant = match self.ids.held(handle) {
                 Held::Present(registrant) => Some(registrant),

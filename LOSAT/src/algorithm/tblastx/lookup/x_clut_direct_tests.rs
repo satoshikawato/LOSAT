@@ -800,8 +800,7 @@ fn x_resident_pages(ptr: *const u32, bytes: usize) -> usize {
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). The partition's backward read of a
 // record that is one mapped block (`XRecord::pop_back_with::<false>`) returns the pages it has read
 // (`x_release_pages`), so that the record left and the hits written hold one append each; the
-// entries not read yet stay as they were, and a block cut from a record (`x_split_block_tail`)
-// keeps no pages of the tail it gave away.
+// entries not read yet stay as they were.
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn the_partition_returns_the_pages_of_a_record_it_has_read() {
@@ -819,16 +818,10 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
     }
     assert_eq!(record.full.len(), 0, "one block");
     assert!(resident(&record, 0, entries) >= entries / page_entries - 1);
-    // A cut at 3/4 of the block: the tail is copied out, its pages here are returned.
-    let cut = entries * 3 / 4;
-    let mut tail = record.split_at_len(cut);
-    assert_eq!(tail.len(), entries - cut);
-    assert!(resident(&record, cut + 2 * page_entries, entries) <= 1);
-    assert!(resident(&record, 0, cut) >= cut / page_entries - 1);
     // The read from the back: after a read of `n` entries, the pages of the read ones are gone once
     // `X_MAPPED_FROM` bytes of them are, and every entry not read yet is as written.
     let mut read = Vec::new();
-    let mut left = cut;
+    let mut left = entries;
     while left > 0 {
         let n = 50_000.min(left);
         record.pop_back_with::<false>(n, |entry| read.push(entry));
@@ -837,54 +830,13 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
         // Every page that lies whole above the last release point plus a granule is returned.
         let kept = left + granule + 2 * page_entries;
         assert!(
-            resident(&record, kept.min(cut), cut) <= 1,
+            resident(&record, kept.min(entries), entries) <= 1,
             "{left} entries left: pages of read entries still resident"
         );
         assert!(record.last.iter().copied().eq(0..left as u32));
     }
     read.reverse();
-    assert!(read.iter().copied().eq(0..cut as u32));
-    // The tail's own entries are intact.
-    let mut tail_read = Vec::new();
-    let tail_len = tail.len();
-    tail.pop_back_with::<false>(tail_len, |entry| tail_read.push(entry));
-    tail_read.reverse();
-    assert!(tail_read.iter().copied().eq(cut as u32..entries as u32));
-}
-
-// No NCBI counterpart: memory only (line RG item X-bxmem-r). A tail cut from a record block
-// (`x_split_block_tail`) takes a whole block only where glibc maps one (`x_mapped_record_entries`
-// is not 0); elsewhere (wasm32, macOS, Windows, musl) a tail of 64 KiB or more takes its own
-// length, as a smaller tail does everywhere. The rule (`x_tail_capacity`) is checked for both
-// kinds of target on every target, and the record's own split on this one.
-#[test]
-fn a_carried_tail_takes_a_whole_block_only_where_glibc_maps_one() {
-    let mapped = X_MAPPED_BYTES / std::mem::size_of::<u32>();
-    let big = 64 * 1024 / std::mem::size_of::<u32>();
-    for (tail_len, block, mapped, want) in [
-        (big, X_RECORD_BLOCK, mapped, X_RECORD_BLOCK),
-        (big, X_RECORD_BLOCK, 0, big),
-        (big - 1, X_RECORD_BLOCK, mapped, big - 1),
-        (big, 16, mapped, big),
-        (big, 16, 0, big),
-    ] {
-        assert_eq!(
-            x_tail_capacity(tail_len, block, mapped),
-            want,
-            "tail {tail_len}, block {block}, mapped {mapped}"
-        );
-    }
-    let mut block = x_record_block(big + 8);
-    block.extend(0..(big + 8) as u32);
-    let tail = x_split_block_tail::<X_RECORD_BLOCK>(&mut block, 8);
-    assert!(tail.iter().copied().eq(8..(big + 8) as u32));
-    assert_eq!(block.len(), 8);
-    assert_eq!(
-        tail.capacity() >= X_RECORD_BLOCK,
-        x_mapped_record_entries() != 0,
-        "capacity {}",
-        tail.capacity()
-    );
+    assert!(read.iter().copied().eq(0..entries as u32));
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is
@@ -924,13 +876,6 @@ fn a_mapped_record_block_takes_no_huge_pages() {
         flags_at(first).iter().any(|flag| flag == "nh"),
         "first block"
     );
-    // A block cut from a record (`x_split_block_tail`) is one too.
-    for index in 0..(1 << 17) {
-        record.one(index);
-    }
-    let tail = record.split_at_len(1);
-    let cut = tail.last.as_ptr() as usize + (1 << 20);
-    assert!(flags_at(cut).iter().any(|flag| flag == "nh"), "cut block");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768 (module header,

@@ -2612,6 +2612,13 @@ Rebuilding less:
   ahead at any thread count. Before case 3a the next block's table was built ahead with either setting
   (`x_flat_ahead`, the count-and-fill builder); case 3a removed that build, so with more than one thread and two
   or more blocks `=0` is not the run before it: compare against a build from before case 3a there.
+  With `LOSAT_X_STATS`, on, each block that a build closes prints `[X_STATS] BPCLUTBLOCK capped_fits=<m>
+  carried_in=<i> records=<r> entries=<e> max_entries=<x> carried=<c>`: `capped_fits`, its batches past the
+  count's bound that fit in the room left (each records into worker records of its own, so a block makes at most
+  parts x (1 + m) worker records besides those it carries out); `carried_in`, the worker records carried in from
+  the block before; `records`, the worker records its partition reads (the carried-in ones included, so the block
+  made r - i + c), with `entries` entries (4 bytes each), the largest record `max_entries`; `carried`, the worker
+  records it carries to the next block (their entries stay where they were written).
   In the strict set from its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family

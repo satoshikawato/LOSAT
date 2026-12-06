@@ -1890,8 +1890,7 @@ const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 /// `buffer` is a block glibc maps (`x_is_mapped`); their entries are never read again. glibc frees
 /// a mapped block only whole, and a record's first block (up to `X_MAPPED_BYTES`) is the whole record
 /// of a worker at the sizes of most builds, so without this the partition holds its record and the
-/// hits it writes from it at once (two appends of 4 bytes each, not one), and a block cut from a record
-/// (`x_split_block_tail`) keeps the pages of the tail that was copied out. Elsewhere (another allocator,
+/// hits it writes from it at once (two appends of 4 bytes each, not one). Elsewhere (another allocator,
 /// a block in an arena) nothing is returned. Returns the entries from which the pages are returned.
 fn x_release_pages<T>(buffer: &Vec<T>, from: usize, to: usize) -> usize {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -1971,45 +1970,6 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     {
         let _ = buffer;
     }
-}
-
-// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// The capacity of a tail of `tail_len` entries cut from a record block of `block` entries
-/// (`x_split_block_tail`), where glibc maps blocks of `mapped` entries (`x_mapped_record_entries`, 0
-/// with another allocator): a tail below 64 KiB stays in the small heap (below glibc's initial
-/// mmap threshold of 128 KiB); a larger one takes a whole block where glibc maps one, so that its
-/// free unmaps it and moves no threshold, and its own length elsewhere (wasm32's memory, which
-/// never shrinks, and other allocators, which return large blocks on their own).
-const fn x_tail_capacity(tail_len: usize, block: usize, mapped: usize) -> usize {
-    if tail_len.saturating_mul(std::mem::size_of::<u32>()) >= 64 * 1024
-        && mapped != 0
-        && block >= mapped
-    {
-        if block > tail_len {
-            block
-        } else {
-            tail_len
-        }
-    } else {
-        tail_len
-    }
-}
-
-// No NCBI counterpart: splits `block[at..]` into a new `Vec<u32>` (of `x_tail_capacity`) without
-// poisoning glibc's dynamic `mmap` threshold, so that freeing it never traps memory in Rayon
-// worker arenas.
-fn x_split_block_tail<const BLOCK: usize>(block: &mut Vec<u32>, at: usize) -> Vec<u32> {
-    let tail_len = block.len() - at;
-    if tail_len == 0 {
-        return Vec::new();
-    }
-    let cap = x_tail_capacity(tail_len, BLOCK, x_mapped_record_entries());
-    let mut tail = x_record_block(cap);
-    tail.extend_from_slice(&block[at..]);
-    block.truncate(at);
-    // The tail now lives in `tail`: the pages that only it used are not kept twice.
-    x_release_pages(block, at, usize::MAX);
-    tail
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
@@ -2106,70 +2066,6 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             .chain(std::iter::once(self.last.as_slice()))
     }
 
-    // No NCBI counterpart: splits a worker's recorded appends at `keep_len` when closing a block
-    // inside Pass 1 (`x_clut_block.rs`), moving whole suffix blocks without copying and keeping
-    // any copied tail >= 64 KiB in a full `BLOCK`-sized allocation so freeing it never raises
-    // glibc's dynamic `mmap` threshold into Rayon worker arenas.
-    fn split_at_len(&mut self, keep_len: usize) -> Self {
-        let total = self.len();
-        if keep_len >= total {
-            return Self::new(0);
-        }
-        if keep_len == 0 {
-            return std::mem::replace(self, Self::new(0));
-        }
-        if keep_len >= self.before {
-            let tail = x_split_block_tail::<BLOCK>(&mut self.last, keep_len - self.before);
-            return Self {
-                full: Vec::new(),
-                last: tail,
-                kept_blocks: Vec::new(),
-                before: 0,
-                released_from: usize::MAX,
-            };
-        }
-        let mut acc = 0usize;
-        let mut split_idx = 0usize;
-        for (idx, block) in self.full.iter().enumerate() {
-            if acc + block.len() > keep_len {
-                split_idx = idx;
-                break;
-            }
-            acc += block.len();
-        }
-        let rem = keep_len - acc;
-        if rem == 0 {
-            let tail_full = self.full.split_off(split_idx);
-            let new_last = self.full.pop().unwrap_or_default();
-            let old_last = std::mem::replace(&mut self.last, new_last);
-            self.before = acc - self.last.len();
-            let carried_before: usize = tail_full.iter().map(Vec::len).sum();
-            return Self {
-                full: tail_full,
-                last: old_last,
-                kept_blocks: Vec::new(),
-                before: carried_before,
-                released_from: usize::MAX,
-            };
-        }
-        let mut tail_full = self.full.split_off(split_idx + 1);
-        let split_tail = x_split_block_tail::<BLOCK>(&mut self.full[split_idx], rem);
-        let new_last = self.full.pop().expect("split_idx within full");
-        let old_last = std::mem::replace(&mut self.last, new_last);
-        self.before = acc;
-        if !split_tail.is_empty() {
-            tail_full.insert(0, split_tail);
-        }
-        let carried_before: usize = tail_full.iter().map(Vec::len).sum();
-        Self {
-            full: tail_full,
-            last: old_last,
-            kept_blocks: Vec::new(),
-            before: carried_before,
-            released_from: usize::MAX,
-        }
-    }
-
     /// The slices of entries appended since `mark` (`(full_idx, last_len)`), in order.
     fn blocks_from(&self, (full_idx, last_len): (usize, usize)) -> impl Iterator<Item = &[u32]> {
         let (first, middle, tail) = if full_idx == self.full.len() {
@@ -2184,6 +2080,18 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         std::iter::once(first)
             .chain(middle.iter().map(Vec::as_slice))
             .chain(tail)
+    }
+
+    /// The slices of entries `start..end` (in the record's order), in order: the part of each block
+    /// the range covers (a carried run of `x_clut_block.rs`'s `XCarriedRecord`).
+    fn blocks_range(&self, start: usize, end: usize) -> impl Iterator<Item = &[u32]> {
+        let mut block_end = 0usize;
+        self.blocks().filter_map(move |block| {
+            let block_start = block_end;
+            block_end += block.len();
+            let (from, to) = (start.max(block_start), end.min(block_end));
+            (from < to).then(|| &block[from - block_start..to - block_start])
+        })
     }
 
     /// Drops any emptied blocks kept from earlier waves.

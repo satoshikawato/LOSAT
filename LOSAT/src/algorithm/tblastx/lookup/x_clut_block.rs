@@ -27,47 +27,79 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
-// No NCBI counterpart: carries over already-recorded appends past an in-build block cut so the
-// next block does not enumerate those offsets again.
-pub(crate) struct XCarriedPiece<const BLOCK: usize = X_RECORD_BLOCK> {
+// No NCBI counterpart: one worker record of the batch that closed a block in Pass 1, carried
+// whole to the next block so that its entries stay where they were written (none is copied, split
+// or moved). Its runs tile the record in order; each is one slot of the next block's batch 0.
+pub(crate) struct XCarriedRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     targets: XRecord<BLOCK>,
     per_offset: Vec<(i32, u32)>,
     word_starts: Vec<XWordStart>,
+    runs: Vec<XCarriedRun>,
 }
 
-// No NCBI counterpart: one ordered element of an `XBlockCarry` (either already-recorded appends
-// for a prefix of a run, or un-enumerated `(left, right)` query segments strictly between two
-// recorded prefixes). Keeping `Recorded` and `Segments` in monotonic offset order guarantees that
-// splitting `Segments` into parallel runs can never interleave across a `Recorded` piece.
-enum XCarryItem<const BLOCK: usize = X_RECORD_BLOCK> {
-    Recorded(XCarriedPiece<BLOCK>),
+// No NCBI counterpart: a test's view of a record's entries: the address and length of each block.
+#[cfg(test)]
+fn x_spans<const BLOCK: usize>(record: &XRecord<BLOCK>) -> Vec<(usize, usize)> {
+    record
+        .blocks()
+        .map(|block| (block.as_ptr() as usize, block.len()))
+        .collect()
+}
+
+// No NCBI counterpart: a test's view, on the thread that builds the blocks, of where the records of
+// an overflowing capped batch were written when it carries them (`x_record_capped_batch`, `.0`)
+// and where the next block's batch 0 reads them (`x_pass1_close_block`, `.1`), as `x_spans` of
+// each, so that a test can pin that a carry moves no entry.
+#[cfg(test)]
+type XCarrySpans = (Vec<Vec<(usize, usize)>>, Vec<Vec<(usize, usize)>>);
+
+#[cfg(test)]
+thread_local! {
+    static X_CARRY_SPANS: std::cell::RefCell<XCarrySpans> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+// No NCBI counterpart: one run of an `XCarriedRecord` (a prefix of a part of the closing batch),
+// as ranges of the record's appends, `(query_offset, appends)` and word starts.
+struct XCarriedRun {
+    targets: std::ops::Range<usize>,
+    offsets: std::ops::Range<usize>,
+    starts: std::ops::Range<usize>,
+}
+
+// No NCBI counterpart: one ordered element of an `XBlockCarry` (either run `run` of carried record
+// `record`, the already-recorded appends of a prefix of a part, or un-enumerated `(left, right)`
+// query segments strictly between two recorded prefixes). Keeping `Recorded` and `Segments` in
+// monotonic offset order guarantees that splitting `Segments` into parallel runs can never
+// interleave across a `Recorded` run.
+enum XCarryItem {
+    Recorded { record: usize, run: usize },
     Segments(Vec<(i32, i32)>),
 }
 
-// No NCBI counterpart: carried appends and un-enumerated suffix segments for batch 0 of the next
+// No NCBI counterpart: carried records and un-enumerated suffix segments for batch 0 of the next
 // block after an in-build block cut.
 pub(crate) struct XBlockCarry<const BLOCK: usize = X_RECORD_BLOCK> {
-    items: Vec<XCarryItem<BLOCK>>,
+    records: Vec<XCarriedRecord<BLOCK>>,
+    items: Vec<XCarryItem>,
 }
 
 impl<const BLOCK: usize> XBlockCarry<BLOCK> {
     // No NCBI counterpart: shifts carried query offsets when advancing the window's query slice.
     pub(crate) fn rebase(&mut self, shift: i32) {
+        for record in &mut self.records {
+            for (off, _) in &mut record.per_offset {
+                *off -= shift;
+            }
+            for start in &mut record.word_starts {
+                start.offset -= shift;
+            }
+        }
         for item in &mut self.items {
-            match item {
-                XCarryItem::Recorded(piece) => {
-                    for (off, _) in &mut piece.per_offset {
-                        *off -= shift;
-                    }
-                    for start in &mut piece.word_starts {
-                        start.offset -= shift;
-                    }
-                }
-                XCarryItem::Segments(segments) => {
-                    for (left, right) in segments {
-                        *left -= shift;
-                        *right -= shift;
-                    }
+            if let XCarryItem::Segments(segments) = item {
+                for (left, right) in segments {
+                    *left -= shift;
+                    *right -= shift;
                 }
             }
         }
@@ -75,13 +107,31 @@ impl<const BLOCK: usize> XBlockCarry<BLOCK> {
 
     #[cfg(test)]
     pub(crate) fn recorded_appends(&self) -> usize {
-        self.items
+        self.records.iter().map(|record| record.targets.len()).sum()
+    }
+
+    // No NCBI counterpart: a test's view of where the carried entries lie (the address and
+    // length of every block of every carried record), to pin that the next block reads them where
+    // they were written.
+    #[cfg(test)]
+    pub(crate) fn record_blocks(&self) -> Vec<Vec<(usize, usize)>> {
+        self.records
             .iter()
-            .map(|item| match item {
-                XCarryItem::Recorded(piece) => piece.targets.len(),
-                XCarryItem::Segments(_) => 0,
-            })
-            .sum()
+            .map(|record| x_spans(&record.targets))
+            .collect()
+    }
+
+    // No NCBI counterpart: a test's view of the order of the carried runs: for each carried record,
+    // the places of its runs among the carry's items (the order of the next block's slots).
+    #[cfg(test)]
+    pub(crate) fn record_run_places(&self) -> Vec<Vec<usize>> {
+        let mut places = vec![Vec::new(); self.records.len()];
+        for (at, item) in self.items.iter().enumerate() {
+            if let XCarryItem::Recorded { record, .. } = item {
+                places[*record].push(at);
+            }
+        }
+        places
     }
 }
 
@@ -218,6 +268,24 @@ fn x_batch_run_pieces(parts: usize) -> usize {
 
 // No NCBI counterpart: worker pool that preserves accumulated `XWorkerRecord`s across Case A
 // batches so one `XRecord` per worker serves every accepted batch of the block.
+// No NCBI counterpart: memory only; it changes no value NCBI computes. A new worker record of Pass 1,
+// whose first block is, in this order, a kept first block of an earlier block's records
+// (`seg_pool`, `XSegmentPool`; its pages were returned when it was read) or a new one.
+fn x_new_worker_record<const BLOCK: usize>(
+    seg_pool: &Mutex<Vec<Vec<u32>>>,
+    first_cap: usize,
+) -> XWorkerRecord<BLOCK> {
+    let targets = x_lock(seg_pool)
+        .pop()
+        .map_or_else(|| XRecord::new(first_cap), XRecord::from_first);
+    XWorkerRecord {
+        targets,
+        per_offset: Vec::new(),
+        runs: Vec::new(),
+        stop: false,
+    }
+}
+
 struct XAccumWorkerSlot<'a, const BLOCK: usize> {
     worker: Option<XWorkerRecord<BLOCK>>,
     pool: &'a Mutex<Vec<XWorkerRecord<BLOCK>>>,
@@ -230,17 +298,9 @@ impl<'a, const BLOCK: usize> XAccumWorkerSlot<'a, BLOCK> {
         segments: &'a Mutex<Vec<Vec<u32>>>,
         first_cap: usize,
     ) -> Self {
-        let worker = x_lock(pool).pop().unwrap_or_else(|| {
-            let targets = x_lock(segments)
-                .pop()
-                .map_or_else(|| XRecord::new(first_cap), XRecord::from_first);
-            XWorkerRecord {
-                targets,
-                per_offset: Vec::new(),
-                runs: Vec::new(),
-                stop: false,
-            }
-        });
+        let worker = x_lock(pool)
+            .pop()
+            .unwrap_or_else(|| x_new_worker_record(segments, first_cap));
         Self {
             worker: Some(worker),
             pool,
@@ -353,14 +413,18 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     )
 }
 
-// No NCBI counterpart: flattens an ordered `XBlockCarry` into slotted carried pieces and slotted
-// un-enumerated runs, strictly preserving monotonic offset order across `0..total_slots`.
+// No NCBI counterpart: gives the items of an ordered `XBlockCarry` their slots, strictly
+// preserving monotonic offset order across `0..total_slots`: each carried run one slot, each
+// un-enumerated item its slotted runs. Returns the carried records, the slot of each of their runs
+// (per record, in the record's order), the slotted un-enumerated runs and the number of slots.
+#[allow(clippy::type_complexity)]
 fn x_merge_carry_and_runs<const BLOCK: usize>(
     word_size: usize,
     carry: XBlockCarry<BLOCK>,
     pieces: usize,
 ) -> (
-    Vec<(usize, XCarriedPiece<BLOCK>)>,
+    Vec<XCarriedRecord<BLOCK>>,
+    Vec<Vec<usize>>,
     Vec<(usize, Vec<(i32, i32)>)>,
     usize,
 ) {
@@ -368,20 +432,24 @@ fn x_merge_carry_and_runs<const BLOCK: usize>(
         .items
         .iter()
         .map(|item| match item {
-            XCarryItem::Recorded(_) => 0,
+            XCarryItem::Recorded { .. } => 0,
             XCarryItem::Segments(segs) => segs
                 .iter()
                 .map(|&(l, r)| (r - l - word_size as i32 + 2).max(0) as usize)
                 .sum(),
         })
         .sum();
-    let mut slotted_pieces = Vec::new();
+    let mut run_slots: Vec<Vec<usize>> = carry
+        .records
+        .iter()
+        .map(|record| vec![usize::MAX; record.runs.len()])
+        .collect();
     let mut slotted_runs = Vec::new();
     let mut slot = 0usize;
     for item in carry.items {
         match item {
-            XCarryItem::Recorded(piece) => {
-                slotted_pieces.push((slot, piece));
+            XCarryItem::Recorded { record, run } => {
+                run_slots[record][run] = slot;
                 slot += 1;
             }
             XCarryItem::Segments(segs) => {
@@ -412,11 +480,15 @@ fn x_merge_carry_and_runs<const BLOCK: usize>(
             }
         }
     }
-    (slotted_pieces, slotted_runs, slot)
+    debug_assert!(
+        run_slots.iter().flatten().all(|&slot| slot != usize::MAX),
+        "every carried run is an item"
+    );
+    (carry.records, run_slots, slotted_runs, slot)
 }
 
 // No NCBI counterpart: per-run metadata recorded during a Case B capped batch so that on overflow
-// each run's exact slice can be split off into `XCarriedPiece` without re-enumeration.
+// each run is carried as a range of its worker's record (`XCarriedRun`) without re-enumeration.
 struct XCutRun {
     part: usize,
     targets_start: usize,
@@ -428,52 +500,46 @@ struct XCutRun {
 
 struct XCutWorker<const BLOCK: usize> {
     record: XWorkerRecord<BLOCK>,
-    saved_targets_len: usize,
     word_starts: Vec<XWordStart>,
     runs: Vec<XCutRun>,
 }
 
+// No NCBI counterpart: a capped batch's worker. Its record is its own (a kept first block, else a
+// new one), never one holding earlier batches' runs, so that the record holds only this batch's
+// runs and an overflowing batch is carried as whole records (`x_record_capped_batch`).
 struct XCutCollector<'a, const BLOCK: usize> {
     worker: Option<XCutWorker<BLOCK>>,
     out: &'a Mutex<Vec<XCutWorker<BLOCK>>>,
-    worker_pool: &'a Mutex<Vec<XWorkerRecord<BLOCK>>>,
     seg_pool: &'a Mutex<Vec<Vec<u32>>>,
 }
 
 impl<'a, const BLOCK: usize> XCutCollector<'a, BLOCK> {
     fn new(
         out: &'a Mutex<Vec<XCutWorker<BLOCK>>>,
-        worker_pool: &'a Mutex<Vec<XWorkerRecord<BLOCK>>>,
         seg_pool: &'a Mutex<Vec<Vec<u32>>>,
         first_cap: usize,
     ) -> Self {
-        let record = x_lock(worker_pool).pop().unwrap_or_else(|| {
-            let targets = x_lock(seg_pool)
-                .pop()
-                .map_or_else(|| XRecord::new(first_cap), XRecord::from_first);
-            XWorkerRecord {
-                targets,
-                per_offset: Vec::new(),
-                runs: Vec::new(),
-                stop: false,
-            }
-        });
-        let saved_targets_len = record.targets.len();
         Self {
             worker: Some(XCutWorker {
-                record,
-                saved_targets_len,
+                record: x_new_worker_record(seg_pool, first_cap),
                 word_starts: Vec::new(),
                 runs: Vec::new(),
             }),
             out,
-            worker_pool,
             seg_pool,
         }
     }
 
     fn worker_mut(&mut self) -> &mut XCutWorker<BLOCK> {
         self.worker.as_mut().expect("worker present until drop")
+    }
+}
+
+// No NCBI counterpart: a worker's first block goes back to `seg_pool` when it claimed no run.
+fn x_keep_first<const BLOCK: usize>(targets: XRecord<BLOCK>, seg_pool: &mut Vec<Vec<u32>>) {
+    let first = targets.into_first();
+    if first.capacity() != 0 {
+        seg_pool.push(first);
     }
 }
 
@@ -485,13 +551,8 @@ impl<const BLOCK: usize> Drop for XCutCollector<'_, BLOCK> {
         if let Some(worker) = self.worker.take() {
             if !worker.runs.is_empty() {
                 x_lock(self.out).push(worker);
-            } else if !worker.record.runs.is_empty() || worker.record.stop {
-                x_lock(self.worker_pool).push(worker.record);
             } else {
-                let first = worker.record.targets.into_first();
-                if first.capacity() != 0 {
-                    x_lock(self.seg_pool).push(first);
-                }
+                x_keep_first(worker.record.targets, &mut x_lock(self.seg_pool));
             }
         }
     }
@@ -509,14 +570,33 @@ enum XCappedBatch<const BLOCK: usize> {
     Overflow(XBlockCarry<BLOCK>),
 }
 
+// No NCBI counterpart: a test's number of collectors that claim a capped batch's parts in turn on
+// the calling thread (0: the pool claims them), so that a test can give the records of a carry
+// interleaved runs, which one thread claiming every part in order never does.
+#[cfg(test)]
+thread_local! {
+    static X_CUT_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn x_cut_turns() -> usize {
+    X_CUT_TURNS.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+#[inline]
+fn x_cut_turns() -> usize {
+    0
+}
+
 // No NCBI counterpart: records one batch under exact word budget `room` (Case B: `block_words >
 // k_most`) directly into the block's reused `worker_pool`, stopping as soon as its words (its
 // records, and with `others` the later waves' words, `x_later_waves_words`) pass `room` or
 // `max_appends - block_appends`. The words are at least the records, so a batch that fits the
 // second also fits the record cap; one whose words pass it closes the block before it (a cut
-// within dev's bound). On fit, workers return to `worker_pool` with zero extra `XRecord`
-// allocations; on overflow, only the overflowing batch's suffix is split into `XBlockCarry` and
-// the workers return cleanly to `worker_pool`.
+// within dev's bound). Each worker records into a record of its own (`XCutCollector`): on fit,
+// the records with their runs join `worker_pool`; on overflow, they are carried whole into
+// `XBlockCarry` (each run a range of its record), so no recorded entry is copied or moved.
 #[allow(clippy::too_many_arguments)]
 fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     words: &XWords<'_>,
@@ -551,111 +631,115 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     let workers_out: Mutex<Vec<XCutWorker<BLOCK>>> = Mutex::new(Vec::new());
     let first_cap = x_mapped_record_entries();
 
-    let _ = passes.run(
-        run_count,
-        false,
-        || XCutCollector::<BLOCK>::new(&workers_out, worker_pool, seg_pool, first_cap),
-        |collector, part| {
-            // An empty part (a batch whose segments are all shorter than a word) still records its
-            // zero-length run, so that every slot `slot_base..slot_base + run_count` has a run.
-            if stopped.load(Ordering::Relaxed) {
-                return;
-            }
-            claimed[part].store(true, Ordering::Relaxed);
-            let worker = collector.worker_mut();
-            let mark = worker.record.targets.mark();
-            let targets_start = worker.record.targets.len();
-            let offsets_start = worker.record.per_offset.len();
-            let starts_start = worker.word_starts.len();
-            let mut run_appends = 0usize;
-            let mut reported = 0usize;
-            let mut stop_at: Option<(usize, i32)> = None;
+    let init = || XCutCollector::<BLOCK>::new(&workers_out, seg_pool, first_cap);
+    let claim = |collector: &mut XCutCollector<'_, BLOCK>, part: usize| {
+        // An empty part (a batch whose segments are all shorter than a word) still records its
+        // zero-length run, so that every slot `slot_base..slot_base + run_count` has a run.
+        if stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        claimed[part].store(true, Ordering::Relaxed);
+        let worker = collector.worker_mut();
+        let mark = worker.record.targets.mark();
+        let targets_start = worker.record.targets.len();
+        let offsets_start = worker.record.per_offset.len();
+        let starts_start = worker.word_starts.len();
+        let mut run_appends = 0usize;
+        let mut reported = 0usize;
+        let mut stop_at: Option<(usize, i32)> = None;
 
-            for (seg_idx, &segment) in batch_cuts[part].iter().enumerate() {
-                let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
-                    let before = worker.record.targets.len();
-                    let mut later = 0;
-                    if WAVED {
-                        let Some(start) = words.word_start(word, offset) else {
-                            return true;
-                        };
-                        worker.word_starts.push(start);
-                        words.for_each_word_from(
-                            &start,
-                            word,
-                            wave_letters,
-                            &mut worker.record.targets,
-                        );
-                        later = x_later_waves_words(words, &start, word, others);
-                    } else {
-                        words.for_each_word(word, &mut worker.record.targets);
-                    }
-                    let appends = worker.record.targets.len() - before;
-                    if appends != 0 {
-                        worker.record.per_offset.push((offset, appends as u32));
-                    }
-                    run_appends += appends + later;
-                    if run_appends > budget {
+        for (seg_idx, &segment) in batch_cuts[part].iter().enumerate() {
+            let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
+                let before = worker.record.targets.len();
+                let mut later = 0;
+                if WAVED {
+                    let Some(start) = words.word_start(word, offset) else {
+                        return true;
+                    };
+                    worker.word_starts.push(start);
+                    words.for_each_word_from(
+                        &start,
+                        word,
+                        wave_letters,
+                        &mut worker.record.targets,
+                    );
+                    later = x_later_waves_words(words, &start, word, others);
+                } else {
+                    words.for_each_word(word, &mut worker.record.targets);
+                }
+                let appends = worker.record.targets.len() - before;
+                if appends != 0 {
+                    worker.record.per_offset.push((offset, appends as u32));
+                }
+                run_appends += appends + later;
+                if run_appends > budget {
+                    stop_at = Some((seg_idx, offset));
+                    return false;
+                }
+                if parts > 1 && run_appends - reported >= cut_chunk {
+                    let more = run_appends - std::mem::replace(&mut reported, run_appends);
+                    if batch_appended.fetch_add(more, Ordering::Relaxed) + more > budget
+                        || stopped.load(Ordering::Relaxed)
+                    {
                         stop_at = Some((seg_idx, offset));
                         return false;
                     }
-                    if parts > 1 && run_appends - reported >= cut_chunk {
-                        let more = run_appends - std::mem::replace(&mut reported, run_appends);
-                        if batch_appended.fetch_add(more, Ordering::Relaxed) + more > budget
-                            || stopped.load(Ordering::Relaxed)
-                        {
-                            stop_at = Some((seg_idx, offset));
-                            return false;
-                        }
-                    }
-                    true
-                });
-                if !complete {
-                    break;
                 }
-            }
-
-            let mut unenumerated = Vec::new();
-            if let Some((seg_idx, last_offset)) = stop_at {
-                stopped.store(true, Ordering::Relaxed);
-                let (_, seg_right) = batch_cuts[part][seg_idx];
-                let next_off = last_offset + 1;
-                if i64::from(next_off) + word_size as i64 - 1 <= i64::from(seg_right) {
-                    unenumerated.push((next_off, seg_right));
-                }
-                unenumerated.extend_from_slice(&batch_cuts[part][seg_idx + 1..]);
-            } else if parts > 1 && run_appends > reported {
-                let more = run_appends - reported;
-                if batch_appended.fetch_add(more, Ordering::Relaxed) + more > budget {
-                    stopped.store(true, Ordering::Relaxed);
-                }
-            }
-            batch_words.fetch_add(run_appends, Ordering::Relaxed);
-
-            let cursors = if !stopped.load(Ordering::Relaxed) {
-                Some(x_bucket_starts(
-                    worker.record.targets.blocks_from(mark),
-                    wave_buckets,
-                ))
-            } else {
-                None
-            };
-            worker.runs.push(XCutRun {
-                part,
-                targets_start,
-                offsets_start,
-                starts_start,
-                unenumerated,
-                cursors,
+                true
             });
-        },
-    );
+            if !complete {
+                break;
+            }
+        }
+
+        let mut unenumerated = Vec::new();
+        if let Some((seg_idx, last_offset)) = stop_at {
+            stopped.store(true, Ordering::Relaxed);
+            let (_, seg_right) = batch_cuts[part][seg_idx];
+            let next_off = last_offset + 1;
+            if i64::from(next_off) + word_size as i64 - 1 <= i64::from(seg_right) {
+                unenumerated.push((next_off, seg_right));
+            }
+            unenumerated.extend_from_slice(&batch_cuts[part][seg_idx + 1..]);
+        } else if parts > 1 && run_appends > reported {
+            let more = run_appends - reported;
+            if batch_appended.fetch_add(more, Ordering::Relaxed) + more > budget {
+                stopped.store(true, Ordering::Relaxed);
+            }
+        }
+        batch_words.fetch_add(run_appends, Ordering::Relaxed);
+
+        let cursors = if !stopped.load(Ordering::Relaxed) {
+            Some(x_bucket_starts(
+                worker.record.targets.blocks_from(mark),
+                wave_buckets,
+            ))
+        } else {
+            None
+        };
+        worker.runs.push(XCutRun {
+            part,
+            targets_start,
+            offsets_start,
+            starts_start,
+            unenumerated,
+            cursors,
+        });
+    };
+    let turns = x_cut_turns();
+    if turns > 1 {
+        // A test's interleaved claims (`x_cut_turns`): the collectors take the parts in turn here.
+        let _ = passes.run(0, false, || (), |(), _| ());
+        let mut collectors: Vec<_> = (0..turns).map(|_| init()).collect();
+        for part in 0..run_count {
+            claim(&mut collectors[part % turns], part);
+        }
+    } else {
+        let _ = passes.run(run_count, false, init, claim);
+    }
 
     let cut_workers = x_into_inner(workers_out);
-    let batch_total: usize = cut_workers
-        .iter()
-        .map(|w| w.record.targets.len() - w.saved_targets_len)
-        .sum();
+    let batch_total: usize = cut_workers.iter().map(|w| w.record.targets.len()).sum();
     let words_total = batch_words.into_inner();
     let fits = !stopped.load(Ordering::Relaxed) && words_total <= budget;
     if fits {
@@ -687,7 +771,11 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                 });
             }
             claimed_runs.reverse();
-            w.record.runs.extend(claimed_runs);
+            debug_assert!(
+                w.record.runs.is_empty(),
+                "a capped batch's record is its own"
+            );
+            w.record.runs = claimed_runs;
             pool.push(w.record);
         }
         return XCappedBatch::Fits {
@@ -697,45 +785,65 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         };
     }
 
-    let mut per_part: Vec<(Option<XCarriedPiece<BLOCK>>, Vec<(i32, i32)>)> =
-        (0..run_count).map(|_| (None, Vec::new())).collect();
+    // Overflow: each worker's record is carried whole, its runs as ranges of it (in the record's
+    // order); a run with no offset (no append and no word start) is not carried.
+    let mut unenumerated: Vec<Vec<(i32, i32)>> = vec![Vec::new(); run_count];
     for (part, was_claimed) in claimed.iter().enumerate() {
         if !was_claimed.load(Ordering::Relaxed) {
-            per_part[part].1.extend_from_slice(&batch_cuts[part]);
+            unenumerated[part].extend_from_slice(&batch_cuts[part]);
         }
     }
-    let mut pool = x_lock(worker_pool);
+    let mut carried_at: Vec<Option<(usize, usize)>> = vec![None; run_count];
+    let mut records: Vec<XCarriedRecord<BLOCK>> = Vec::new();
     let mut segs = x_lock(seg_pool);
-    for mut w in cut_workers {
-        for run in w.runs.into_iter().rev() {
-            let piece_targets = w.record.targets.split_at_len(run.targets_start);
-            let piece_offsets = w.record.per_offset.split_off(run.offsets_start);
-            let piece_starts = w.word_starts.split_off(run.starts_start);
-            per_part[run.part].1.extend(run.unenumerated);
-            if !piece_offsets.is_empty() || !piece_starts.is_empty() {
-                per_part[run.part].0 = Some(XCarriedPiece {
-                    targets: piece_targets,
-                    per_offset: piece_offsets,
-                    word_starts: piece_starts,
+    for w in cut_workers {
+        debug_assert!(
+            w.record.runs.is_empty() && !w.record.stop,
+            "a capped batch's record is its own"
+        );
+        let ends: Vec<(usize, usize, usize)> = w
+            .runs
+            .iter()
+            .skip(1)
+            .map(|next| (next.targets_start, next.offsets_start, next.starts_start))
+            .chain(std::iter::once((
+                w.record.targets.len(),
+                w.record.per_offset.len(),
+                w.word_starts.len(),
+            )))
+            .collect();
+        let mut runs = Vec::new();
+        for (run, (targets_end, offsets_end, starts_end)) in w.runs.into_iter().zip(ends) {
+            unenumerated[run.part].extend(run.unenumerated);
+            if offsets_end > run.offsets_start || starts_end > run.starts_start {
+                carried_at[run.part] = Some((records.len(), runs.len()));
+                runs.push(XCarriedRun {
+                    targets: run.targets_start..targets_end,
+                    offsets: run.offsets_start..offsets_end,
+                    starts: run.starts_start..starts_end,
                 });
+            } else {
+                debug_assert_eq!(targets_end, run.targets_start, "appends without offsets");
             }
         }
-        debug_assert_eq!(w.record.targets.len(), w.saved_targets_len);
-        if !w.record.runs.is_empty() || w.record.stop {
-            pool.push(w.record);
+        if runs.is_empty() {
+            x_keep_first(w.record.targets, &mut segs);
         } else {
-            let first = w.record.targets.into_first();
-            if first.capacity() != 0 {
-                segs.push(first);
-            }
+            #[cfg(test)]
+            X_CARRY_SPANS.with(|spans| spans.borrow_mut().0.push(x_spans(&w.record.targets)));
+            records.push(XCarriedRecord {
+                targets: w.record.targets,
+                per_offset: w.record.per_offset,
+                word_starts: w.word_starts,
+                runs,
+            });
         }
     }
     drop(segs);
-    drop(pool);
-    let mut items: Vec<XCarryItem<BLOCK>> = Vec::new();
-    for (piece, segs) in per_part {
-        if let Some(piece) = piece {
-            items.push(XCarryItem::Recorded(piece));
+    let mut items: Vec<XCarryItem> = Vec::new();
+    for (at, segs) in carried_at.into_iter().zip(unenumerated) {
+        if let Some((record, run)) = at {
+            items.push(XCarryItem::Recorded { record, run });
         }
         if !segs.is_empty() {
             if let Some(XCarryItem::Segments(prev)) = items.last_mut() {
@@ -745,7 +853,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
             }
         }
     }
-    XCappedBatch::Overflow(XBlockCarry { items })
+    XCappedBatch::Overflow(XBlockCarry { records, items })
 }
 
 // No NCBI counterpart: Pass-1 batch loop shared by single-wave and multi-wave block builds.
@@ -765,6 +873,32 @@ struct XWave0BlockResult<const BLOCK: usize> {
     carry: Option<XBlockCarry<BLOCK>>,
     too_large: bool,
     unused_segments: Vec<Vec<u32>>,
+}
+
+// No NCBI counterpart: a LOSAT_X_STATS line; it changes no value NCBI computes.
+/// With `LOSAT_X_STATS`, the `[X_STATS] BPCLUTBLOCK` line of a block that Pass 1 closed: its Case B
+/// batches that fit (`capped_fits`, m; each records into worker records of its own, so the block
+/// makes at most `parts x (1 + m)` worker records besides those it carries out), the worker records
+/// carried in from the block before (`carried_in`), the worker records its partition reads
+/// (`records`, the carried-in ones included; so the block made `records - carried_in + carried`),
+/// their entries (`entries`, the largest record's `max_entries`) and the records it carries to the
+/// next block (`carried`).
+fn x_block_stats<const BLOCK: usize>(
+    capped_fits: usize,
+    carried_in: usize,
+    workers: &[XWorkerRecord<BLOCK>],
+    carried: usize,
+) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some()) {
+        let entries: usize = workers.iter().map(|w| w.targets.len()).sum();
+        let max_entries = workers.iter().map(|w| w.targets.len()).max().unwrap_or(0);
+        crate::report::ostream::diag_line!(
+            "[X_STATS] BPCLUTBLOCK capped_fits={capped_fits} carried_in={carried_in} records={} \
+             entries={entries} max_entries={max_entries} carried={carried}",
+            workers.len()
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -810,54 +944,74 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // Batch 0 (always accepted into this block).
     let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
     let (b0_appends, b0_words, b0_runs, b0_stopped) = if let Some(carry) = carry_in {
-        let (slotted_pieces, slotted_runs, total_slots) =
+        let (records, run_slots, slotted_runs, total_slots) =
             x_merge_carry_and_runs(word_size, carry, b0_pieces);
         if WAVED {
             all_word_starts.resize_with(total_slots, Vec::new);
         }
-        let piece_cursors: Vec<Vec<u32>> = if slotted_pieces.len() > 1 && parts > 1 {
-            let out: Vec<Mutex<Vec<u32>>> = (0..slotted_pieces.len())
-                .map(|_| Mutex::new(Vec::new()))
-                .collect();
-            let _ = XBucketPasses::latched(tasks, None).run(
-                slotted_pieces.len(),
-                false,
-                || (),
-                |(), i| {
-                    let c = x_bucket_starts(slotted_pieces[i].1.targets.blocks(), wave_buckets);
-                    *x_lock(&out[i]) = c;
-                },
-            );
-            out.into_iter().map(x_into_inner).collect()
-        } else {
-            slotted_pieces
-                .iter()
-                .map(|(_, piece)| x_bucket_starts(piece.targets.blocks(), wave_buckets))
-                .collect()
+        // Each carried run's cursors over its range of its record (`XRecord::blocks_range`).
+        let flat: Vec<(usize, usize)> = records
+            .iter()
+            .enumerate()
+            .flat_map(|(r, record)| (0..record.runs.len()).map(move |j| (r, j)))
+            .collect();
+        let cursors_of = |i: usize| {
+            let (r, j) = flat[i];
+            let range = &records[r].runs[j].targets;
+            x_bucket_starts(
+                records[r].targets.blocks_range(range.start, range.end),
+                wave_buckets,
+            )
         };
+        let mut run_cursors: Vec<Vec<u32>> = if flat.len() > 1 && parts > 1 {
+            XBucketPasses::latched(tasks, None).run(flat.len(), false, || (), |(), i| cursors_of(i))
+        } else {
+            (0..flat.len()).map(cursors_of).collect()
+        };
+        run_cursors.reverse();
+        // The carried words: every carried entry, and with `b0_others` the later waves' words of
+        // each carried record's starts (one count over the carried starts; its runs tile it).
         let mut carried_appends = 0usize;
-        let mut carried_words = 0usize;
-        for ((slot, piece), cursors) in slotted_pieces.into_iter().zip(piece_cursors) {
-            carried_appends += piece.targets.len();
-            carried_words += piece.targets.len();
-            for start in &piece.word_starts {
+        let mut carried_later = 0usize;
+        for record in &records {
+            carried_appends += record.targets.len();
+            for start in &record.word_starts {
                 let off = start.offset as usize;
-                carried_words +=
+                carried_later +=
                     x_later_waves_words(words, start, &query[off..off + word_size], b0_others);
             }
-            if WAVED {
-                all_word_starts[slot] = piece.word_starts;
-            }
-            let offsets_end = piece.per_offset.len();
-            extra_workers.push(XWorkerRecord {
-                targets: piece.targets,
-                per_offset: piece.per_offset,
-                runs: vec![XClaimedRun {
+        }
+        let carried_words = carried_appends + carried_later;
+        for (record, slots) in records.into_iter().zip(run_slots) {
+            debug_assert_eq!(
+                (
+                    record.runs.first().map_or(0, |run| run.targets.start),
+                    record.runs.last().map_or(0, |run| run.targets.end),
+                    record.runs.last().map_or(0, |run| run.starts.end),
+                ),
+                (0, record.targets.len(), record.word_starts.len()),
+                "a carried record's runs tile its entries and starts"
+            );
+            let mut claimed = Vec::with_capacity(record.runs.len());
+            for (run, slot) in record.runs.iter().zip(slots) {
+                let cursors = run_cursors.pop().expect("one cursor list per carried run");
+                let starts = &record.word_starts[run.starts.clone()];
+                if WAVED {
+                    all_word_starts[slot] = starts.to_vec();
+                }
+                claimed.push(XClaimedRun {
                     part: slot,
-                    offsets_start: 0,
-                    offsets_end,
+                    offsets_start: run.offsets.start,
+                    offsets_end: run.offsets.end,
                     cursors,
-                }],
+                });
+            }
+            #[cfg(test)]
+            X_CARRY_SPANS.with(|spans| spans.borrow_mut().1.push(x_spans(&record.targets)));
+            extra_workers.push(XWorkerRecord {
+                targets: record.targets,
+                per_offset: record.per_offset,
+                runs: claimed,
                 stop: false,
             });
         }
@@ -952,6 +1106,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     let mut accepted_batches = 1usize;
     let mut carry_out: Option<XBlockCarry<BLOCK>> = None;
     let mut overflow_max = false;
+    let mut capped_fits = 0usize;
 
     if batch_locs.len() > 1 {
         XBucketPasses::with_gang(parts, |passes| {
@@ -1028,6 +1183,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                             appends,
                             words: batch_words,
                         } => {
+                            capped_fits += 1;
                             if WAVED {
                                 all_word_starts.extend(word_starts);
                             }
@@ -1063,7 +1219,14 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     }
 
     let mut workers = x_into_inner(worker_pool);
+    let carried_in = extra_workers.len();
     workers.extend(extra_workers);
+    x_block_stats(
+        capped_fits,
+        carried_in,
+        &workers,
+        carry_out.as_ref().map_or(0, |carry| carry.records.len()),
+    );
     let unused_segments = x_into_inner(seg_pool);
     XWave0BlockResult {
         workers,

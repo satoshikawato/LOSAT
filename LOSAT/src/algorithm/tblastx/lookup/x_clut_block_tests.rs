@@ -109,39 +109,6 @@ fn expected_block_ranges(batch_counts: &[usize], k_most: usize) -> Vec<std::ops:
     blocks
 }
 
-// No NCBI counterpart: unit test for `XRecord::split_at_len` across empty, single-block,
-// multi-block, and block-boundary cuts.
-#[test]
-fn record_split_at_len_preserves_every_prefix_and_suffix() {
-    for len in [0usize, 1, 15, 16, 17, 32, 33, 55, 64] {
-        for split in 0..=len {
-            let mut rec = XRecord::<16>::new(16);
-            for v in 0..len {
-                rec.one(v as u32);
-            }
-            let suffix = rec.split_at_len(split);
-            let left: Vec<u32> = rec.blocks().flat_map(|b| b.iter().copied()).collect();
-            let right: Vec<u32> = suffix.blocks().flat_map(|b| b.iter().copied()).collect();
-            assert_eq!(rec.len(), split, "len {len} split {split}: left len");
-            assert_eq!(
-                suffix.len(),
-                len - split,
-                "len {len} split {split}: right len"
-            );
-            assert_eq!(
-                left,
-                (0..split as u32).collect::<Vec<_>>(),
-                "len {len} split {split}: left values"
-            );
-            assert_eq!(
-                right,
-                (split as u32..len as u32).collect::<Vec<_>>(),
-                "len {len} split {split}: right values"
-            );
-        }
-    }
-}
-
 // No NCBI counterpart: tests `x_buckets_block_with` across word sizes 5 (single wave) and 6
 // (multi-wave), BLOSUM62 and BLOSUM45, with empty batches interspersed, checking:
 // 1. Exact block boundaries match the `K + max_batch` rule (`expected_block_ranges`).
@@ -300,6 +267,200 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
             flat_table_eq(t1, t3, &format!("{name}: 1t vs 3t block {idx}"));
         }
     }
+}
+
+// No NCBI counterpart: builds `batch_locs` block by block (`x_buckets_block_with` under `k_most`)
+// on a pool of `threads` with `parts` parts, every block on one pool thread (`X_CARRY_SPANS` is
+// per thread), and checks that each block's table equals a fresh `x_buckets_with` build of its
+// batches and that a carry moves no entry: the carry holds the overflowing batch's records in the
+// blocks they were written to, and the next block's batch 0 reads them there. Returns the runs of
+// each carried record of each carry (`XBlockCarry::record_runs`).
+#[allow(clippy::too_many_arguments)]
+fn blocks_reading_carried_records_in_place(
+    name: &str,
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    k_most: usize,
+    threads: usize,
+    parts: usize,
+    turns: usize,
+) -> Vec<Vec<Vec<usize>>> {
+    let mut carried_runs = Vec::new();
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        pool.install(|| {
+            X_CUT_TURNS.with(|t| t.set(turns));
+            let mut next_batch = 0usize;
+            let mut max_batch = 0usize;
+            let mut carry: Option<XBlockCarry<16>> = None;
+            let mut written: Vec<Vec<(usize, usize)>> = Vec::new();
+            while next_batch < batch_locs.len() {
+                X_CARRY_SPANS.with(|spans| *spans.borrow_mut() = Default::default());
+                let fill = XRecordFill {
+                    parts,
+                    ..XRecordFill::default()
+                };
+                let (built, accepted, next_max, next_carry) = x_buckets_block_with::<_, 16, 8>(
+                    matrix,
+                    word_size,
+                    threshold,
+                    query,
+                    &batch_locs[next_batch..],
+                    max_batch,
+                    carry.take(),
+                    fill,
+                    Some(k_most),
+                    None,
+                )
+                .expect("block build");
+                let what = format!("{name} t={threads} parts={parts} batch {next_batch}");
+                let (out, read) =
+                    X_CARRY_SPANS.with(|spans| std::mem::take(&mut *spans.borrow_mut()));
+                assert_eq!(
+                    read, written,
+                    "{what}: carried records read where they were written"
+                );
+                if let Some(c) = &next_carry {
+                    assert_eq!(c.record_blocks(), out, "{what}: carried records as written");
+                    carried_runs.push(c.record_run_places());
+                } else {
+                    assert!(out.is_empty(), "{what}: records carried without a carry");
+                }
+                written = out;
+                let table = match built {
+                    XFlatBuild::Table(t) => t,
+                    XFlatBuild::TooLarge => panic!("{what}: unexpected TooLarge"),
+                };
+                let range = next_batch..next_batch + accepted;
+                let slice_locs: Vec<(i32, i32)> = batch_locs[range]
+                    .iter()
+                    .flat_map(|v| v.iter().copied())
+                    .collect();
+                let fresh = unwrap_bucket_flat(
+                    x_buckets_with::<_, 16, 8>(
+                        matrix,
+                        word_size,
+                        threshold,
+                        query,
+                        &slice_locs,
+                        XRecordFill::default(),
+                        None,
+                    ),
+                    name,
+                );
+                flat_table_eq(&table, &fresh, &what);
+                next_batch += accepted;
+                max_batch = next_max;
+                carry = next_carry;
+            }
+            X_CUT_TURNS.with(|t| t.set(0));
+            assert!(carry.is_none(), "{name}: leftover carry at end");
+        });
+        Ok(())
+    })
+    .expect("pool");
+    carried_runs
+}
+
+// No NCBI counterpart: memory only (RG-X 3a R5, F1 T1). A block cut inside a capped batch carries
+// that batch's worker records whole: the next block reads every carried entry in the block it was
+// written to (no copy, split or move), at one part and at four, with one wave (word size 5) and
+// with waves (6), and each block's table equals a fresh build of its batches.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn a_block_cut_carries_its_records_without_moving_an_entry() {
+    for (name, word_size, matrix, threshold, batch_lens, seed) in [
+        (
+            "word5-b62",
+            5usize,
+            ScoringMatrix::Blosum62,
+            1500i32,
+            &[0usize, 120, 140, 0, 160, 110, 150, 90, 130][..],
+            0x1234_5678_9abc_def0u64,
+        ),
+        (
+            "word6-b45",
+            6usize,
+            ScoringMatrix::Blosum45,
+            1500i32,
+            &[100usize, 140, 120, 130, 110, 150][..],
+            0x4567_89ab_cdef_0123u64,
+        ),
+    ] {
+        let (query, locs, batch_ends) = make_query_and_batches(seed, batch_lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let total: usize = batch_words(matrix, word_size, threshold, &query, &batch_locs)
+            .iter()
+            .sum();
+        for threads in [1usize, 4] {
+            let carried = blocks_reading_carried_records_in_place(
+                name,
+                matrix,
+                word_size,
+                threshold,
+                &query,
+                &batch_locs,
+                (total / 4).max(1),
+                threads,
+                threads,
+                0,
+            );
+            assert!(
+                carried.iter().any(|records| !records.is_empty()),
+                "{name} t={threads}: no carried record ({carried:?})"
+            );
+        }
+    }
+}
+
+// No NCBI counterpart: memory only (RG-X 3a R5, F1 T2). Two collectors claim the parts of a capped
+// batch in turn (`X_CUT_TURNS`, on one thread), so the records a cut carries hold interleaved runs
+// (one parts {0, 2, ..}, the other {1, 3, ..}); the next block gives each run its own slot in the
+// items' order, so each block's table equals a fresh build of its batches (runs read in another
+// order, or one slot per record, put hits in other places).
+#[test]
+fn a_carried_record_of_several_runs_keeps_their_slots() {
+    let (query, locs, batch_ends) = make_query_and_batches(
+        0x5678_9abc_def0_1234,
+        &[160usize, 150, 170, 140, 160, 150, 170],
+    );
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let (matrix, word_size, threshold) = (ScoringMatrix::Blosum62, 5usize, 1500i32);
+    let total: usize = batch_words(matrix, word_size, threshold, &query, &batch_locs)
+        .iter()
+        .sum();
+    // A carry where another record's run lies between two runs of one record.
+    let interleaved = |places: &Vec<Vec<usize>>| {
+        places.iter().any(|own| {
+            own.len() >= 2
+                && places
+                    .iter()
+                    .flatten()
+                    .any(|&at| at > own[0] && at < own[own.len() - 1] && !own.contains(&at))
+        })
+    };
+    let mut seen = 0usize;
+    for divisor in [3usize, 4, 5, 7] {
+        let carried = blocks_reading_carried_records_in_place(
+            "several-runs",
+            matrix,
+            word_size,
+            threshold,
+            &query,
+            &batch_locs,
+            (total / divisor).max(1),
+            1,
+            6,
+            2,
+        );
+        seen += carried.iter().filter(|places| interleaved(places)).count();
+    }
+    assert!(seen > 0, "no carry of interleaved runs");
 }
 
 // No NCBI counterpart: a query of batches, each a list of segment lengths (letters between

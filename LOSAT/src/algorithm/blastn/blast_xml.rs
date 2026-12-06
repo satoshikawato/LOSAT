@@ -245,8 +245,9 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         let (Ok(text), Ok(shown)) = (&texts[q_idx], &texts[label]) else {
             anyhow::bail!("LOSAT internal error: a refused query text of BLAST XML was written");
         };
+        let shown_id = xml.queries[label].names().query_id();
         let query = XmlQuery {
-            id: shown.query_id(xml.queries[label].local_id.as_bytes()),
+            id: shown.query_id(&shown_id),
             title: &shown.title,
             len: xml.searched_lengths[label] as i32,
             stats: xml.stats[q_idx],

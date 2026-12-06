@@ -440,6 +440,27 @@ pub(crate) fn hit_subject_title(title: &[u8]) -> Option<String> {
         .map(|space| String::from_utf8_lossy(&title[space + 1..]).into_owned())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-558
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-589
+/// The id that the reports show for a query (`Query=`, `# Query:`, the XML family's query id): that
+/// of the Bioseq that NCBI's scope finds for the query's Seq-loc id (`GetSeqIdString`). With
+/// `-parse_deflines` the bare id of the Seq-ids of that Bioseq (`believed`,
+/// `BelievedIds::bare_id`), which for a query whose ids repeat an earlier record's of its scope
+/// are that record's (`query_batch::RepeatQuery::set_up_view`; NCBI BLAST+ 2.17.0, line RG-KB item
+/// 7e: `>gb|AB000001.1|ref|NP_000001.1| q one` then `>ref|NP_000001.1| q two` in one batch shows
+/// the second as `Query= AB000001.1 q one`); without the option the local id. The record's own
+/// `local_id` (the bare id of its own Seq-ids) stays the run's key of the query.
+pub(crate) fn query_id_of<'a>(
+    local_id: &'a [u8],
+    believed: Option<&believed::BelievedIds>,
+) -> Cow<'a, [u8]> {
+    match believed {
+        Some(ids) => Cow::Owned(ids.bare_id().into_bytes()),
+        None => Cow::Borrowed(local_id),
+    }
+}
+
 /// The names of a record that the reports show, made from its local ID, its title bytes and the
 /// Seq-ids `-parse_deflines` read: the one owner of these rules, for the shared reader's records
 /// (`FastaRecord::names`) and BLASTX's (`algorithm::blastx::input::FastaRecord::names`).
@@ -479,19 +500,24 @@ impl NamedRecord for crate::algorithm::blastx::input::FastaRecord {
 
 impl<'a> RecordNames<'a> {
     /// What `Query=` and `# Query:` show: the title, and with `-parse_deflines` the id before it
-    /// (`local_id`, `BelievedIds::bare_id`).
+    /// (`query_id`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-734
     pub fn query_line(self) -> Cow<'a, [u8]> {
         if self.believed.is_none() {
             return Cow::Borrowed(self.title);
         }
-        let mut line = self.local_id.as_bytes().to_vec();
+        let mut line = self.query_id().into_owned();
         if !self.title.is_empty() {
             line.push(b' ');
             line.extend_from_slice(self.title);
         }
         Cow::Owned(line)
+    }
+
+    /// The id that the reports show for the record as a query (`query_id_of`).
+    pub fn query_id(self) -> Cow<'a, [u8]> {
+        query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
     /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).

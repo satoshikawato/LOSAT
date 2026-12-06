@@ -62,7 +62,7 @@ use crate::report::pairwise::{
     PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
     TblastxPairwiseQuery, TblastxPairwiseReport,
 };
-use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
+use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{
     fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
@@ -3383,31 +3383,14 @@ struct HspCore<'s> {
     frames: [Option<i8>; 2],
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
-/// Decodes the two rows of `aln` in order as `CAlnVec::GetWholeAlnSeqString` (a translated row in
-/// the archive's genetic codes, `RowLetters::codes`): `None` where a row of width 3 throws
-/// `TranslateNAToAA` (a slice clipped at the end of its Bioseq that is not whole codons, as a
-/// protein Bioseq that NCBI's scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
-/// (`PairwiseEdge::NullbSkipTranslate`); a row whose letters do not read otherwise is refused.
+/// The rows of `aln` over `letters` (`aln_vec::read_aln_rows`: `None` where outfmt 0 skips the
+/// HSP); a row whose letters do not read is refused.
 fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &RowLetters<'_>,
 ) -> std::result::Result<Option<[Vec<u8>; 2]>, ReadStop> {
-    let mut rows = [Vec::new(), Vec::new()];
-    for (row, out) in rows.iter_mut().enumerate() {
-        match aln.whole_aln_seq_string(row, 0, letters) {
-            Ok(string) => *out = string.buffer,
-            Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
-            Err(_) => {
-                return Err(ReadStop::Unsupported(
-                    "an alignment row whose letters do not read",
-                ))
-            }
-        }
-    }
-    Ok(Some(rows))
+    crate::report::query_anchored::aln_vec::read_aln_rows(aln, letters)
+        .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848

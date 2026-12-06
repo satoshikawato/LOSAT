@@ -939,3 +939,28 @@ impl std::fmt::Display for TranslateNaToAa {
 }
 
 impl std::error::Error for TranslateNaToAa {}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// Decodes the two rows of `aln` in order as outfmt 0's `CAlnVec::GetWholeAlnSeqString` over
+/// `letters` (a translated row in the genetic codes that `letters` gives): `None` where a row of
+/// width 3 throws `TranslateNAToAA` (a slice clipped at the end of its Bioseq that is not whole
+/// codons, as a protein Bioseq that NCBI's scope finds for a nucleotide row gives), whose HSP
+/// outfmt 0 skips (`report::pairwise::PairwiseEdge::NullbSkipTranslate`); another error is a row
+/// whose letters do not read. The one reader of such rows: blast_formatter's and those of
+/// TBLASTN's subjects whose Bioseq NCBI's scope finds as a query (line RG item X7-3).
+pub(crate) fn read_aln_rows(
+    aln: &AlnMap<'_>,
+    letters: &dyn Sequences,
+) -> io::Result<Option<[Vec<u8>; 2]>> {
+    let mut rows = [Vec::new(), Vec::new()];
+    for (row, out) in rows.iter_mut().enumerate() {
+        match aln.whole_aln_seq_string(row, 0, letters) {
+            Ok(string) => *out = string.buffer,
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(rows))
+}

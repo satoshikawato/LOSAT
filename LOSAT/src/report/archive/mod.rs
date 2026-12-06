@@ -608,6 +608,17 @@ impl ArchiveHandle {
         self.with_state(|state| state.muted = muted);
     }
 
+    /// Runs `write` with what it writes to the diagnostics stream saved, then mutes the handle
+    /// again if it was muted: the posts of a search's queries (the reader's posts) that the
+    /// search's first format writes once, whichever format that is, are messages of the archive
+    /// of the search, as they are of an archive searched alone (`QueryWarnings::before_query`).
+    pub fn saving<R>(&self, write: impl FnOnce() -> R) -> R {
+        let muted = self.with_state(|state| std::mem::replace(&mut state.muted, false));
+        let result = write();
+        self.with_state(|state| state.muted = muted);
+        result
+    }
+
     /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
     /// of a deltablast PSSM round whose `Close` alone failed (`writer::write_archive`), in the
     /// words that standard error showed for it: NCBI's texts that name NCBI's C++ Toolkit in

@@ -1564,8 +1564,22 @@ fn the_pssm_files_are_the_command_lines() {
     // that cuts a copy of the lists after the round's PSSM (LOSAT_X_PSIARCH).
     run_collect(&search, inputs, &["6", "7"]).unwrap();
     assert!(!take_files(&directory).is_empty());
-    run_collect(&other_cuts, inputs, &["6", "11"]).unwrap();
-    assert!(!take_files(&directory).is_empty());
+    // (One round: the archive of a PSSM round with `-subject` stops with NCBI's engine error,
+    // `psi_archive`, as outfmt 11 alone does.)
+    let one_round = validate(
+        Program::Psiblast,
+        &[&["-save_pssm_after_last_round"][..], &files].concat(),
+    )
+    .unwrap();
+    let alone = run_collect(&one_round, inputs, &["11"]).unwrap();
+    let alone_files = take_files(&directory);
+    assert!(!alone_files.is_empty());
+    let joined = run_collect(&one_round, inputs, &["6", "11"]).unwrap();
+    assert!(take_files(&directory) == alone_files, "[6, 11]'s files");
+    assert!(
+        joined.reports[1].bytes == alone.reports[0].bytes,
+        "[6, 11]: the archive"
+    );
     // A query title that the ASN.1 PSSM cannot write as it is (here the third query's `é`, two
     // bytes outside the visible ASCII range): NCBI writes each such byte as `#` and posts error
     // 803.7 for it as it writes the file, once per file written, and ends with status 0

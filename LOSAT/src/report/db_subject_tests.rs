@@ -2183,12 +2183,20 @@ fn a_call_without_subjects_takes_its_batchs_pass_before_the_held_report() {
 // prefetch, and its note gives the later call A; without them the note held B for A's id. Where
 // the two ids have one packed number (`gb|BB000001.1|`), NCBI orders them by their infos'
 // addresses: where its prefetch made both handles (deltablast's one round,
-// `CallReads::pass_made`), in `CSeq_id::CompareOrdered` order, so A's id comes first and the later
-// call writes A (rows `c1.g1.*.it1.*`); elsewhere LOSAT does not know that order
-// (`ScopeWalk::bulk_ties`) and the later call's load is not written as A's. With the ids swapped
-// (A `gb|BB000001.1|`, B `gb|AA000001.1|` holding A's id on its second line; rows `c1.s1.*.it1.*`)
-// B's id comes first, its blob registers A's id, and the later call writes B: the order is the
-// ids', not the queries'.
+// `CallReads::pass_made`), in `CSeq_id::CompareOrdered` order, so A's id comes first, finds A and
+// stays in the batch's scope, and the later call's read of A's id in that scope writes A;
+// elsewhere LOSAT does not know that order (`ScopeWalk::bulk_ties`) and the later call's load is
+// not written as A's. The later call here is not held: in the frozen row of this batch,
+// `db.ps15b5.tie.g1.AB.q21.it1.pd.16`, q1's report is held to the run's end, not made in the
+// batch's scope, and there NCBI writes B's record, as LOSAT does; in
+// `db.ps15b5.tie.r1.BA.q12.it1.pd.15` (the same with RefSeq ids, queries q1 then q2) q1's held
+// report is made at q2's result, in the batch's scope, and NCBI writes A's record. With the ids
+// swapped (A `gb|BB000001.1|`, B `gb|AA000001.1|` holding A's id on its second line; the last two
+// assertions, queries q2 then q1) B's id comes first, its blob registers A's id, and the later
+// call writes B. In the frozen row of those ids with queries q1 then q2,
+// `db.ps15b5.tie.s1.AB.q12.it1.pd.16`, q1's held report is made at q2's result, in the batch's
+// scope, and NCBI writes B's record where the queries' order would give A: the order is the ids',
+// not the queries'.
 #[test]
 fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
     let later_load = |pass: bool, own: &str| later_pass_load(pass, false, "AA000001", own);

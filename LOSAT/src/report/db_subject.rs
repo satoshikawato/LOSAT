@@ -404,7 +404,8 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
 /// made the info ([`ScopeWalk::bulk_made`]); `None` where that order has no answer.
 type MadeInfos<'p> = rustc_hash::FxHashMap<Vec<u8>, Option<&'p ParsedSeqId>>;
 
-/// [`MadeInfos`] of the ids of `keyed`.
+/// [`MadeInfos`] of the ids of `keyed`, made only for a prefetch with a group to order
+/// ([`made_order`]).
 fn made_infos<'p>(keyed: &[BulkEntry<'p>]) -> MadeInfos<'p> {
     let mut infos = MadeInfos::default();
     for &(_, _, _, subject) in keyed {
@@ -427,22 +428,31 @@ fn made_infos<'p>(keyed: &[BulkEntry<'p>]) -> MadeInfos<'p> {
     infos
 }
 
-/// The order of a group of [`ScopeWalk::bulk_sorted`] (the indices of `group`) where its ids have
-/// one packed number and NCBI's prefetch made their handles ([`ScopeWalk::bulk_made`]): by the
-/// first id of each one's info ([`MadeInfos`]), in `CSeq_id::CompareOrdered` order. `None` where
-/// an id has no handle that LOSAT knows or no packed number, where their numbers differ (pieces
-/// that LOSAT cannot tell apart, [`pass_places`]), and where that order does not tell two handles
-/// apart.
-fn made_order(group: &[BulkEntry<'_>], infos: &MadeInfos<'_>) -> Option<Vec<usize>> {
+/// The order of a group of [`ScopeWalk::bulk_sorted`] (the indices of `group`, a part of the
+/// prefetch's ids `keyed`) where its ids have one packed number and NCBI's prefetch made their
+/// handles ([`ScopeWalk::bulk_made`]): by the first id of each one's info ([`MadeInfos`] of
+/// `keyed`, made at the prefetch's first such group and kept in `infos`), in
+/// `CSeq_id::CompareOrdered` order. `None` where an id has no handle that LOSAT knows or no packed
+/// number, where their numbers differ (pieces that LOSAT cannot tell apart, [`pass_places`]), and
+/// where that order does not tell two handles apart.
+fn made_order<'p>(
+    group: &[BulkEntry<'p>],
+    keyed: &[BulkEntry<'p>],
+    infos: &mut Option<MadeInfos<'p>>,
+) -> Option<Vec<usize>> {
     use crate::seqid::mask_handle::{mask_handle_packed, mask_info_key};
     let packed = mask_handle_packed(&group.first()?.3.alignment_id);
+    if packed == 0
+        || group.iter().any(|&(_, handle, _, subject)| {
+            handle.is_none() || mask_handle_packed(&subject.alignment_id) != packed
+        })
+    {
+        return None;
+    }
+    let infos = infos.get_or_insert_with(|| made_infos(keyed));
     let mut made = Vec::with_capacity(group.len());
     for (at, &(_, handle, _, subject)) in group.iter().enumerate() {
-        let id = &subject.alignment_id;
-        if handle.is_none() || packed == 0 || mask_handle_packed(id) != packed {
-            return None;
-        }
-        let first = (*infos.get(&mask_info_key(id).ok()??)?)?;
+        let first = (*infos.get(&mask_info_key(&subject.alignment_id).ok()??)?)?;
         made.push((at, handle, first));
     }
     made.sort_by(|a, b| {
@@ -3973,7 +3983,10 @@ impl ScopeWalk {
         made: bool,
     ) -> std::collections::HashMap<usize, HitLoad> {
         let mut answers = std::collections::HashMap::with_capacity(keyed.len());
-        let infos = (made && self.holds_no_handle()).then(|| made_infos(keyed));
+        // Whether the prefetch's handles are its own, before this bulk loads any; the infos of
+        // its ids are made at its first group of ids with one packed number ([`made_order`]).
+        let first_scope = made && self.holds_no_handle();
+        let mut infos: Option<MadeInfos<'_>> = None;
         let mut at = 0;
         while at < keyed.len() {
             let order = keyed[at].0;
@@ -3989,7 +4002,10 @@ impl ScopeWalk {
                     let resolved = self.resolve(subject, false);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
-            } else if let Some(made) = infos.as_ref().and_then(|infos| made_order(group, infos)) {
+            } else if let Some(made) = first_scope
+                .then(|| made_order(group, keyed, &mut infos))
+                .flatten()
+            {
                 for at in made {
                     let (_, _, key, subject) = group[at];
                     let resolved = self.resolve(subject, false);

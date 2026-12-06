@@ -1746,7 +1746,7 @@ pub(super) fn prefetch_reported_subjects(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
 /// The `Hit`s that the calls before handed on (`CallReads::held_in`) whose Seq-align id the scope
-/// of the call's query whose report's arrival makes their held report (`CallReads::held_arrival`)
+/// of the call's query whose report's arrival makes their held report (`CallReads::held_report_arrival`)
 /// finds as a query (`BatchScopes::arrival_found`, the one lookup): the walk leaves them out of
 /// its loads (`CallReads::held_found`), and the check writes that query's record for them
 /// (`database::HeldMaking::arrival`). None where the call has no database or makes no such report.
@@ -1756,7 +1756,7 @@ fn arrival_finds<'p>(
     reports: usize,
 ) -> Vec<database::ArrivalFind<'p>> {
     let Some(at) = call_reads
-        .held_arrival(reports)
+        .held_report_arrival(reports)
         .filter(|_| prep.database.is_some())
     else {
         return Vec::new();

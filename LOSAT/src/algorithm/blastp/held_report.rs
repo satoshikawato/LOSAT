@@ -330,7 +330,7 @@ pub(crate) struct HeldForm {
 pub(crate) trait MadeHolders {
     /// Whether the scope where the report is made answers the `Hit` at `key` of the walk that
     /// made it with a query (`HeldRecord::Found`).
-    fn found(&self, key: HeldKey) -> bool;
+    fn answers_query(&self, key: HeldKey) -> bool;
 
     /// The form of `hit` of the kept `Search` `search` with the record `record`, the `Hit` at
     /// `key` of the walk that made the report (`HeldMade::hits`).
@@ -348,7 +348,7 @@ pub(crate) trait MadeHolders {
 pub(crate) struct NoForms;
 
 impl MadeHolders for NoForms {
-    fn found(&self, _: HeldKey) -> bool {
+    fn answers_query(&self, _: HeldKey) -> bool {
         false
     }
 
@@ -424,7 +424,7 @@ impl MadeRecord {
 pub(crate) struct MadeForms<'r>(pub &'r [MadeRecord]);
 
 impl MadeHolders for MadeForms<'_> {
-    fn found(&self, key: HeldKey) -> bool {
+    fn answers_query(&self, key: HeldKey) -> bool {
         let HeldKey::Carried(place) = key else {
             return false;
         };
@@ -500,7 +500,7 @@ impl HeldRecords for KeptRecords<'_> {
         answer: Option<HitLoad>,
         key: Option<HeldKey>,
     ) -> Result<HeldRecord> {
-        if key.is_some_and(|key| self.0.found(key)) {
+        if key.is_some_and(|key| self.0.answers_query(key)) {
             return Ok(HeldRecord::Found);
         }
         if answer.is_none() {
@@ -565,7 +565,7 @@ pub(crate) trait HeldRecords {
     /// The record that `hit` writes where NCBI makes the report, the `Hit` at `key` of the walk
     /// that made it (`None`: no walk answered it there), whose load there gave `answer`
     /// (`HeldMade::answers`; `None` past the answers): the found query's where the scope there
-    /// finds one for it (`MadeHolders::found`), else [`HeldRecord::of`] for a `Hit` that an
+    /// finds one for it (`MadeHolders::answers_query`), else [`HeldRecord::of`] for a `Hit` that an
     /// earlier call found, or LOSAT's refusal (the words of `ParsedSubject::fetched`).
     fn record(
         &self,

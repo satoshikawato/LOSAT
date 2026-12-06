@@ -247,3 +247,56 @@ fn xml2_descriptions_stop_at_a_definition_line_without_a_seq_id() {
     assert_eq!(names.descriptions.len(), 3, "untitled lineless line");
     assert!(!names.defline_thrown);
 }
+
+// Line PS, PS15b-7 (the arrival's scope finds a query): the names of a `Hit` that NCBI's scope
+// answers with a query's Bioseq (`SubjectNames::of_found_query`): one `HitDescr` of the query's
+// ids and title, with the accession of a best id that is not local and without one for a local
+// best id; the `catch`'s names of the Seq-align id where `GenerateDefline` throws.
+#[test]
+fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that_is_not_local() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    let believed = |text: &str| {
+        BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let query = |believed, title: &'static [u8]| crate::report::query_bioseq::QueryRecordRef {
+        believed,
+        local_id: "Query_1",
+        title,
+        length: 5,
+        letters: b"MKVLA",
+    };
+    let accessioned = believed("ref|NP_000001.1|");
+    let names = SubjectNames::of_found_query(
+        query(Some(&accessioned), b"protein one"),
+        true,
+        b"ref|NP_000001.1|".to_vec(),
+    )
+    .unwrap();
+    assert_eq!(names.descriptions.len(), 1);
+    assert!(!names.accession.is_empty());
+    assert_eq!(names.descriptions[0].accession, names.accession);
+    assert_eq!(names.descriptions[0].id, names.id);
+    let local = believed("lcl|myquery");
+    let names = SubjectNames::of_found_query(
+        query(Some(&local), b"protein one"),
+        true,
+        b"lcl|myquery".to_vec(),
+    )
+    .unwrap();
+    assert_eq!(names.descriptions.len(), 1);
+    assert!(names.accession.is_empty() && names.descriptions[0].accession.is_empty());
+    assert_eq!(names.descriptions[0].id, names.id);
+    let names =
+        SubjectNames::of_found_query(query(None, b"q9 a\x81b z"), true, b"lcl|Query_1".to_vec())
+            .unwrap();
+    assert!(names.defline_thrown);
+    assert_eq!(names.descriptions.len(), 1);
+    assert_eq!(names.descriptions[0].id, b"lcl|Query_1".to_vec());
+}

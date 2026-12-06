@@ -8916,7 +8916,7 @@ impl CallReads {
     /// the calls before handed on (`held_in`): the first whose arrival makes a held report
     /// ([`CallReads::arrival_makes_held`]); `None` where none does (its epilog or a later call
     /// makes it).
-    pub fn held_arrival(&self, reports: usize) -> Option<usize> {
+    pub fn held_report_arrival(&self, reports: usize) -> Option<usize> {
         (0..reports).find(|&report| self.arrival_makes_held(report))
     }
 

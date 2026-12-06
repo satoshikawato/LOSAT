@@ -550,7 +550,7 @@ fn holder_names() -> SubjectNames {
 struct TestHolders;
 
 impl MadeHolders for TestHolders {
-    fn found(&self, _: HeldKey) -> bool {
+    fn answers_query(&self, _: HeldKey) -> bool {
         false
     }
 
@@ -662,6 +662,69 @@ fn a_call_s_forms_give_a_carried_hit_the_record_that_its_walk_made() {
     assert!(refused(&dropped, HeldRecord::Own, HeldKey::Carried(1)).contains("internal error"));
     assert!(refused(&dropped, holder, HeldKey::Carried(0)).contains("internal error"));
     assert!(refused(&dropped, holder, HeldKey::Key(1)).contains("internal error"));
+}
+
+// Line PS, PS15b-7 (the arrival's scope finds a query): a carried `Hit` whose Seq-align id the
+// scope of the query whose report arrives where the report is made finds as a generated query
+// writes that query's record (`MadeRecord::of_found`: one `HitDescr` of the local id's content and
+// the query's title, without accession; the query's length); a find of several queries is LOSAT's
+// refusal. The call's forms answer the `Hit` at that place with the query
+// (`MadeHolders::answers_query`, `KeptRecords::record`) and give it the query's names and length
+// where the report's query is dropped; another place keeps its answer's record.
+#[test]
+fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record() {
+    let several = MadeRecord::of_found(1, None, b"lcl|Query_1".to_vec())
+        .err()
+        .unwrap_or_default();
+    assert!(several.contains("several queries"));
+    let query = crate::report::query_bioseq::QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"query one",
+        length: 5,
+        letters: b"MKVLA",
+    };
+    let found = MadeRecord::of_found(1, Some(query), b"lcl|Query_1".to_vec()).unwrap();
+    assert_eq!(
+        (found.place, found.record, found.len),
+        (1, HeldRecord::Found, 5)
+    );
+    assert_eq!(
+        found.names.descriptions,
+        [crate::report::db_subject::HitDescription {
+            id: b"Query_1".to_vec(),
+            accession: Vec::new(),
+            title: Some(b"query one".to_vec()),
+            taxid: 0,
+            taxonomy: crate::report::blast_xml::records::HitTaxonomy::Unnamed,
+        }]
+    );
+    assert!(found.names.accession.is_empty() && !found.names.defline_thrown);
+    let made = [found];
+    let forms = MadeForms(&made);
+    assert!(forms.answers_query(HeldKey::Carried(1)));
+    assert!(!forms.answers_query(HeldKey::Carried(0)));
+    assert!(!forms.answers_query(HeldKey::Key(1)));
+    let mut dropped = search(false);
+    let mut params = params_of(1, None);
+    params.query_dropped = true;
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    dropped.run = Arc::new(HeldRun::of(&run(&matrix), Some(params), (None, None)));
+    let records = KeptRecords(&forms);
+    let key = Some(HeldKey::Carried(1));
+    let hit = &dropped.hits[1];
+    let record = records.record(hit, Some(HitLoad::Unread), key).unwrap();
+    assert_eq!(record, HeldRecord::Found);
+    let form = records.form(&dropped, hit, record, key).unwrap().unwrap();
+    assert_eq!((form.names.id, form.len), (b"Query_1".to_vec(), 5));
+    let own = records
+        .record(
+            &dropped.hits[0],
+            Some(HitLoad::Loaded),
+            Some(HeldKey::Carried(0)),
+        )
+        .unwrap();
+    assert_eq!(own, HeldRecord::Own);
 }
 
 // The run's carries hand each format's kept `Search`es to the next call (`HeldCarries`): a call

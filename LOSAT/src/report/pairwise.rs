@@ -5018,7 +5018,7 @@ pub(crate) struct GivenRows<'a> {
 }
 
 impl<'a> GivenRows<'a> {
-    /// No row of `seq_` scores (every search, psiblast's and phiblast's rounds).
+    /// No row of `seq_` scores (searches' reports, phiblast's rounds).
     pub(crate) fn none() -> Self {
         Self {
             values: &[],

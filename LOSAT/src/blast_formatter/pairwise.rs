@@ -334,7 +334,8 @@ struct PlannedQuery<'a> {
     /// the scores of their first Seq-align where those give it an `hspNum` (`TableValues`, read
     /// by `build_query_hits`): `-num_descriptions` where the table runs, else 0.
     table_rows: usize,
-    /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs: any
+    /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs (the
+    /// Seq-align that the sort puts first is not `type global`, `sorted_first_global`): any
     /// Seq-align may come first in its subject's after the sort, so each is read with the table's
     /// scores (`build_query_hits`, `validate_object_hits`).
     sorted_table: bool,
@@ -800,10 +801,11 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
         // Whether the description table runs: not under matrix-only scoring, nor where the first
         // of the query's Seq-aligns after the sort of `-sorthits` or `-sorthsps` is `type global`
-        // (`s_IsGlobalSeqAlign`). Without a sort, the first Seq-align read below decides. The
-        // sort's order is not followed here: with a sort, where any of them is `type global`, the
-        // table is taken not to run (read after the query's Seq-aligns, for a Disc-seg's end
-        // alone; only NCBI's alignment display, or a comparison of the sort, reads the segments).
+        // (`s_IsGlobalSeqAlign`). Without a sort, the first Seq-align read below decides; with a
+        // sort, the one that the sort puts first (`sorted_first_global`, after the query's
+        // Seq-aligns). For a Disc-seg's end alone, where any of them is `type global` the table
+        // is taken not to run (only NCBI's alignment display, or a comparison of the sort, reads
+        // the segments).
         let mut table_runs = !matrix_only;
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
@@ -1080,10 +1082,21 @@ pub(super) fn print_object(
         }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+        // Under a sort the table runs unless the Seq-align that the sort puts first is `type
+        // global` (`sorted_first_global`, read only where one of them is). Where the sort does
+        // not reach its end, the report ends at the sort, before any table.
         let sorted_table = sort.sorts()
             && table_runs
             && num_descriptions > 0
-            && !aligns.iter().any(|align| align.is_global());
+            && (!aligns.iter().any(|align| align.is_global())
+                || sorted_first_global(
+                    (&aligns, &align_s_idx),
+                    (&sorted_failures, &range_failures),
+                    &sorted_unsupported,
+                    sort,
+                    translated == Some(Translated::Tblastx),
+                ) == Some(false));
         if !sorted_failures.is_empty()
             || !range_failures.is_empty()
             || !sorted_unsupported.is_empty()
@@ -4233,35 +4246,16 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
     Ok(stops.iter().any(Option::is_some).then_some(stops))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1296
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
-/// Under `-sorthits` or `-sorthsps`, where the Std-seg Seq-aligns `failures` (by index in
-/// `aligns`, in that order, with their errors) of one query do not convert to a Dense-seg, or the
-/// rows of `range_failures` (by index, in that order, the stop of each row that does not read,
-/// `std_range_stops`) do not read: where NCBI's report first reads one of them. The writer's sort
-/// of the query's hits (`QueryGroup::sorted_reads`, each run a hit, TBLASTX's `tblastx`)
-/// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
-/// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
-/// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
-/// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
-/// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort
-/// gives the table its values, `ReadAlign::table_hsp_num`; 0 where the query has no table,
-/// `PlannedQuery::sorted_table`), and the alignment display converts
-/// those of its first `num_alignments` without reading their ranges, in the sorted order (NCBI
-/// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
-/// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
-fn sorted_conversions(
-    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
-    (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
+/// The values that the sort of `-sorthits` or `-sorthsps` reads of each of one query's Seq-aligns
+/// `aligns` (`SortValues`, in their order): a Std-seg of `failures` or `unsupported` (by index, in
+/// that order) that does not convert carries its rows' ends, and the rows of `range_failures` (by
+/// index, in that order) that do not read are marked (`SortValues::unread_rows`).
+fn sort_values(
+    aligns: &[ReadAlign<'_>],
+    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
     unsupported: &[(usize, &'static str)],
-    sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
-    (num_descriptions, num_alignments): (usize, usize),
-) -> Result<SortedConversions> {
-    use crate::report::hit_sort::FailedRead;
+) -> Result<Vec<SortValues>> {
     let mut scratch = HspScratch::new();
     let mut values = Vec::with_capacity(aligns.len());
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
@@ -4333,6 +4327,70 @@ fn sorted_conversions(
             unread_rows,
         });
     }
+    Ok(values)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:559-566
+/// Under `-sorthits` or `-sorthsps`, whether the Seq-align that the sort puts first among one
+/// query's (`aligns`, with their runs `s_idxs`; the others as `sorted_conversions` takes them) is
+/// `type global`: `s_IsGlobalSeqAlign` of the sorted set, the front of which decides whether the
+/// description table runs. `None` where the sort does not reach its end (a value that a
+/// comparator reads does not read, or a Seq-align's scores or conversion do not read): NCBI's
+/// report then ends at the sort, before the table.
+fn sorted_first_global(
+    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
+    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
+    unsupported: &[(usize, &'static str)],
+    sort: crate::report::hit_sort::ReportSort,
+    tblastx: bool,
+) -> Option<bool> {
+    let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx).ok()?;
+    let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        s_idxs,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    )?;
+    if read.is_some() {
+        return None;
+    }
+    let first = *groups.first()?.first()?;
+    Some(aligns[first].is_global())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1296
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+/// Under `-sorthits` or `-sorthsps`, where the Std-seg Seq-aligns `failures` (by index in
+/// `aligns`, in that order, with their errors) of one query do not convert to a Dense-seg, or the
+/// rows of `range_failures` (by index, in that order, the stop of each row that does not read,
+/// `std_range_stops`) do not read: where NCBI's report first reads one of them. The writer's sort
+/// of the query's hits (`QueryGroup::sorted_reads`, each run a hit, TBLASTX's `tblastx`)
+/// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
+/// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
+/// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
+/// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
+/// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort
+/// gives the table its values, `ReadAlign::table_hsp_num`; 0 where the query has no table,
+/// `PlannedQuery::sorted_table`), and the alignment display converts
+/// those of its first `num_alignments` without reading their ranges, in the sorted order (NCBI
+/// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
+/// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
+fn sorted_conversions(
+    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
+    (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
+    unsupported: &[(usize, &'static str)],
+    sort: crate::report::hit_sort::ReportSort,
+    tblastx: bool,
+    (num_descriptions, num_alignments): (usize, usize),
+) -> Result<SortedConversions> {
+    use crate::report::hit_sort::FailedRead;
+    let values = sort_values(aligns, (&failures, &range_failures), unsupported, tblastx)?;
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
     // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(

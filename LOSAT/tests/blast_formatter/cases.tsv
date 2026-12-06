@@ -2308,6 +2308,15 @@ qa3_d43n_hspnum_broken_0_na2	-archive in/d43n_hspnum_broken_0.asn -outfmt 3 -num
 pw0_d43n_hspnum_broken_1_na1	-archive in/d43n_hspnum_broken_1.asn -num_alignments 1
 pw0_d43n_hspnum_int_broken_0_na2	-archive in/d43n_hspnum_int_broken_0.asn -num_alignments 2
 pw0_d43_mo_std_broken_na0	-archive in/d43_mo_std_broken.asn -num_alignments 0
+# Rows from pw0_d43_ps_h on (line WQA item D43, review r6a's M2 and M3, ad-WQA-46, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/y2/mk_y2.py: in/d43_ps_h.asn = in/ps.asn (psiblast, two rounds) with a `seq_hspnum` 1 in round 1's first Seq-align, in/d43_ps_h2.asn = in/ps.asn with a `seq_hspnum` 1 and a `seq_bit_score` in round 2's first Seq-align: a round of blast_formatter takes a subject's row from the `seq_` scores of its first Seq-align as its other reports do (a bit score of -1.0 and an E-value of 0.0 where they give none; NCBI's rows are those of the unedited in/ps.asn but that one). in/d43_gmix_ok.asn = in/d43n_hspnum_only.asn with Subject_1's second Seq-align `type global`, in/d43_gmix_brk.asn = in/d43n_hspnum_broken_0.asn without Subject_3's `seq_hspnum` and with that Seq-align `type global`: under a sort the description table runs where the Seq-align that the sort puts first is not `type global`, whatever the others are (its rows from the `seq_` scores; with the Std-seg whose rows do not read, NCBI's table ends the report after the `Query=` lines).
+pw0_d43_ps_h	-archive in/d43_ps_h.asn
+pw0_d43_ps_h_sh1	-archive in/d43_ps_h.asn -sorthits 1
+pw0_d43_ps_h2	-archive in/d43_ps_h2.asn
+pw0_d43_ps_h2_sh1	-archive in/d43_ps_h2.asn -sorthits 1
+pw0_d43_gmix_ok_sh1	-archive in/d43_gmix_ok.asn -sorthits 1
+pw0_d43_gmix_ok_sp1	-archive in/d43_gmix_ok.asn -sorthsps 1
+pw0_d43_gmix_brk_sh1	-archive in/d43_gmix_brk.asn -sorthits 1
+pw0_d43_gmix_brk_sp1	-archive in/d43_gmix_brk.asn -sorthsps 1
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

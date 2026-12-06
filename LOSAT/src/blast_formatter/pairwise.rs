@@ -51,16 +51,14 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    blastn_section_hsps, blastp_section_frees, blastp_section_hsps, blastx_section_hsps,
-    scan_mode_definition_bytes, section_aborts, section_merge_stop, tblastn_section_hsps,
-    tblastx_section_hsps, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
-    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
-    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
-    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
-    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
-    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
-    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
-    TblastxPairwiseQuery, TblastxPairwiseReport,
+    anchored_section_stop, blastp_section_frees, scan_mode_definition_bytes,
+    write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
+    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
+    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
+    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
+    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
+    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
+    PairwiseHit, PairwiseView, SectionRows, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{
@@ -2781,7 +2779,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         Some(u32::try_from(self.shown[at].length).unwrap_or(u32::MAX))
     }
 
-    fn subject_proteins(&self) -> Option<&[bool]> {
+    /// One query's section at a time (`check_query`).
+    fn subject_proteins(&self, _q_idx: usize) -> Option<&[bool]> {
         Some(&self.found)
     }
 
@@ -2851,7 +2850,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
 /// The refusal of a query-anchored report (`view`) on which NCBI BLAST+ aborts or crashes, before
-/// the object's first byte, as the search programs refuse it (`pairwise::section_aborts`,
+/// the object's first byte, as the search programs refuse it (`pairwise::anchored_section_stop`,
 /// `pairwise::blastp_section_frees`): a section with a self-hit, whose merge leaves out the
 /// subject's rows, and an ungapped protein section whose HSP of length 0 the merge frees and
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
@@ -2877,85 +2876,23 @@ fn refuse_anchored_aborts(
     found: &[bool],
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
-    let found = |mut hsps: crate::report::query_anchored::Hsps| {
-        hsps.set_subject_proteins(found);
-        hsps
-    };
     let is_query = |s_idx: u32| self_runs.get(s_idx as usize).copied().unwrap_or(false);
     let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
-    // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
-    let aborts = match rows {
-        _ if !has_self_hit => false,
-        Some(Translated::Tblastx) => section_aborts(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            is_query,
-            |group| {
-                found(tblastx_section_hsps(
-                    num_alignments,
-                    group,
-                    (parsed, None),
-                    is_query,
-                    query_length,
-                ))
-            },
-        )
-        .map_err(io_error)?,
+    // The section of the object's own writer tells whether NCBI aborts
+    // (`pairwise::anchored_section_stop`, the searches' too).
+    let section = match rows {
+        _ if !has_self_hit => None,
+        Some(Translated::Tblastx) => Some(SectionRows::Tblastx { query_length }),
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
         // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
         // aborts as the report's section tells.
-        Some(Translated::Blastx) if db_subjects => {
-            section_merge_stop(
-                view,
-                sort,
-                num_alignments,
-                q,
-                hits,
-                subject_titles,
-                parsed,
-                is_query,
-                |group| {
-                    found(blastx_section_hsps(
-                        num_alignments,
-                        group,
-                        (parsed, None),
-                        is_query,
-                    ))
-                },
-            )
-            .map_err(io_error)?
-                == Some(MergeStop::Aborts)
-        }
+        Some(Translated::Blastx) if db_subjects => Some(SectionRows::Blastx),
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:184-197
         // A database sequence whose Seq-id names the query's own record: NCBI's merge keeps its
         // rows on the query's `m_AnotherRow` (`fPreserveRows`) and aborts as the report's section
         // tells (`tblastn_section_hsps`).
-        Some(Translated::Tblastn) if db_subjects => section_aborts(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            is_query,
-            |group| {
-                found(tblastn_section_hsps(
-                    num_alignments,
-                    group,
-                    (parsed, None),
-                    is_query,
-                ))
-            },
-        )
-        .map_err(io_error)?,
+        Some(Translated::Tblastn) if db_subjects => Some(SectionRows::Tblastn),
         // One Seq-id on a nucleotide and a protein record among the `-subject` sequences, which
         // no search of NCBI BLAST+ writes (its search ends with an exception).
         Some(Translated::Blastx | Translated::Tblastn) => {
@@ -2965,47 +2902,28 @@ fn refuse_anchored_aborts(
                  a protein sequence",
             ))
         }
-        None if rows_nucleotide => section_aborts(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            is_query,
-            |group| {
-                found(blastn_section_hsps(
-                    num_alignments,
-                    group,
-                    (parsed, None),
-                    is_query,
-                    query_of,
-                ))
-            },
-        )
-        .map_err(io_error)?,
-        None => section_aborts(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            is_query,
-            |group| {
-                found(blastp_section_hsps(
-                    num_alignments,
-                    group,
-                    (parsed, None),
-                    is_query,
-                    query_of,
-                    false,
-                ))
-            },
-        )
-        .map_err(io_error)?,
+        None if rows_nucleotide => Some(SectionRows::Blastn),
+        None => Some(SectionRows::Blastp),
+    };
+    let aborts = match section {
+        Some(section) => {
+            anchored_section_stop(
+                view,
+                sort,
+                num_alignments,
+                q,
+                section,
+                hits,
+                subject_titles,
+                parsed,
+                is_query,
+                query_of,
+                Some(found),
+            )
+            .map_err(io_error)?
+                == Some(MergeStop::Aborts)
+        }
+        None => false,
     };
     if aborts {
         return Err(refused(

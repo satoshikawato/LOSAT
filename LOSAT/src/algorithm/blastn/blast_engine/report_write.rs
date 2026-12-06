@@ -201,7 +201,7 @@ pub(super) fn refuse_anchored_reports(
             )?;
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(
-                    record,
+                    record.believed(),
                     report.app.name(),
                 ));
             }

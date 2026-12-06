@@ -6,9 +6,12 @@
 //!   records' letters, a database's reported sequences), upper case, in their records' positions
 //!   (the searched letters start at the `-query_loc` or `-subject_loc` interval); the section
 //!   translates a query row with the query's genetic code (`query_genetic_code`, NCBI's
-//!   `m_MasterGeneticCode`, `-query_gencode`).
+//!   `m_MasterGeneticCode`, `-query_gencode`). A reported database sequence whose Bioseq NCBI's
+//!   scope finds as a query (line RG item X7-3) reads that query's nucleotides, untranslated, in
+//!   the protein row's positions, a query's own Bioseq taking the query's row
+//!   (`subject_is_query`, `subject_proteins`).
 //! - Labels: `x_FillSeqid` of the Bioseq's Seq-ids (`query_anchored::seq_id_label`,
-//!   `query_anchored::database_label`).
+//!   `query_anchored::database_label`; a found query's record, `FoundRecords`).
 //! - Masks: the query's masks of every frame (`blast_xml::query_masks`, NCBI's
 //!   `TMaskedQueryRegions` with each context's frame, which a group's query row shows where it is
 //!   that group's frame), and each subject's `-lcase_masking` runs of its HSP list with the query
@@ -42,6 +45,16 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,
     /// The query's genetic code.
     pub(super) code: DisplayCode,
+    /// The records that the reports write in the places of the reported sequences whose Bioseq
+    /// NCBI's scope finds as a query (line RG item X7-3, `report::pairwise::FoundRecords`): empty
+    /// where it finds none, so that an ordinary run asks nothing more per row.
+    pub(super) found: crate::report::pairwise::FoundRecords<'a>,
+    /// The finds of the reported database sequences as queries (`ReportedFinds::of_with_own`),
+    /// read where `found` is not empty.
+    pub(super) finds: crate::report::pairwise::ReportedFinds<'a>,
+    /// Whether the Bioseq that NCBI's scope of each query finds for each subject is a protein
+    /// (`ReportSequences::subject_proteins`), by query index; empty where `found` is.
+    pub(super) found_proteins: Vec<Vec<bool>>,
 }
 
 impl<'a> AnchoredSequences<'a> {
@@ -56,6 +69,63 @@ impl<'a> AnchoredSequences<'a> {
             }
         }
         masks
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    /// The molecules of the Bioseqs that NCBI's scope of each of the `queries` queries finds for
+    /// the subjects of the pairs `found_pairs` (the call's query, rank; `found`'s records), by
+    /// query index (`found_proteins`): a nucleotide query's Bioseq where `finds` finds one for the
+    /// subject's Seq-align id (`CAlnMixSeq::m_IsAA` false), else the program's protein. A query
+    /// with none has an empty vector, so that only a section with a find reads one.
+    pub(super) fn found_proteins(
+        queries: usize,
+        found_pairs: impl IntoIterator<Item = (u32, u32)>,
+        finds: crate::report::pairwise::ReportedFinds<'_>,
+    ) -> Vec<Vec<bool>> {
+        let mut proteins: Vec<Vec<bool>> = Vec::new();
+        for (q_idx, rank) in found_pairs {
+            let (q_idx, rank) = (q_idx as usize, rank as usize);
+            if finds.of(q_idx, rank).is_none() {
+                continue;
+            }
+            if proteins.is_empty() {
+                proteins = vec![Vec::new(); queries];
+            }
+            let of_query = &mut proteins[q_idx];
+            if of_query.len() <= rank {
+                of_query.resize(rank + 1, true);
+            }
+            of_query[rank] = false;
+        }
+        proteins
+    }
+
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
+    /// sequence of rank `s_idx`, with whether it is that query's own (`ReportedFinds::of_with_own`),
+    /// asked only where it finds one for some sequence: every such find has its record in `found`,
+    /// so a run that finds none asks nothing per row.
+    fn found_at(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        if self.found.is_empty() {
+            return None;
+        }
+        self.finds.of_with_own(q_idx, s_idx as usize)
+    }
+
+    /// Whether some subject that query `q_idx`'s section aligns is the query's own Bioseq
+    /// (`found_at`), asked only where the scope of that query finds a reported sequence: its
+    /// section's merge then keeps that subject's rows on the query's (`fPreserveRows`), and NCBI
+    /// BLAST+ aborts on or throws in some (`report::pairwise::anchored_section_stop`).
+    pub(super) fn has_own_find(&self, q_idx: usize) -> bool {
+        self.found_proteins.get(q_idx).is_some_and(|proteins| {
+            proteins
+                .iter()
+                .enumerate()
+                .any(|(rank, &protein)| !protein && self.subject_is_query(q_idx, rank as u32))
+        })
     }
 }
 
@@ -87,17 +157,46 @@ fn record_letters(record: &FastaRecord, from: u32, to: u32, out: &mut Vec<u8>) {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    /// A nucleotide query is never a protein subject's Bioseq.
-    fn subject_is_query(&self, _q_idx: usize, _s_idx: u32) -> bool {
-        false
+    /// A database sequence for which the scope of the query finds the query's own Bioseq
+    /// (`found_at`, line RG item X7-3); a `-subject` record, a protein, never is the nucleotide
+    /// query's.
+    fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
+        self.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
-        record_letters(&self.subjects[s_idx as usize], from, to, out);
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:304-305
+    /// The subject's residues, or the letters of the query Bioseq that the scope of the query finds
+    /// for it (`found_at`, upper case, `shown_bioseq::FoundBioseq::letters`), a nucleotide
+    /// sequence that the protein row's positions read untranslated, its `CSeqVector` stopping at
+    /// its end.
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+        match self.found_at(q_idx, s_idx) {
+            Some((found, _)) => {
+                let letters = found.letters();
+                let end = (to as usize + 1).min(letters.len());
+                let start = (from as usize).min(end);
+                out.extend_from_slice(&letters[start..end]);
+            }
+            None => record_letters(&self.subjects[s_idx as usize], from, to, out),
+        }
+    }
+
+    /// The length of the query Bioseq that the scope of the query finds for the subject
+    /// (`found_at`), whose rows can read past its end; a subject's own residues hold every row.
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+        self.found_at(q_idx, s_idx)
+            .map(|(found, _)| u32::try_from(found.letters().len()).unwrap_or(u32::MAX))
+    }
+
+    fn subject_proteins(&self, q_idx: usize) -> Option<&[bool]> {
+        self.found_proteins
+            .get(q_idx)
+            .filter(|proteins| !proteins.is_empty())
+            .map(Vec::as_slice)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
@@ -105,10 +204,16 @@ impl ReportSequences for AnchoredSequences<'_> {
         seq_id_label(query.believed(), query.seq_id(), self.show_gis, out);
     }
 
-    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
+            // The found query's record where the scope of the query finds one (its Bioseq's
+            // Seq-ids, `FoundRecords`, line RG item X7-3), else the sequence's parsed Seq-ids, else
+            // its OID (`database_label`).
             SeqalignSubjects::Database { oids, .. } => database_label(
-                self.names.parsed_subject(s_idx as usize),
+                self.found
+                    .record(q_idx, s_idx)
+                    .map(std::sync::Arc::as_ref)
+                    .or_else(|| self.names.parsed_subject(s_idx as usize)),
                 oids[s_idx as usize],
                 out,
             ),

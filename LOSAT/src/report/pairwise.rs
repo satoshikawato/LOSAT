@@ -4086,10 +4086,11 @@ fn blastn_row_segments(
 /// of width 3 in the hit's frame of the query's record, a protein subject row; an HSP of length 0,
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
-/// (`BlastxSections::alignments`) and the archive's check (`section_merge_stop` in
-/// `blast_formatter`). NCBI adds BLASTX's HSPs with `fPreserveRows`, so a subject whose Seq-id
-/// names the query's own record (`is_query`: a database sequence of an archive, read by
-/// blast_formatter) is merged as the query's `m_AnotherRow`.
+/// (`BlastxSections::alignments`) and the checks of the search and of the archive
+/// (`anchored_section_stop`). NCBI adds BLASTX's HSPs with `fPreserveRows`, so a subject whose
+/// Seq-id names the query's own record (`is_query`: a database sequence of an archive, read by
+/// blast_formatter, or of the search, for which the scope finds the query's own Bioseq, line RG
+/// item X7-3) is merged as the query's `m_AnotherRow`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 pub(crate) fn blastx_section_hsps(
     num_alignments: usize,
@@ -4463,6 +4464,77 @@ pub(crate) fn section_merge_stop(
         return Ok(None);
     }
     super::query_anchored::merge_stop(&hsps_of(&group))
+}
+
+/// The program whose section HSPs `anchored_section_stop` makes (`section_hsps` of each):
+/// TBLASTX's of the query of `query_length` letters, BLASTX's, TBLASTN's, BLASTN's and BLASTP's
+/// (with every protein program's that `blastp_section_hsps` makes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SectionRows {
+    Blastx,
+    Tblastn,
+    Tblastx { query_length: usize },
+    Blastn,
+    Blastp,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+/// Where NCBI BLAST+'s merge of the query-anchored section of query `q_idx` stops
+/// (`section_merge_stop`), its HSPs made as the report of `rows` makes them (NCBI merges
+/// TBLASTX's with `fForceTranslation`, every other program's with `fPreserveRows`): the one
+/// owner, for the searches and blast_formatter's archive, of which section a program's merge
+/// reads. `is_query` tells which subjects are the query's own Bioseq, `query_of` the query row's
+/// Bioseq of each HSP (BLASTN's and BLASTP's), and `found` whether the Bioseq that NCBI's scope
+/// finds for each subject is a protein (`ReportSequences::subject_proteins`, which the section's
+/// merge reads as the report does, `Hsps::set_subject_proteins`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn anchored_section_stop(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    num_alignments: usize,
+    q_idx: usize,
+    rows: SectionRows,
+    hits: &[PairwiseHit],
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    is_query: impl Fn(u32) -> bool + Copy,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
+    found: Option<&[bool]>,
+) -> io::Result<Option<super::query_anchored::MergeStop>> {
+    let found = |mut hsps: super::query_anchored::Hsps| {
+        if let Some(found) = found {
+            hsps.set_subject_proteins(found);
+        }
+        hsps
+    };
+    section_merge_stop(
+        view,
+        sort,
+        num_alignments,
+        q_idx,
+        hits,
+        subject_titles,
+        parsed,
+        is_query,
+        |group| {
+            let parsed = (parsed, None);
+            found(match rows {
+                SectionRows::Tblastx { query_length } => {
+                    tblastx_section_hsps(num_alignments, group, parsed, is_query, query_length)
+                }
+                SectionRows::Blastx => blastx_section_hsps(num_alignments, group, parsed, is_query),
+                SectionRows::Tblastn => {
+                    tblastn_section_hsps(num_alignments, group, parsed, is_query)
+                }
+                SectionRows::Blastn => {
+                    blastn_section_hsps(num_alignments, group, parsed, is_query, query_of)
+                }
+                SectionRows::Blastp => {
+                    blastp_section_hsps(num_alignments, group, parsed, is_query, query_of, false)
+                }
+            })
+        },
+    )
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
@@ -5372,6 +5444,18 @@ impl<'a> ReportedFinds<'a> {
         rank: usize,
     ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
         self.seen.of(q_idx, *self.ordinals.get(rank)?)
+    }
+
+    /// The query Bioseq of [`ReportedFinds::of`], with whether it is the call's query `q_idx`'s
+    /// own (`FoundFrom::of_with_own`): the query-anchored formats give a query's own Bioseq the
+    /// query's row.
+    #[inline]
+    pub(crate) fn of_with_own(
+        self,
+        q_idx: usize,
+        rank: usize,
+    ) -> Option<(&'a crate::report::shown_bioseq::FoundBioseq, bool)> {
+        self.seen.of_with_own(q_idx, *self.ordinals.get(rank)?)
     }
 
     /// Whether the record that the reports write for the sequence of rank `rank` is another

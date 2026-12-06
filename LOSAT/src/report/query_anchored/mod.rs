@@ -717,12 +717,14 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
-    /// Whether the Bioseq that NCBI's scope finds for each subject's Seq-id is a protein, by
-    /// subject index (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where
-    /// it can be of another kind than the program's subjects (`blast_formatter`'s archive: a
-    /// database's or a query's Bioseq), read once per section; `None` where every subject is the
-    /// program's (the searches: their HSPs and rows keep the program's molecule without a read).
-    fn subject_proteins(&self) -> Option<&[bool]> {
+    /// Whether the Bioseq that NCBI's scope of query `q_idx` finds for each subject's Seq-id is a
+    /// protein, by subject index (`IsProtein`, `Hsps::set_subject_proteins`,
+    /// `Sequences::is_protein`), where it can be of another kind than the program's subjects
+    /// (`blast_formatter`'s archive: a database's or a query's Bioseq; BLASTX's search: a
+    /// nucleotide query's Bioseq found for a protein database sequence, line RG item X7-3), read
+    /// once per section; `None` where every subject is the program's (the HSPs and rows keep the
+    /// program's molecule without a read).
+    fn subject_proteins(&self, _q_idx: usize) -> Option<&[bool]> {
         None
     }
 
@@ -785,7 +787,7 @@ impl<'a> OfQuery<'a> {
         Self {
             sequences,
             q_idx,
-            subject_proteins: sequences.subject_proteins(),
+            subject_proteins: sequences.subject_proteins(q_idx),
         }
     }
 
@@ -972,15 +974,17 @@ pub(crate) fn subject_is_query_record(
     }
 }
 
-/// The refusal of a run whose query `record` (one record as a query and as a subject under
-/// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`merge_stop`,
-/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`).
+/// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
+/// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a database
+/// sequence), has a query-anchored section that NCBI BLAST+ aborts on (`merge_stop`, asked by
+/// `pairwise::section_aborts` and `pairwise::anchored_section_stop`), named by its Seq-align id
+/// (`label::fasta`).
 pub(crate) fn aborted_section(
-    record: &crate::blastinput::fasta_reader::FastaRecord,
+    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     program: &str,
 ) -> anyhow::Error {
     let mut fasta = Vec::new();
-    if let Some(ids) = record.believed() {
+    if let Some(ids) = believed {
         crate::seqid::label::fasta(&ids.best, &mut fasta);
     }
     anyhow::anyhow!(

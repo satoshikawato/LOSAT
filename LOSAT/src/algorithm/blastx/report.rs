@@ -662,9 +662,12 @@ pub(super) fn found_writers(
     crate::report::query_bioseq::FoundWriters {
         program: crate::blastinput::app::Program::Blastx,
         // RPSTBLASTN keeps LOSAT's refusal of a find by an own or weak id, but in the pairwise
-        // report (outfmt 0), which writes the found query's Bioseq as BLASTX's (line RG item X7-3
-        // PR-D: probe rg.rpstblastn.pd, the profile's id `gnl|CDD|101` on a query).
-        finds: if options.rpstblastn.is_some() && !matches!(writer, FoundWriter::Pairwise) {
+        // report (outfmt 0) and the query-anchored formats (outfmt 1 to 4), which write the found
+        // query's Bioseq as BLASTX's (line RG item X7-3 PR-D: probe rg.rpstblastn.pd, the
+        // profile's id `gnl|CDD|101` on a query).
+        finds: if options.rpstblastn.is_some()
+            && !matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+        {
             crate::report::query_bioseq::WrittenFinds::GeneratedOnly
         } else {
             crate::report::query_bioseq::WrittenFinds::All
@@ -676,7 +679,7 @@ pub(super) fn found_writers(
 
 /// Whether the reports of `options` show NCBI's bytes for a reported sequence that the scope finds
 /// as a query of its batch by its `-parse_deflines` id (`report::query_bioseq`,
-/// `FoundWriters::shows_shown`, which keeps RPSTBLASTN's refusal but in outfmt 0), without
+/// `FoundWriters::shows_shown`, which keeps RPSTBLASTN's refusal but in outfmt 0 to 4), without
 /// `-query_loc`.
 pub(super) fn shows_query_bioseqs(options: &ResolvedOptions) -> bool {
     options.query_range.is_none() && found_writers(options).shows_shown()
@@ -1027,10 +1030,10 @@ fn write_pairwise(
     let view = options
         .pairwise_view()
         .expect("a pairwise report is outfmt 0 to 4");
-    // The records that the pairwise report (outfmt 0) writes in the places of the reported
-    // sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3, `found_records`),
-    // where the view writes them (`query_bioseq::view_reads_found`); the query-anchored formats
-    // (outfmt 1 to 4) keep LOSAT's refusal.
+    // The records that the pairwise report (outfmt 0) and the query-anchored formats (outfmt 1
+    // to 4) write in the places of the reported sequences whose Bioseq NCBI's scope finds as a
+    // query (line RG item X7-3, `found_records`), where the view writes them
+    // (`query_bioseq::view_reads_found`).
     let found_list = if crate::report::query_bioseq::view_reads_found(
         crate::blastinput::app::Program::Blastx,
         view,
@@ -1178,7 +1181,13 @@ fn write_pairwise(
         }),
         ..PairwiseConfig::default()
     };
-    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once.
+    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once;
+    // a reported sequence whose Bioseq NCBI's scope finds as a query reads that query's
+    // (`found`, `ReportedFinds`, line RG item X7-3).
+    let finds = match shown {
+        ShownSubjects::Database { reported, .. } => reported.reported_finds(),
+        ShownSubjects::Fasta { .. } => Default::default(),
+    };
     let anchored = (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
         super::anchored::AnchoredSequences {
             queries,
@@ -1196,8 +1205,51 @@ fn write_pairwise(
             code: crate::algorithm::tblastx::report::DisplayCode::new(
                 &crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode),
             ),
+            found,
+            finds,
+            found_proteins: super::anchored::AnchoredSequences::found_proteins(
+                queries.len(),
+                found_list.iter().map(|&(pair, _)| pair),
+                finds,
+            ),
         }
     });
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    // Before the report's first byte, a query whose own Bioseq NCBI's scope finds for a reported
+    // sequence that its section aligns (line RG item X7-3): its merge keeps that sequence's rows
+    // on the query's (`fPreserveRows`) and NCBI BLAST+ aborts on some
+    // (`pairwise::anchored_section_stop`, blast_formatter's too; one that throws first is written
+    // by the section, NCBI's prefix and then its exception). Asked only where the scope finds a
+    // reported sequence (`found`), so an ordinary run asks nothing.
+    if let (Some(sequences), ShownSubjects::Database { reported, .. }) =
+        (anchored.as_ref().filter(|_| !found.is_empty()), shown)
+    {
+        use crate::report::query_anchored::ReportSequences;
+        for (q_idx, query) in queries.iter().enumerate() {
+            if !sequences.has_own_find(q_idx) {
+                continue;
+            }
+            let stop = crate::report::pairwise::anchored_section_stop(
+                view,
+                options.report_sort(),
+                options.num_alignments as usize,
+                q_idx,
+                crate::report::pairwise::SectionRows::Blastx,
+                hits,
+                reported.stored_titles(),
+                reported.parsed(),
+                |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                |_| crate::report::query_anchored::SeqKey::Query,
+                sequences.subject_proteins(q_idx),
+            )?;
+            if stop == Some(crate::report::query_anchored::MergeStop::Aborts) {
+                return Err(crate::report::query_anchored::aborted_section(
+                    query.believed(),
+                    options.app.name(),
+                ));
+            }
+        }
+    }
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
     // reports' order of the queries; the table's K elsewhere.
     let query_gapped_k: Option<Vec<f64>> = batches

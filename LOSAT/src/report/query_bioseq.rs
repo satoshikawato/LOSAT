@@ -776,15 +776,16 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 /// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
 /// are the pairwise report's. BLASTX's pairwise report, RPSTBLASTN's too (`blastx::report`'s
 /// `found_records` and its rows, `pairwise_hits`: the found query's nucleotide letters as they
-/// are in the protein row's place, its length), and TBLASTX's (`tblastx::blast_engine::run_impl`'s
+/// are in the protein row's place, its length; `blastx::anchored::AnchoredSequences` reads them
+/// too, with the query's own Bioseq on the query's row), and TBLASTX's (`tblastx::blast_engine::run_impl`'s
 /// `found_records` and its rows, `tblastx::report::PairwiseRows::hit`: the translation of the
 /// found query's letters that its tables read, `found_rows_into`, its length and frame, and
 /// NCBI's per-HSP skip where that translation throws, [`tblastx_rows_throw`]), and TBLASTN's
 /// (`tblastn::stage_e_report::render`'s `found_list` and its rows, `found_query_rows`: the found protein
 /// query's letters as the display reads and translates them in the nucleotide row's place,
 /// `query_anchored::aln_vec::read_aln_rows` as blast_formatter's, its length and frame, and the
-/// per-HSP skip where that translation throws) write them in outfmt 0 only; their
-/// query-anchored formats keep LOSAT's refusal ([`anchored_reads_found`]).
+/// per-HSP skip where that translation throws). TBLASTX's and TBLASTN's write them in outfmt 0
+/// only; their query-anchored formats keep LOSAT's refusal ([`anchored_reads_found`]).
 fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(
@@ -795,11 +796,11 @@ fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
 
 /// Whether `program`'s query-anchored formats (outfmt 1 to 4) write a reported sequence whose
 /// Bioseq the scope finds as a query from that query's Bioseq ([`pairwise_reads_found`], whose
-/// programs' query-anchored formats do, but BLASTX's, RPSTBLASTN's, TBLASTX's and TBLASTN's, line
-/// RG item X7-3 PR-D).
+/// programs' query-anchored formats do, BLASTX's with RPSTBLASTN's, which runs as BLASTX, but
+/// TBLASTX's and TBLASTN's, line RG item X7-3 PR-D).
 fn anchored_reads_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
-    matches!(program, Program::Blastp | Program::Blastn)
+    matches!(program, Program::Blastp | Program::Blastn | Program::Blastx)
 }
 
 /// Whether `program`'s report of the view `view` (outfmt 0 to 4) writes the found queries'

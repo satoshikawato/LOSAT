@@ -11,6 +11,8 @@
 mod archive_dust;
 #[path = "../archive_replaced_bytes.rs"]
 mod archive_replaced_bytes;
+#[path = "../archive_seq_data.rs"]
+mod archive_seq_data;
 #[path = "../balanced_title.rs"]
 mod balanced_title;
 #[path = "../blastdb_aliastool_fixtures.rs"]

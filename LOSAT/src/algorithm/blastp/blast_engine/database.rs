@@ -2173,9 +2173,9 @@ enum LoaderShown {
 /// prefetch loads the last report's domain hit `pdb|2XYZ|B`, and each shows its own sequence;
 /// `AskEntry::shows_load_of`), but where a PSSM of the batch reads it, which reads the sequence
 /// that the batch's scope loaded first for its handle (fix round 5, review 5's S1: with rounds
-/// the next round's PSSM reads the first query's subjects of the last report from round 2 on;
-/// `LoaderAsk::pssm_read`). LOSAT refuses by name
-/// where an ask gets another sequence than an earlier
+/// the next round's PSSM reads the first query's subjects of the last report, every round where
+/// the batch has one query, from round 2 on where it has several; `LoaderAsk::pssm_read`).
+/// LOSAT refuses by name where an ask gets another sequence than an earlier
 /// one of its handle in NCBI's scope (`LoaderAnswers::joins`), and where the order of the domain
 /// Bioseq's load and the ask of one of its other ids is not known, but for two asks of one kind
 /// of call that its own database answers, whose walk owns them (`report::db_subject::ScopeWalk`).
@@ -2480,9 +2480,10 @@ impl LoaderAnswers {
     /// (`LastReport::Both`). With `PRE_FETCH_SEQS_LIMIT=0` or a batch over the limit, no prefetch
     /// runs. What answered such a load is read in the batch only where a PSSM of the batch reads
     /// it (`LoaderAsk::pssm_read`: the next round's PSSM reads the first query's subjects of the
-    /// round, which with rounds make the batch's last report from round 2 on, after the round's
-    /// prefetch, and `-save_pssm_after_last_round`'s those of the last round, or of one round's
-    /// first query, after the batch's reports), which counts as shown there (`InBatch::Shown`);
+    /// round, which with rounds make the batch's last report (every round where the batch has one
+    /// query, from round 2 on where it has several), after the round's prefetch, and
+    /// `-save_pssm_after_last_round`'s those of the last round, or of one round's first query,
+    /// after the batch's reports), which counts as shown there (`InBatch::Shown`);
     /// else nothing of the batch reads it (`InBatch::Loaded`: the last round's subjects without
     /// `-save_pssm_after_last_round`, the last query's round 1 where the first has no alignments,
     /// a load for a later query's report of one round).

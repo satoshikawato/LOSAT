@@ -2434,6 +2434,31 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     assert!(source.uncut.is_none() && source.own_runs().is_none());
 }
 
+/// `RepeatQuery::set_up_view` of `>ref|NP_000001.1| q two` over the earlier
+/// `>gb|AB000001.1|ref|NP_000001.1| q one` of its scope: the reports show the earlier record's id
+/// with its title (`Query= AB000001.1 q one`, the XML family's query id `AB000001.1`; NCBI BLAST+
+/// 2.17.0, line RG-KB item 7e), while the record's own local id stays the run's key of the query.
+#[test]
+fn a_repeats_view_shows_the_earlier_records_id_and_keeps_its_own_local_id() {
+    use super::RepeatQuery;
+    let mut records = parsed_records(
+        b">gb|AB000001.1|ref|NP_000001.1| q one\nMKVLAMKVLA\n>ref|NP_000001.1| q two\nMKVLA\n",
+    );
+    let mut view = records.pop().unwrap();
+    let first = records.pop().unwrap();
+    assert_eq!(&*view.names().query_id(), b"NP_000001.1");
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 10,
+    };
+    repeat.set_up_view(&mut view, &first, false);
+    assert_eq!(view.local_id, "NP_000001.1");
+    assert_eq!(&*view.names().query_id(), b"AB000001.1");
+    assert_eq!(&*view.names().query_id(), &*first.names().query_id());
+    assert_eq!(&*view.query_line(), b"AB000001.1 q one");
+}
+
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not
 /// its notes of the held XML reports, which no result of the batch comes to format.
 #[test]

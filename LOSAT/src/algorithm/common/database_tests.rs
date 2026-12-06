@@ -1740,3 +1740,92 @@ fn loader_keeps_header_compares_as_x_get_oid() {
     assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
     assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
 }
+
+// Line RG-KB item 12i-c: what the scope gets by a Seq-align id in the Bioseq of the database
+// sequence that `x_GetOid` keeps (`kept_bioseq`). The Bioseq is built from the first line that
+// holds the id or its local form (`lcl|AB12` for `pir|AB12|`); NCBI 2.17.0's scope gets it for
+// `pir|AB12|` by the name alone `gb||AB12` of that line where the tree of that name holds no
+// unpacked accession of the prefix `AB`: one on a line of the sequence (`gb|AB34|NAMEX`, whose
+// handle the load registers) blocks it; else the handles of the rest of the run decide
+// (`unsure`, refused).
+#[test]
+fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = |lines: &[&[&str]]| DeflineSet {
+        deflines: lines
+            .iter()
+            .map(|ids| BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: ids.iter().map(|&text| id(text)).collect(),
+                ..BlastDefline::default()
+            })
+            .collect(),
+        utf8: false,
+    };
+    use crate::seqid::relation::LoadedFind::{self, Found, NotFound, Unsure};
+    let read = |bioseq: LoadedFind, throws: bool| ScopeBioseq {
+        blob: Some(3),
+        bioseq,
+        throws,
+    };
+    let pir = id("pir|AB12|");
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir),
+        read(Unsure, false)
+    );
+    // Its reader gets no sure answer, which it refuses (`scope_bioseq`).
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir).sure(),
+        None
+    );
+    assert_eq!(
+        kept_bioseq(
+            &set(&[name_alone, &["pir|AB12|"], &["gb|AB34|NAMEX"]]),
+            3,
+            &pir
+        ),
+        read(NotFound, false)
+    );
+    // An accession that does not pack: the weak match surely holds.
+    let pirw = id("pir|PIRW1|");
+    assert_eq!(
+        kept_bioseq(
+            &set(&[&["lcl|PIRW1", "gb||PIRW1"], &["pir|PIRW1|"]]),
+            3,
+            &pirw
+        ),
+        read(Found, false)
+    );
+    // Its own handle on the first line that holds it.
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")),
+        read(Found, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")).sure(),
+        Some(ScopeBioseq {
+            blob: Some(3),
+            bioseq: true,
+            throws: false,
+        })
+    );
+    // A local form's line that holds no id the scope takes (`lcl|888 ^A gi|888`), and no line
+    // that holds the id or its local form (the load throws).
+    assert_eq!(
+        kept_bioseq(&set(&[&["lcl|888"], &["gi|888"]]), 3, &id("gi|888")),
+        read(NotFound, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000002|")),
+        read(NotFound, true)
+    );
+}

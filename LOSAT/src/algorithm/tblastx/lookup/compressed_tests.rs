@@ -617,3 +617,42 @@ fn compressed_scan_subject_small_buffer_resumes_without_splitting_subject_offset
         ]
     );
 }
+
+// No NCBI counterpart: memory only (line RG item X-cell). The cells are NCBI's
+// (blast_aalookup.h:203-231): an overflow cell holds four offsets and the next cell's index in a
+// pointer's width, 24 bytes on a 64-bit target and 20 on wasm32; a backbone cell holds `num_used`,
+// `query_offset` and NCBI's union of 16 bytes, the overflow list's head in two `u32` halves, 24
+// bytes on every target. So the reference table takes NCBI's memory for the same cells and as many
+// cells as memory holds (no index runs out first).
+#[test]
+fn compressed_cells_take_ncbis_size() {
+    use core::mem::size_of;
+    assert_eq!(
+        size_of::<CompressedOverflowCell>(),
+        COMPRESSED_HITS_PER_OVERFLOW_CELL * size_of::<i32>() + size_of::<*const u8>()
+    );
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(size_of::<CompressedOverflowCell>(), 24);
+    assert_eq!(size_of::<CompressedLookupBackboneCell>(), 24);
+    let cell = CompressedOverflowCell::default();
+    assert_eq!(cell.next, COMPRESSED_NO_CELL);
+    assert_eq!(cell.next_cell(), None);
+    let linked = CompressedOverflowCell {
+        next: 7,
+        ..CompressedOverflowCell::default()
+    };
+    assert_eq!(linked.next_cell(), Some(7));
+    assert_eq!(overflow_head_cell(7), 7);
+    // The head's two halves: an index past `u32::MAX` (a 64-bit target) comes back whole, and
+    // words 0-1 keep the cell's offsets.
+    let mut backbone = CompressedLookupBackboneCell {
+        payload: [11, 12, 13, 14],
+        ..CompressedLookupBackboneCell::default()
+    };
+    let far = usize::try_from(u64::from(u32::MAX) + 5).unwrap_or(usize::MAX - 1);
+    for head in [0, 7, u32::MAX as usize - 1, far] {
+        backbone.set_overflow_head(head);
+        assert_eq!(backbone.overflow_head(), head);
+        assert_eq!(backbone.payload[..2], [11, 12]);
+    }
+}

@@ -409,3 +409,15 @@ and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as above:
 - `refuse_entry_null.asn` and `refuse_field_null.asn` (`refused/`): a `NULL` `Seq-entry` in `seq-set` and a `NULL`
   `User-field` in the defline `data`, which NCBI keeps and later stops on with a NULL pointer stack trace (refused by
   LOSAT).
+
+## A `DefLine` that is not a string
+
+For a query with a local id, rpsbproc asks for the `DefLine` field of each `CFastaReader` user object as a string. A
+value of another kind ends the run with exit status 3 and NCBI's invalid choice selection
+(`CUser_field::C_Data::GetStr()`, naming the kind). The rows below are `arch/one.asn` edited, with NCBI's 0.5.1 bytes:
+
+- `defline_non_string_int.asn`, `defline_non_string_fields.asn`, `defline_non_string_object.asn` and
+  `defline_non_string_objects.asn`: the `DefLine` value is an `int`, `fields`, `object` or `objects`.
+- `defline_str_then_int.asn`: a `str` `DefLine` and then an `int` one in the same object; the second one ends the run.
+- `defline_non_string_nonlocal.asn`: an `int` `DefLine` on a query whose id is `other` (not local): the query is
+  processed (exit status 0).

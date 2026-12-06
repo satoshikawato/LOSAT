@@ -162,9 +162,9 @@ pub(crate) struct Query {
     pub(crate) ids: Vec<ParsedSeqId>,
     /// The first `title` descriptor.
     pub(crate) title: Option<Vec<u8>>,
-    /// The first failure inside a `CFastaReader` `User-object` (a non-string `DefLine` field or a
-    /// `NULL` `User-field` element), evaluated by `ObtainUserDeflineFromBioseq` when the query has
-    /// a local id.
+    /// The first failure, in document order, inside the query's `CFastaReader` `User-object`s (a
+    /// non-string `DefLine` field or a `NULL` `User-field` element), met by
+    /// `ObtainUserDeflineFromBioseq` when the query has a local id.
     pub(crate) defline_error: Option<DeflineError>,
     /// What `GetDescrTitleFromBioseq` takes from `annot` when `title` is `None`.
     pub(crate) annot_title: AnnotTitle,

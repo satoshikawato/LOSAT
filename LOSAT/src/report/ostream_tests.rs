@@ -1684,6 +1684,76 @@ fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     assert_eq!(out, expected);
 }
 
+#[test]
+fn a_thrown_request_on_the_reports_standard_output_posts_between_its_writes() {
+    // `-export_search_strategy -` with the report on standard output (`CoutStrategy`'s report
+    // stream, #1897 review r3 L3): a request that NCBI's object stream ended by its throw or by an
+    // unwinding is NCBI's writes of its buffer before the end, each one insertion, then the end's
+    // flush of the bytes after them (`ThrowError1`'s, `Close`'s), one insertion more; a `803.7`
+    // post made after the first write follows that write's bytes (`cerr`'s tie writes what `cout`
+    // holds first) and comes before the rest, as on `cout` apart from the report
+    // (`StrategyStream::write_partial`). Standard output and standard error are one pipe (`2>&1`).
+    #[derive(Clone, Default)]
+    struct Merged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Merged {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.0).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    /// `cerr`, tied to the report's `cout` (`Core::tie`).
+    struct TiedCerr {
+        report: std::sync::Arc<std::sync::Mutex<Core>>,
+        merged: Merged,
+    }
+    impl std::io::Write for TiedCerr {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.report).tie()?;
+            std::io::Write::write(&mut self.merged, buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut doc = vec![b'A'; 4000];
+    doc.extend(std::iter::repeat_n(b'B', 1500));
+    let pieces = [BufferPiece::new(4000, 0)];
+    let posts = vec![(4000u64, b"[POST]\n".to_vec())];
+    let mut expected = doc[..4000].to_vec();
+    expected.extend_from_slice(b"[POST]\n");
+    expected.extend_from_slice(&doc[4000..]);
+    for end in [DocumentEnd::Thrown, DocumentEnd::Unwound] {
+        let merged = Merged::default();
+        let report = ReportStream::new(
+            Box::new(merged.clone()),
+            Some(NcbiBuffer::new(NcbiStdio::Cout {
+                block: 4096,
+                lines: false,
+            })),
+            true,
+            "psiblast",
+            Site::Report,
+        );
+        let mut strategy = CoutStrategy::new("psiblast");
+        strategy.attach(&RequestPoint(std::sync::Arc::downgrade(&report.0)));
+        let mut cerr = TiedCerr {
+            report: report.0.clone(),
+            merged: merged.clone(),
+        };
+        strategy
+            .write_partial(&doc, &pieces, &posts, end, &mut cerr, None)
+            .unwrap();
+        drop(cerr);
+        drop(report);
+        // Before: the request was one insertion of all its bytes, and the post came after them.
+        assert!(*lock(&merged.0) == expected, "{end:?}");
+    }
+}
+
 /// A device that records each write call: whether it is a gathered write (`writev`), and its
 /// size.
 #[derive(Clone, Default)]

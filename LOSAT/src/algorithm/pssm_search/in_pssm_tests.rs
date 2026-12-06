@@ -306,7 +306,11 @@ fn the_query_entry_joins_the_scope_as_ncbis_object_manager_adds_it() {
     assert_eq!(plain.matches(annot).count(), 1);
     let go_on = plain.replace(annot, "");
     let pssm = crate::blastinput::pssm_text::read_pssm_with_parameters(go_on.as_bytes()).unwrap();
-    // NCBI's engine set-up reads the coding first (line WQA DECISIONS 153, row 4).
+    // A PSSM with scores whose query NCBI's set-up takes (mol aa with a length): LOSAT refuses
+    // the coding that its search does not read after the request and before round 1's PSSM files
+    // (`Stage::Scores`, line WQA DECISIONS 153 row 4); a query that NCBI's set-up stops at keeps
+    // that error first
+    // (`a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values`).
     let refusal = read_and_refused_at(pssm, Stage::Scores);
     assert!(refusal.contains("whose Seq-data is ncbi8aa"), "{refusal}");
     // Two Seq-ids of one handle (GenBank and EMBL share an accession alone): NCBI's exception

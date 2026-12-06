@@ -3756,8 +3756,32 @@ impl DocumentEnd {
     /// the write of `Close`'s flush of the bytes after them where the document is `Unwound` and
     /// they are not none: its index.
     fn closing(self, length: usize, pieces: &mut Vec<BufferPiece>) -> Option<usize> {
+        if self == DocumentEnd::Unwound {
+            Self::last_write(length, pieces)
+        } else {
+            None
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531 (`ThrowError1`)
+    /// The writes of the buffer of a document of `length` bytes that NCBI's object stream ended as
+    /// `self` (`StrategyStream::write_partial`, `CoutStrategy::write_partial`): `pieces`, those
+    /// before its end, then the end's flush of the bytes after them, one write more where they are
+    /// not none (`ThrowError1`'s where the document is `Thrown`, `Close`'s where it is `Unwound`,
+    /// `closing`).
+    fn end_writes(self, length: usize, pieces: &[BufferPiece]) -> Vec<BufferPiece> {
+        let mut walked = pieces.to_vec();
+        if self != DocumentEnd::Whole {
+            Self::last_write(length, &mut walked);
+        }
+        walked
+    }
+
+    /// Adds to `pieces` the write of the bytes of a document of `length` bytes after them where
+    /// they are not none: its index.
+    fn last_write(length: usize, pieces: &mut Vec<BufferPiece>) -> Option<usize> {
         let written: usize = pieces.iter().map(|piece| piece.size).sum();
-        (self == DocumentEnd::Unwound && written < length).then(|| {
+        (written < length).then(|| {
             pieces.push(BufferPiece::new(length - written, 0));
             pieces.len() - 1
         })
@@ -4174,6 +4198,9 @@ impl StrategyStream {
         sync_report()?;
         let mut held = Vec::new();
         let mut landed = 0u64;
+        // NCBI's writes before the end, then the end's flush of the bytes after them (`end_writes`,
+        // as `CoutStrategy`'s on the report's stream).
+        let walked = end.end_writes(bytes.len(), pieces);
         let pos = self.write_pieces(
             bytes,
             pieces,
@@ -4184,18 +4211,16 @@ impl StrategyStream {
             archive,
         )?;
         let unwound = end == DocumentEnd::Unwound;
-        if unwound {
-            let mut walked = pieces.to_vec();
-            if let Some(closing) = end.closing(bytes.len(), &mut walked) {
+        match walked.get(pieces.len()) {
+            Some(last) if unwound => {
                 if self.write_piece(&bytes[pos..], &mut held, &mut landed) {
                     self.bad = true;
-                    let fault =
-                        write_fault_post(self.program, bytes, bytes.len(), &walked[closing]);
+                    let fault = write_fault_post(self.program, bytes, bytes.len(), last);
                     return post_strategy_error(diagnostics, archive, &fault);
                 }
             }
-        } else {
-            held.extend_from_slice(&bytes[pos..]);
+            // The throw's flush (`Thrown`), whose failure is swallowed (below).
+            _ => held.extend_from_slice(&bytes[pos..]),
         }
         self.buffer.flush();
         if !self.bad
@@ -4319,8 +4344,11 @@ impl CoutStrategy {
 
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:578-605
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-355
-    /// `StrategyStream::write_partial` on NCBI's `cout`: on the report's stream, the bytes that
-    /// the object stream wrote before its exception, then its `Close`'s flush.
+    /// `StrategyStream::write_partial` on NCBI's `cout`: on the report's stream, the object
+    /// stream's writes of its buffer before its end, `pieces`, each one insertion with the `803.7`
+    /// posts `posts` between them, then the end's flush of the bytes after them, one insertion
+    /// more (`DocumentEnd::end_writes`, as `StrategyStream::write_partial`'s), then its `Close`'s
+    /// flush.
     pub fn write_partial(
         &mut self,
         bytes: &[u8],
@@ -4333,8 +4361,8 @@ impl CoutStrategy {
         match self.own() {
             CoutObject::Report(report) => match Self::report_core(report) {
                 Some(core) => {
-                    let piece = crate::report::serial::encoder::BufferPiece::new(bytes.len(), 0);
-                    insert_request(&core, bytes, &[piece], posts, diagnostics, archive)
+                    let walked = end.end_writes(bytes.len(), pieces);
+                    insert_request(&core, bytes, &walked, posts, diagnostics, archive)
                 }
                 None => Ok(()),
             },

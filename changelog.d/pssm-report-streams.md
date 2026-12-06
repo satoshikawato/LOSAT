@@ -8,12 +8,14 @@
   LOSAT Web, a PSSM file named `/dev/stdout` or `/dev/stderr` comes as a run file of that name, as
   `-logfile /dev/stdout` does.
 
-- psiblast, deltablast and `tblastn -in_pssm`: a value of an `-in_pssm` PSSM that LOSAT does not search and that NCBI BLAST+
-  2.17.0 reads only after its search strategy's request is now refused at NCBI's stage (exit status 1), not when the file
-  is read. After the prolog and the request that `-export_search_strategy` asks for, `psiblast` refuses the query's
-  Seq-data coding, Seq-inst, letters and sizes, a PSSM of frequency ratios only written by row or without scaled scores;
-  after round 1's `-out_pssm` and `-out_ascii_pssm` files it refuses the query's Seq-ids and titles that NCBI's reports
-  show differently, a score outside -32,768 to 32,767 and column sums of 2^30 or more; `tblastn -in_pssm` writes the
-  prolog and the request, then refuses. A run whose search strategy's request NCBI's stream cannot write ends there with
-  NCBI's error (exit status 255), with no PSSM file, `-outfmt 11` included for `tblastn -in_pssm`, where LOSAT refused the
-  PSSM or the format before.
+- psiblast and `tblastn -in_pssm`: a value of an `-in_pssm` PSSM that LOSAT does not search and that NCBI BLAST+ 2.17.0
+  reads only after its search strategy's request is now refused after that request (exit status 1), not when the file is
+  read. After the prolog and the request that `-export_search_strategy` asks for, `psiblast` refuses the query's Seq-data
+  coding, Seq-inst, letters and sizes, a PSSM of frequency ratios only written by row or without scaled scores; after
+  round 1's `-out_pssm` and `-out_ascii_pssm` files it refuses the query's Seq-ids and titles that NCBI's reports show
+  differently, a score outside -32,768 to 32,767 and column sums of 2^30 or more; `tblastn -in_pssm` writes the prolog
+  and the request, then refuses. A query that NCBI's query set-up stops at (a nucleotide query, for example) ends with
+  NCBI's error there instead; with `-out_ascii_pssm`, `psiblast` refuses the Seq-data coding, letters or sizes of such a
+  query of a PSSM with scores before any output. A run whose search strategy's request NCBI's stream cannot write ends
+  there with NCBI's error (exit status 255), with no PSSM file, `-outfmt 11` included for `tblastn -in_pssm`, where LOSAT
+  refused the PSSM or the format before.

@@ -157,8 +157,8 @@ export class OpfsBlockStore implements BlockStore {
         const h = openHandle();
         // Closed without flush(), which is the disk's fsync: a block lives only as long as its session, whose data the next
         // tab removes once this one has ended (session.ts), so nothing reads it back after a crash, and the closed file
-        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's five blocks kept it on
-        // "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
+        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's blocks (five, six with a custom
+        // -outfmt) kept it on "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
         h.close();
         block.handle = undefined;
         block.state = 'sealed';

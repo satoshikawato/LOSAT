@@ -367,7 +367,7 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * A message of the output of staged run `runId`, which the page posted to the Data worker (data-worker.ts): as if posted to
+   * A message of the output of staged run `runId`, which the page posted to the Data worker (serve.ts): as if posted to
    * the sink of `openRun`. A run that is not staged (discarded, committed) drops it.
    */
   postRunOutput(runId: string, message: unknown): void {

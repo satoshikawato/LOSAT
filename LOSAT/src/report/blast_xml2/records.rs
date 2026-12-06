@@ -79,8 +79,8 @@ pub struct Xml2Run {
     /// Whether NCBI's formatter has dropped the queries from its scope before it makes the held
     /// reports (`query_dropped`): psiblast's FASTA queries against a database, whose loop resets
     /// the scope after each query's rounds (`ResetScopeHistory`), before the next query's first
-    /// result or the epilog makes the held report (deltablast's: the last query of each batch,
-    /// `queries_dropped`). Its `Search` then names the query by its
+    /// result or the epilog makes the held report (deltablast's: the queries of each batch's trailing
+    /// run of results that join one held report, `QueryBatches::dropped_run`, `queries_dropped`). Its `Search` then names the query by its
     /// Seq-loc's id (`AsFastaString`) without a title, and each `Hsp` is the catch's: its Seq-align
     /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`), unless the
     /// database holds that id (`XmlQuery::found`). A `-subject`
@@ -96,11 +96,13 @@ pub struct Xml2Run {
 /// queries (`fasta_queries`; not psiblast's PSSM query of `-in_pssm` or `-in_msa`, which is added
 /// to the scope once, outside the loop of queries that resets it) against a database
 /// (`subject_search` false: `ResetScopeHistory` does nothing for a search of subject records),
-/// for the last query of its batch (`last_of_batch`): the loop resets the scope after each batch,
-/// and a held report is made at the next query's first result, which for the queries before the
-/// last of a deltablast batch of one round comes inside the batch (psiblast's batches are of one
-/// query, psiblast_app.cpp:468; deltablast_app.cpp:236-242). The one rule of the programs'
-/// `Xml2Run`s.
+/// for a query of its batch's trailing joined run (`last_of_batch`, `QueryBatches::dropped_run`:
+/// the run of the batch's last queries whose results join one held report, a run of one query
+/// where the last query's result joins none): the loop resets the scope after each batch, and a
+/// held report is made at the next result that does not join it, which for the queries before
+/// the batch's trailing run of a deltablast batch of one round comes inside the batch (psiblast's
+/// batches are of one query, psiblast_app.cpp:468; deltablast_app.cpp:236-242). The one rule of
+/// the programs' `Xml2Run`s.
 pub fn queries_dropped(
     subject_search: bool,
     iterative: bool,

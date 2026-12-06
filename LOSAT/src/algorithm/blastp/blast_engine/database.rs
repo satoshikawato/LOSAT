@@ -2262,8 +2262,8 @@ impl ListedTitles<'_> {
     /// `g1b.dl.f15` of review 37 of line RG item X7-2c, F1d, NCBI BLAST+ 2.17.0: the last query
     /// `lcl|AB000001` shown as `gb|BB000001.1|`, which only the first query's hit loads). The
     /// record of a run of one batch holds that batch's loads alone, which NCBI's loader loads too:
-    /// each recorded sequence's header is read once for each of the batch's dropped queries (at
-    /// most two). In a run of several batches the check before the search refused every other
+    /// each recorded sequence's header is read once for each of the batch's dropped queries (the
+    /// batch's trailing joined run, `QueryBatches::dropped_run`: as many as the run's queries). In a run of several batches the check before the search refused every other
     /// holder of the id (`report::query_bioseq::LoaderLoads::OtherBatches`), so the record, which
     /// grows with each batch, adds nothing and is not read. `query(q)`, the run's record of the
     /// call's query `q`.

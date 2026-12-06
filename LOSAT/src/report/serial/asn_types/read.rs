@@ -21,10 +21,11 @@
 //! - NCBI's pointer forms where NCBI reads a `CRef<>` that is empty: an OPTIONAL member held by
 //!   `CRef<>` (`REF`), each element of a list of `CRef<>`s, and every such member in a skip:
 //!   `NULL` leaves it unset, `@n` is NCBI's error (no object is collected), `:Type value` naming
-//!   the declared type is the value, in a frame of its own; a value of another class is NCBI's
-//!   `CSerialException` where the program reports any with its own message (psiblast and
-//!   tblastn), and refused where what NCBI does with it depends on the types its process has met
-//!   before (`TypedReader::other_type`); an element of a list stated as `NULL` is held as the
+//!   the declared type is the value, in a frame of its own; a value of another class is read as
+//!   NCBI reads it where the program keeps NCBI's registry of classes (rpsbproc, `Built`), else it
+//!   is NCBI's `CSerialException` where the program reports any with its own message (psiblast
+//!   and tblastn), and refused where what NCBI does with it depends on the types its process has
+//!   met before (`TypedReader::other_type`); an element of a list stated as `NULL` is held as the
 //!   empty reference NCBI's list holds (`Value::Null`);
 //! - INTEGER by the C++ storage of its member (`ReadInt4`, `ReadUint4`, `ReadInt8`, `ReadInt2`);
 //!   ENUMERATED by name (text) or by a number that has a name, INTEGER with named values by name or

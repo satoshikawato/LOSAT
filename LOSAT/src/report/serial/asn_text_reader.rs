@@ -687,7 +687,7 @@ fn post_replaced<K: ReplacedSink + ?Sized>(
 /// A frame of NCBI's object stack as a hand grammar passes it down to the reader of the value
 /// that it holds: the member of a SEQUENCE being read (`Members::at`), the variant of a CHOICE
 /// (`Reader::choice`) or the element of a SEQUENCE OF or SET OF (`List::at`), each pointing to the
-/// frame that holds it, down to the object's root (`Frame::ROOT`). NCBI reads every value of its
+/// frame that holds it, down to the object's root (`Frame::root`). NCBI reads every value of its
 /// object with its typed reader, whose stack trace (`GetStackTrace()`) names the member or variant
 /// of each frame and `E` for a container's element; the trace of a frame is made only when a post
 /// needs it (`Reader::string`) or the typed reader reads below it (`Frame::steps`,
@@ -705,7 +705,7 @@ pub(crate) struct Frame<'a> {
     names: &'static [&'static str],
     /// The type (of `asn_types::table`) whose members or variants `names` are, or the type of the
     /// value that an element or the root holds; [`NO_TYPE`] where none is known (the root of a
-    /// value read alone, `Frame::ROOT`), and so below it.
+    /// value read alone in a test), and so below it.
     of: u16,
     /// The position in `names` of the member or variant read, plus one (0 before the first
     /// member).
@@ -713,7 +713,8 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'static> {
-    /// The root of a value read alone, of no type of the table, which names no step.
+    /// The root of a value read alone in a test, of no type of the table, which names no step.
+    #[cfg(test)]
     pub(crate) const ROOT: Frame<'static> = Frame::root(NO_TYPE);
 
     /// The object's root, the frame of the document's type `ty` (`Reader::root`), which names no

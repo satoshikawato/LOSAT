@@ -16,10 +16,15 @@
 //! `-filtering_db` (whose repeat hits join the masks, also of the `-query_loc` parts and of several
 //! batches); and `-parse_deflines -lcase_masking` with a query id that repeats an earlier record's
 //! (whose search reads the earlier record's letters, so its DUST masks are made again,
-//! `RecordSource::own_runs`). The batch cases run with the archive written to standard output and
-//! to `-out`; both stream the reports batch by batch (`x_rpt_stream`). That the search's masks
-//! give the archive the masks that DUST made again gives, query by query, are the unit tests of
-//! `archive_tests.rs` (`the_search_masks_give_the_archive_masks_*`,
+//! `RecordSource::own_runs`). The batch cases run three ways: the archive written to standard
+//! output and to `-out`, which both stream the reports batch by batch (`x_rpt_stream`: the command
+//! line streams, `-out` included), and to `-out` with `LOSAT_X_RPTSTREAM=0`, which writes the
+//! reports of every query after the batch loop (the run-wide path that the library's file sinks,
+//! the Web adapter, two or more formats and `-verbose` take). These runs can show only that the
+//! bytes are the same: with `-lcase_masking` the archive joins the record's lower case to the
+//! DUST masks, so it may hide which masks it read. That the search's masks give the archive the
+//! masks that DUST made again gives, query by query, are the unit tests of `archive_tests.rs`
+//! (`the_search_masks_give_the_archive_masks_*`,
 //! `the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere`); that the
 //! archive's bytes equal NCBI's is the business of the outfmt 11 fixtures. With the `xstats`
 //! feature (`cargo test --all-features`) the `[X_STATS] ARCHDUST queries=N again=M` line shows
@@ -35,6 +40,8 @@ use temp_support::worker_log_if_unset;
 
 const OFF: (&str, &str) = ("LOSAT_X_ARCHDUST", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+/// The reports of every query after the batch loop, not batch by batch (`x_rpt_stream`).
+const RUN_WIDE: (&str, &str) = ("LOSAT_X_RPTSTREAM", "0");
 
 /// Variables of a run (name, value).
 type Env = [(&'static str, &'static str)];
@@ -353,15 +360,26 @@ fn the_archive_does_not_depend_on_the_switch() {
         let again_expected = label.starts_with("repeated_id");
         let mut args = vec!["-query", query, "-subject", subject];
         args.extend(options);
-        let mut sinks = vec![None];
+        // (sink, run-wide): standard output; for the batch cases also `-out`, streamed and with
+        // the reports after the batch loop.
+        let mut sinks = vec![(None, false)];
         if !env.is_empty() {
-            sinks.push(Some(out.as_path()));
+            sinks.push((Some(out.as_path()), false));
+            sinks.push((Some(out.as_path()), true));
         }
-        for sink in sinks {
-            let on = blastn(&args, env, sink);
+        for (sink, run_wide) in sinks {
+            let env: Vec<(&str, &str)> = env
+                .iter()
+                .copied()
+                .chain(run_wide.then_some(RUN_WIDE))
+                .collect();
+            let on = blastn(&args, &env, sink);
             let off_env: Vec<(&str, &str)> = env.iter().copied().chain([OFF]).collect();
             let off = blastn(&args, &off_env, sink);
-            let what = format!("{label} (-out: {})", sink.is_some());
+            let what = format!(
+                "{label} (-out: {}, LOSAT_X_RPTSTREAM=0: {run_wide})",
+                sink.is_some()
+            );
             assert_eq!(
                 on.status,
                 Some(0),

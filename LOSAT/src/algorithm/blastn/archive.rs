@@ -170,9 +170,10 @@ pub(crate) struct CallBatches<'a> {
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
     pub query_masks: &'a [Vec<MaskedInterval>],
-    /// The DUST-only masks of the call's queries (plus strand, in the searched letters),
-    /// made for every query; with `-window_masker_db` (`window_masker`) the WindowMasker masks.
-    /// Only the archive reads them (none without it).
+    /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
+    /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
+    /// WindowMasker masks, or the search's masks where they give the same (`DustMasks`). Only the
+    /// archive reads them (none without it).
     pub dust_masks: DustMasks<'a>,
     /// With `-filtering_db`, the repeat hits of the call's queries (0-based, inclusive, in the
     /// searched letters) that their batch's set-up found
@@ -191,13 +192,14 @@ pub(crate) struct CallBatches<'a> {
     pub gapped: bool,
 }
 
-/// The DUST-only masks of a call's queries (`CallBatches::dust_masks`): those of `masks`, by query,
-/// except the queries of `again` (sorted by query), whose DUST masks are there.
+/// The masks from which the archive writes the `LCaseMask` of a call's queries
+/// (`CallBatches::dust_masks`): those of `masks`, by query, except the queries of `again` (sorted
+/// by query), whose DUST masks are there.
 ///
-/// EXPERIMENT (LOSAT_X_ARCHDUST): `masks` are the search's masks of the queries and `again` the
-/// DUST masks made again for the queries whose search masks do not serve
-/// (`search_masks_serve`, `dust_again`); with `=0`, `masks` are the DUST masks made again for the
-/// archive and `again` is empty. No NCBI counterpart (where LOSAT keeps the masks).
+/// EXPERIMENT (LOSAT_X_ARCHDUST): `masks` are the search's masks of the queries, read where they
+/// are (not copied), and `again` the DUST masks made again for the queries whose search masks do
+/// not serve (`search_masks_serve`, `dust_again`); with `=0`, `masks` are the DUST masks made
+/// again for every query and `again` is empty. No NCBI counterpart (where LOSAT keeps the masks).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DustMasks<'a> {
     pub masks: &'a [Vec<MaskedInterval>],
@@ -205,7 +207,8 @@ pub(crate) struct DustMasks<'a> {
 }
 
 impl<'a> DustMasks<'a> {
-    /// The DUST-only masks of query `index`.
+    /// The masks of query `index` from which the archive writes its `LCaseMask`: its DUST masks
+    /// (WindowMasker's), or its search masks where they give the same.
     pub(crate) fn of(&self, index: usize) -> &'a [MaskedInterval] {
         match self.again.binary_search_by_key(&index, |(query, _)| *query) {
             Ok(at) => &self.again[at].1,

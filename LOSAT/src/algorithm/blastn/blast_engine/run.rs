@@ -4813,8 +4813,9 @@ struct BlastnReportInputs<'a> {
     ranges: &'a ReportRanges<'a>,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
-    /// The DUST-only masks of every query (outfmt 11's `LCaseMask`), or with
-    /// `-window_masker_db` the WindowMasker masks; none without outfmt 11.
+    /// The masks from which outfmt 11 writes each query's `LCaseMask`: the DUST-only masks of
+    /// every query, or with `-window_masker_db` the WindowMasker masks; with `LOSAT_X_ARCHDUST`
+    /// the search's masks where they give the same (`archive::DustMasks`); none without outfmt 11.
     archive_dust: archive::DustMasks<'a>,
     /// With `-filtering_db`, the repeat hits of every query that its batch's set-up found
     /// (outfmt 11's `LCaseMask`, `BatchResults::repeat_hits`); empty without outfmt 11 or without

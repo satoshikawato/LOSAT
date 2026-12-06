@@ -3394,43 +3394,46 @@ Rebuilding less:
   set prints `[TIMING] x_bppcompact: expanded_lists=<n>`.
 - `LOSAT_X_ARCHDUST=1` (the BLAST archive, outfmt 11, of BLASTN; speed; in the strict set from the pull request
   that added it (feature/wux3a-archive-dust, evidence at the end of this entry); `=0` runs the previous path: DUST
-  made again for every query when the reports are written, WindowMasker with `-window_masker_db`, and the previous
-  merge of the lower case, as on dev before it; always on, no rule on sizes, threads or options; read only where
-  the archive is written: without it the batches keep and pass nothing new; `algorithm/blastn/coordination.rs`
-  `query_masks` (`dust_apart`, `DustApart`),
-  `algorithm/blastn/repeat_filter.rs` `add_masks`, `algorithm/blastn/archive.rs` `DustMasks`): each query's
-  `LCaseMask` in the archive holds its DUST masks (with `-window_masker_db` its WindowMasker masks), which
-  `write_reports_untimed` made again for every query after the
-  search, although the set-up of the query's batch had made them from the same letters with the same options
-  before the lower case (`-lcase_masking`) and the repeat hits (`-filtering_db`) joined them. Now the archive reads
-  the masks that the search made: a query's masks where nothing joined them, else its DUST masks, which the batch
-  keeps apart (`DustApart`: the query's index and its DUST masks, for the queries whose masks the lower case or
-  the repeat hits changed). Memory: where nothing joined the masks nothing more is kept (dev's list of 24 bytes a
-  query, made when the reports are written, is gone); 32 bytes plus 16 a mask for each query whose masks changed,
-  held until its reports are written; the batch records a query's DUST masks only where the lower case or the repeat
-  hits change them, and copies none (the old list moves there, the joined one takes its place). The same bytes
-  for every input (unit test `the_kept_dust_masks_are_the_dust_masks_made_again`: random and low-complexity
-  queries, lower case inside, across and outside DUST's runs, an empty query and one of one letter, with and
-  without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads; unit test
-  `the_kept_dust_masks_stay_sorted_after_the_repeat_hits`: with `-filtering_db` a repeat query before the queries
-  that the lower case kept, whose kept masks `add_masks` sorts again by query, 1 and 2 threads;
-  `tests/archive_dust.rs` compares the archives with `=0`'s: `-query_loc`, several batches, a batch with no valid
-  context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
-  With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N apart=M` at exit: the queries whose
-  archive masks the search made, and the DUST masks kept apart among them; no line with `=0`.
-  Evidence (release builds of dev 64af185580 and of the change merged with it, made on ws in the same tree path,
-  1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects): callgrind Ir, outfmt 11
-  1,901.1 M -> 1,785.3 M (x0.939; the archive's part 395.2 M -> 279.3 M), with `-lcase_masking` 2,080.8 M ->
-  1,967.0 M (x0.945), with `-filtering_db` 3,459.4 M -> 3,334.0 M (x0.964); outfmt 6 (no archive) 1,505.90 M ->
-  1,505.96 M (+0.004 %: the code of the per-query loops that pass the kept list on, the same in `=0`);
-  `=0` within 0.03 % of dev. Wall time on ws (node 1, one pinned CPU, median of 11; dev, a second copy of dev's
-  binary, the change and `=0` interleaved): 0.255 -> 0.248 s (x0.970), 0.298 -> 0.290 s (x0.970), 0.497 ->
-  0.490 s (x0.985); outfmt 6 0.222 -> 0.222 s. Max RSS in the same run, median: 86,724 -> 86,728, 88,064 ->
-  88,064, 93,416 -> 93,148 KiB (the copy of dev 93,152, `=0` 92,708); outfmt 6 83,216 -> 83,264 KiB. The live
-  heap at the peak (valgrind DHAT, `-filtering_db`) grows by the masks kept apart, 34 KB (+0.03 %). The
-  `-filtering_db` row's max RSS takes one of two levels about 3 MiB apart, by where glibc's heap ends, not by the
-  data it holds: with only the length of the `-out` path changed (24 lengths, ws), the copy of dev and `=0` reach
-  the upper level at 14 lengths (the same heap end as the change's, 29,332 KiB), the change at 24, dev at none.
+  made again for every query when the reports are written, WindowMasker with `-window_masker_db`, as on dev before
+  it; always on, no rule on sizes, threads or options; read only where the archive is written
+  (`write_reports_untimed`): the search itself is dev's and keeps or passes nothing new;
+  `algorithm/blastn/archive.rs` `search_masks_serve`, `dust_again`, `DustMasks`): each query's `LCaseMask` in the
+  archive holds its DUST masks (with `-window_masker_db` its WindowMasker masks) joined with its record's lower
+  case (`-lcase_masking`) and its repeat hits (`-filtering_db`). `write_reports_untimed` made the DUST masks again
+  for every query after the search, although the set-up of the query's batch had made them from the same letters
+  with the same options. Now the archive reads the masks that the search made (`coordination::query_masks`:
+  DUST's, joined with the lower case of the searched letters and with the repeat hits) wherever they give the same
+  `LCaseMask`: the archive joins the record's lower case and the repeat hits to the masks anyway, and what the
+  search joined lies inside them, so joining it again changes nothing. That holds for every query except, with
+  `-lcase_masking` and without `-window_masker_db`, a query whose searched letters are not its own record's: a
+  repeated id with `-parse_deflines` (the search reads the earlier record's letters, `RecordSource::own_runs`) and
+  a record cut to a `-query_loc` range without its whole letters (no `RecordSource::uncut`: a record without a
+  source, which a library caller can pass; the command line keeps the source for the archive). For those queries
+  only, DUST runs again as `=0` runs it for every query (`dust_again`), and the archive reads those masks in
+  their place (`DustMasks::of`). Memory: the archive reads the search's masks where they are (no copy, nothing
+  kept longer); dev's DUST masks of every query, made when the reports are written (24 bytes a query and 16 a
+  mask), remain only for the queries made again. The same `LCaseMask` for every input (unit tests in
+  `algorithm/blastn/archive_tests.rs`: `the_search_masks_give_the_archive_masks_with_the_lower_case` (lower case
+  inside, over the ends of, next to, one letter from and far from DUST's runs, whole and cut to a `-query_loc`
+  range, both strands, other DUST parameters and `-dust no`), `..._with_the_repeat_hits` (`-filtering_db`'s repeat
+  with lower case and DUST runs less than 5 letters from it, cut next to it, with and without `-lcase_masking`),
+  `..._at_random` (random records, lower case, ranges and repeat hits); `the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query`
+  shows the two exceptions; `the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere`
+  compares each query's `LCaseMask` with `=0`'s, 1 and 2 threads; `tests/archive_dust.rs` compares the archives
+  with `=0`'s: `-query_loc`, several batches, a batch with no valid context, query chunks, 2 threads,
+  `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`, `-parse_deflines` with a repeated id,
+  written to standard output, to `-out` and, with `LOSAT_X_RPTSTREAM=0`, after the batch loop).
+  With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N again=M` at exit: the queries whose
+  archive masks the search made, and those among them whose DUST masks the reports made again; no line with `=0`.
+  Evidence `<to refresh>` (measured on the previous form, ffefd6ba33, which kept a list of DUST masks apart in the
+  search; the next measurement round replaces these numbers with this form's): release builds of dev 64af185580
+  and of the change merged with it, made on ws in the same tree path, 1 thread, line WUX-3a; BLASTN `-subject`
+  10,000 queries x 100 letters vs 203 subjects: callgrind Ir, outfmt 11 1,901.1 M -> 1,785.3 M (x0.939; the
+  archive's part 395.2 M -> 279.3 M), with `-lcase_masking` 2,080.8 M -> 1,967.0 M (x0.945), with
+  `-filtering_db` 3,459.4 M -> 3,334.0 M (x0.964); outfmt 6 (no archive) `<to refresh>`; `=0` within 0.03 % of
+  dev. Wall time on ws (node 1, one pinned CPU, median of 11; dev, a second copy of dev's binary, the change and
+  `=0` interleaved): 0.255 -> 0.248 s (x0.970), 0.298 -> 0.290 s (x0.970), 0.497 -> 0.490 s (x0.985). Max RSS
+  and the live heap at the peak (valgrind DHAT, `-filtering_db` and `-lcase_masking`) `<to refresh>`.
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

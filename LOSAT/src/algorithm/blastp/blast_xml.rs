@@ -803,7 +803,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
                 let names = self.names.made(s_idx)?.names()?;
                 Ok((XmlHit::of(names, self.subjects.length(s_idx)), rows))
             }
-            MadeHit::Kept(hit) => KeptRecords(self.holders).hit(hit, record),
+            MadeHit::Kept(hit) => Ok((XmlHit::of(hit.names.names()?, hit.len), &hit.rows)),
         }
     }
 

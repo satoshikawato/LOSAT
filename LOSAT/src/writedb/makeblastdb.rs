@@ -1725,8 +1725,8 @@ pub(crate) enum Steps<'a> {
 /// run writes its working directory; line NP WW4b1 R2, 2026-11-28) the file system for a file of
 /// the run's directory and the model of a user's Linux for a name outside it and a device
 /// (`report::run_files`: `/dev/stdout` the run's standard output, `/dev/stderr` its standard
-/// error, the null device and `/dev/full` lost, `/tmp/mk.log` a file of the run that the host gets,
-/// as for windowmasker; docs/web/abi_v2.md §4). `steps` is the build or LOSAT Web's check
+/// error, the null device lost, `/dev/full` failing its writes, `/tmp/mk.log` a file of the run
+/// that the host gets, as for windowmasker; docs/web/abi_v2.md §4). `steps` is the build or LOSAT Web's check
 /// (`Steps`); `streams` are the standard input, output and error.
 pub(crate) fn run_in(
     args: &MakedbArgs,

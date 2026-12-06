@@ -3781,7 +3781,9 @@ pub(super) fn report_values<'a>(
                 .reports
                 .delta_result
                 .map_or(0, |result| result.first_subject);
-            *reads = std::mem::take(&mut *reads).numbered_from(first_subject);
+            // The reads leave their box to be numbered (by value) and go back into it.
+            let record_reads = std::mem::take(&mut *reads);
+            *reads = record_reads.numbered_from(first_subject);
             reads
         }),
         engine_counts,

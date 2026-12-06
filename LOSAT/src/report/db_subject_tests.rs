@@ -8134,13 +8134,14 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
 // other (`records_find_each_other`) and whose archive lists each as itself keeps none of its
 // calls' reads (`reads_refusable` false, blastp's `RunRecords::refusable`), which no refusal could
 // need. Over the records of the refusal tests above and accessions with a version alone (each
-// record, pair and, of a few, triple): every refusal of `refuse_weak_reads` (one batch, whose
-// reports and PSSM read up to two records each, by each lookup, after each set of records of an
-// earlier call, before or after the run's first archive) and of `refuse_weak_records` (each set
-// of records with hits) comes from a run whose reads can be refused. The exact pair check finds
-// each set that the store of one record a key (`refuse_weak_among`, the earlier check, which
-// `x_query_block_plan` keeps from the block search) found, and the pair that it missed: `gb|X|`
-// with `emb|X.2|`, which finds `gb|X.1|` of a record held before it.
+// record and pair, and triples of each shape once): every refusal of `refuse_weak_reads` (one
+// batch, whose reports and PSSM read up to two records each, by each lookup, after earlier calls
+// that hold no record or one, before or after the run's first archive) and of
+// `refuse_weak_records` (each set of records with hits) comes from a run whose reads can be
+// refused. The exact pair check finds each set that the store of one record a key
+// (`refuse_weak_among`, the earlier check, which `x_query_block_plan` keeps from the block search)
+// found, and the pair that it missed: `gb|X|` with `emb|X.2|`, which finds `gb|X.1|` of a record
+// held before it.
 #[test]
 fn a_run_whose_records_find_no_other_refuses_no_read() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -8201,12 +8202,17 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
     .collect();
     // The pool's records and one without parsed ids (the last).
     let entries: Vec<Option<&BelievedIds>> = pool.iter().map(Some).chain([None]).collect();
-    // Each sequence of up to two of `n` records.
+    // Each sequence of up to two of `n` records, none twice: a record read again reads nothing new
+    // (`refuse_batch_reads` skips one that it holds, and the archive's checks take sets).
     let sequences = |n: usize| {
         let mut sequences = vec![vec![]];
         for first in 0..n {
             sequences.push(vec![first]);
-            sequences.extend((0..n).map(|second| vec![first, second]));
+            sequences.extend(
+                (0..n)
+                    .filter(|&second| second != first)
+                    .map(|second| vec![first, second]),
+            );
         }
         sequences
     };
@@ -8219,9 +8225,10 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
     ];
     // The sets that cannot be refused, and the refusals of `refuse_weak_reads`.
     let (mut quiet, mut refusals) = (0usize, 0usize);
-    // A set's refusals: of every input where `whole` (each record and pair), else (triples) only
-    // where its run's reads cannot be refused, with fewer earlier calls.
-    let mut check = |set: &[usize], whole: bool| {
+    // A set's refusals, after earlier calls that hold no record or one: two held before a batch of
+    // two read nothing in it, and the archive takes them as one held and one that the batch's
+    // prefetch loads.
+    let mut check = |set: &[usize]| {
         let records: Vec<_> = set.iter().map(|&entry| entries[entry]).collect();
         let listing = archive_listed(&records);
         // The run's fact where it writes the archive (`listing`) and where it does not.
@@ -8258,14 +8265,9 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
                 );
             }
         }
-        if !whole && refusable {
-            return;
-        }
-        let earlier_sets: Vec<usize> = if whole {
-            (0..1usize << n).collect()
-        } else {
-            vec![0, 1, 1 << (n - 1)]
-        };
+        let earlier_sets: Vec<usize> = std::iter::once(0)
+            .chain((0..n).map(|index| 1 << index))
+            .collect();
         let sequences = sequences(n);
         for &(lookups, archive_written) in &lookups {
             for &earlier_set in &earlier_sets {
@@ -8304,18 +8306,30 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
         }
     };
     for first in 0..entries.len() {
-        check(&[first], true);
+        check(&[first]);
         for second in 0..entries.len() {
-            check(&[first, second], true);
+            check(&[first, second]);
         }
     }
-    // Triples of versions of one accession and of one name with accessions, which find none.
-    let few = [4, 5, 6, 8, 9, 11, entries.len() - 1];
-    for &first in &few {
-        for &second in &few {
-            for &third in &few {
-                check(&[first, second, third], false);
-            }
+    // Triples of records that find none, each in every order, of each shape once: one name with
+    // two accessions and one accession with two names (4, 5, 11), versions of one accession in
+    // two kinds (6, 8, 9), and a record without parsed ids between two with them (5, 8, the last).
+    let none = entries.len() - 1;
+    for [a, b, c] in [[4, 5, 11], [6, 8, 9], [5, 8, none]] {
+        for set in [
+            [a, b, c],
+            [a, c, b],
+            [b, a, c],
+            [b, c, a],
+            [c, a, b],
+            [c, b, a],
+        ] {
+            let records = set.map(|entry| entries[entry]);
+            assert!(
+                !reads_refusable(records.iter().copied(), &archive_listed(&records)),
+                "{set:?}"
+            );
+            check(&set);
         }
     }
     assert!(quiet > 0 && refusals > 0, "{quiet} {refusals}");

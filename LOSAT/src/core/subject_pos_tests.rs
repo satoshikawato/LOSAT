@@ -118,10 +118,13 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 
 // The sizes of the types that hold a `SubjectPos` or another 64-bit position of a long subject,
 // the first check of their memory (DESIGN_LS 4.5): each against dev b61b9b11c2 (2026-12-04,
-// measured by `size_of` in a test build of it). HspRecord 96 -> 104, SubjectRecord 48 -> 56,
-// XmlHsp 112 -> 120 (their position fields from `i32`), SamSequence 88 -> 96 (its `record`, a
-// SamId that holds a SubjectRecord, and its `length` from `u32`; its `key`, a SamKey of 24
-// bytes, is dev's); XmlHit 96 unchanged (its length fills a padding); Segments 72 -> 96 (the
+// measured by `size_of` in a test build of it). HspRecord 96 and SubjectRecord 48 equal dev
+// (dev 9db9c19a3e too) with their 64-bit subject positions: HspRecord's `StdSegNullb` holds its
+// query `to` decrement (0 or 1) as a `bool` (12 bytes, not 16) and SubjectRecord's
+// `use_this_seqid` is a thin `&Vec` (8 bytes, not a slice's 16). XmlHsp 112 -> 120 (its position
+// fields from `i32`); SamSequence 88 equals dev (its `record`, a SamId that holds a
+// SubjectRecord, keeps dev's 48, its `length` from `u32` fills a padding, and its `key`, a SamKey
+// of 24 bytes, is dev's); XmlHit 96 unchanged (its length fills a padding); Segments 72 -> 96 (the
 // side list `wide` of its starts, once per scratch; the starts keep dev's 4 bytes each in its
 // `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
@@ -140,9 +143,9 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 fn widened_types_have_the_measured_sizes() {
     use std::mem::size_of;
     assert_eq!(size_of::<ChunkOrigin>(), 8);
-    assert_eq!(size_of::<crate::report::record::HspRecord<'_>>(), 104);
-    assert_eq!(size_of::<crate::report::record::SubjectRecord<'_>>(), 56);
-    assert_eq!(size_of::<crate::report::sam::SamSequence<'_>>(), 96);
+    assert_eq!(size_of::<crate::report::record::HspRecord<'_>>(), 96);
+    assert_eq!(size_of::<crate::report::record::SubjectRecord<'_>>(), 48);
+    assert_eq!(size_of::<crate::report::sam::SamSequence<'_>>(), 88);
     assert_eq!(
         size_of::<crate::report::blast_xml::records::XmlHit<'_>>(),
         96

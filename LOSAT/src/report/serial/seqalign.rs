@@ -1381,7 +1381,7 @@ fn write_std_segs<E: Encoder>(
     segments: &Segments,
     translate: [bool; 2],
     offsets: [SubjectPos; 2],
-    last_seg_fuzz: Option<(u32, i32)>,
+    last_seg_fuzz: Option<(u32, bool)>,
 ) {
     let numseg = segments.lens.len();
     let ids = [query_id, subject_id];

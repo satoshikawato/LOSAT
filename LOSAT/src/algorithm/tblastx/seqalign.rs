@@ -32,7 +32,7 @@ use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_warnings::QueryWarnings;
-use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
+use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::seqid::SeqId;
 use crate::report::serial::{write_query_to, SerialFormat};
 
@@ -98,7 +98,7 @@ pub(crate) fn query_records_of<'a>(
                     id: subjects.seq_id(s_idx),
                     searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
                     offset: SubjectPos::try_from(placements.offset(s_idx))?,
-                    use_this_seqid: &[],
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 },
                 SeqalignSubjects::Database { parsed, .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),

@@ -50,9 +50,11 @@ pub struct StdSegNullb {
     pub omit_scores: bool,
     /// Last Std-seg override `(subject_fuzz_to_in_searched_coords, query_to_decrement)`:
     /// writes an alternative `fuzz-to` at `subject_fuzz_to` shifted by the subject offset on the
-    /// last subject interval and subtracts `query_to_decrement` (1 when the trailing substitution
-    /// has at least two residues, 0 when it has one) from the last query interval's `to`.
-    pub last_seg_fuzz: Option<(u32, i32)>,
+    /// last subject interval and subtracts `query_to_decrement` (1, `true`, when the trailing
+    /// substitution has at least two residues; 0, `false`, when it has one) from the last query
+    /// interval's `to`. A `bool`, as the decrement is only ever 0 or 1, which keeps the pair at 8
+    /// bytes and `HspRecord` at 96 (`core/subject_pos_tests.rs`).
+    pub last_seg_fuzz: Option<(u32, bool)>,
 }
 
 /// One HSP of a query's final hit list, as NCBI's `BlastHSP` holds it when the Seq-aligns
@@ -135,9 +137,15 @@ pub struct SubjectRecord<'a> {
     /// for `-db`), which `s_RemapToSubjectLoc` adds to the subject row.
     pub offset: SubjectPos,
     /// The strings of the Seq-aligns' `use_this_seqid` (`ParsedSubject::use_this_seqid`), empty
-    /// when they have none: every search but a `-db` search with a positive list.
-    pub use_this_seqid: &'a [Vec<u8>],
+    /// ([`NO_USE_THIS_SEQID`]) when they have none: every search but a `-db` search with a
+    /// positive list. A reference to the owner's `Vec` (8 bytes, not a slice's 16), which keeps the
+    /// record at 48 bytes with its 64-bit `searched_length` and `offset`
+    /// (`core/subject_pos_tests.rs`).
+    pub use_this_seqid: &'a Vec<Vec<u8>>,
 }
+
+/// The `use_this_seqid` of a subject without strings (`SubjectRecord::use_this_seqid`).
+pub static NO_USE_THIS_SEQID: Vec<Vec<u8>> = Vec::new();
 
 /// What a whole search contributes to every document.
 #[derive(Clone, Copy, Debug)]
@@ -271,7 +279,7 @@ impl<'a> SubjectNames<'a> {
                 id: self.seq_id(index),
                 searched_length: records[index].seq().len() as SubjectPos,
                 offset: offset as SubjectPos,
-                use_this_seqid: &[],
+                use_this_seqid: &NO_USE_THIS_SEQID,
             },
             SubjectNames::Database { parsed, .. } => SubjectRecord {
                 id: self.seq_id(index),

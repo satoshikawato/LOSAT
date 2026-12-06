@@ -19,7 +19,7 @@ use crate::core::subject_pos::{SubjectLengths, SubjectPos};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::forced_accession;
-use crate::report::record::{QueryRecord, SubjectRecord};
+use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
     SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
 };
@@ -381,7 +381,7 @@ impl<'a> Slots<'a> {
                 // Unread, as the query's (`print_object`).
                 searched_length: length,
                 offset: 0,
-                use_this_seqid: &[],
+                use_this_seqid: &NO_USE_THIS_SEQID,
             }),
             key: SamKey::Own(slot as u64),
             index: self.sources[slot],

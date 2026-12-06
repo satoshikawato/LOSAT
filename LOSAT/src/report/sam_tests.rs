@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::GapEditOp;
+use crate::report::record::NO_USE_THIS_SEQID;
 use crate::report::seqid::SeqId;
 
 fn g(value: f64) -> String {
@@ -91,7 +92,7 @@ fn document(
             id: SeqId::Local("Subject_1"),
             searched_length: 100,
             offset: 0,
-            use_this_seqid: &[],
+            use_this_seqid: &NO_USE_THIS_SEQID,
         }),
         key: SamKey::Own(0),
         index: 0,
@@ -272,7 +273,7 @@ fn subject_seq(index: usize, id: &'static str) -> SamSequence<'static> {
             id: SeqId::Local(id),
             searched_length: 100,
             offset: 0,
-            use_this_seqid: &[],
+            use_this_seqid: &NO_USE_THIS_SEQID,
         }),
         key: SamKey::Own(index as u64),
         index,
@@ -671,7 +672,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
             id: SeqId::Local(id),
             searched_length: 700,
             offset: 0,
-            use_this_seqid: &[],
+            use_this_seqid: &NO_USE_THIS_SEQID,
         }),
         key: SamKey::Own(index as u64),
         index,
@@ -829,7 +830,7 @@ fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
                     id: SeqId::Local("Subject_1"),
                     searched_length: length,
                     offset: 0,
-                    use_this_seqid: &[],
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 }),
                 key: SamKey::Own(0),
                 index: 0,
@@ -940,7 +941,7 @@ fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<
             id,
             searched_length: length,
             offset: 0,
-            use_this_seqid: &[],
+            use_this_seqid: &NO_USE_THIS_SEQID,
         }),
         key,
         index: 0,

@@ -23,7 +23,9 @@ use super::{write_query, SerialFormat};
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
 use crate::core::subject_pos::SubjectPos;
-use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
+use crate::report::record::{
+    HspRecord, QueryRecord, RunRecord, StdSegNullb, SubjectRecord, NO_USE_THIS_SEQID,
+};
 use crate::report::seqid::SeqId;
 
 macro_rules! fixture {
@@ -96,7 +98,7 @@ fn subject(id: SeqId<'_>, searched_length: SubjectPos) -> SubjectRecord<'_> {
         id,
         searched_length,
         offset: 0,
-        use_this_seqid: &[],
+        use_this_seqid: &NO_USE_THIS_SEQID,
     }
 }
 
@@ -1398,7 +1400,7 @@ fn ungapped_translated_hsps_are_diags_seq_aligns() {
 fn a_subject_with_strings_writes_the_use_this_seqid_ext() {
     const EXT: &str = "ext{{typestr\"use_this_seqid\",data{{labelstr\"SEQIDS\",num2,\
          datastrs{\"seqid:P69905.2\",\"seqid:P01942.2\"}}}}}";
-    let strings = [b"seqid:P69905.2".to_vec(), b"seqid:P01942.2".to_vec()];
+    let strings = vec![b"seqid:P69905.2".to_vec(), b"seqid:P01942.2".to_vec()];
     let ops = [Sub(30)];
     for gapped in [true, false] {
         let run = RunRecord {
@@ -1445,6 +1447,58 @@ fn a_subject_with_strings_writes_the_use_this_seqid_ext() {
         let named = document(0);
         assert!(named.contains(EXT), "{named}");
         assert!(!document(1).contains("use_this_seqid"));
+    }
+}
+
+/// The last Std-seg of a TBLASTN `-subject` alignment that the mapper truncated on its frame's
+/// NULLB (`StdSegNullb::last_seg_fuzz`, made by `tblastn::nullb_report`): the last query
+/// interval's `to` is 1 less when the trailing substitution has at least two residues (`true`)
+/// and the HSP's own when it has one (`false`); the last subject interval carries the alternative
+/// `fuzz-to`, shifted by the subject offset, in both.
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1538-1565
+#[test]
+fn a_nullb_last_std_seg_takes_its_query_to_decrement_from_the_flag() {
+    let ops = [Sub(5)];
+    let run = RunRecord {
+        program: Program::Tblastn,
+        db_title: None,
+        gapped: true,
+        program_type: None,
+    };
+    let subjects = [SubjectRecord {
+        offset: 100,
+        ..subject(SeqId::Local("Subject_1"), 60)
+    }];
+    let document = |decrement: Option<bool>| {
+        let hsps = [HspRecord {
+            std_seg_nullb: decrement.map(|decrement| StdSegNullb {
+                omit_scores: true,
+                last_seg_fuzz: Some((58, decrement)),
+            }),
+            ..hsp(0, (10, 14), (0, 1), 30, 1.0, 1.0, (5, 5, 0), &ops)
+        }];
+        let mut buf = Vec::new();
+        assert!(write_query(
+            SerialFormat::AsnText,
+            &run,
+            &query("Query_1", 100),
+            &subjects,
+            &hsps,
+            &mut buf,
+        )
+        .unwrap());
+        String::from_utf8(buf).unwrap().replace([' ', '\n'], "")
+    };
+    let plain = document(None);
+    let (one, two) = (document(Some(false)), document(Some(true)));
+    assert!(plain.contains("from10,to14"), "{plain}");
+    assert!(!plain.contains("fuzz-to"), "{plain}");
+    assert!(one.contains("from10,to14"), "{one}");
+    assert!(two.contains("from10,to13"), "{two}");
+    assert!(!two.contains("to14"), "{two}");
+    for text in [&one, &two] {
+        assert!(text.contains("fuzz-toalt{158}"), "{text}");
+        assert!(!text.contains("score{"), "{text}");
     }
 }
 

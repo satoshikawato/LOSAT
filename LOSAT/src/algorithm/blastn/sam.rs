@@ -17,7 +17,9 @@ use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
 use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
-use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
+use crate::report::record::{
+    HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
+};
 use crate::report::sam::{
     database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
     SamLetters, SamRow, SamSequence,
@@ -113,7 +115,7 @@ pub(crate) fn add_blastn_sam<'s>(
                     id,
                     searched_length: searched_length as SubjectPos,
                     offset: SubjectPos::from(offset),
-                    use_this_seqid: &[],
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 }),
                 key,
                 index: s_idx,

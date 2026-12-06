@@ -2417,7 +2417,7 @@ pub(super) fn summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if on() && std::env::var_os("LOSAT_TIMING").is_some() {
         let s = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64 / 1e9;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_pairpardisc_seed: chunks={} strips={} seeds={} skipped={} fold={:.3}s owner_scan={:.3}s owner_wait={:.3}s{}",
             load(&X_CHUNKS),
             load(&X_STRIPS),
@@ -2429,18 +2429,18 @@ pub(super) fn summary() {
             part::timing_fields(part::TWO_HITS)
         );
         if latest_on() {
-            eprintln!("[TIMING] x_dc_latest:{}", latest::timing_fields());
+            crate::report::ostream::diag_line!("[TIMING] x_dc_latest:{}", latest::timing_fields());
         }
     }
     if (on() || arr_on()) && std::env::var_os("LOSAT_TIMING").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_dc_emit_hoist: strips={}",
             load(&EMIT_HOIST_STRIPS)
         );
     }
     if arr_on() && std::env::var_os("LOSAT_TIMING").is_some() {
         let s = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64 / 1e9;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_pairpardiscarr_seed: chunks={} strips={} seeds={} skipped={} fold={:.3}s owner_scan={:.3}s owner_wait={:.3}s",
             load(&ARR_CHUNKS),
             load(&ARR_STRIPS),

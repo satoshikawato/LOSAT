@@ -4202,6 +4202,49 @@ impl SeqDb {
         self.x_read_sequence_mapped(ordinal).map(XPooledBlock::new)
     }
 
+    /// No NCBI counterpart (only where the bytes are kept): [`SeqDb::read_sequence`] into
+    /// `buffer` (taken, with the bytes its last user left in it, which the read writes over;
+    /// `Volume::x_read_block_into`), which must hold the sequence's file range: the caller picks
+    /// where the bytes are kept (BLASTP's reports, `ListedSubjects::x_read_shown`). The reads,
+    /// checks and errors of `read_sequence`.
+    pub(crate) fn x_read_sequence_into(
+        &self,
+        ordinal: u32,
+        buffer: &mut Vec<u8>,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].x_read_block_into(
+            at.vol_oid,
+            at.vol_oid + 1,
+            ordinal,
+            self.location_oid(&at),
+            buffer,
+        )
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `ordinal` (all of them where it has fewer, `usize::MAX`: the whole protein) between two
+    /// `sentinel` bytes, in a new buffer of exactly those bytes, or of `least` residues and the
+    /// two bytes where that is more, with the protein's number of residues
+    /// (`Volume::x_read_protein_head`: the checks of `protein_length`, then those of the whole
+    /// protein's range, before the buffer is allocated; then the read of those residues alone).
+    /// Never a buffer of `utils::x_mapped::X_BYTES`, and no copy. For the reads of BLASTP's
+    /// reports that keep a sequence's letters while the reports keep the pool's idle buffers for
+    /// the subjects they show (`ListedSubjects::x_read_shown`): another sequence's letters shown
+    /// for a subject (`report_prep::HeldLetters`) and those of psiblast's PSSM
+    /// (`ListedTitles::pssm_letters`), each up to the end of the subject's positions that its
+    /// readers read, and a found query's whole sequence (`report::query_bioseq::found_letters`):
+    /// a long sequence then maps no buffer of the pool, and is not read past that end.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        ordinal: u32,
+        end: usize,
+        (sentinel, least): (u8, usize),
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].x_read_protein_head(at.vol_oid, end, (sentinel, least))
+    }
+
     /// The number of residues of protein `ordinal`, read from the index
     /// alone (`read_sequence(ordinal)`'s `protein(0).len()`).
     pub fn protein_length(&self, ordinal: u32) -> Result<u32, SeqDbError> {

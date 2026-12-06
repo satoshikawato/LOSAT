@@ -361,7 +361,8 @@ fn text_without_ncbis_words_is_borrowed() {
     }
 }
 
-// A collapsed message (an archive's) maps to the collapsed mapping of the message.
+// A collapsed message (an archive's) maps to the collapsed mapping of the message (no sample has
+// text after a piece quoted from the input: see the next test).
 #[test]
 fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -372,6 +373,53 @@ fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
             collapse(&losat_text(&ncbi)),
             "{ncbi:?}"
         );
+    }
+}
+
+// The module doc's exception: a piece quoted from the input runs to the end of its line, which in a
+// collapsed message is the message's end, so the text after it there stays as it is.
+#[test]
+fn a_quoted_piece_runs_to_the_end_of_a_collapsed_message() {
+    let own =
+        "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.";
+    let lines = format!("Unknown gap-type: x\n{own}");
+    assert_eq!(
+        losat_text(&lines),
+        format!("Unknown gap-type: x\n{}", losat_text(own))
+    );
+    let collapsed = format!("Unknown gap-type: x {own}");
+    assert_eq!(losat_text(&collapsed), collapsed);
+}
+
+// A FASTA reader's warning that quotes a gap line's modifier value or name (NCBI BLAST+ 2.17.0's
+// windowmasker, makembindex, makeblastdb and search programs on a `>?5` gap line whose gap type,
+// linkage evidence or modifier name holds an NCBI class name) keeps the input's bytes, both
+// where a post is put in LOSAT's words (`internal_names_bytes`) and in the one mapping
+// (`losat_bytes`), also after makembindex's progress text on the same line; the reader's own
+// text on another line is still LOSAT's.
+#[test]
+fn a_gap_modifier_that_a_warning_quotes_stays_as_it_is() {
+    for line in [
+        &b"Unknown gap-type: CFastaReader: x\n"[..],
+        b"Unknown linkage-evidence: CObjectOStream: z",
+        b"Unknown gap modifier name(s): CFastaReader: y\n",
+        b"creating o.00.idx...Unknown gap-type: CFastaReader: x\n",
+    ] {
+        let text = String::from_utf8_lossy(line);
+        assert_eq!(internal_names_bytes(line).as_ref(), line, "{text:?}");
+        assert_eq!(losat_bytes(line).as_ref(), line, "{text:?}");
+    }
+    let own =
+        "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.\n";
+    assert_ne!(losat_text(own), own);
+    for (before, after) in [
+        ("Unknown gap-type: CFastaReader: x\n", ""),
+        ("", "Unknown gap modifier name(s): CFastaReader: y\n"),
+    ] {
+        let posts = format!("{before}{own}{after}");
+        let losat = format!("{before}{}{after}", losat_text(own));
+        assert_eq!(internal_names_text(&posts), losat);
+        assert_eq!(losat_text(&posts), losat);
     }
 }
 
@@ -496,43 +544,17 @@ fn empty_message_exception_keeps_code_text() {
 
 // The guard of the internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12; the Owner's
 // 「Q-O3F-TAG：C」, 2026-11-30): NCBI's message texts that name NCBI's C++ Toolkit read in LOSAT's
-// words (`INTERNAL_NAMES`). The texts not yet in the table are listed here, one block per family
-// of the table; the list only shrinks (an entry that no frozen message holds any more fails, and
-// its length is `NOT_YET_MAPPED_LEN`).
-const NOT_YET_MAPPED: &[&str] = &[
-    // Class prefixes (`<Class>: `).
-    "CSeq_loc_CI:",
-    "CFastaReader:",
-    "CObjectOStream",
-    "CObjectIStream",
-    "CNcbiRegistry",
-    "CSeqVector_CI: ",
-    "CMemoryFile:",
-    // Sentences that name a class (in the manifests' `*_hex` columns, which the guard reads since
-    // TAG-B).
-    "Self-reference in CSeqMap",
-    // Object frames and texts of the C++ library.
-    "eFrame",
-    "basic_string::",
-    "basic_ios::",
-    "basic_filebuf::",
-    "std::bad_alloc",
-    "std::__ios_failure",
-    "terminate called after throwing an instance of 'ncbi::",
-];
-
-/// The length of [`NOT_YET_MAPPED`], which only falls: each PR of the series that maps texts
-/// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
-/// not into the list. (TAG-B added the two texts that only the manifests' columns hold, when the
-/// guard began to read them: `Self-reference in CSeqMap` of the columns `*_hex` and
-/// `CMemoryFile:` of the columns `stdout` and `stderr`.)
-const NOT_YET_MAPPED_LEN: usize = 15;
+// words (`INTERNAL_NAMES`). The pull requests of the series (TAG-B..D) held the texts not yet in
+// the table in a list that only shrank; TAG-D mapped the last of them, so every frozen message
+// that, mapped to LOSAT's words, still names the Toolkit fails the guard
+// (`frozen_messages_name_no_internals_of_ncbis_toolkit`).
 
 /// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
-/// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is
-/// NCBI's alone, all of it.
+/// stack trace of an abort, its abort on an NCBI exception that nothing caught, its fatal post,
+/// its network reader's posts. A line that holds one is NCBI's alone, all of it.
 const NCBI_ONLY: &[&str] = &[
     " ???:0 ",
+    "terminate called after throwing an instance of 'ncbi::",
     ": Note[F]: ",
     "[CConn_Streambuf::CConn_Streambuf()]",
     "CReadDispatcher: Exception: failed to send request",
@@ -552,11 +574,12 @@ fn identifier_len(text: &[u8]) -> usize {
 /// Whether a name of NCBI's C++ Toolkit starts at `at` of `text`: a class (`CSeq_align::`,
 /// `CBlastQueryVector`), a function (`ncbi::CObject::Throw()`, `x_Finalize`,
 /// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a destructor (`~COStreamBuffer`), a
-/// text of the C++ library (`std::`, `basic_ios::`), an enumerator of NCBI's serial frames
-/// (`eFrameClass`), NCBI's exception header or its `[Error in ` tag.
+/// text of the C++ library (`std::`, `basic_ios::`, `vector::reserve`, `this->size()`), an
+/// enumerator of NCBI's serial frames (`eFrameClass`), NCBI's exception header or its
+/// `[Error in ` tag.
 fn names_internals_at(text: &[u8], at: usize) -> bool {
     let rest = &text[at..];
-    if [b"[Error in ".as_slice(), b"NCBI C++", b"std::"]
+    if [b"[Error in ".as_slice(), b"NCBI C++", b"std::", b"this->"]
         .iter()
         .any(|start| rest.starts_with(start))
         || (rest.starts_with(b"eFrame") && rest.get(6).is_some_and(u8::is_ascii_uppercase))
@@ -607,76 +630,14 @@ fn names_internals_at(text: &[u8], at: usize) -> bool {
     };
     let member = member.strip_prefix(b"~").unwrap_or(member);
     let function = identifier_len(member);
-    name.starts_with(b"basic_") || (function > 0 && member.get(function) == Some(&b'('))
+    name.starts_with(b"basic_")
+        || name == b"vector"
+        || (function > 0 && member.get(function) == Some(&b'('))
 }
 
 /// Whether `text` names NCBI's C++ Toolkit ([`names_internals_at`]).
 fn names_internals(text: &[u8]) -> bool {
     (0..text.len()).any(|at| names_internals_at(text, at))
-}
-
-/// The bytes of a qualified name of C++ (`ncbi::blastdbindex::{anonymous}::CheckStream`).
-fn name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'~' | b'{' | b'}')
-}
-
-/// The span of the qualified name around `at` of `line`, with the `()` after it.
-fn name_span(line: &[u8], at: usize) -> (usize, usize) {
-    let start = line[..at]
-        .iter()
-        .rposition(|&b| !name_byte(b))
-        .map_or(0, |k| k + 1);
-    let mut end = at + line[at..].iter().take_while(|&&b| name_byte(b)).count();
-    if line[end..].starts_with(b"()") {
-        end += 2;
-    }
-    (start, end)
-}
-
-/// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
-/// name or touches it (`CSeqVector_CI: ` holds `CSeqVector_CI`, and not the name of
-/// `CSeqVector_CI::GetSeqData: `, which the table maps). Each name needs its own entry. An entry
-/// without `::` (a class, `CMemoryFile:`) holds no qualified name (`CMemoryFile::Map()`): a
-/// method's text of a class whose own prefix waits is a text of the table's.
-fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
-    let (start, end) = name_span(line, at);
-    let qualified = |text: &[u8]| text.windows(2).any(|pair| pair == b"::");
-    let method = qualified(&line[start..end]);
-    NOT_YET_MAPPED.iter().position(|entry| {
-        let entry = entry.as_bytes();
-        (!method || qualified(entry))
-            && (0..=line.len().saturating_sub(entry.len()))
-                .any(|s| line[s..].starts_with(entry) && s <= end && start <= s + entry.len())
-    })
-}
-
-#[test]
-fn not_yet_mapped_holds_classes_not_their_methods() {
-    let held = |line: &str| {
-        let line = line.as_bytes();
-        (0..line.len())
-            .filter(|&at| names_internals_at(line, at))
-            .all(|at| not_yet_mapped_at(line, at).is_some())
-    };
-    for line in [
-        "Error: CMemoryFile: Cannot memory map file 'x'",
-        "Error: CFastaReader: Title is too long",
-        "CObjectIStreamAsnBinary: read error",
-        "Error: CSeqVector_CI: bad",
-        "Self-reference in CSeqMap",
-    ] {
-        assert!(held(line), "{line:?}");
-    }
-    for line in [
-        "Error: CMemoryFile::Map(): x",
-        "CFastaReader::ParseDefLine(): x",
-        "CObjectIStreamAsnBinary::ReadByte(): x",
-        "CSeq_loc_CI::x_Foo(): x",
-        "CSeqVector_CI::GetSeqData: x",
-        "CNewClass::GetBar(): x",
-    ] {
-        assert!(!held(line), "{line:?}");
-    }
 }
 
 #[test]
@@ -691,6 +652,9 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         "ncbi::CObject::ThrowNullPointerException() offset=0x92",
         "CreateDensegFromStdseg(): Inconsistent strands!",
         "~COStreamBuffer: exception while closing ",
+        "vector::reserve",
+        "basic_string::substr: __pos (which is 9) > this->size() (which is 4)",
+        ") > this->size() (which is 4)",
     ] {
         assert!(names_internals(text.as_bytes()), "{text:?}");
     }
@@ -705,6 +669,162 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
     ] {
         assert!(!names_internals(text.as_bytes()), "{text:?}");
     }
+}
+
+#[test]
+fn a_refusal_quotes_ncbis_message_in_losats_words_once() {
+    // NCBI's message that a refusal quotes (an exception's `GetMsg()`, a posted error): its
+    // internal names in LOSAT's words, its other bytes as they are (review R-TAGD-1 M1).
+    assert_eq!(
+        quoted_ncbi_message(
+            b"Frame type= eFrameClass, Object type= PssmWithParameters; basic_ios::clear: iostream error"
+        ),
+        "In object PssmWithParameters; output stream error"
+    );
+    assert_eq!(
+        quoted_ncbi_message(b"basic_filebuf::xsgetn error reading the file: in/x\xff.smp"),
+        "error reading the file: in/x\u{fffd}.smp"
+    );
+    // A quote already in LOSAT's words, and a quoted input byte, stay as they are: the quote is
+    // mapped once, where the refusal takes it.
+    for losat in [
+        "In object PssmWithParameters; output stream error",
+        "Bad char [0x7F] in string at line 3 \u{7f}basic_ios::clear: iostream error",
+        "Database name is required.",
+    ] {
+        assert_eq!(quoted_ncbi_message(losat.as_bytes()), losat);
+    }
+}
+
+/// The calls that give NCBI's message as NCBI has it: an exception's `GetMsg()`, the text of a
+/// database error of NCBI's.
+const NCBI_MESSAGE_CALLS: [&str; 3] = [".get_msg()", ".ncbi_message()", ".ncbi_request_message()"];
+
+/// The files whose code takes NCBI's message as text without LOSAT's words
+/// (`from_utf8_lossy` of a call of [`NCBI_MESSAGE_CALLS`]), with the number of such calls: the
+/// messages that LOSAT drops or writes where NCBI's program writes them (blastdbcmd's number
+/// texts) and the `Display` texts of errors, which a refusal that formats one maps where it
+/// takes it (`seqdb::date::DateError` in the refusal of volumes of different dates); none holds
+/// a text of the table (review R-TAGD-2 L1, 2026-12-05).
+const RAW_NCBI_MESSAGE_QUOTES: &[(&str, usize)] = &[
+    ("LOSAT/src/blastdbcmd/args.rs", 1),
+    ("LOSAT/src/blastdbcmd/range.rs", 1),
+    ("LOSAT/src/report/blast_xml/mod.rs", 1),
+    ("LOSAT/src/report/serial/encoder.rs", 1),
+    ("LOSAT/src/seqdb/date.rs", 2),
+    ("LOSAT/src/seqdb/isam.rs", 1),
+    ("LOSAT/src/utils/winmask/mod.rs", 1),
+];
+
+/// The byte offset and the argument of each `from_utf8_lossy(` call in `code` (the parentheses
+/// of string literals are not counted).
+fn lossy_arguments(code: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for (at, call) in code.match_indices("from_utf8_lossy(") {
+        let start = at + call.len();
+        let (mut depth, mut in_string, mut escaped) = (1usize, false, false);
+        for (i, c) in code[start..].char_indices() {
+            if in_string {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_string = true,
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        out.push((at, &code[start..start + i]));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn lossy_arguments_are_the_balanced_call_arguments() {
+    let code =
+        "f(String::from_utf8_lossy(\n    e.get_msg(),\n));\nString::from_utf8_lossy(&g(\")\", x))";
+    assert_eq!(
+        lossy_arguments(code),
+        [(10, "\n    e.get_msg(),\n"), (56, "&g(\")\", x)")]
+    );
+}
+
+// A refusal of LOSAT's that quotes NCBI's message takes it through `quoted_ncbi_message`
+// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12; review R-TAGD-2 L1, 2026-12-05): a new
+// `from_utf8_lossy` of an exception's `get_msg()` or of a database error's `ncbi_message()` /
+// `ncbi_request_message()` outside [`RAW_NCBI_MESSAGE_QUOTES`] fails here, and so does a listed
+// file whose count falls. The guard sees the call that takes the message; a message that is
+// first held in a variable is not seen. Comment lines, test files and test modules are not read.
+#[test]
+fn ncbi_messages_are_quoted_in_losats_words() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut paths = Vec::new();
+    for dir in ["LOSAT/src", "web/adapter/src", "python/src"] {
+        rust_files(&repo.join(dir), &mut paths);
+    }
+    assert!(paths.len() > 100, "{} Rust files", paths.len());
+    let mut found = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for path in paths {
+        let relative = path.strip_prefix(repo).unwrap();
+        if test_file(relative) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut code = String::new();
+        let mut starts = Vec::new();
+        for (number, line) in code_lines(&text) {
+            starts.push((code.len(), number));
+            code.push_str(line);
+            code.push('\n');
+        }
+        for (at, argument) in lossy_arguments(&code) {
+            if NCBI_MESSAGE_CALLS
+                .iter()
+                .any(|call| argument.contains(call))
+                && !argument.contains("wording::")
+            {
+                let line = starts[starts.partition_point(|(start, _)| *start <= at) - 1].1;
+                found
+                    .entry(relative.to_string_lossy().replace('\\', "/"))
+                    .or_default()
+                    .push(line);
+            }
+        }
+    }
+    let mut offenders: Vec<String> = found
+        .iter()
+        .filter_map(|(file, lines)| {
+            let listed = RAW_NCBI_MESSAGE_QUOTES
+                .iter()
+                .find(|(listed, _)| listed == file)
+                .map_or(0, |(_, count)| *count);
+            (lines.len() != listed).then(|| format!("{file}: lines {lines:?}, {listed} listed"))
+        })
+        .collect();
+    offenders.extend(
+        RAW_NCBI_MESSAGE_QUOTES
+            .iter()
+            .filter(|(file, _)| !found.contains_key(*file))
+            .map(|(file, count)| format!("{file}: none, {count} listed")),
+    );
+    assert!(
+        offenders.is_empty(),
+        "quote NCBI's message in a refusal with crate::wording::quoted_ncbi_message \
+         (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12), or list a quote that no refusal \
+         takes in RAW_NCBI_MESSAGE_QUOTES:\n{}",
+        offenders.join("\n")
+    );
 }
 
 // The table is one-to-one and LOSAT's side names nothing of NCBI's Toolkit: no LOSAT text holds
@@ -731,29 +851,34 @@ fn internal_names_are_one_to_one_and_losats_words() {
                     !losat.contains(other_losat),
                     "{losat:?} holds {other_losat:?}"
                 );
+            }
+            // The first entry whose NCBI text starts the text is the one that maps it
+            // (`internal_name`), so an NCBI text that starts a later one would hide it
+            // (`Frame type= eFrameClass` comes after `Frame type= eFrameClassMember`).
+            if j < k {
                 assert!(
                     !ncbi.starts_with(other_ncbi),
                     "{other_ncbi:?} hides {ncbi:?}"
                 );
             }
         }
-        assert!(
-            !NOT_YET_MAPPED.iter().any(|entry| ncbi.contains(entry)),
-            "{ncbi:?} is mapped: leave it out of NOT_YET_MAPPED"
-        );
     }
 }
 
 /// A kind of frozen file whose messages the guard reads.
 enum Freeze {
-    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`) or a log (`*.log`, a file of
-    /// `-logfile`): every line.
+    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`, a file without an extension
+    /// whose first line is a post), an exception's report (`*.exception`) or a log (`*.log`, a
+    /// file of `-logfile`): every line.
     Stream,
+    /// A standard output (`*.stdout`, another file without an extension) or a merged stream
+    /// (`*.merged`): the lines of NCBI's messages ([`message_line`]); the others are the report's.
+    Output,
     /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
     /// ([`archive_messages`]).
     Archive,
-    /// A manifest (`*.tsv`): the standard outputs and errors of NCBI's runs that its columns
-    /// hold, as hex or as text ([`manifest_streams`]).
+    /// A manifest (`*.tsv`) or another text freeze (`*.txt`): the standard outputs and errors of
+    /// NCBI's runs that it holds, as hex or as text ([`manifest_streams`]).
     Manifest,
 }
 
@@ -764,32 +889,53 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
             message_freezes(&path, out);
-        } else if name.ends_with(".err")
-            || name.ends_with(".stderr")
+        } else if [".err", ".stderr", ".exception", ".log"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
             || name.contains("stderr")
-            || name.ends_with(".log")
         {
             out.push((path, Freeze::Stream));
+        } else if name.ends_with(".stdout") || name.ends_with(".merged") {
+            out.push((path, Freeze::Output));
         } else if name.ends_with(".out") || name.ends_with(".asn") || name.ends_with(".xml") {
             out.push((path, Freeze::Archive));
-        } else if name.ends_with(".tsv") {
+        } else if name.ends_with(".tsv") || name.ends_with(".txt") {
             out.push((path, Freeze::Manifest));
+        } else if !name.contains('.') {
+            // A file without an extension (the bytes of NCBI's runs that a manifest names by
+            // their hash, `strategy/import/bytes/`; the others are inputs, such as time zone
+            // files and archives, whose lines name no message): judged by its shape, a standard
+            // error where its first line is a post, else a standard output (review R-TAGD-1 L3).
+            let frozen = std::fs::read(&path).unwrap();
+            let first = frozen.split(|&b| b == b'\n').next().unwrap_or_default();
+            let kind = if message_line(&losat_output_bytes(first)) {
+                Freeze::Stream
+            } else {
+                Freeze::Output
+            };
+            out.push((path, kind));
         }
     }
 }
 
-/// The standard streams of NCBI's runs that the columns of `manifest` hold, decoded, one per row
-/// and column: the columns whose names end in `_hex` (`stderr_hex`, `ncbi_stdout_hex`: a stream
-/// as hex) first, then the columns `stdout` and `stderr` and those of NCBI's error message
-/// (`error`, `blastp_error`) as text, which escapes `\\`, `\n` and `\t`, with `\e` for an empty
-/// one (a value `sha256:<hash>` is the hash of a stream and is left out). Both are empty when its
-/// header (its first line that is no comment) names no such column.
-fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    let mut rows = manifest
-        .split(|&b| b == b'\n')
-        .filter(|row| !row.is_empty() && !row.starts_with(b"#"));
+/// The standard streams of NCBI's runs that `manifest` holds, decoded: the columns whose names end
+/// in `_hex` (`stderr_hex`, `ncbi_stdout_hex`: a stream as hex), one per row and column; the
+/// columns `stdout` and `stderr` and those of NCBI's error message (`error`, `blastp_error`) as
+/// text, which escapes `\\`, `\n` and `\t`, with `\e` for an empty one (a value
+/// `sha256:<hash>` is the hash of a stream and is left out); and, where the header (the first
+/// line that is no comment) names no such column or there is no header row, each field that
+/// holds an escaped line end (`\n`: a stream that ends a line, as NCBI's messages do), as text,
+/// the first row's too: the other fields are the cases' data (names, command lines, counts,
+/// definition lines).
+fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let lines = || {
+        manifest
+            .split(|&b| b == b'\n')
+            .filter(|row| !row.is_empty() && !row.starts_with(b"#"))
+    };
+    let mut rows = lines();
     let Some(header) = rows.next() else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let names: Vec<&[u8]> = header.split(|&b| b == b'\t').collect();
     let columns = |stream: fn(&[u8]) -> bool| -> Vec<usize> {
@@ -801,7 +947,12 @@ fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     });
     let (mut hex_streams, mut text_streams) = (Vec::new(), Vec::new());
     if hex_columns.is_empty() && text_columns.is_empty() {
-        return (hex_streams, text_streams);
+        let line_ends = lines()
+            .flat_map(|row| row.split(|&b| b == b'\t'))
+            .filter(|field| contains(field, b"\\n") && !field.starts_with(b"sha256:"))
+            .map(stream_text)
+            .collect();
+        return (hex_streams, text_streams, line_ends);
     }
     for row in rows {
         let fields: Vec<&[u8]> = row.split(|&b| b == b'\t').collect();
@@ -820,25 +971,29 @@ fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             );
         }
         for text in text_columns.iter().map(|&k| field(k)) {
-            if text.starts_with(b"sha256:") {
-                continue;
+            if !text.starts_with(b"sha256:") {
+                text_streams.push(stream_text(text));
             }
-            let mut stream = Vec::with_capacity(text.len());
-            let mut k = 0;
-            while k < text.len() && text != b"\\e" {
-                let escaped = match (text[k], text.get(k + 1)) {
-                    (b'\\', Some(b'n')) => Some(b'\n'),
-                    (b'\\', Some(b't')) => Some(b'\t'),
-                    (b'\\', Some(b'\\')) => Some(b'\\'),
-                    _ => None,
-                };
-                stream.push(escaped.unwrap_or(text[k]));
-                k += if escaped.is_some() { 2 } else { 1 };
-            }
-            text_streams.push(stream);
         }
     }
-    (hex_streams, text_streams)
+    (hex_streams, text_streams, Vec::new())
+}
+
+/// The stream of a manifest's field as text: `\\`, `\n` and `\t` escaped, `\e` an empty one.
+fn stream_text(text: &[u8]) -> Vec<u8> {
+    let mut stream = Vec::with_capacity(text.len());
+    let mut k = 0;
+    while k < text.len() && text != b"\\e" {
+        let escaped = match (text[k], text.get(k + 1)) {
+            (b'\\', Some(b'n')) => Some(b'\n'),
+            (b'\\', Some(b't')) => Some(b'\t'),
+            (b'\\', Some(b'\\')) => Some(b'\\'),
+            _ => None,
+        };
+        stream.push(escaped.unwrap_or(text[k]));
+        k += if escaped.is_some() { 2 } else { 1 };
+    }
+    stream
 }
 
 #[test]
@@ -846,7 +1001,11 @@ fn manifest_streams_are_the_stream_columns_decoded() {
     let manifest = b"# note\ncase\trc\tstderr_hex\nt1\t1\t4572726f720a\nt2\t0\t\n";
     assert_eq!(
         manifest_streams(manifest),
-        (vec![b"Error\n".to_vec(), Vec::new()], Vec::new())
+        (
+            vec![b"Error\n".to_vec(), Vec::new()],
+            Vec::new(),
+            Vec::new()
+        )
     );
     let manifest = b"id\tstdout\tstderr\tstderr_sha256\n\
                      a\t\\e\tE: x\\n\\ty\\\\n\\q\tsha256:00\n\
@@ -855,17 +1014,23 @@ fn manifest_streams_are_the_stream_columns_decoded() {
         manifest_streams(manifest),
         (
             Vec::new(),
-            vec![Vec::new(), b"E: x\n\ty\\n\\q".to_vec(), b"ok".to_vec()]
+            vec![Vec::new(), b"E: x\n\ty\\n\\q".to_vec(), b"ok".to_vec()],
+            Vec::new()
         )
     );
     let manifest = b"id\terror\tstatus\tblastp_error\terrors\na\tNo db\t2\t\\e\tx\n";
     assert_eq!(
         manifest_streams(manifest),
-        (Vec::new(), vec![b"No db".to_vec(), Vec::new()])
+        (Vec::new(), vec![b"No db".to_vec(), Vec::new()], Vec::new())
+    );
+    // No column of streams: the fields that hold an escaped line end, the first row's too.
+    assert_eq!(
+        manifest_streams(b"# note\ncase\tstderr_sha256\nt1\tsha256:00\tE: x\\ny\n"),
+        (Vec::new(), Vec::new(), vec![b"E: x\ny".to_vec()])
     );
     assert_eq!(
-        manifest_streams(b"case\tstderr_sha256\nt1\t4572726f720a\n"),
-        (Vec::new(), Vec::new())
+        manifest_streams(b"std\t0\tError: a\\n\na b\t1\tsha256:\\n\n"),
+        (Vec::new(), Vec::new(), vec![b"Error: a\n".to_vec()])
     );
 }
 
@@ -906,11 +1071,75 @@ fn archive_messages_are_the_strings_of_message() {
     );
 }
 
-// Every frozen message of NCBI's (a standard error, a log, an archive's message strings, a
-// manifest's standard streams as hex or as text), in
+/// Whether `line` of a standard output or a merged stream, in LOSAT's words (`losat_output_bytes`),
+/// is a post: a line that names an error or a warning (`Error: `, `Warning: `, `LOSAT query/options
+/// error: `), that starts as a post without a severity does, with a name and `: ` or `::` (a
+/// reader's warning `FASTA-Reader: `, `Critical: `, `CSeqDBColumn::`), or that starts with LOSAT's
+/// text for an NCBI text of `INTERNAL_NAMES` (the head of a post that names an NCBI class, such
+/// as the reader's `FASTA input: ` for NCBI's `CFastaReader: `). The report's lines (an archive's
+/// strings, such as the type `CFastaReader` of NCBI's user object, after spaces; sequence letters
+/// in lower and upper case) are not.
+fn message_line(line: &[u8]) -> bool {
+    let name = line
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        .count();
+    let post = line
+        .first()
+        .is_some_and(|&b| b.is_ascii_alphabetic() || b == b'_')
+        && (line[name..].starts_with(b": ") || line[name..].starts_with(b"::"));
+    post || [
+        b"Error: ".as_slice(),
+        b"error: ",
+        b"Warning: ",
+        b"warning: ",
+    ]
+    .iter()
+    .any(|severity| contains(line, severity))
+        || INTERNAL_NAMES
+            .iter()
+            .flat_map(|family| family.iter())
+            .any(|(_, losat)| line.starts_with(losat.as_bytes()))
+}
+
+#[test]
+fn message_lines_are_the_posts() {
+    // Lines in LOSAT's words, as the guard reads them.
+    assert!(message_line(
+        b"Error: (802.5) [blastn] Output stream: error at byte 884"
+    ));
+    assert!(message_line(
+        b"LOSAT query/options error: FASTA input: Near line 4"
+    ));
+    assert!(message_line(b"Warning: [blastp] Title ends"));
+    // Posts without a severity: the reader's warnings and a `Critical: ` post.
+    assert!(message_line(
+        b"FASTA-Reader: Title is very long: 1001 characters (max is 1000)"
+    ));
+    // The same warning in LOSAT's words (`windowmasker/ncbi/r_gap_fasta_ps.merged`): the head
+    // that the table maps, with a space in it.
+    assert!(message_line(
+        b"FASTA input: Gap mods are ignored because gaps are becoming N's or X's in this case."
+    ));
+    assert!(message_line(
+        b"Critical: (CBlastException::eCoreBlastError) x"
+    ));
+    assert!(message_line(b"CSeqDBColumn::x"));
+    assert!(!message_line(b"Query  1  ACGTACGT  8"));
+    assert!(!message_line(b"-FASTA-Reader: x"));
+    assert!(!message_line(b"              type str \"CFastaReader\","));
+    assert!(!message_line(b"CGcagtaGGGGAatgttCTCTCtacccTCGG"));
+    assert!(!message_line(
+        b"pub losat::api::Error::Argv(alloc::vec::Vec<u8>)"
+    ));
+}
+
+// Every frozen message of NCBI's (a standard error, an exception's report, a log, the messages of
+// a standard output or a merged stream, an archive's message strings, the standard streams that a
+// manifest or another text freeze holds as hex or as text), in
 // LOSAT's words (`losat_output_bytes`, as every comparison maps it), names nothing of NCBI's C++
-// Toolkit but the texts of `NOT_YET_MAPPED` (each name its own entry) and the lines that NCBI's
-// programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its Toolkit fails here
+// Toolkit but in the lines that NCBI's programs alone write (`NCBI_ONLY`): a new message of
+// NCBI's that names its Toolkit fails here
 // until the table holds LOSAT's words for it. That every writer applies the table is what the
 // rows of each program show (their comparisons map the freeze).
 #[test]
@@ -922,22 +1151,39 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
         .iter()
         .filter(|(_, kind)| matches!(kind, Freeze::Stream))
         .count();
-    assert!(streams > 1000, "{streams} frozen standard errors and logs");
-    let mut held = vec![false; NOT_YET_MAPPED.len()];
+    assert!(
+        streams > 1000,
+        "{streams} frozen standard errors, exceptions and logs"
+    );
+    let outputs = freezes
+        .iter()
+        .filter(|(_, kind)| matches!(kind, Freeze::Output))
+        .count();
+    assert!(
+        outputs > 1000,
+        "{outputs} frozen standard outputs and merged streams"
+    );
     let mut offenders = Vec::new();
-    let (mut hex_manifests, mut text_manifests) = (0, 0);
+    let (mut hex_manifests, mut text_manifests, mut line_end_manifests) = (0, 0, 0);
     for (path, kind) in freezes {
         let frozen = std::fs::read(&path).unwrap();
+        // The table's own samples hold NCBI's texts beside LOSAT's and texts made up to show what
+        // stays NCBI's; they are no run of NCBI's.
+        if frozen == SAMPLES.as_bytes() || frozen == OUTPUT_SAMPLES.as_bytes() {
+            continue;
+        }
+        let output = matches!(kind, Freeze::Output);
         let messages = match kind {
-            Freeze::Stream if names_internals(&frozen) => {
+            Freeze::Stream | Freeze::Output if names_internals(&frozen) => {
                 vec![losat_output_bytes(&frozen).into_owned()]
             }
             Freeze::Archive if contains(&frozen, b"message") => {
                 archive_messages(&losat_output_bytes(&frozen))
             }
             Freeze::Manifest => {
-                let (hex, text) = manifest_streams(&frozen);
+                let (hex, text, line_ends) = manifest_streams(&frozen);
                 hex_manifests += usize::from(!hex.is_empty());
+                line_end_manifests += usize::from(!line_ends.is_empty());
                 // A manifest whose text columns hold NCBI's words (lines, sentences), not the
                 // names of the ways a run's stream is taken (`pipe`, `merged`).
                 text_manifests += usize::from(
@@ -946,6 +1192,7 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
                 );
                 hex.iter()
                     .chain(&text)
+                    .chain(&line_ends)
                     .filter(|stream| names_internals(stream))
                     .map(|stream| losat_output_bytes(stream).into_owned())
                     .collect()
@@ -953,26 +1200,30 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
             _ => continue,
         };
         for line in messages.iter().flat_map(|text| text.split(|&b| b == b'\n')) {
-            if NCBI_ONLY
-                .iter()
-                .any(|entry| contains(line, entry.as_bytes()))
+            // A line of binary data (a binary archive's, whose strings hold the type of NCBI's
+            // user object `CFastaReader`) is no message, nor is a line of the report in a
+            // standard output or a merged stream.
+            if line.contains(&0)
+                || (output && !message_line(line))
+                || NCBI_ONLY
+                    .iter()
+                    .any(|entry| contains(line, entry.as_bytes()))
             {
                 continue;
             }
-            for at in (0..line.len()).filter(|&at| names_internals_at(line, at)) {
-                if let Some(k) = not_yet_mapped_at(line, at) {
-                    held[k] = true;
-                } else {
-                    let relative = path.strip_prefix(&tests).unwrap().display().to_string();
-                    offenders.push(format!("{relative}: {}", String::from_utf8_lossy(line)));
-                    break;
-                }
+            if names_internals(line) {
+                let relative = path.strip_prefix(&tests).unwrap().display().to_string();
+                offenders.push(format!("{relative}: {}", String::from_utf8_lossy(line)));
             }
         }
     }
     assert!(
         hex_manifests >= 2,
         "{hex_manifests} manifests with columns `*_hex`"
+    );
+    assert!(
+        line_end_manifests >= 3,
+        "{line_end_manifests} manifests without columns of streams whose fields hold NCBI's lines"
     );
     assert!(
         text_manifests >= 5,
@@ -983,20 +1234,6 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
         "NCBI's message names NCBI's C++ Toolkit: give LOSAT's words in wording::INTERNAL_NAMES \
          (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12):\n{}",
         offenders.join("\n")
-    );
-    let gone: Vec<&str> = (0..held.len())
-        .filter(|&k| !held[k])
-        .map(|k| NOT_YET_MAPPED[k])
-        .collect();
-    assert!(
-        gone.is_empty(),
-        "no frozen message holds {gone:?} any more: leave it out of NOT_YET_MAPPED"
-    );
-    assert_eq!(
-        NOT_YET_MAPPED.len(),
-        NOT_YET_MAPPED_LEN,
-        "NOT_YET_MAPPED only shrinks: lower NOT_YET_MAPPED_LEN with the texts mapped; a new text \
-         of NCBI's goes into wording::INTERNAL_NAMES"
     );
 }
 

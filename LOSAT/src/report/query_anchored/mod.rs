@@ -30,6 +30,7 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use aln_vec::AlnMap;
+use rustc_hash::FxHashMap;
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -38,6 +39,10 @@ use aln_vec::AlnMap;
 pub(crate) enum SeqKey {
     Query,
     Subject(u32),
+    /// The query row of an HSP whose Bioseq is neither the section's query nor a subject's, by
+    /// the caller's key (`Hsp::query`: blast_formatter's Seq-aligns whose query ids find other
+    /// sequences than their query block's); the search programs have none.
+    Row(u32),
 }
 
 /// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's and
@@ -92,10 +97,11 @@ impl HspStrands {
     }
 }
 
-/// One HSP of a section (`Hsps::iter`): its subject's key, its Dense-seg's segments and its rows'
-/// strands.
+/// One HSP of a section (`Hsps::iter`): the key of its query row's sequence (`Query` but for
+/// `Hsps::push_dense_seg`), its subject's key, its Dense-seg's segments and its rows' strands.
 #[derive(Clone, Copy)]
 pub(crate) struct Hsp<'a> {
+    pub(crate) query: SeqKey,
     pub(crate) subject: u32,
     pub(crate) segments: &'a [Segment],
     pub(crate) strands: HspStrands,
@@ -107,6 +113,9 @@ pub(crate) struct Hsps {
     segments: Vec<Segment>,
     /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
     hsps: Vec<(u32, usize, HspStrands)>,
+    /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg`); empty while
+    /// every HSP's query row is the section's query (the search programs').
+    query_rows: Vec<SeqKey>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
@@ -130,6 +139,7 @@ impl Default for Hsps {
         Self {
             segments: Vec::new(),
             hsps: Vec::new(),
+            query_rows: Vec::new(),
             query_bioseq: None,
             query_width: 1,
             subject_width: 1,
@@ -173,12 +183,15 @@ impl Hsps {
         self.hsps.is_empty()
     }
 
-    /// Adds an HSP of subject `subject`, its Dense-seg's `starts` (two per segment, the query's
-    /// then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`) and
-    /// `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
+    /// Adds an HSP whose query row is the sequence `query` (`Hsp::query`; `SeqKey::Query` in the
+    /// search programs) and of subject `subject`, its Dense-seg's `starts` (two per segment, the
+    /// query's then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`)
+    /// and `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
     /// ranges, `RemapToQueryLoc` and `s_RemapToSubjectLoc`), and its rows' `strands`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_dense_seg(
         &mut self,
+        query: SeqKey,
         subject: u32,
         starts: &[i32],
         lens: &[i32],
@@ -186,6 +199,10 @@ impl Hsps {
         subject_offset: u32,
         strands: HspStrands,
     ) {
+        if query != SeqKey::Query || !self.query_rows.is_empty() {
+            self.query_rows.resize(self.hsps.len(), SeqKey::Query);
+            self.query_rows.push(query);
+        }
         let position = |start: i32, offset: u32| (start >= 0).then(|| start as u32 + offset);
         self.segments.extend(
             starts
@@ -241,6 +258,7 @@ impl Hsps {
         let (subject, end, strands) = self.hsps[index];
         let start = index.checked_sub(1).map_or(0, |before| self.hsps[before].1);
         Hsp {
+            query: self.query_rows.get(index).copied().unwrap_or(SeqKey::Query),
             subject,
             segments: &self.segments[start..end],
             strands,
@@ -651,18 +669,42 @@ pub(crate) trait ReportSequences: Sync {
     /// Whether subject `s_idx` is query `q_idx`'s own Bioseq (`Hsps::set_query_bioseq`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
 
-    /// The size of subject `s_idx`'s sequence vector where its rows can read past its end
-    /// (`Sequences::size`).
-    fn subject_size(&self, _s_idx: u32) -> Option<u32> {
+    /// The letters `from..=to` of subject `s_idx` in query `q_idx`'s section: the Bioseq that
+    /// NCBI's scope of that query gives for the subject's Seq-align id (a query's where it finds
+    /// one, line RG item X7-3).
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+
+    /// The size of subject `s_idx`'s sequence vector in query `q_idx`'s section where its rows
+    /// can read past its end (`Sequences::size`).
+    fn subject_size(&self, _q_idx: usize, _s_idx: u32) -> Option<u32> {
         None
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
+
+    /// The label of subject `s_idx`'s rows in query `q_idx`'s section (`x_FillSeqid` of the
+    /// Bioseq that the scope of that query gives for its Seq-align id, as `subject_letters`).
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
+
+    /// The sequence of the query row of query `q_idx`'s HSP `hsp` (its index in the report's
+    /// hits, `Hsp::query`): the query's in the search programs.
+    fn hsp_query(&self, _q_idx: usize, _hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+        SeqKey::Query
+    }
+
+    /// The letters, label and masks of a query row of another sequence (`SeqKey::Row`), which
+    /// only `hsp_query` gives.
+    fn row_letters(&self, _row: u32, _from: u32, _to: u32, _out: &mut Vec<u8>) {}
+    fn row_label(&self, _row: u32, _out: &mut Vec<u8>) {}
+    fn row_masks(&self, _q_idx: usize, _row: u32, _out: &mut Vec<Mask>) {}
+    /// The Seq-id of such a row in the Seq-aligns (the query id of its first Seq-align, which
+    /// `CAlnMix` keeps for the sequence), which `Sequences::rows_match` compares.
+    fn row_seq_id(&self, _row: u32) -> crate::report::seqid::SeqId<'_> {
+        unreachable!("no query row of another sequence")
+    }
 
     /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
     /// its rows have (`Sequences::rows_match`).
@@ -695,21 +737,25 @@ impl Sequences for OfQuery<'_> {
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
+            SeqKey::Subject(s_idx) => self
+                .sequences
+                .subject_letters(self.q_idx, s_idx, from, to, out),
+            SeqKey::Row(row) => self.sequences.row_letters(row, from, to, out),
         }
     }
 
     fn size(&self, seq: SeqKey) -> Option<u32> {
         match seq {
-            SeqKey::Query => None,
-            SeqKey::Subject(s_idx) => self.sequences.subject_size(s_idx),
+            SeqKey::Query | SeqKey::Row(_) => None,
+            SeqKey::Subject(s_idx) => self.sequences.subject_size(self.q_idx, s_idx),
         }
     }
 
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_label(s_idx, out),
+            SeqKey::Subject(s_idx) => self.sequences.subject_label(self.q_idx, s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_label(row, out),
         }
     }
 
@@ -717,6 +763,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_masks(self.q_idx, s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_masks(self.q_idx, row, out),
         }
     }
 
@@ -732,6 +779,7 @@ impl Sequences for OfQuery<'_> {
         let id = |seq: SeqKey| match seq {
             SeqKey::Query => self.sequences.query_seq_id(self.q_idx),
             SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
+            SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };
         a == b || crate::seqid::relation::row_matches(id(a), id(b))
     }
@@ -1186,7 +1234,13 @@ pub(crate) enum MergeStop {
 /// catches NCBI's exception and exits, its stream flushed, and `write_section` writes what NCBI
 /// writes before it and fails with it.
 pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
-    if hsps.query_bioseq.is_none() || hsps.is_empty() {
+    // (A query row of a subject's Bioseq, `Hsp::query`, puts that Bioseq on both rows too.)
+    let shared = hsps.query_bioseq.is_some()
+        || hsps
+            .query_rows
+            .iter()
+            .any(|query| matches!(query, SeqKey::Subject(_)));
+    if !shared || hsps.is_empty() {
         return Ok(None);
     }
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
@@ -1302,8 +1356,9 @@ fn prepare_rows(
         max_id_len: 0,
         max_start_len: 0,
     };
-    // The index of each sequence's list in `data.masks`, made once for the section.
-    let mut lists: std::collections::HashMap<SeqKey, usize> = std::collections::HashMap::new();
+    // The index of each sequence's list in `data.masks`, made once for the section. (Fx: a row's
+    // key is hashed once per row of every report of these formats; nothing iterates the map.)
+    let mut lists: FxHashMap<SeqKey, usize> = FxHashMap::default();
     let mut intervals = Vec::new();
     for row in 0..num_rows {
         let key = map.seq_key(row);
@@ -1359,7 +1414,7 @@ fn fill_loc_list(
     let mut list = Vec::new();
     // Whether the id of another sequence's rows matches the mask's, asked once for each sequence
     // whose rows a mask meets before its own.
-    let mut asked: std::collections::HashMap<SeqKey, bool> = std::collections::HashMap::new();
+    let mut asked: FxHashMap<SeqKey, bool> = FxHashMap::default();
     let mut matches = |row_key: SeqKey| {
         row_key == key
             || *asked

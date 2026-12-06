@@ -1121,8 +1121,11 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         let Ok(ConfigLoad::Loaded(at_start)) = start.config else {
             panic!("{program}: {:?}", start.config);
         };
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         assert!(
-            at_start.starts_with("Critical: (110.6) CNcbiRegistry: "),
+            at_start.starts_with(&*crate::wording::losat_text(
+                "Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
+            )),
             "{program}"
         );
         let settings = start.settings.unwrap();
@@ -1199,9 +1202,13 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         assert_eq!(registry.path.as_deref(), Some(b"/w".as_slice()));
         assert!(!registry.posts_once);
         let mut expected = posts.clone();
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         expected.post(
             CRITICAL,
-            "Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: ",
+            crate::wording::losat_text(
+                "Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: ",
+            )
+            .into_owned(),
         );
         assert!(
             registry.load_posts.text().starts_with(&expected.text()),
@@ -1264,7 +1271,9 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
                 registry.load_posts.text().starts_with(
                     // NCBI's `... file: NCBI C++ Exception:\n    T0 ...` in LOSAT's words
                     // (`crate::wording::losat_text`) goes on with the message at once.
-                    b"Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: "
+                    &crate::wording::losat_bytes(
+                        b"Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: "
+                    )
                 ),
                 "{text:?} {extra:?}: {}",
                 String::from_utf8_lossy(&registry.load_posts.text())

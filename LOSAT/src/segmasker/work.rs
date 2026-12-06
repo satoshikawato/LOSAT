@@ -36,7 +36,8 @@ enum Failure {
     /// A case LOSAT does not reproduce: a whole message.
     Refused(String),
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
-    /// run ends at once, exit status 0, no message.
+    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
+    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     ClosedPipe,
 }
 
@@ -88,7 +89,7 @@ fn database_failure(error: BdbError) -> Failure {
             Failure::Refused(unsupported(&format!(
                 "the report of the database error '{}', which names the place in NCBI's source \
                  that throws it,",
-                String::from_utf8_lossy(exception.get_msg())
+                crate::wording::quoted_ncbi_message(exception.get_msg())
             )))
         }
         BdbError::Ncbi(exception) => Failure::Caught(exception),

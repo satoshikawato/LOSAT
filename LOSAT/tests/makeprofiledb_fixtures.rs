@@ -556,9 +556,13 @@ fn makeprofiledb_refuses_binary_and_iupacna_high_byte_defects() {
              before) is not supported by LOSAT's MAKEPROFILEDB\n"
         )
     };
-    let null_post_802_5 = "Error: (802.5) CObjectOStream: error at byte 15: \
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let null_post_802_5 = losat::wording::losat_text(
+        "Error: (802.5) CObjectOStream: error at byte 15: \
         Blast-def-line-set.E.seqid.E: cannot write unassigned member NULL element while writing \
-        container \n";
+        container \n",
+    )
+    .into_owned();
     let qr12_v5_abort = format!(
         "{null_post_802_5}Error: an error (ERROR: byte 15: cannot write unassigned member NULL \
          element while writing container ) after which the database's writer stops with another \

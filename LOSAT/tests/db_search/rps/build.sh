@@ -34,6 +34,8 @@
 # hx.phr, .pin, .pdb and .pos (line RG, item T4c): rps_mini made with profile 101 under ref|XP_000101.1| and a title with < > & and
 #   double quotes, 102 under pdb|1ABC|A, 103 with entities in its title, for the -html rows (below; the other files of that build
 #   are the same as rps_mini's: `rps-gz:rps_mini!phr=hx.phr.gz...`, gzip -9 -n each).
+# wk101.phr, .pin, .pdb and .pos (line RG-KB, item X7-3 PR-B): rps_mini made with profile 101 under the unversioned
+#   ref|XP_000101| (below; the other files of that build are the same as rps_mini's: `rps-gz:rps_mini!phr=wk101.phr.gz...`).
 # xp3v01.phr, .pin, .pdb and .pos (series D, item D1b-2): rps_mini3v.01 made from profile 102 under ref|XP_000102.1|
 #   (below; the other files of that build are the same as rps_mini3v.01's), the second of three volumes searched bare
 #   (`rps-gz:rps_mini3v!01.phr=xp3v01.phr.gz...@om3vrps`).
@@ -215,6 +217,21 @@ printf '%s\n' x101.smp f102.smp f103.smp > listxp.txt
 mkdir xp
 "$N/makeprofiledb" -in listxp.txt -out xp/rps_mini -title rps_mini -dbtype rps
 for ext in phr pin pdb pos; do cp "xp/rps_mini.$ext" "$O/xp101.$ext"; done
+# wk101 (review B1 of line RG-KB item X7-3 PR-B, 2026-12-05): profile 101 under `other { accession "XP_000101" }`
+# (ref|XP_000101|, no version), then 102 and 103 as in rps_mini: the profile's id finds the query ref|XP_000101.1|
+# weakly (rows db.x73.rps.weak_unver.*).
+python3 - f101.smp w101.smp <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+new, count = re.subn(r'id \{\s*general \{\s*db "CDD",\s*tag id 101\s*\}\s*\}',
+                     'id {\n        other {\n          accession "XP_000101"\n        }\n      }', text, count=1)
+assert count == 1
+open(sys.argv[2], "w").write(new)
+PY
+printf '%s\n' w101.smp f102.smp f103.smp > listwk.txt
+mkdir wk
+"$N/makeprofiledb" -in listwk.txt -out wk/rps_mini -title rps_mini -dbtype rps
+for ext in phr pin pdb pos; do cp "wk/rps_mini.$ext" "$O/wk101.$ext"; done
 # xp3v01: profile 102 alone under `other { accession "XP_000102", version 1 }`, as volume rps_mini3v.01.
 python3 - f102.smp x102.smp <<'PY'
 import re, sys

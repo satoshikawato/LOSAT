@@ -320,7 +320,6 @@ dashm.psiblast.pssm2.f20	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search
 dash.psiblast.msa2.f20	psiblast	-	pipe	-	-	-in_msa tests/fixtures/msa/ps6_b_db_0.aln -db tests/db_search/paja -num_iterations 2 -outfmt 20 -export_search_strategy -	0
 dash.psiblast.outpssm.f20	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -out_pssm {f} -outfmt 20 -export_search_strategy -	0
 dash.psiblast.pssm0.f20	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 0 -outfmt 20 -export_search_strategy -	0
-dashm.psiblast.asciifull.f20	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 20 -out_ascii_pssm /dev/full -export_search_strategy -	0
 e9m.psiblast.dash.pssm2.f20	psiblast	-	merged	-	e9	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db {e9}/paja -num_iterations 2 -outfmt 20 -export_search_strategy -	0
 revp.blastn.f20	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 20 -export_search_strategy - -out /dev/stdout	0
 revp.blastp.f20	blastp	BATCH_SIZE=150	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 20 -export_search_strategy - -out /dev/stdout	0

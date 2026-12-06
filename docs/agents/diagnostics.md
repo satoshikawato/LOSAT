@@ -3343,6 +3343,30 @@ Rebuilding less:
   instructions within the spread between runs of one binary. Measured again against the dev merged into the branch
   (ws, dev 9db9c19a3e vs eb6a835a21, 8 of these cases, medians of 11 runs): instructions x0.528-1.000, wall time
   x0.47-1.002, the archive and strategy file bytes the same.
+- `LOSAT_X_PSIARCH=1` (psiblast's BLAST archive, outfmt 11, beside its other formats in one call: the library's
+  `api::run` (`run_collect`) and the Web adapter, which ask several formats of a search at once; speed; in the strict
+  set from the pull request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its
+  own, so the call runs two psiblast searches with all their rounds; always on, no rule on sizes, threads or options;
+  `algorithm/blastp/args.rs` `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's
+  formats other than XML and JSON cut a copy of each round's hit lists to the shown number of subjects after the
+  round's PSSM is made, while the archive writes the lists before that cut, so the library and the Web searched the
+  archive apart: a second psiblast search with all its rounds, about twice the instructions and the wall time of the
+  run (+95.6 % to +99.6 % instructions, wall x1.9-2.0, measured for the Web's archive in WUX-3). Now the archive
+  joins the search of a format before it that cuts after the PSSM: that search keeps a copy of the round's lists
+  taken just before the cut, recounts and shifts it as it does the cut lists, and the archive writes the copy; the
+  copy is dropped when the round's reports are written. The archive keeps a search of its own where it is the call's
+  first format (the first format decides the search's reads of the subjects and its warnings) and where the organism
+  report (outfmt 18) is asked (that search keeps the lists whole already); XML and JSON (outfmt 5, 13 to 16), which cut
+  before the PSSM and so change the next round, stay apart as before. PHI-BLAST (`-phi_pattern`, library only: the Web
+  refuses it) joins too: its split by pattern occurrence copies the HSPs and leaves the lists that the archive reads.
+  The holders' recount of the walk is not run again on the copy: the archive reads only the identities and positives
+  of the first recount, which a second one never overwrites. The same bytes in every report:
+  `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],
+  [0, 6, 7, 11] and [7, 11, 0] at `-num_iterations` 1 and 3, `-max_target_seqs 2` (the cut drops subjects), with a
+  query whose reader posts the first format writes, by default and with `=0` (each in a child process), and compares
+  every report, the diagnostics, the hit records, the rounds and the statistics; it also shows that the grouping
+  differs ([6, 11]: one search by default, two with `=0`). Gain: <to refresh>. Memory: the copy of one round's lists,
+  from its cut to the end of its reports; <to refresh>. Evidence: <to refresh>.
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,
   2026-10-19, on by default; acts only with two or more threads on a pool (native, or Wasm with threads)) the pairwise
   report (outfmt 0) of BLASTN (every task, `-subject` and `-db`), TBLASTX and BLASTP is formatted on the search's pool

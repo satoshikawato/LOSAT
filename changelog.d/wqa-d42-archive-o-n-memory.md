@@ -6,8 +6,8 @@
   subject Bioseqs, Seq-locs, a PSSM), a list of numbers or texts and a member read late are written as they are
   encoded, in the search programs too, so a large one is not held whole; a real that NCBI cannot write in JSON
   ends the output where NCBI's stream throws, as before, without holding every byte up to it.
-- rpsbproc reads an archive whose query holds User-objects or Bioseq-sets nested to any depth: from about
-  9,500 levels it overflowed its stack and stopped (exit status 134), where NCBI's rpsbproc with a stack large
+- rpsbproc reads an archive whose query holds User-objects or Bioseq-sets nested to any depth: on deep archives it
+  overflowed its stack and stopped (exit status 134), where NCBI's rpsbproc with a stack large
   enough writes its report or its error.
 - Where a write of an `-outfmt` 8, 9, 11 or 12 report object fails (a full disk), the rest of it is encoded with
   as little memory as when it is written: before, every byte of it after the failed write was held, and the

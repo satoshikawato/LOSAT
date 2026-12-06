@@ -899,7 +899,7 @@ fn set_nest(depth: usize, inner: &str) -> String {
 // A User-object or User-field holds values of its own type (`object`, `objects` and `fields` of a
 // User-field), which rpsbproc does not read: NCBI's reader reads them to any depth with a stack
 // large enough (NCBI rpsbproc 0.5.1 with no stack limit read 20,000 and 100,000 levels as the
-// archive without them; docs/evidence/asn1_nest_depth), and LOSAT's typed reader keeps the values
+// archive without them), and LOSAT's typed reader keeps the values
 // it has open on the heap (PD-LOSAT-NCBI-DEFECTS exception 15). A value below them that does not
 // read as its type is NCBI's error, which ends the input.
 #[test]
@@ -929,7 +929,7 @@ fn user_values_nest_to_any_depth() {
 // A query Bioseq-set that holds Bioseq-sets (`set` entries): NCBI's reader reads them to any
 // depth with a stack large enough, and rpsbproc fails at the first `set` entry of the queries
 // (`CSeq_entry::GetSeq`; NCBI rpsbproc 0.5.1 with no stack limit, 20,000 levels: exit 3 with
-// this message; docs/evidence/asn1_nest_depth), as at one level. An entry below them that does
+// this message), as at one level. An entry below them that does
 // not read as its type is NCBI's error, which ends the input.
 #[test]
 #[cfg_attr(

@@ -594,6 +594,76 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
 }
 
+/// What `ScopeBioseqs::new` records for each query Bioseq (`bioseq_found`, asked once with the
+/// keys that the adds made) is what the scope finds for its Seq-id in NCBI's query vector and for
+/// its result's (`query_bioseq_of` of `query_id` and `result_id`), for text and numeric local ids,
+/// an accession with and without its version, a Bioseq whose best id is not its first, and repeats.
+#[test]
+fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |ids: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("local str \"a\"", "MKVL"),
+        seq("local id 9", "MKV"),
+        seq("local str \"9\"", "MKW"),
+        seq("genbank { accession \"X12345\", version 1 }", "MKVA"),
+        seq("genbank { accession \"X12345\" }", "MKVC"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVL"),
+        seq("genbank { accession \"Y00001\", version 2 }", "MKVE"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVQ"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries: Vec<QueryEntry<'_>> = (0..seqs.len())
+        .map(|n| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[]);
+    for (q, query) in queries.iter().enumerate() {
+        assert_eq!(
+            scope.bioseq_found(q, 0),
+            query.query_id().and_then(|id| scope.query_bioseq_of(id)),
+            "query id of {q}"
+        );
+        assert_eq!(
+            scope.bioseq_found(q, 1),
+            query.result_id().and_then(|id| scope.query_bioseq_of(id)),
+            "result id of {q}"
+        );
+        assert_eq!(scope.shown_bioseq(q), scope.bioseq_found(q, 0).unwrap_or(q));
+    }
+    // The repeats and the later Bioseq of the first's id find the first; the multi-id Bioseq's first id is its own, its best id the
+    // Bioseq that adds it first (itself), which the later Bioseq of that id alone finds too.
+    assert_eq!([0, 6, 9].map(|q| scope.bioseq_found(q, 0)), [Some(0); 3]);
+    assert_eq!([5, 8].map(|q| scope.bioseq_found(q, 0)), [Some(5); 2]);
+    assert_eq!([5, 7, 8].map(|q| scope.bioseq_found(q, 1)), [Some(5); 3]);
+}
+
 // Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b M-2, M-3; NCBI BLAST+ 2.17.0
 // blast_formatter, probes `p1`, `p5` and `p6`, two runs equal): the query that the XML, XML2 and
 // JSON reports show for a result is the first of the WHOLE query vector whose first id matches the

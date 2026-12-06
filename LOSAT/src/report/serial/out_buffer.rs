@@ -276,12 +276,13 @@ impl std::io::Write for FailedWindow<'_> {
 }
 
 /// Every piece and byte of a pass, held (`PassSink`; for the tests): NCBI's pieces of an object
-/// and its bytes, as `ostream::HeldPieces` takes them.
+/// and its bytes, as `ostream::HeldPieces` takes them, and the largest write of them.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct HeldPass {
     pub(crate) pieces: Vec<BufferPiece>,
     pub(crate) bytes: Vec<u8>,
+    pub(crate) largest: usize,
 }
 
 #[cfg(test)]
@@ -303,6 +304,7 @@ impl PassSink for HeldPass {
 #[cfg(test)]
 impl std::io::Write for HeldPass {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(buf.len());
         self.bytes.extend_from_slice(buf);
         Ok(buf.len())
     }

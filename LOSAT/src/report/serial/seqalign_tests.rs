@@ -1989,6 +1989,124 @@ fn write_query_to_stops_the_seq_aligns_at_a_json_throw() {
     );
 }
 
+/// The HSPs of `spill_search` with an infinite bit score in the first, and in the last.
+fn infinite_hsps<'a>(hsps: &[HspRecord<'a>]) -> [Vec<HspRecord<'a>>; 2] {
+    let (mut first, mut last) = (hsps.to_vec(), hsps.to_vec());
+    first[0].bit_score = f64::INFINITY;
+    last.last_mut().unwrap().bit_score = f64::INFINITY;
+    [first, last]
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// The second encoding of a query's document where a device write failed (`document_pass`) gives
+/// NCBI's pieces of it and its bytes as one encoding that holds them all gives them, also where
+/// NCBI's JSON stream throws at an infinity (in the first HSP or the last), in writes of at most
+/// `FLUSH_BYTES` and a few Seq-aligns: it holds as little as the document's own encoding. Before,
+/// that pass was the encoding that holds them all, its bytes given in one write.
+#[test]
+fn a_document_s_pass_gives_the_held_pieces_in_small_writes() {
+    let (run, query, subjects, hsps) = spill_search();
+    let [first_inf, last_inf] = infinite_hsps(&hsps);
+    let cases = [
+        (SerialFormat::AsnText, &hsps),
+        (SerialFormat::AsnBinary, &hsps),
+        (SerialFormat::Json, &hsps),
+        (SerialFormat::Json, &first_inf),
+        (SerialFormat::Json, &last_inf),
+    ];
+    for (format, case) in cases {
+        let (_, whole) = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (pass, (pieces, bytes)) =
+            super::seqalign::query_pass(format, &run, &query, &subjects, case);
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * whole.len() / hsps.len();
+        assert!(whole.len() > bound, "{format:?}: {} bytes", whole.len());
+        assert!(
+            pass.largest <= bound,
+            "{format:?}: a write of {} over {bound}",
+            pass.largest
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+/// Where the device's first write fails (a full disk), the rest of a query's document is encoded
+/// with as little memory as where it is written (`Encoder::drop_final`), and NCBI's end of it is
+/// decided by NCBI's pieces of it and its bytes (`ReportWrite::resolve_object`), given in small
+/// writes; where NCBI's JSON stream throws at an infinity in the first HSP, by the bytes that
+/// its buffer holds before the value (`ThrowError1`'s `DefaultFlush`). Before, the encoder held
+/// the rest of the document after the failed write.
+#[test]
+fn write_query_to_drops_the_rest_of_the_document_after_a_failed_device_write() {
+    use crate::report::ostream::FailedDevice;
+    let (run, query, subjects, hsps) = spill_search();
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let (pieces, bytes) = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (mut buf, mut device, mut diag) = (Vec::new(), FailedDevice::default(), Vec::new());
+        super::seqalign::write_query_to(
+            format,
+            &run,
+            "blastp",
+            &query,
+            &subjects,
+            &hsps,
+            &mut buf,
+            &mut device,
+            &mut diag,
+        )
+        .unwrap();
+        assert!(diag.is_empty(), "{format:?}: unexpected diagnostics");
+        assert!(
+            buf.capacity() < bytes.len(),
+            "{format:?}: buf capacity {} was not bounded below the document's {}",
+            buf.capacity(),
+            bytes.len()
+        );
+        let [pass] = &device.passes[..] else {
+            panic!("{format:?}: {} passes", device.passes.len());
+        };
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * bytes.len() / hsps.len();
+        assert!(pass.largest <= bound, "{format:?}: {}", pass.largest);
+    }
+
+    let [first_inf, _] = infinite_hsps(&hsps);
+    let (pieces, bytes) =
+        super::seqalign::query_pieces(SerialFormat::Json, &run, &query, &subjects, &first_inf);
+    let (mut buf, mut device, mut diag) = (Vec::new(), FailedDevice::default(), Vec::new());
+    super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &first_inf,
+        &mut buf,
+        &mut device,
+        &mut diag,
+    )
+    .unwrap_err();
+    let covered: usize = pieces.iter().map(|piece| piece.size).sum();
+    let tail = device.passes.last().expect("the failed flush's pass");
+    assert_eq!(
+        tail.pieces,
+        [super::encoder::BufferPiece::new(bytes.len() - covered, 0)]
+    );
+    assert!(tail.bytes == bytes[covered..], "the bytes held differ");
+    if let [before, _] = &device.passes[..] {
+        assert!(before.pieces == pieces && before.bytes == bytes);
+    } else {
+        assert_eq!(device.passes.len(), 1);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at
 // `subject_remap_exception`)
 // Probes of fix round 2 of line RG-X item X7-1w (fix2/probe/fw_ncbi, mq_ncbi): BLASTX and TBLASTN

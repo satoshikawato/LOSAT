@@ -1018,9 +1018,8 @@ fn archive_pass<A: AlignSource>(
 }
 
 /// `write` given what the archive of `batch` holds besides its Seq-aligns (`SearchArchive`, with
-/// `messages`): the handle's request and parameters, with a round's own
-/// (`BatchArchive::round`). The one source of both encodings of the archive (`write_archive_object`,
-/// `archive_pass`).
+/// `messages`): the handle's request and parameters, with a round's own (`BatchArchive::round`).
+/// The one source of both encodings of the archive (`write_archive_object`, `archive_pass`).
 fn with_search_archive<R>(
     handle: &ArchiveHandle,
     batch: &BatchArchive<'_>,

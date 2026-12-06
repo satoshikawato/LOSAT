@@ -517,6 +517,85 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// Where a hand-on of a Seq-align nested 1,000 deep fails (a full disk), the rest of it is
+/// encoded with as little memory as where it is handed on (`Spill`, `Encoder::drop_final`): the
+/// encoder holds at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines. Before, it held
+/// every byte after the failed hand-on.
+#[test]
+fn a_failed_hand_on_drops_the_rest_of_a_deep_seq_align() {
+    use crate::report::ostream::FailedDevice;
+    let value = deep_seq_align(1_000, "", "");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    for format in [SerialFormat::AsnText, SerialFormat::Json] {
+        let mut whole = Vec::new();
+        write_document(format, &document, &mut whole).expect("written");
+        let mut device = FailedDevice::default();
+        let mut buf = Vec::new();
+        let (error, out_error) = match format {
+            SerialFormat::AsnText => spilled(AsnTextEncoder::new(&mut buf), &document, &mut device),
+            _ => spilled(JsonEncoder::new(&mut buf), &document, &mut device),
+        };
+        assert_eq!(error, None, "{format:?}");
+        assert!(out_error.is_some(), "{format:?}");
+        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
+        assert!(
+            whole.len() > 100 * bound,
+            "{format:?}: {} bytes",
+            whole.len()
+        );
+        assert!(
+            buf.len() <= bound,
+            "{format:?}: held {} > {bound}",
+            buf.len()
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// The second encoding of a Seq-align nested 1,000 deep that decides NCBI's end where a device
+/// write failed (`document_pass`) gives NCBI's pieces of it and its bytes as one encoding that
+/// holds them all gives them, also where its innermost Seq-align holds a NaN (NCBI's JSON stream
+/// throws there), in writes of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines.
+/// Before, that pass was the encoding that holds them all, its bytes given in one write.
+#[test]
+fn a_deep_seq_align_s_pass_gives_the_held_pieces_in_small_writes() {
+    use crate::report::serial::out_buffer::HeldPass;
+    use crate::report::serial::seqalign::{document_pass, held_document_pieces};
+    let plain = deep_seq_align(1_000, "", "");
+    let nan = deep_seq_align(1_000, "", "score { { value real NOT-A-NUMBER } }, ");
+    for (format, value) in [
+        (SerialFormat::AsnText, &plain),
+        (SerialFormat::AsnBinary, &plain),
+        (SerialFormat::Json, &plain),
+        (SerialFormat::Json, &nan),
+    ] {
+        let aligns = [V::new(named::SEQ_ALIGN, value)];
+        let document = ArchiveDocument {
+            desc: DEEP_DESC,
+            aligns: &aligns,
+        };
+        let (pieces, bytes) = held_document_pieces(format, &document);
+        let mut pass = HeldPass::default();
+        document_pass(format, &document, &mut pass).expect("passed");
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        if format != SerialFormat::AsnBinary {
+            let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&bytes) + 1) + 64;
+            assert!(
+                bytes.len() > 10 * bound,
+                "{format:?}: {} bytes",
+                bytes.len()
+            );
+            assert!(pass.largest <= bound, "{format:?}: {}", pass.largest);
+        }
+    }
+}
+
 /// Where the innermost Seq-align of a nest 1,000 deep holds a NaN, NCBI's JSON stream throws
 /// there; LOSAT finds that throw (`json_throw`) from an encoding handed on as it is written, in
 /// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines, the encoder holding

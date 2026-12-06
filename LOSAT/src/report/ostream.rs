@@ -636,6 +636,36 @@ impl<F: FnMut(&mut dyn PassSink) -> std::io::Result<()>> ObjectPieces for F {
     }
 }
 
+/// A device whose every write fails as NCBI's stream fails at its device (`undecided`), which
+/// takes each pass over an object whose write failed (`ReportWrite::resolve_object`) held whole
+/// (`HeldPass`; for the tests).
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FailedDevice {
+    pub(crate) passes: Vec<crate::report::serial::out_buffer::HeldPass>,
+}
+
+#[cfg(test)]
+impl std::io::Write for FailedDevice {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(undecided_failure())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl ReportWrite for FailedDevice {
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        let mut pass = crate::report::serial::out_buffer::HeldPass::default();
+        object.pass(&mut pass)?;
+        self.passes.push(pass);
+        Ok(())
+    }
+}
+
 /// Whether NCBI's insertions `pieces` of an object, from the start of a stream with NCBI's buffer
 /// `stdio` whose device took its first `landed` bytes, make a write of the device that fails
 /// inside the object (`PieceSearch`): an object stream's `write fault` before its `Close`, which

@@ -345,9 +345,9 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
 /// The exceptions of a chain share the links of their frame stacks (`Extra`): the stack that
 /// `rethrow_same` freezes in the predecessor is the rest of the new exception's stack after the
 /// names added since, so an error rethrown at each level of a nest holds its chain in memory
-/// linear in the depth (a text of each stack, as NCBI's copies hold, is quadratic: 100,000 levels
-/// of Bioseq-sets held some 170 GB). A stack of 1,000,000 links is dropped link by link, on the
-/// test's stack.
+/// linear in the depth (a text of each stack, as NCBI's copies hold, is quadratic: with 100,000
+/// levels of Bioseq-sets, `query_sets_nest_to_any_depth` ran 143 s and reached 166 GiB of RSS).
+/// A stack of 1,000,000 links is dropped link by link, on the test's stack.
 #[test]
 fn a_chain_s_frame_stacks_share_their_links() {
     let site = ThrowSite::generated("CSerialException");

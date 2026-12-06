@@ -2836,8 +2836,9 @@ where
 /// `document_pass`, and the value is not reached); then `ThrowError1`'s `DefaultFlush` in its
 /// region (`Site::SerialThrow`): the bytes that the buffer holds (`FailedWindow::tail`), one
 /// insertion, and the stream's flush, whose failure NCBI swallows (`ReportWrite::resolve_object`
-/// keeps what `Close` writes again). The stream's post and `Close` follow (`post_thrown`). The search programs' documents
-/// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
+/// keeps what `Close` writes again). The stream's post and `Close` follow (`post_thrown`). The
+/// search programs' documents (`write_query_object`) and blast_formatter's
+/// (`blast_formatter::archive`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
 pub(crate) fn hand_on_thrown<E, F, D>(
@@ -2977,6 +2978,20 @@ pub(super) fn query_pieces(
     subjects: &[SubjectRecord<'_>],
     hsps: &[HspRecord<'_>],
 ) -> (Vec<BufferPiece>, Vec<u8>) {
+    let held = query_pass(format, run, query, subjects, hsps).0;
+    (held.pieces, held.bytes)
+}
+
+/// A pass over one query's document (`document_pass`, held), and NCBI's pieces of it and its
+/// bytes from one encoding that holds them all (`held_document_pieces`; for the tests).
+#[cfg(test)]
+pub(super) fn query_pass(
+    format: SerialFormat,
+    run: &RunRecord<'_>,
+    query: &QueryRecord<'_>,
+    subjects: &[SubjectRecord<'_>],
+    hsps: &[HspRecord<'_>],
+) -> (super::out_buffer::HeldPass, (Vec<BufferPiece>, Vec<u8>)) {
     let mut held = super::out_buffer::HeldPass::default();
     let document = QueryDocument {
         run,
@@ -2985,7 +3000,43 @@ pub(super) fn query_pieces(
         hsps,
     };
     document_pass(format, &document, &mut held).expect("a pass held in memory is written");
-    (held.pieces, held.bytes)
+    (held, held_document_pieces(format, &document))
+}
+
+/// NCBI's pieces of `document` and its bytes from one encoding that holds them all, cut where
+/// NCBI's JSON stream throws (`json_throw`): what a pass over the document (`document_pass`)
+/// must give (for the tests).
+#[cfg(test)]
+pub(crate) fn held_document_pieces<D: SeqAnnotDocument>(
+    format: SerialFormat,
+    document: &D,
+) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder, D: SeqAnnotDocument>(
+        mut enc: Traced<E>,
+        document: &D,
+    ) -> (Vec<BufferPiece>, Option<SerialError>) {
+        write_seq_annot(&mut enc, document, &mut |_| {});
+        (enc.pieces().to_vec(), enc.error())
+    }
+    let mut bytes = Vec::new();
+    let (mut pieces, error) = match format {
+        SerialFormat::AsnText => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), document),
+        SerialFormat::AsnBinary => {
+            pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), document)
+        }
+        SerialFormat::Json => pieces(Traced::new(JsonEncoder::new(&mut bytes), 0), document),
+    };
+    if let Some(SerialError::JsonDouble(_)) = error {
+        if let Some(thrown) = json_throw(document) {
+            let mut end = 0;
+            pieces.retain(|piece| {
+                end += piece.size;
+                end <= thrown.at
+            });
+            bytes.truncate(thrown.at);
+        }
+    }
+    (pieces, bytes)
 }
 
 /// NCBI's insertions of `document` into the report's stream (`Traced::pieces`), given to `sink`

@@ -224,9 +224,7 @@ pub(super) fn print_object(
             .iter()
             .map(|record| SamAlign {
                 subject: local_of[record.slot],
-                starts: &record.dense_seg.starts,
-                lens: &record.dense_seg.lens,
-                strands: record.dense_seg.strands,
+                dense_seg: &record.dense_seg,
                 scores: record.scores,
                 sort_evalue: record.sort_evalue,
             })

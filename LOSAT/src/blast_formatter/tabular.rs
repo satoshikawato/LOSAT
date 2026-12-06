@@ -4613,10 +4613,10 @@ fn resolve_maps<'r>(
 /// (a long database subject's, Owner 2026-11-30 Q-LS-OUT=A: they never wrap).
 fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u64, u64)> {
     let segs = || {
-        ds.lens
+        ds.lens()
             .iter()
             .enumerate()
-            .map(|(seg, &len)| (ds.starts[2 * seg + 1], len))
+            .map(|(seg, &len)| (ds.start(2 * seg + 1), len))
     };
     let (from, to) = if align.variant() == "dendiag" {
         let mut range: Option<(u64, u64)> = None;

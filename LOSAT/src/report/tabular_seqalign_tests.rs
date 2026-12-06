@@ -266,7 +266,7 @@ fn a_tblastx_std_seg_is_a_dense_seg_of_codons_on_both_rows() {
     );
     let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
     let ds = read[0].dense_seg(true).unwrap();
-    assert_eq!((ds.lens.clone(), ds.widths), (vec![3], [3, 3]));
+    assert_eq!((ds.lens(), ds.widths), (&[3][..], [3, 3]));
     assert_eq!(ds.strands, [Strand::Plus, Strand::Minus]);
     // A segment of letters that are no whole codons.
     let uneven = std_seg(
@@ -409,15 +409,12 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
         // A row of 4 letters from `base + 12` and a gap, its subject's letters held from
         // `base + 10`.
         let start = crate::core::subject_pos::SubjectPos::try_from(base).unwrap();
-        let ds = PairDenseg {
-            starts: vec![0, start + 12, 4, -1],
-            lens: vec![4, 2],
-            strands: [Strand::Plus, Strand::Plus],
-            widths: [1, 1],
-            translated: false,
-            first_minus: false,
-            wrapped: [false; 2],
-        };
+        let ds = PairDenseg::new(
+            &[0, start + 12, 4, -1],
+            [4, 2],
+            [Strand::Plus, Strand::Plus],
+            [1, 1],
+        );
         assert_eq!(row_extent(&ds, 1), Some((base + 12, base + 15)));
         let letters = RowLetters {
             query: RowSequence::NONE,

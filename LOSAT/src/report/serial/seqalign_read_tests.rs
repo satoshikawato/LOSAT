@@ -42,7 +42,7 @@ fn the_scores_and_the_dense_seg_are_read() {
     assert_eq!((scores.score, scores.num_ident), (61, 30));
     assert_eq!(read[0].named_int("num_ident").unwrap(), Some(30));
     let ds = read[0].dense_seg(false).unwrap();
-    assert_eq!(ds.lens, vec![5, 2, 3]);
+    assert_eq!(ds.lens(), [5, 2, 3]);
     assert_eq!(ds.strands, [Strand::Plus, Strand::Minus]);
     assert!(!ds.first_minus);
     // Each row's extent, gaps skipped; the minus strand's from its last segment.
@@ -71,8 +71,8 @@ fn a_std_seg_becomes_a_dense_seg_with_the_widths_of_its_rows() {
     let ds = read[0].dense_seg(false).unwrap();
     assert_eq!(ds.widths, [3, 1]);
     // The gap's segment takes its length from its query row, a row of width 3.
-    assert_eq!(ds.lens, vec![3, 1, 2]);
-    assert_eq!(ds.starts, vec![0, 0, 9, -1, 12, 3]);
+    assert_eq!(ds.lens(), [3, 1, 2]);
+    assert_eq!(ds.starts().collect::<Vec<_>>(), [0, 0, 9, -1, 12, 3]);
     assert!(ds.translated && !ds.first_minus);
     // `GetSeqRange` of the Std-seg's own rows.
     assert_eq!(read[0].std_range(0).unwrap(), (0, 17));
@@ -236,7 +236,14 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
         interval(PAST_INT4, PAST_INT4 + 8, "s1"),
     ));
     let read = read_set(&[V::new(named::SEQ_ALIGN, &subject)], false);
-    assert_eq!(read[0].dense_seg(false).unwrap().starts, [0, PAST_INT4]);
+    assert_eq!(
+        read[0]
+            .dense_seg(false)
+            .unwrap()
+            .starts()
+            .collect::<Vec<_>>(),
+        [0, PAST_INT4]
+    );
     assert_eq!(
         read[0].std_range(1).unwrap(),
         (PAST_INT4 as u64, PAST_INT4 as u64 + 8)
@@ -284,7 +291,10 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
     let subject = diag(i64::from(i32::MAX), PAST_INT4);
     let read = read_set(&[V::new(named::SEQ_ALIGN, &subject)], false);
     let ds = read[0].pair_dense_seg().unwrap();
-    assert_eq!(ds.starts, [i64::from(i32::MAX), PAST_INT4]);
+    assert_eq!(
+        ds.starts().collect::<Vec<_>>(),
+        [i64::from(i32::MAX), PAST_INT4]
+    );
     assert_eq!(
         read[0].seq_range(&ds, 1),
         (PAST_INT4 as u64, PAST_INT4 as u64 + 3)
@@ -352,4 +362,89 @@ fn segs_variant_matches_schema_order_and_iter_set_matches_read_set() {
             assert_eq!(a.scores().unwrap(), b.scores().unwrap());
         }
     }
+}
+
+// A pair Dense-seg keeps every start that its readers read: NCBI's -1 (a gap) and the starts at
+// and past 32 bits (2^32 - 2 and more, held in its side list) come back as they went in, through
+// its own readers, the tabular formats' Dense-seg (reversed where the first strand is minus,
+// `tabular_seqalign::set_pair_denseg`) and the SAM report's segments (`Segments::set_dense_seg`).
+#[test]
+fn a_pair_dense_seg_reads_back_every_start_it_holds() {
+    use crate::core::subject_pos::NARROW_ESCAPE;
+    use crate::report::query_anchored::{Denseg, SeqKey};
+    use crate::report::serial::seqalign::Segments;
+    use crate::report::tabular_seqalign::set_pair_denseg;
+
+    const STARTS: [SubjectPos; 6] = [0, -1, 1 << 31, (1 << 32) - 2, (1 << 32) - 1, (1 << 32) + 15];
+    let strands = [Strand::Minus, Strand::Plus];
+    let ds = PairDenseg {
+        first_minus: true,
+        ..PairDenseg::new(&STARTS, [10, 20, 30], strands, [1, 1])
+    };
+    assert_eq!(ds.numseg(), 3);
+    assert_eq!(ds.lens(), [10, 20, 30]);
+    assert_eq!(ds.starts().len(), STARTS.len());
+    assert_eq!(ds.starts().collect::<Vec<_>>(), STARTS);
+    assert_eq!(
+        (0..6).map(|cell| ds.start(cell)).collect::<Vec<_>>(),
+        STARTS
+    );
+    assert_eq!(
+        (0..6).map(|cell| ds.has_letters(cell)).collect::<Vec<_>>(),
+        [true, false, true, true, true, true]
+    );
+    // 2^32 - 1 is a start, not NCBI's -1: it is held, as 2^32 - 2 and 2^32 + 15 are.
+    assert_eq!(
+        ds.cells[..],
+        [
+            0,
+            NARROW_NONE,
+            1 << 31,
+            NARROW_ESCAPE,
+            NARROW_ESCAPE,
+            NARROW_ESCAPE,
+            10,
+            20,
+            30
+        ]
+    );
+    assert_ne!(ds.wide, WidePositions::default());
+
+    // Reversed: the segments in the other order, each row's start with its segment.
+    let mut denseg = Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]);
+    set_pair_denseg(&mut denseg, &ds);
+    assert_eq!(
+        denseg.full_starts(),
+        [(1 << 32) - 1, (1 << 32) + 15, 1 << 31, (1 << 32) - 2, 0, -1]
+    );
+    set_pair_denseg(
+        &mut denseg,
+        &PairDenseg {
+            first_minus: false,
+            ..ds.clone()
+        },
+    );
+    assert_eq!(denseg.full_starts(), STARTS);
+
+    let mut segments = Segments::default();
+    segments.set_dense_seg(&ds);
+    assert_eq!(segments.starts(), STARTS);
+    assert_eq!(segments.lens(), [10, 20, 30]);
+    assert_eq!(segments.strands(), [strands; 3].concat());
+}
+
+// A pair Dense-seg holds 4 bytes a start and a length, as dev's `i32` starts, in one block, and
+// is no larger than dev's (two vectors and its fields: 64 bytes) where a SAM report holds a
+// query's Dense-segs to sort them (`blast_formatter::sam_archive`).
+#[test]
+fn a_pair_dense_seg_holds_4_bytes_a_start_and_a_length() {
+    assert_eq!(std::mem::size_of::<PairDenseg>(), 56);
+    let ds = PairDenseg::new(
+        &[4, 20, 14, -1, 17, 30, -1, 50],
+        [10, 3, 20, 2],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
+    assert_eq!(std::mem::size_of_val(&*ds.cells), 12 * ds.numseg());
+    assert_eq!(ds.wide, WidePositions::default());
 }

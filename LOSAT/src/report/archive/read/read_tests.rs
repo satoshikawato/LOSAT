@@ -1531,7 +1531,7 @@ fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
         let ds = read_set(&aligns[..1], false)[0]
             .pair_dense_seg()
             .unwrap_or_else(|stop| panic!("{start}: {stop:?}"));
-        assert_eq!(ds.starts, [0, start], "{start}");
+        assert_eq!(ds.starts().collect::<Vec<_>>(), [0, start], "{start}");
         let mut stream = text_stream(edited.as_bytes(), b"", Names::BLAST_ARCHIVE);
         let mut out = Vec::new();
         while !stream.end_of_data() {
@@ -1737,7 +1737,7 @@ fn a_std_seg_interval_past_uint4_is_read_from_an_archive() {
         let ds = align
             .dense_seg(false)
             .unwrap_or_else(|stop| panic!("{from}: {stop:?}"));
-        assert_eq!(ds.starts[1], from, "{from}");
+        assert_eq!(ds.start(1), from, "{from}");
     }
     let (_, error) = archives(
         text.replacen(&interval(135), "from -1, to 14", 1)
@@ -1848,7 +1848,7 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
         let ds = align
             .pair_dense_seg()
             .unwrap_or_else(|stop| panic!("{start}: {stop:?}"));
-        assert_eq!(ds.starts, [0, start], "{start}");
+        assert_eq!(ds.starts().collect::<Vec<_>>(), [0, start], "{start}");
         let range = align.seq_range(&ds, 1);
         assert_eq!(range, (start as u64, start as u64 + 599), "{start}");
     }
@@ -2312,7 +2312,7 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
         let ds = read_set(&aligns[..1], false)[0]
             .pair_dense_seg()
             .unwrap_or_else(|stop| panic!("{label}: {stop:?}"));
-        assert_eq!(ds.starts, [0, 1 << 31], "{label}");
+        assert_eq!(ds.starts().collect::<Vec<_>>(), [0, 1 << 31], "{label}");
     }
     // A Dense-diag of `dim 3`: its starts are NCBI's `TSeqPos`.
     let diag = dense_diag_archive();
@@ -2402,7 +2402,7 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
     let ds = read_set(&aligns[..1], false)[0]
         .pair_dense_seg()
         .unwrap_or_else(|stop| panic!("{stop:?}"));
-    assert_eq!(ds.starts, [0, 1 << 31]);
+    assert_eq!(ds.starts().collect::<Vec<_>>(), [0, 1 << 31]);
     for (query, subject, line) in [(1 << 31, 50, line), (0, -(1 << 31) - 1, line + 1)] {
         let what = match read(query, subject) {
             Err(ReadError::Exception(e) | ReadError::Serial(e)) => e.what(),

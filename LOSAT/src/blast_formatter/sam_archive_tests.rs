@@ -88,7 +88,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let scope = ScopeBioseqs::new(&[], &[]);
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
-    let starts = [0, 100];
+    let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let text = |spec: &[u8]| {
         let spec = SamSpec::parse(spec);
         let mut slots = Slots::default();
@@ -107,9 +107,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         };
         let align = SamAlign {
             subject: 0,
-            starts: &starts,
-            lens: &[120],
-            strands: [Strand::Plus, Strand::Plus],
+            dense_seg: &dense_seg,
             scores: SamScores {
                 score: Some(117),
                 ..SamScores::default()

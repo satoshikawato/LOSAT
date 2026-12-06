@@ -43,6 +43,7 @@ use crate::report::ostream::{ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
+use crate::report::serial::seqalign_read::PairDenseg;
 
 use super::asn_ber::AsnBinaryEncoder;
 use super::asn_text::AsnTextEncoder;
@@ -258,23 +259,17 @@ impl Segments {
         &self.strands
     }
 
-    /// The segments of a Dense-seg of two rows read from a BLAST archive
-    /// (`seqalign_read::PairDenseg`): `starts` (2 per segment), `lens` (each below 2^31) and the
-    /// rows' strands in the first segment, which every segment takes (the SAM formatter reads
-    /// the first segment's).
-    pub(crate) fn set_dense_seg(
-        &mut self,
-        starts: &[SubjectPos],
-        lens: &[u32],
-        strands: [Strand; 2],
-    ) {
+    /// The segments of a Dense-seg of two rows read from a BLAST archive (`ds`): its starts (2
+    /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
+    /// which every segment takes (the SAM formatter reads the first segment's).
+    pub(crate) fn set_dense_seg(&mut self, ds: &PairDenseg) {
         self.starts.clear();
-        self.starts.extend_from_slice(starts);
+        self.starts.extend(ds.starts());
         self.lens.clear();
-        self.lens.extend(lens.iter().map(|&len| len as i32));
+        self.lens.extend(ds.lens().iter().map(|&len| len as i32));
         self.strands.clear();
-        for _ in lens {
-            self.strands.extend(strands);
+        for _ in ds.lens() {
+            self.strands.extend(ds.strands);
         }
     }
 }

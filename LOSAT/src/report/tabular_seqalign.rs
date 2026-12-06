@@ -375,8 +375,8 @@ impl RowPlan {
 /// are their values past 2^32 (line RG-D2 item ls).
 pub(crate) fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u64, u64)> {
     let mut range: Option<(u64, u64)> = None;
-    for (seg, &len) in ds.lens.iter().enumerate() {
-        let Ok(start) = u64::try_from(ds.starts[seg * 2 + row]) else {
+    for (seg, &len) in ds.lens().iter().enumerate() {
+        let Ok(start) = u64::try_from(ds.start(seg * 2 + row)) else {
             continue;
         };
         let letters = u64::from(len) * u64::from(ds.widths[row]);
@@ -597,8 +597,8 @@ pub(crate) fn row_hsp<'r>(
 /// of the query and `SeqKey::Subject(0)`, `Denseg::new_pair`), whose vectors the rows reuse.
 pub(crate) fn set_pair_denseg(denseg: &mut Denseg, ds: &PairDenseg) {
     denseg.set_pair(
-        &ds.starts,
-        ds.lens.iter().copied(),
+        ds.starts(),
+        ds.lens().iter().copied(),
         ds.strands,
         ds.widths,
         ds.first_minus,
@@ -920,8 +920,8 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         let ds = align.dense_seg(false)?;
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
+            ds.starts(),
+            ds.lens(),
             ds.strands,
             ds.widths,
             false,

@@ -1255,13 +1255,15 @@ fn an_archive_dense_seg_gives_the_search_s_record() {
         hsp((4, 42), (20, 57), 1, 30, &ops),
         &mut NoLetters,
     );
-    let starts = [4, 20, 14, -1, 17, 30, -1, 50, 37, 52];
-    let lens = [10, 3, 20, 2, 5];
+    let dense_seg = PairDenseg::new(
+        &[4, 20, 14, -1, 17, 30, -1, 50, 37, 52],
+        [10, 3, 20, 2, 5],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
     let align = SamAlign {
         subject: 0,
-        starts: &starts,
-        lens: &lens,
-        strands: [Strand::Plus, Strand::Plus],
+        dense_seg: &dense_seg,
         scores: SamScores {
             num_ident: Some(30),
             ..archive_scores()
@@ -1290,11 +1292,10 @@ fn an_archive_dense_seg_on_the_minus_strand_is_a_reverse_record() {
         hsp((8, 20), (30, 42), -1, 12, &ops),
         &mut Fixed,
     );
+    let dense_seg = PairDenseg::new(&[40, 30], [12], [Strand::Plus, Strand::Minus], [1, 1]);
     let align = SamAlign {
         subject: 0,
-        starts: &[40, 30],
-        lens: &[12],
-        strands: [Strand::Plus, Strand::Minus],
+        dense_seg: &dense_seg,
         scores: SamScores {
             num_ident: Some(12),
             ..archive_scores()
@@ -1317,11 +1318,10 @@ fn an_archive_dense_seg_on_the_minus_strand_is_a_reverse_record() {
 // Each tag only where the Seq-align's scores have it (`GetIntScore`, `GetFloatScore`); NM always.
 #[test]
 fn an_archive_record_writes_the_scores_that_its_seq_align_has() {
+    let dense_seg = PairDenseg::new(&[0, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
     let align = SamAlign {
         subject: 0,
-        starts: &[0, 0],
-        lens: &[10],
-        strands: [Strand::Plus, Strand::Plus],
+        dense_seg: &dense_seg,
         scores: SamScores {
             evalue: Some(1e-3),
             ..SamScores::default()
@@ -1346,16 +1346,15 @@ fn an_archive_record_writes_the_scores_that_its_seq_align_has() {
 // of other starts are sorted by start without reading them.
 #[test]
 fn the_archive_sort_reads_the_evalues_of_records_of_one_start_only() {
-    let starts = [[30, 0], [0, 0], [0, 50]];
+    let dense_segs = [[30, 0], [0, 0], [0, 50]]
+        .map(|starts| PairDenseg::new(&starts, [10], [Strand::Plus, Strand::Plus], [1, 1]));
     let aligns = |unread: usize| -> Vec<SamAlign<'_>> {
-        starts
+        dense_segs
             .iter()
             .enumerate()
-            .map(|(at, starts)| SamAlign {
+            .map(|(at, dense_seg)| SamAlign {
                 subject: 0,
-                starts,
-                lens: &[10],
-                strands: [Strand::Plus, Strand::Plus],
+                dense_seg,
                 scores: archive_scores(),
                 sort_evalue: (at != unread).then_some(1e-5 * (3 - at) as f64),
             })
@@ -1411,11 +1410,10 @@ fn lengths_past_2_31_are_written_unsigned() {
         length: 4_000_000_000,
         ..subject_seq(0, "Subject_1")
     };
+    let dense_seg = PairDenseg::new(&[4, 20], [37], [Strand::Plus, Strand::Plus], [1, 1]);
     let align = SamAlign {
         subject: 0,
-        starts: &[4, 20],
-        lens: &[37],
-        strands: [Strand::Plus, Strand::Plus],
+        dense_seg: &dense_seg,
         scores: archive_scores(),
         sort_evalue: Some(2.5e-7),
     };

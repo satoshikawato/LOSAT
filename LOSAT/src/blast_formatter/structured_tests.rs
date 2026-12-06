@@ -141,8 +141,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     let positions = |ds: &PairDenseg| {
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
+            ds.starts(),
+            ds.lens(),
             ds.strands,
             ds.widths,
             ds.first_minus,
@@ -153,27 +153,23 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     };
     // Mixed-strand Dense-seg (`strands_mp.asn`): seg 0 has (0, 100, len 60), seg 1 has
     // (60, 160, len 60), first-segment strands are (minus, minus).
-    let ds = PairDenseg {
-        starts: vec![0, 100, 60, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Minus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-        wrapped: [false; 2],
-    };
+    let mut ds = PairDenseg::new(
+        &[0, 100, 60, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Minus],
+        [1, 1],
+    );
+    ds.first_minus = true;
     assert_eq!(positions(&ds), [(61, 60), (161, 160)]);
 
     // Standard minus-strand blastn alignment: starts decrease on minus query, increase on plus subject.
-    let normal_minus = PairDenseg {
-        starts: vec![60, 100, 0, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Plus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-        wrapped: [false; 2],
-    };
+    let mut normal_minus = PairDenseg::new(
+        &[60, 100, 0, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+    );
+    normal_minus.first_minus = true;
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
@@ -216,23 +212,18 @@ fn hit_positions_past_int4_are_their_values() {
     };
     for s0 in [1u64 << 31, (1 << 32) - 12, (1 << 32) + 5, (1 << 33) + 5] {
         for first_minus in [false, true] {
-            let ds = PairDenseg {
-                starts: vec![q0 as SubjectPos, s0 as SubjectPos],
-                lens: vec![12],
-                strands: if first_minus {
-                    [Strand::Minus, Strand::Plus]
-                } else {
-                    [Strand::Plus, Strand::Plus]
-                },
-                widths: [1, 1],
-                translated: false,
-                first_minus,
-                wrapped: [false; 2],
+            let strands = if first_minus {
+                [Strand::Minus, Strand::Plus]
+            } else {
+                [Strand::Plus, Strand::Plus]
             };
+            let mut ds =
+                PairDenseg::new(&[q0 as SubjectPos, s0 as SubjectPos], [12], strands, [1, 1]);
+            ds.first_minus = first_minus;
             let denseg = Denseg::pair(
                 [SeqKey::Query, SeqKey::Subject(0)],
-                &ds.starts,
-                &ds.lens,
+                ds.starts(),
+                ds.lens(),
                 ds.strands,
                 ds.widths,
                 ds.first_minus,

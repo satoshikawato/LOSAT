@@ -4,15 +4,12 @@ use super::*;
 // not one.
 #[test]
 fn stored_gap_columns_are_letters_shown_as_gaps() {
-    let ds = PairDenseg {
-        starts: vec![0, 0, -1, 3, 3, 5],
-        lens: vec![3, 2, 2],
-        strands: [Strand::Unknown, Strand::Unknown],
-        widths: [1, 1],
-        first_minus: false,
-        wrapped: [false; 2],
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[0, 0, -1, 3, 3, 5],
+        [3, 2, 2],
+        [Strand::Unknown, Strand::Unknown],
+        [1, 1],
+    );
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
     assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
     // Subject row: letters everywhere; its `-` at columns 3 and 6 are residues.
@@ -24,15 +21,12 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
 // letter of row 1.
 #[test]
 fn row_extent_spans_row_one() {
-    let ds = PairDenseg {
-        starts: vec![10, 20, 13, -1, 15, 23],
-        lens: vec![3, 2, 4],
-        strands: [Strand::Plus, Strand::Plus],
-        widths: [1, 1],
-        first_minus: false,
-        wrapped: [false; 2],
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[10, 20, 13, -1, 15, 23],
+        [3, 2, 4],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
     assert_eq!(row_extent(&ds, 1), Some((20, 26)));
 }
 
@@ -478,7 +472,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                 let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
                 let ds = read[0].dense_seg(tblastx).expect("a Dense-seg");
                 assert_eq!(ds.widths, translated.widths(), "{translated:?}");
-                assert_eq!(ds.starts, [0, s0 as SubjectPos], "{translated:?}");
+                assert!(ds.starts().eq([0, s0 as SubjectPos]), "{translated:?}");
                 let subject_length = usize::try_from(s0 + 15).expect("a 64-bit usize");
                 let context = HitContext {
                     nucleotide: false,

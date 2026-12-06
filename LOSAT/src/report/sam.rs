@@ -30,6 +30,7 @@ use super::serial::seqalign::{
     gapped_segments, seq_align_hsps, seqalign_evalue, translated_segments, ungapped_segments,
     untranslated, Segments, Strand, GAP_VALUE,
 };
+use super::serial::seqalign_read::PairDenseg;
 use crate::seqid::ParsedSeqId;
 
 /// The words of the custom specification of outfmt 17 that NCBI reads.
@@ -365,11 +366,9 @@ pub struct SamScores {
 pub struct SamAlign<'d> {
     /// The subject (index into the call's subjects).
     pub subject: usize,
-    /// Two per segment (query row, subject row; `-1` for a gap).
-    pub starts: &'d [SubjectPos],
-    pub lens: &'d [u32],
-    /// The rows' strands in the first segment.
-    pub strands: [Strand; 2],
+    /// The Dense-seg: its starts two per segment (query row, subject row; `-1` for a gap), its
+    /// lengths and the rows' strands in the first segment.
+    pub dense_seg: &'d PairDenseg,
     pub scores: SamScores,
     /// The e-value that `GetAlnScores` reads for the sort of the default mode, `None` where it
     /// throws.
@@ -583,9 +582,7 @@ impl SamDocument {
             // in that order, so a record that throws is kept in its place (`Rendered::stop`).
             let mut stops: Vec<anyhow::Error> = Vec::new();
             for align in aligns {
-                scratch
-                    .segments
-                    .set_dense_seg(align.starts, align.lens, align.strands);
+                scratch.segments.set_dense_seg(align.dense_seg);
                 let begin = scratch.buf.len();
                 match self.render_segments(
                     [query, &subjects[align.subject]],

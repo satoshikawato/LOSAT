@@ -472,7 +472,7 @@ impl HspAlnVec {
         let first = [strands[0], strands[1]];
         let reverse = first[0] == Strand::Minus && widths[0] != 3;
         self.ds.set_pair(
-            starts,
+            starts.iter().copied(),
             lens.iter().map(|&len| len as u32),
             first,
             widths,
@@ -593,7 +593,7 @@ impl Denseg {
     /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:643-680
     pub(crate) fn set_pair(
         &mut self,
-        starts: &[SubjectPos],
+        starts: impl IntoIterator<Item = SubjectPos>,
         lens: impl IntoIterator<Item = u32>,
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],
@@ -606,7 +606,7 @@ impl Denseg {
         // One pass in one form for every start (`subject_pos::narrow`): a gap's -1 `DENSEG_GAP`.
         let wide = &mut self.wide;
         self.starts
-            .extend(starts.iter().enumerate().map(|(cell, &raw)| {
+            .extend(starts.into_iter().enumerate().map(|(cell, raw)| {
                 if raw < 0 {
                     DENSEG_GAP
                 } else {
@@ -628,7 +628,7 @@ impl Denseg {
     /// (`set_pair`): the archive path's (`report::tabular_seqalign`).
     pub(crate) fn pair(
         keys: [SeqKey; 2],
-        starts: &[SubjectPos],
+        starts: impl IntoIterator<Item = SubjectPos>,
         lens: &[u32],
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],

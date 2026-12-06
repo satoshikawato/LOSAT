@@ -1671,7 +1671,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     // Reversed pair (`reverse = true`): wide starts remap to the reversed segment slots.
     let reversed = Denseg::pair(
         [SeqKey::Query, SeqKey::Subject(0)],
-        &jump_starts,
+        jump_starts.iter().copied(),
         &[60, 60, 60, 60],
         [Strand::Minus, Strand::Plus],
         [1, 1],
@@ -1820,8 +1820,15 @@ fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
         let mut buffers = aln_vec::MapBuffers::default();
         let mut out = b"letters of another row".to_vec();
         for (starts, lens) in rows {
-            reused.set_pair(starts, lens, strands, [1, 1], reverse);
-            let fresh = Denseg::pair(keys, starts, &lens, strands, [1, 1], reverse);
+            reused.set_pair(starts.iter().copied(), lens, strands, [1, 1], reverse);
+            let fresh = Denseg::pair(
+                keys,
+                starts.iter().copied(),
+                &lens,
+                strands,
+                [1, 1],
+                reverse,
+            );
             assert_eq!(reused.full_starts(), fresh.full_starts(), "{starts:?}");
             if !reverse {
                 assert_eq!(reused.full_starts(), starts);

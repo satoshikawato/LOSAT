@@ -1983,11 +1983,12 @@ fn build_xml_hsp(
 
     let has_ops = ops.is_some();
     if let Some(ops) = ops {
-        let segs = ds.lens.len();
+        let lens = ds.lens();
+        let segs = lens.len();
         for idx in 0..segs {
             let seg = if ds.first_minus { segs - 1 - idx } else { idx };
-            let len = ds.lens[seg];
-            let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
+            let len = lens[seg];
+            let op = match (ds.has_letters(seg * 2), ds.has_letters(seg * 2 + 1)) {
                 (true, true) => GapEditOp::Sub(len),
                 (false, true) => GapEditOp::Del(len),
                 (true, false) => GapEditOp::Ins(len),

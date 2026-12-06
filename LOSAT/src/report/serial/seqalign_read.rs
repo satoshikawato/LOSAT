@@ -13,7 +13,7 @@
 //! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
 //! [`Stop::Exception`]s with NCBI's texts.
 
-use crate::core::subject_pos::{AlignRow, SubjectPos};
+use crate::core::subject_pos::{AlignRow, SubjectPos, WidePositions, NARROW_NONE};
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -177,11 +177,18 @@ impl AlnScores {
 /// the rows' residues where it has widths), the strands of its first segment (`GetSeqStrand`:
 /// plus where the Dense-seg has none; `CDense_seg::Reverse`, Dense_seg.cpp:644-681, flips the
 /// strands vector in place without reversing segment order, so the reversed Dense-seg's
-/// first-segment strands are the flipped `strands`) and the rows' widths.
+/// first-segment strands are the flipped `strands`) and the rows' widths. The starts and the
+/// lengths are read through [`PairDenseg::start`], [`PairDenseg::starts`] and
+/// [`PairDenseg::lens`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PairDenseg {
-    pub(crate) starts: Vec<SubjectPos>,
-    pub(crate) lens: Vec<u32>,
+    /// The starts, cell `2 * segment + row` (NCBI's -1 for a gap), each in 4 bytes as dev's
+    /// `i32` starts by the one owner [`subject_pos::narrow`](crate::core::subject_pos::narrow)
+    /// (a start of 2^32 - 2 or more in `wide`), then the lengths, one per segment: one block of
+    /// 4 bytes a start and a length (a SAM report holds a query's Dense-segs to sort them).
+    cells: Box<[u32]>,
+    /// The starts of `cells` that 32 bits do not hold, by cell: empty for every ordinary input.
+    wide: WidePositions,
     pub(crate) strands: [Strand; 2],
     /// The rows' widths (`CDense_seg::GetWidths`): 3 on a translated row of a Std-seg's Dense-seg
     /// (both rows of TBLASTX's), `[1, 1]` where the Dense-seg has none.
@@ -196,6 +203,73 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
+}
+
+impl PairDenseg {
+    /// The Dense-seg of `starts` (two per segment, -1 to 2^63 - 1) and `lens` (one per segment),
+    /// the first segment's `strands` and the rows' `widths`; neither translated nor reversed, no
+    /// row wrapped (the fields say otherwise where they are set).
+    pub(crate) fn new(
+        starts: &[SubjectPos],
+        lens: impl IntoIterator<Item = u32>,
+        strands: [Strand; 2],
+        widths: [u32; 2],
+    ) -> Self {
+        let mut cells = Vec::with_capacity(starts.len() / 2 * 3);
+        let mut wide = WidePositions::default();
+        cells.extend(
+            starts
+                .iter()
+                .enumerate()
+                .map(|(cell, &start)| wide.encode(cell, start as u64)),
+        );
+        cells.extend(lens);
+        debug_assert_eq!(cells.len() * 2, starts.len() * 3, "one length a segment");
+        PairDenseg {
+            cells: cells.into_boxed_slice(),
+            wide,
+            strands,
+            widths,
+            translated: false,
+            first_minus: false,
+            wrapped: [false; 2],
+        }
+    }
+
+    /// The number of segments.
+    #[inline(always)]
+    pub(crate) fn numseg(&self) -> usize {
+        self.cells.len() / 3
+    }
+
+    /// The start of cell `cell` (`2 * segment + row`): -1 for a gap.
+    #[inline(always)]
+    pub(crate) fn start(&self, cell: usize) -> SubjectPos {
+        debug_assert!(cell < 2 * self.numseg());
+        self.wide.decode(cell, self.cells[cell]) as SubjectPos
+    }
+
+    /// Whether the row of cell `cell` has letters in its segment (its start is not NCBI's -1).
+    #[inline(always)]
+    pub(crate) fn has_letters(&self, cell: usize) -> bool {
+        debug_assert!(cell < 2 * self.numseg());
+        self.cells[cell] != NARROW_NONE
+    }
+
+    /// The starts in the order of their cells (two per segment, -1 for a gap).
+    #[inline]
+    pub(crate) fn starts(&self) -> impl ExactSizeIterator<Item = SubjectPos> + Clone + '_ {
+        self.cells[..2 * self.numseg()]
+            .iter()
+            .enumerate()
+            .map(|(cell, &stored)| self.wide.decode(cell, stored) as SubjectPos)
+    }
+
+    /// The segments' lengths (in the rows' residues where it has widths).
+    #[inline(always)]
+    pub(crate) fn lens(&self) -> &[u32] {
+        &self.cells[2 * self.numseg()..]
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
@@ -570,7 +644,7 @@ impl<'a> ReadAlign<'a> {
     /// throws only where the description table reads it).
     pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
         let ds = self.std_dense_seg::<false>(false)?;
-        Ok(ds.lens.iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
+        Ok(ds.lens().iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1210
@@ -919,8 +993,8 @@ impl<'a> ReadAlign<'a> {
             pair_widths = [rows[0].width, rows[1].width];
         }
         finish_pair::<CHECK_LETTERS>(
-            starts,
-            lens,
+            &starts,
+            lens.iter().copied(),
             [strand(rows[0].strand), strand(rows[1].strand)],
             pair_widths,
             true,
@@ -950,13 +1024,10 @@ fn pair_of(
     translated: bool,
     first_minus: bool,
 ) -> Result<PairDenseg, ReadStop> {
-    let lens = lens
-        .into_iter()
-        .map(|len| u32::try_from(len).unwrap_or(u32::MAX))
-        .collect();
     finish_pair::<true>(
-        starts,
-        lens,
+        &starts,
+        lens.iter()
+            .map(|&len| u32::try_from(len).unwrap_or(u32::MAX)),
         strands,
         widths,
         translated,
@@ -992,8 +1063,8 @@ fn starts_have_letters(starts: &[SubjectPos]) -> Result<(), ReadStop> {
 /// (`ReadAlign::std_dense_seg`) rows.
 #[inline]
 fn finish_pair<const CHECK_LETTERS: bool>(
-    starts: Vec<SubjectPos>,
-    lens: Vec<u32>,
+    starts: &[SubjectPos],
+    lens: impl ExactSizeIterator<Item = u32> + Clone,
     strands: [Strand; 2],
     widths: [u32; 2],
     translated: bool,
@@ -1009,13 +1080,13 @@ fn finish_pair<const CHECK_LETTERS: bool>(
             "a Dense-seg whose starts or strands are not one per row and segment",
         ));
     }
-    if lens.iter().any(|&len| len >= i32::MAX as u32) {
+    if lens.clone().any(|len| len >= i32::MAX as u32) {
         return Err(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ));
     }
     let w1 = SubjectPos::from(widths[1].max(1));
-    for (pair, &len) in starts.chunks_exact(2).zip(&lens) {
+    for (pair, len) in starts.chunks_exact(2).zip(lens.clone()) {
         if !(-1..=SubjectPos::from(i32::MAX)).contains(&pair[0]) {
             return Err(ReadStop::Unsupported(
                 "a segment start outside -1 to 2^31 - 1",
@@ -1029,16 +1100,13 @@ fn finish_pair<const CHECK_LETTERS: bool>(
         }
     }
     if CHECK_LETTERS {
-        starts_have_letters(&starts)?;
+        starts_have_letters(starts)?;
     }
     Ok(PairDenseg {
-        starts,
-        lens,
-        strands,
-        widths,
         translated,
         first_minus,
         wrapped,
+        ..PairDenseg::new(starts, lens, strands, widths)
     })
 }
 
@@ -1157,8 +1225,8 @@ pub(crate) fn gi_of_name(name: &[u8]) -> Option<i64> {
 /// stop of 0 less 1 is NCBI's 2^32 - 1); a subject row's below 2^32 have NCBI's `TSeqPos` as
 /// their low 32 bits.
 fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
-    let numseg = ds.lens.len();
-    let with_letters = |seg: &usize| ds.starts[seg * 2 + row] >= 0;
+    let numseg = ds.numseg();
+    let with_letters = |seg: &usize| ds.has_letters(seg * 2 + row);
     let first = (0..numseg).find(with_letters).expect("a row with letters");
     let last = (0..numseg)
         .rev()
@@ -1170,9 +1238,9 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
         (first, last)
     };
     // (A row's starts with letters are from 0.)
-    let start = ds.starts[start_seg * 2 + row] as u64;
-    let stop = (ds.starts[stop_seg * 2 + row] as u64)
-        .wrapping_add(u64::from(ds.lens[stop_seg]))
+    let start = ds.start(start_seg * 2 + row) as u64;
+    let stop = (ds.start(stop_seg * 2 + row) as u64)
+        .wrapping_add(u64::from(ds.lens()[stop_seg]))
         .wrapping_sub(1);
     (start, AlignRow::of(row).seq_pos(stop))
 }
@@ -1332,9 +1400,9 @@ impl ReadAlign<'_> {
             return denseg_range(ds, row);
         }
         let mut range: Option<(u64, u64)> = None;
-        for (seg, &len) in ds.lens.iter().enumerate() {
+        for (seg, &len) in ds.lens().iter().enumerate() {
             // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
-            let from = ds.starts[seg * 2 + row] as u64;
+            let from = ds.start(seg * 2 + row) as u64;
             let to_open = AlignRow::of(row).seq_pos(from.wrapping_add(u64::from(len)));
             if to_open <= from {
                 continue;

@@ -232,8 +232,10 @@ use std::ops::RangeInclusive;
 /// and off.
 /// `LOSAT_X_WIDEPOOL` (the lists of the joint builder of 4-letter lookup tables, BLASTX, BLASTP,
 /// TBLASTN and TBLASTX `-word_size 4`, in buffers of a pool shared by the threads during a build's
-/// step 2, its cells and counts at a mapped capacity, `tblastx/lookup/x_pair_lut_wide.rs`) joined the set in the pull request that added it, after it
-/// was verified (its timing with it on and off is pending, the pull request's A/B).
+/// step 2, its cells and counts at `x_floored_capacity` and the full table's backbone and overflow
+/// at a capacity glibc maps, `tblastx/lookup/x_pair_lut_wide.rs`) joined the set in the pull
+/// request that added it, after it was verified (its timing with it on and off is pending, the
+/// pull request's A/B).
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.

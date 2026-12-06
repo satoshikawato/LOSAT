@@ -81,7 +81,7 @@
 
 use super::*;
 use crate::utils::x_mapped::{
-    x_pool_idle_bytes, x_pooled_capacity, x_unthresholded_capacity, XPool,
+    x_floored_capacity, x_pool_idle_bytes, x_unthresholded_capacity, XPool,
 };
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
@@ -777,7 +777,7 @@ static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 /// bucket-fill arenas (`x_clut_direct.rs` `X_BX_ARENAS`): a build on T threads reserves about
 /// T x 32 MiB of address space for its lists during its step 2. The build knows the length of
 /// the lists' cells by stripe and of the counts of step 3, which are its own: each has the
-/// capacity of `x_pooled_capacity` (1 MiB below that; from there above glibc's ceiling, so that
+/// capacity of `x_floored_capacity` (1 MiB below that; from there above glibc's ceiling, so that
 /// glibc maps it and its free leaves the mmap threshold as it is) and is freed when the build's
 /// tables are written. Elsewhere, and on wasm, the capacities are `Vec`'s and the pool keeps
 /// nothing.
@@ -797,9 +797,9 @@ fn x_wide_buffers() -> Option<XWideBuffers<'static>> {
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// The joint builds whose lists took the pool's buffers and whose cells and counts took the
-/// mapped capacity (`[0]`, `LOSAT_X_WIDEPOOL` on), those that made `Vec`s of their own (`[1]`),
-/// and the lists' buffers the pool lent (`[2]`).
+/// The joint builds whose lists took the pool's buffers and whose cells and counts took
+/// `x_floored_capacity` (`[0]`, `LOSAT_X_WIDEPOOL` on), those that made `Vec`s of their own
+/// (`[1]`), and the lists' buffers the pool lent (`[2]`).
 static X_WIDE_POOL_STATS: [std::sync::atomic::AtomicU64; 3] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
@@ -909,12 +909,12 @@ fn x_wide_list_part(
         cell_starts[j + 1] += cell_starts[j];
         span_starts[j + 1] += span_starts[j];
     }
-    // The cells, the build's own (with the pool, at `x_pooled_capacity`, `XWideBuffers`), all set
+    // The cells, the build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`), all set
     // to 0 and then each written below.
     let mut cells: Vec<u16> = match buffers {
         Some(_) => {
             let len = targets.len();
-            let mut cells = Vec::with_capacity(x_pooled_capacity(len, std::mem::size_of::<u16>()));
+            let mut cells = Vec::with_capacity(x_floored_capacity(len, std::mem::size_of::<u16>()));
             cells.resize(len, 0);
             cells
         }
@@ -1072,7 +1072,7 @@ impl XPairLutQuery {
     /// own locations), in `BlastAaLookupFinalize`'s layout and never compacted (their scans index the
     /// whole backbone), built in tasks for `parts` threads of the pool the build runs on.
     pub(crate) fn x_build_full_wide(&self, parts: usize) -> BlastAaLookupTable {
-        self.x_build_full_wide_with(XWideOn::Here(parts))
+        self.x_build_full_wide_with(XWideOn::Here(parts), x_wide_buffers())
     }
 
     /// BLASTP's lookup table of 4-letter words (`-word_size 4`, item SC8b of line NP): the table
@@ -1081,22 +1081,31 @@ impl XPairLutQuery {
         &self,
         pool: &crate::utils::threading::SearchPool<'_>,
     ) -> BlastAaLookupTable {
-        self.x_build_full_wide_with(XWideOn::Pool(pool))
+        self.x_build_full_wide_with(XWideOn::Pool(pool), x_wide_buffers())
     }
 
     // No NCBI counterpart (scheduling and placement only): the one table of the query's locations,
-    // its tasks on `on`.
-    /// The body of [`Self::x_build_full_wide`] and [`Self::x_build_full_wide_on`]. The table's
-    /// backbone (14 MiB at 4 letters) and overflow take the capacity that glibc maps whatever its
-    /// size (`mapped`, `x_group_capacity`), so that their free unmaps them and leaves glibc's mmap
-    /// threshold as it is. Mapped at its own size, the first backbone's free raised the threshold
-    /// to 14 MiB, every later backbone then came from the arena of the thread that built it, and
-    /// the arenas kept the freed ones resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x
-    /// TE proteins at 16 threads: +75 MB; ws node 0, 2026-12-06).
-    fn x_build_full_wide_with(&self, on: XWideOn<'_, '_>) -> BlastAaLookupTable {
+    // its tasks on `on`, its lists in buffers of `buffers` where given (the unit tests give none
+    // to build it as without the switch).
+    /// The body of [`Self::x_build_full_wide`] and [`Self::x_build_full_wide_on`]. With the pool
+    /// (`buffers`, `LOSAT_X_WIDEPOOL` on), the table's backbone (14 MiB at 4 letters) and overflow
+    /// take the capacity that glibc maps whatever its size (`mapped`, `x_group_capacity`), so that
+    /// their free unmaps them and leaves glibc's mmap threshold as it is. Mapped at its own size,
+    /// the first backbone's free raised the threshold to 14 MiB, and every later backbone then came
+    /// from the arena of the thread that built it. Without the pool, the lists, cells and counts
+    /// of the builds came from those arenas too, and their frees let glibc trim them; with the
+    /// pool's mapped buffers nothing was trimmed, and the arenas kept the freed backbones resident
+    /// (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE proteins at 16 threads: +75 MB; ws
+    /// node 0, 2026-12-06). Without the pool the backbone and overflow take their own size, as
+    /// before the switch (`LOSAT_X_WIDEPOOL=0` runs the previous path).
+    fn x_build_full_wide_with(
+        &self,
+        on: XWideOn<'_, '_>,
+        buffers: Option<XWideBuffers<'_>>,
+    ) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
         let mut built =
-            self.x_build_tables_wide_with(&tables, on, true, None, false, x_wide_buffers());
+            self.x_build_tables_wide_with(&tables, on, buffers.is_some(), None, false, buffers);
         debug_assert!(built.len() == 1 && built[0].rank.is_empty());
         built.pop().expect("one table").table
     }
@@ -1106,7 +1115,7 @@ impl XPairLutQuery {
     // as the backbone holds, and a pool of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
     /// tables compacted only where `compactable`, and the lists in buffers of `buffers` where given
-    /// (`x_wide_buffers`; the cells and counts then at `x_pooled_capacity`), else in `Vec`s of
+    /// (`x_wide_buffers`; the cells and counts then at `x_floored_capacity`), else in `Vec`s of
     /// their own.
     fn x_build_tables_wide_with(
         &self,
@@ -1194,10 +1203,10 @@ impl XPairLutQuery {
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
-        // The build's own (with the pool, at `x_pooled_capacity`, `XWideBuffers`).
+        // The build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`).
         let mut counts: Vec<u32> = match buffers {
             Some(_) => {
-                Vec::with_capacity(x_pooled_capacity(counted_len, std::mem::size_of::<u32>()))
+                Vec::with_capacity(x_floored_capacity(counted_len, std::mem::size_of::<u32>()))
             }
             None => Vec::with_capacity(counted_len),
         };
@@ -1452,10 +1461,13 @@ impl XPairLutQuery {
                 }
             },
         );
-        // The counts and the lists' cells are done: freed here, before the tables are finished.
-        drop(counts);
-        for part in &mut lists.parts {
-            part.cells = Vec::new();
+        // The counts and the lists' cells are done: with the pool, freed here, before the tables
+        // are finished (without it, at the build's end, as before the switch).
+        if buffers.is_some() {
+            drop(counts);
+            for part in &mut lists.parts {
+                part.cells = Vec::new();
+            }
         }
 
         built

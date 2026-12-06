@@ -507,10 +507,12 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
 // No NCBI counterpart (placement only): the full table of 4-letter words (BLASTX, BLASTP's
 // `x_build_full_wide_on`, TBLASTN, TBLASTX's reference frame loop), built in 1 and 4 parts and on
 // the pool, on pools of 1, 4 and 8 threads, has its backbone (above `X_GROUP_MAPPED_FROM`) at the
-// capacity that glibc maps whatever its size (`x_build_full_wide_with`, `mapped`), so that its
-// free leaves glibc's mmap threshold as it is; it is the reference builder's table.
+// capacity that glibc maps whatever its size (`x_build_full_wide_with`, `mapped`) with the lists'
+// pool (`LOSAT_X_WIDEPOOL` on, as in the tests), so that its free leaves glibc's mmap threshold as
+// it is; built without the pool (`LOSAT_X_WIDEPOOL=0`), its backbone and overflow have their own
+// size, as before the switch. Each is the reference builder's table.
 #[test]
-fn the_full_table_s_backbone_is_mapped_whatever_its_size() {
+fn the_full_table_s_backbone_is_mapped_with_the_pool_only() {
     let mut seed = 0x3b17_5eed_0000_000du64;
     let query = vec![frames(&mut seed, 6, 120)];
     let matrix = ScoringMatrix::Blosum62;
@@ -523,14 +525,31 @@ fn the_full_table_s_backbone_is_mapped_whatever_its_size() {
         .prepared;
     let q = XPairLutQuery::x_from_prepared(prepared, 11, matrix, 4);
     on_pools(|pool| {
-        for (at, table) in [
-            ("1 part", pool.install(|| q.x_build_full_wide(1))),
-            ("4 parts", pool.install(|| q.x_build_full_wide(4))),
-            ("on the pool", q.x_build_full_wide_on(pool)),
+        let pooled = x_wide_buffers().is_some();
+        for (at, with_pool, table) in [
+            ("1 part", pooled, pool.install(|| q.x_build_full_wide(1))),
+            ("4 parts", pooled, pool.install(|| q.x_build_full_wide(4))),
+            ("on the pool", pooled, q.x_build_full_wide_on(pool)),
+            (
+                "1 part without the lists' pool",
+                false,
+                pool.install(|| q.x_build_full_wide_with(XWideOn::Here(1), None)),
+            ),
+            (
+                "on the pool without the lists' pool",
+                false,
+                q.x_build_full_wide_with(XWideOn::Pool(pool), None),
+            ),
         ] {
             x_assert_same_table_as(&format!("{at}:"), &table, &full);
             let bytes = table.backbone.capacity() * std::mem::size_of::<BackboneCell>();
-            if X_MAPPED_ALLOCATOR {
+            if !with_pool {
+                assert_eq!(
+                    (table.backbone.capacity(), table.overflow.capacity()),
+                    (table.backbone.len(), table.overflow.len()),
+                    "{at}: the backbone and overflow at their own size"
+                );
+            } else if X_MAPPED_ALLOCATOR {
                 assert!(
                     bytes >= X_MAPPED_BYTES,
                     "{at}: a backbone of {bytes} bytes of capacity"

@@ -92,9 +92,12 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
 /// of `size` bytes, of a new buffer of `elements`: at least `X_MAPPED_FROM` bytes, and from there
 /// `x_mapped_capacity`'s, above glibc's ceiling, so that glibc maps it and its free leaves the mmap
 /// threshold as it is; `elements` elsewhere. A buffer below `X_MAPPED_FROM` bytes thus takes 1 MiB
-/// of address space, not the 32 MiB of `x_unthresholded_capacity`; glibc maps it or puts it in the
-/// arena of the thread that makes it.
-pub(crate) fn x_pooled_capacity(elements: usize, size: usize) -> usize {
+/// of address space, not the 32 MiB of `x_unthresholded_capacity`; glibc maps it while its mmap
+/// threshold is below that, else puts it in the arena of the thread that makes it. The floor is
+/// the capacity these buffers had when a pool took them (an `XPool` keeps only buffers of
+/// `X_MAPPED_FROM` bytes or more); the builds measured for the switch were made with it
+/// (`x_pair_lut_wide.rs` `X_WIDE_LISTS`), and none without it was measured.
+pub(crate) fn x_floored_capacity(elements: usize, size: usize) -> usize {
     let size = size.max(1);
     if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) < X_MAPPED_FROM {
         X_MAPPED_FROM.div_ceil(size)

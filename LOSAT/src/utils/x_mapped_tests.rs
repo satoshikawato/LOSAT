@@ -15,32 +15,23 @@ fn capacity_is_mapped_from_the_bound_on_glibc_only() {
     assert_eq!(x_mapped_capacity(40 << 20, 1), 40 << 20);
 }
 
-// LOSAT_X_WIDEPOOL: a buffer below `X_MAPPED_FROM` bytes is made with the least room its pool
-// keeps (1 MiB of address space, not 32), and one of `X_MAPPED_FROM` bytes or more is mapped as
-// `x_mapped_capacity` maps it; elsewhere the capacity is the elements'.
+// LOSAT_X_WIDEPOOL (a build's cells and counts): a buffer below `X_MAPPED_FROM` bytes is made
+// with `X_MAPPED_FROM` bytes of room (1 MiB of address space, not 32), and one of `X_MAPPED_FROM`
+// bytes or more is mapped as `x_mapped_capacity` maps it; elsewhere the capacity is the elements'.
 #[test]
-fn pooled_capacity_is_the_least_a_pool_keeps_then_mapped() {
+fn floored_capacity_is_one_mib_below_then_mapped() {
     let size = std::mem::size_of::<u16>();
-    let below = [0, 1, X_MAPPED_FROM / size - 1].map(|n| x_pooled_capacity(n, size));
-    let at = x_pooled_capacity(X_MAPPED_FROM / size, size);
+    let below = [0, 1, X_MAPPED_FROM / size - 1].map(|n| x_floored_capacity(n, size));
+    let at = x_floored_capacity(X_MAPPED_FROM / size, size);
     if X_MAPPED_ALLOCATOR {
         assert_eq!(below, [X_MAPPED_FROM / size; 3]);
         assert_eq!(at, X_MAPPED_BYTES / size);
         assert_eq!(at, x_mapped_capacity(X_MAPPED_FROM / size, size));
-        let pool: XPool<u16> = XPool::new(|| 1 << 30);
-        let mut least: Vec<u16> = Vec::with_capacity(below[1]);
-        least.push(1);
-        pool.give(&mut least);
-        assert_eq!(
-            pool.x_idle().len(),
-            1,
-            "the pool keeps a buffer of the least room"
-        );
     } else {
         assert_eq!(below, [0, 1, X_MAPPED_FROM / size - 1]);
         assert_eq!(at, X_MAPPED_FROM / size);
     }
-    assert_eq!(x_pooled_capacity(40 << 20, 1), 40 << 20);
+    assert_eq!(x_floored_capacity(40 << 20, 1), 40 << 20);
 }
 
 #[test]

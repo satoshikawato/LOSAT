@@ -1036,85 +1036,21 @@ pub(super) fn print_object(
                 }
                 has_disc = true;
             }
-            let table_reads = sort.sorts() || s_idx < formatting.counts.num_descriptions;
-            if table_reads && align.variant() == "std" && (sort.sorts() || !range_failed) {
-                let stops = match std_range_stops(&align) {
-                    Ok(stops) => stops,
-                    Err(error) => {
-                        catch_up_tables!(s_idx);
-                        return Err(error);
-                    }
-                };
-                if let Some(stops) = stops {
-                    if sort.sorts() {
-                        range_failures.push((align_s_idx.len(), stops));
-                    } else {
-                        unconverted = stops.into_iter().flatten().next();
-                        range_failed = true;
-                    }
-                }
-            }
-            if unconverted.is_none() && table_reads && align.variant() == "std" {
-                let converted = align.dense_seg(translated == Some(Translated::Tblastx));
-                // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
-                // The description table converts without TBLASTX's translation: without a sort,
-                // a Seq-align that only the translation fails is the alignment display's, as
-                // below (under a sort, `sorted_conversions` reads its plain conversion).
-                let display_only = converted.is_err()
-                    && !sort.sorts()
-                    && translated == Some(Translated::Tblastx)
-                    && align.std_alignment_length().is_ok();
-                match converted {
-                    Ok(_) => {}
-                    Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
-                        if view != PairwiseView::Pairwise
-                            && s_idx < formatting.counts.num_alignments
-                        {
-                            catch_up_tables!(s_idx);
-                            return Err(refused(
-                                "a query-anchored report (1 to 4) of a tblastx archive with a \
-                                 Std-seg Seq-align that converts to a Dense-seg only without \
-                                 tblastx's translation",
-                            ));
-                        }
-                        if end.is_none()
-                            && s_idx < formatting.counts.num_alignments
-                            && !super::archive::is_serial_exception(&exception)
-                        {
-                            end = Some((align_s_idx.len(), exception));
-                        }
-                    }
-                    Err(_) if display_only => {}
-                    Err(ReadStop::Stop(stop)) if sort.sorts() => {
-                        sorted_failures.push((align_s_idx.len(), stop))
-                    }
-                    Err(ReadStop::Stop(stop)) => unconverted = Some(stop),
-                    Err(ReadStop::Unsupported(what)) if sort.sorts() => {
-                        sorted_unsupported.push((align_s_idx.len(), what))
-                    }
-                    Err(ReadStop::Unsupported(what)) => {
-                        catch_up_tables!(s_idx);
-                        return Err(refused(what));
-                    }
-                }
-            } else if !sort.sorts()
-                && end.is_none()
-                && unconverted.is_none()
-                && s_idx < formatting.counts.num_alignments
-                && align.variant() == "std"
-            {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
-                // Past the description table, the alignment display converts each Seq-align
-                // as it reaches it: the first that throws ends the report there, the later ones
-                // are never converted. A stop of another kind is `validate_object_hits`'s.
-                if let Err(ReadStop::Stop(Stop::Exception(exception))) =
-                    align.dense_seg(translated == Some(Translated::Tblastx))
-                {
-                    if !super::archive::is_serial_exception(&exception) {
-                        end = Some((align_s_idx.len(), exception));
-                    }
-                }
+            // The description table's and the alignment display's reads of a Std-seg.
+            if let Err(error) = plan_std_align(
+                &align,
+                (align_s_idx.len(), s_idx),
+                (sort, view, translated == Some(Translated::Tblastx)),
+                (num_descriptions, formatting.counts.num_alignments),
+                (&mut unconverted, &mut range_failed, &mut end),
+                (
+                    &mut sorted_failures,
+                    &mut range_failures,
+                    &mut sorted_unsupported,
+                ),
+            ) {
+                catch_up_tables!(s_idx);
+                return Err(error);
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
@@ -1153,13 +1089,8 @@ pub(super) fn print_object(
             // The earlier queries' deferred tables come first (under a sort, the table of this
             // query is the sort's and `sorted_conversions`').
             catch_up_tables!(0);
-            let pairs: Vec<(ReadAlign<'_>, u32)> = aligns
-                .iter()
-                .copied()
-                .zip(align_s_idx.iter().copied())
-                .collect();
             match sorted_conversions(
-                &pairs,
+                (&aligns, &align_s_idx),
                 (sorted_failures, range_failures),
                 &sorted_unsupported,
                 sort,
@@ -1533,22 +1464,16 @@ pub(super) fn print_object(
     let empty_subject_masks = [HashMap::new(), HashMap::new()];
 
     for (q, pq) in planned[..write_end].iter().enumerate() {
-        q_subject_titles.clear();
-        q_subject_titles.extend(
-            pq.runs
-                .iter()
-                .map(|&at| Arc::clone(&shown[at as usize].title)),
+        let subject_oids = run_values(
+            &pq.runs,
+            &shown,
+            db,
+            (
+                &mut q_subject_titles,
+                &mut q_run_parsed,
+                &mut q_subject_sources,
+            ),
         );
-        q_run_parsed.clear();
-        q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
-        q_subject_sources.clear();
-        q_subject_sources.extend(pq.runs.iter().map(|&at| shown[at as usize].source.clone()));
-        let subject_oids: Option<Arc<[u32]>> = db.map(|db| {
-            pq.runs
-                .iter()
-                .map(|&at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)).get())
-                .collect()
-        });
         let (keep_s_idx_end, align_s_idx_end) = if sort.sorts() || psi_task {
             (usize::MAX, usize::MAX)
         } else {
@@ -1562,17 +1487,17 @@ pub(super) fn print_object(
         // dispatches to `write_blastn_pairwise_report` (not when BLASTX/TBLASTN rows use
         // `blastn_report` solely for the BLASTN epilog and read `q_run_parsed`/`q_subject_sources`).
         let swap_blastn = !matches!(rows, Some(Translated::Blastx | Translated::Tblastn));
-        if swap_blastn {
-            if let Some(report) = blastn_report.as_mut() {
-                std::mem::swap(&mut report.parsed_subjects, &mut q_run_parsed);
-                std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
-                report.subject_oids = subject_oids.clone();
-            }
+        if let Some(report) = blastn_report.as_mut().filter(|_| swap_blastn) {
+            report.subject_oids = subject_oids.clone();
         }
-        if let Some(report) = tblastx_report.as_mut() {
-            std::mem::swap(&mut report.parsed_subjects, &mut q_run_parsed);
-            std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
-        }
+        swap_run_values(
+            (
+                blastn_report.as_mut().filter(|_| swap_blastn),
+                tblastx_report.as_mut(),
+            ),
+            &mut q_run_parsed,
+            &mut q_subject_sources,
+        );
         if let Some(links) = &links {
             config.html = Some(html_report(links, db, &pq.runs, &shown));
         }
@@ -1692,16 +1617,14 @@ pub(super) fn print_object(
             anchored,
             q_html_masks.as_deref(),
         );
-        if swap_blastn {
-            if let Some(report) = blastn_report.as_mut() {
-                std::mem::swap(&mut report.parsed_subjects, &mut q_run_parsed);
-                std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
-            }
-        }
-        if let Some(report) = tblastx_report.as_mut() {
-            std::mem::swap(&mut report.parsed_subjects, &mut q_run_parsed);
-            std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
-        }
+        swap_run_values(
+            (
+                blastn_report.as_mut().filter(|_| swap_blastn),
+                tblastx_report.as_mut(),
+            ),
+            &mut q_run_parsed,
+            &mut q_subject_sources,
+        );
         written.map_err(|error| cell.error_of(error))?;
         q_hits.clear();
     }
@@ -1712,35 +1635,49 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
     // psiblast's result sets start with their round's heading.
     let section = psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number));
-    if !preamble {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1486
-        // The queries before, the query's heading, then the post of the query that the scope
-        // does not resolve.
-        crate::report::pairwise::write_section_heading(&mut out, section)
-            .and_then(|()| out.flush())
-            .map_err(|error| cell.error_of(error))?;
-        cell.sink
-            .borrow_mut()
-            .post(&crate::ncbi_exception::post_line(
-                crate::ncbi_exception::Severity::Error,
-                None,
-                Some(""),
-                &unresolved_message(block_queries[q]),
-            ));
-        return Err(error);
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494
-    // The queries before, then the start of the report of the query whose Seq-align throws.
-    crate::report::pairwise::write_query_preamble(
+    let html = config.html.is_some();
+    Err(stopped_query_end(
         &mut out,
+        &cell,
         section,
-        &block_queries[q].title,
-        usize::try_from(block_queries[q].length).unwrap_or(0),
-        config.html.is_some(),
-    )
-    .and_then(|()| out.flush())
-    .map_err(|error| cell.error_of(error))?;
-    Err(error)
+        block_queries[q],
+        (preamble, html),
+        error,
+    ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494
+/// The end of the object at the query `query` whose report stops with `error` (`print_object`'s
+/// `stopped`), after the queries before it: the start of its report (with `preamble`, its
+/// `Query=` lines, as where one of its Seq-aligns throws; else its heading, then the post of a
+/// block that the scope does not resolve, `unresolved_message`), then `error`; the stream's
+/// error where a write fails.
+fn stopped_query_end(
+    out: &mut StreamOut<'_, '_>,
+    cell: &SinkCell<'_>,
+    section: Option<crate::report::pairwise::SectionHeading>,
+    query: &QueryEntry<'_>,
+    (preamble, html): (bool, bool),
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let length = usize::try_from(query.length).unwrap_or(0);
+    let written = if preamble {
+        crate::report::pairwise::write_query_preamble(out, section, &query.title, length, html)
+    } else {
+        crate::report::pairwise::write_section_heading(out, section)
+    };
+    if let Err(failed) = written.and_then(|()| out.flush()) {
+        return cell.error_of(failed);
+    }
+    if !preamble {
+        cell.post(&crate::ncbi_exception::post_line(
+            crate::ncbi_exception::Severity::Error,
+            None,
+            Some(""),
+            &unresolved_message(query),
+        ));
+    }
+    error
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
@@ -1821,6 +1758,140 @@ fn refuse_description_lines(
         )?,
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+// NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+/// The reads of a Std-seg Seq-align `align` (the query's `at`-th, in its run `s_idx`) as
+/// `print_object`'s plan meets it (`sort`, `view`, `tblastx`, `-num_descriptions`,
+/// `-num_alignments`): where the description table reads its run or a sort reads every Seq-align
+/// (`table_reads`), the stops of its ranges (`std_range_stops`; without a sort, the run's first
+/// only, `range_failed`), then its conversion to a Dense-seg (a failure kept in `unconverted`,
+/// under a sort in `failures`, `range_failures` and `unsupported` for `sorted_conversions`);
+/// past the table, the alignment display's conversion, whose first exception ends the report
+/// (`end`). An error ends the report after the deferred tables before it (`catch_up_tables`).
+fn plan_std_align(
+    align: &ReadAlign<'_>,
+    (at, s_idx): (usize, usize),
+    (sort, view, tblastx): (ReportSort, PairwiseView, bool),
+    (num_descriptions, num_alignments): (usize, usize),
+    (unconverted, range_failed, end): (
+        &mut Option<Stop>,
+        &mut bool,
+        &mut Option<(usize, crate::ncbi_exception::NcbiException)>,
+    ),
+    (failures, range_failures, unsupported): (
+        &mut Vec<(usize, Stop)>,
+        &mut Vec<(usize, [Option<Stop>; 2])>,
+        &mut Vec<(usize, &'static str)>,
+    ),
+) -> Result<()> {
+    if align.variant() != "std" {
+        return Ok(());
+    }
+    let table_reads = sort.sorts() || s_idx < num_descriptions;
+    if table_reads && (sort.sorts() || !*range_failed) {
+        if let Some(stops) = std_range_stops(align)? {
+            if sort.sorts() {
+                range_failures.push((at, stops));
+            } else {
+                *unconverted = stops.into_iter().flatten().next();
+                *range_failed = true;
+            }
+        }
+    }
+    if unconverted.is_none() && table_reads {
+        let converted = align.dense_seg(tblastx);
+        // The description table converts without TBLASTX's translation: without a sort, a
+        // Seq-align that only the translation fails is the alignment display's, as below (under
+        // a sort, `sorted_conversions` reads its plain conversion).
+        let display_only =
+            converted.is_err() && !sort.sorts() && tblastx && align.std_alignment_length().is_ok();
+        match converted {
+            Ok(_) => {}
+            Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
+                if view != PairwiseView::Pairwise && s_idx < num_alignments {
+                    return Err(refused(
+                        "a query-anchored report (1 to 4) of a tblastx archive with a Std-seg \
+                         Seq-align that converts to a Dense-seg only without tblastx's \
+                         translation",
+                    ));
+                }
+                if end.is_none()
+                    && s_idx < num_alignments
+                    && !super::archive::is_serial_exception(&exception)
+                {
+                    *end = Some((at, exception));
+                }
+            }
+            Err(_) if display_only => {}
+            Err(ReadStop::Stop(stop)) if sort.sorts() => failures.push((at, stop)),
+            Err(ReadStop::Stop(stop)) => *unconverted = Some(stop),
+            Err(ReadStop::Unsupported(what)) if sort.sorts() => unsupported.push((at, what)),
+            Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+        }
+    } else if !sort.sorts() && end.is_none() && unconverted.is_none() && s_idx < num_alignments {
+        // Past the description table, the alignment display converts each Seq-align as it
+        // reaches it: the first that throws ends the report there, the later ones are never
+        // converted. A stop of another kind is `validate_object_hits`'s.
+        if let Err(ReadStop::Stop(Stop::Exception(exception))) = align.dense_seg(tblastx) {
+            if !super::archive::is_serial_exception(&exception) {
+                *end = Some((at, exception));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The values of the runs `runs` of a query's report as its writers read them: the titles, parsed
+/// subjects and sources of the runs' subjects as shown (`shown`), into the three buffers; the OIDs
+/// of a database's subjects.
+fn run_values(
+    runs: &[u32],
+    shown: &[SourceShown],
+    db: Option<&crate::seqdb::SeqDb>,
+    (titles, parsed, sources): (
+        &mut Vec<Arc<[u8]>>,
+        &mut Vec<Option<Arc<ParsedSubject>>>,
+        &mut Vec<SourceTaxname>,
+    ),
+) -> Option<Arc<[u32]>> {
+    let of = |at: &u32| &shown[*at as usize];
+    titles.clear();
+    titles.extend(runs.iter().map(|at| Arc::clone(&of(at).title)));
+    parsed.clear();
+    parsed.extend(runs.iter().map(|at| of(at).parsed.clone()));
+    sources.clear();
+    sources.extend(runs.iter().map(|at| of(at).source.clone()));
+    db.map(|db| {
+        runs.iter()
+            .map(|at| of(at).oid.unwrap_or_else(|| db.oid(0)).get())
+            .collect()
+    })
+}
+
+/// Swaps the runs' parsed subjects and sources (`parsed`, `sources`) with those of the reports
+/// whose writers read them there (BLASTN's, TBLASTX's): into them before a query's write, back
+/// after it.
+fn swap_run_values(
+    (blastn, tblastx): (
+        Option<&mut BlastnPairwiseReport>,
+        Option<&mut TblastxPairwiseReport>,
+    ),
+    parsed: &mut Vec<Option<Arc<ParsedSubject>>>,
+    sources: &mut Vec<SourceTaxname>,
+) {
+    if let Some(report) = blastn {
+        std::mem::swap(&mut report.parsed_subjects, parsed);
+        std::mem::swap(&mut report.subject_sources, sources);
+    }
+    if let Some(report) = tblastx {
+        std::mem::swap(&mut report.parsed_subjects, parsed);
+        std::mem::swap(&mut report.subject_sources, sources);
+    }
 }
 
 /// The HTML links of a query's report: the OIDs of its runs' database subjects, and the local id
@@ -2505,11 +2576,7 @@ fn validate_object_hits<'r>(
             });
             let table_err = |stop: ReadStop| {
                 if pq.sorted_table && align.table_hsp_num().is_err() {
-                    refused(
-                        "a Seq-align with -sorthits or -sorthsps above 0 whose seq_ scores do not \
-                         read (NCBI BLAST+'s description table reads those of the Seq-align that \
-                         the sort puts first in its subject's)",
-                    )
+                    sorted_table_scores_refusal()
                 } else {
                     read_stop(stop)
                 }
@@ -2933,6 +3000,16 @@ fn table_reads(run: &[ReadAlign<'_>]) -> std::result::Result<bool, ReadStop> {
         align.scores()?;
     }
     Ok(true)
+}
+
+/// The refusal of a Seq-align whose `seq_` scores do not read under `-sorthits` or `-sorthsps`
+/// where the description table runs: whether NCBI reads them is the sort's.
+fn sorted_table_scores_refusal() -> anyhow::Error {
+    refused(
+        "a Seq-align with -sorthits or -sorthsps above 0 whose seq_ scores do not read (NCBI \
+         BLAST+'s description table reads those of the Seq-align that the sort puts first in its \
+         subject's)",
+    )
 }
 
 /// Replays `table_end` on any earlier planned queries whose description-table check was deferred.
@@ -4169,11 +4246,13 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 /// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
 /// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
 /// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
-/// among its first `num_descriptions` hits, and the alignment display converts those of its
-/// first `num_alignments` without reading their ranges, in the sorted order (NCBI BLAST+ 2.17.0
-/// with crafted TBLASTX archives, line RG-F3 4C12-4C14).
+/// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort
+/// gives the table its values, `ReadAlign::table_hsp_num`), and the alignment display converts
+/// those of its first `num_alignments` without reading their ranges, in the sorted order (NCBI
+/// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
+/// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
 fn sorted_conversions(
-    aligns: &[(ReadAlign<'_>, u32)],
+    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
     (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
     unsupported: &[(usize, &'static str)],
     sort: crate::report::hit_sort::ReportSort,
@@ -4186,7 +4265,7 @@ fn sorted_conversions(
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
     let mut not_written = unsupported.iter().map(|(at, _)| *at).peekable();
     let mut unread = range_failures.iter().peekable();
-    for (i, (align, _)) in aligns.iter().enumerate() {
+    for (i, align) in aligns.iter().enumerate() {
         let scores = align.scores().map_err(read_stop)?;
         let unread_rows = unread
             .next_if(|(at, _)| *at == i)
@@ -4252,11 +4331,10 @@ fn sorted_conversions(
             unread_rows,
         });
     }
-    let s_idxs: Vec<u32> = aligns.iter().map(|(_, s_idx)| *s_idx).collect();
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
     // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-        &s_idxs,
+        s_idxs,
         &scores,
         |_, _| false,
         sort,
@@ -4313,6 +4391,14 @@ fn sorted_conversions(
         None => {}
     }
     for group in groups.iter().take(num_descriptions) {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+        // The table reads the `seq_` scores of the hit's first Seq-align after the sort first:
+        // where they give an `hspNum`, it reads none of the hit's segments.
+        match group.first().map(|&i| aligns[i].table_hsp_num()) {
+            Some(Ok(0)) | None => {}
+            Some(Ok(_)) => continue,
+            Some(Err(_)) => return Err(sorted_table_scores_refusal()),
+        }
         if let Some(stop) = group.iter().find_map(|&i| range_stop(i, None)) {
             return Ok(SortedConversions::Stop(stop));
         }

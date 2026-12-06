@@ -972,14 +972,22 @@ fn the_description_table_reads_std_seg_runs_in_its_own_order() {
                 (255, &whole[..len]),
                 "hspnum {order} {words:?}: {err}"
             );
-            assert!(err.contains(QUERY_9), "hspnum {order} {words:?}: {err}");
+            assert!(err.contains(&query_9()), "hspnum {order} {words:?}: {err}");
         }
     }
 }
 
-/// The text of NCBI's exception at the conversion of `std_range_broken`'s Std-seg.
+/// The text of NCBI's exception at the conversion of `std_range_broken`'s Std-seg, which LOSAT
+/// writes in its own words (`query_9`).
 const QUERY_9: &str =
     "CreateDensegFromStdseg(): Seq-ids: lcl|Query_1 and lcl|Query_9 are not identical!";
+
+/// `QUERY_9` in LOSAT's words (`wording::losat_text`).
+fn query_9() -> String {
+    let text = crate::wording::losat_text(QUERY_9).into_owned();
+    assert_ne!(text, QUERY_9);
+    text
+}
 
 /// `align` whose first score is a `seq_hspnum` of 1 (BLAST writes none: archives of other tools).
 fn with_seq_hspnum(align: &str) -> String {
@@ -1051,7 +1059,7 @@ fn a_seq_hspnum_gives_the_description_table_the_seq_scores() {
         (255, &out[..before_line(&out, b"> p3\n")]),
         "{err}"
     );
-    assert!(err.contains(QUERY_9), "{err}");
+    assert!(err.contains(&query_9()), "{err}");
     let (status, head, err) = run_on(&broken, &["-sorthsps", "1"]);
     let display = before_line(&unsorted, b"> p3\n");
     assert_eq!(
@@ -1059,7 +1067,7 @@ fn a_seq_hspnum_gives_the_description_table_the_seq_scores() {
         (255, &unsorted[..display]),
         "{err}"
     );
-    assert!(err.contains(QUERY_9), "{err}");
+    assert!(err.contains(&query_9()), "{err}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410

@@ -964,3 +964,40 @@ fn query_sets_nest_to_any_depth() {
         assert!(read.is_empty() && posts.is_empty(), "{depth}");
     }
 }
+
+// A string below the grammar's first level (here, the `class` of a User-object two `object`
+// levels down in a descriptor's User-field, and the `release` of a query Bioseq-set) is read by
+// the typed reader, whose post names the frames above it as NCBI's reader does: the trace, line
+// and piece of NCBI rpsbproc 0.5.1 on these two archives (with 8 MiB and with no stack limit
+// alike). The second one then ends as at any `set` entry (`query_sets_nest_to_any_depth`).
+#[test]
+fn a_bad_char_below_the_first_level_posts_ncbi_s_trace() {
+    let user = user_nest(
+        &["object"],
+        0,
+        "object { type str \"y\", data { { label str \"z\", data object { class \"a\u{1}b\", \
+         type str \"w\", data { { label str \"q\", data int 1 } } } } } }",
+    );
+    let (read, posts) = read_with_posts(user.as_bytes());
+    assert_eq!(format!("{read:?}"), format!("{:?}", read_all(ONE)));
+    let trace = format!("{DESCR}.user.data.E.data.object.data.E.data.object.class");
+    assert_eq!(posts, [bad_char(&trace, 0x1, 17, "a\u{1}b")]);
+
+    let set = set_nest(1, "");
+    assert_eq!(set.matches("set { seq-set { ").count(), 1);
+    let set = set.replacen(
+        "set { seq-set { ",
+        "set { release \"a\u{1}b\", seq-set { ",
+        1,
+    );
+    let (read, posts) = read_with_posts(set.as_bytes());
+    assert_eq!(read.len(), 1);
+    let RequestBody::QueueSearch(search) = &read[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(
+        matches!(&search.queries, Queries::BioseqSet(entries) if matches!(entries[..], [SeqEntry::Set]))
+    );
+    let trace = "Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.set.release";
+    assert_eq!(posts, [bad_char(trace, 0x1, 9, "a\u{1}b")]);
+}

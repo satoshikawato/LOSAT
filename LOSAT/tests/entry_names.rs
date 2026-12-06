@@ -606,9 +606,10 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             .write(true)
             .open("/dev/full")
             .unwrap();
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
-        [("full", full.into()), ("closed", writer.into())]
+        [
+            ("full", full.into()),
+            ("closed", crate::closed_pipe::closed_pipe()),
+        ]
     }
     // `run` with `variable` set and standard output and error on `stdout` and `stderr`.
     fn run_to(words: &[&str], variable: Option<&str>, stdout: Stdio, stderr: Stdio) -> Output {

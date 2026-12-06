@@ -152,7 +152,7 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
     hsps.push_dense_seg(
         SeqKey::Query,
         subject,
-        starts.iter().copied(),
+        Stored::of(&starts).view(),
         &lens,
         0,
         0,
@@ -1121,7 +1121,7 @@ fn subject_starts_past_int4_merge_as_their_values() {
     hsps.push_dense_seg(
         SeqKey::Query,
         0,
-        [0, far],
+        Stored::of(&[0, far]).view(),
         &[5],
         0,
         0,
@@ -1130,7 +1130,7 @@ fn subject_starts_past_int4_merge_as_their_values() {
     hsps.push_dense_seg(
         SeqKey::Query,
         1,
-        [0, 7, 3, -1, 4, 10],
+        Stored::of(&[0, 7, 3, -1, 4, 10]).view(),
         &[3, 1, 1],
         0,
         1 << 32,
@@ -1158,7 +1158,7 @@ fn subject_starts_past_int4_travel_with_their_rows_in_a_swap() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            [0, base + 2],
+            Stored::of(&[0, base + 2]).view(),
             &[6],
             0,
             0,
@@ -1169,7 +1169,7 @@ fn subject_starts_past_int4_travel_with_their_rows_in_a_swap() {
         hsps.push_dense_seg(
             SeqKey::Subject(1),
             0,
-            [10, base + 4],
+            Stored::of(&[10, base + 4]).view(),
             &[3],
             0,
             0,
@@ -1237,7 +1237,7 @@ fn subject_coordinates_past_int4_are_their_values() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            [0, 0],
+            Stored::of(&[0, 0]).view(),
             &[12],
             0,
             base,
@@ -1289,7 +1289,7 @@ fn a_subject_row_below_and_past_the_escape_writes_its_values() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            [0, 0, -1, 6, 6, 9],
+            Stored::of(&[0, 0, -1, 6, 6, 9]).view(),
             &[6, 3, 6],
             0,
             base,
@@ -1752,7 +1752,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
             hsps.push_dense_seg(
                 SeqKey::Query,
                 0,
-                starts.iter().copied(),
+                Stored::of(&starts).view(),
                 &lens,
                 0,
                 0,
@@ -1790,7 +1790,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     hsps.push_dense_seg(
         SeqKey::Query,
         0,
-        [0, 0, 20, 4_500_000_000],
+        Stored::of(&[0, 0, 20, 4_500_000_000]).view(),
         &[10, 10],
         0,
         0,
@@ -2036,4 +2036,79 @@ fn hsp_row_screens_round_trip_in_eight_bytes_a_line() {
     // The wide one after the short one: every line whole again.
     set(&mut vec, &wide);
     assert_eq!(lines(&mut vec, 1), subject);
+}
+
+/// `push_dense_seg` reads the stored cells of a Dense-seg by segment (`StoredStarts::pairs`):
+/// each segment keeps its query start's 32 bits moved by the query's remap and its subject start
+/// moved by the subject's (held in `wide_subjects` where 32 bits do not hold it), a gap's -1 (and
+/// a held start below it) as no position, for starts in the cells and in their side list, in an
+/// HSP after another one.
+#[test]
+fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
+    const P32: SubjectPos = 1 << 32;
+    let starts: [SubjectPos; 14] = [
+        0,
+        -1,
+        -1,
+        1 << 31,
+        7,
+        P32 - 3,
+        20,
+        P32 - 2,
+        30,
+        P32 - 1,
+        40,
+        (1 << 33) + 15,
+        50,
+        -2,
+    ];
+    let lens = [5, 6, 7, 8, 9, 10, 11];
+    // Without remaps: (query, subject, len) of each segment.
+    let plain: [(Option<u32>, Option<u64>, u32); 7] = [
+        (Some(0), None, 5),
+        (None, Some(1 << 31), 6),
+        (Some(7), Some((1 << 32) - 3), 7),
+        (Some(20), Some((1 << 32) - 2), 8),
+        (Some(30), Some((1 << 32) - 1), 9),
+        (Some(40), Some((1 << 33) + 15), 10),
+        (Some(50), None, 11),
+    ];
+    for (query_offset, subject_offset) in [(0u32, 0u64), (3, (1 << 32) + 5)] {
+        let mut hsps = Hsps::default();
+        let first = Stored::of(&[1, 2]);
+        let stored = Stored::of(&starts);
+        for (subject, view, lens) in [(0, first.view(), &[4][..]), (1, stored.view(), &lens)] {
+            hsps.push_dense_seg(
+                SeqKey::Query,
+                subject,
+                view,
+                lens,
+                query_offset,
+                subject_offset,
+                HspStrands::default(),
+            );
+        }
+        let hsp = hsps.hsp(1);
+        assert_eq!(hsp.seg_base, 1);
+        let read: Vec<_> = hsp
+            .segments
+            .iter()
+            .enumerate()
+            .map(|(seg, segment)| {
+                let subject = segment.subject.map(|stored| hsp.subject_abs(seg, stored));
+                (segment.query, subject, segment.len)
+            })
+            .collect();
+        let expected: Vec<_> = plain
+            .iter()
+            .map(|&(query, subject, len)| {
+                (
+                    query.map(|query| query + query_offset),
+                    subject.map(|subject| subject + subject_offset),
+                    len,
+                )
+            })
+            .collect();
+        assert_eq!(read, expected, "{query_offset} {subject_offset}");
+    }
 }

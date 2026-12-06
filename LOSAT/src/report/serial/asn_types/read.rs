@@ -811,7 +811,7 @@ fn wide_interval(open: &[Open], held_members: &[(u16, Value)], held_elements: &[
 }
 
 /// Whether the start at `index` of the starts list being read (a number past NCBI's storage,
-/// `TypedReader::positions`) is a subject row's: of a two-row Dense-seg (row `index % 2`) or
+/// `TypedReader::position_past`) is a subject row's: of a two-row Dense-seg (row `index % 2`) or
 /// Dense-diag (row `index`) of a Seq-align of a BLAST archive's results (`walk_position_rows`).
 #[cold]
 #[inline(never)]
@@ -824,7 +824,7 @@ fn wide_start(open: &[Open], held_members: &[(u16, Value)], index: usize) -> boo
 }
 
 /// The Dense-seg starts `starts` read so far as numbers, then `value`, the first start past
-/// `Int4`'s (`TypedReader::positions`): the list from there on.
+/// `Int4`'s (`TypedReader::widened_starts`): the list from there on.
 #[cold]
 #[inline(never)]
 fn widened(starts: &mut Vec<i32>, value: i64) -> Vec<i64> {
@@ -1870,15 +1870,32 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let numbers = match resolved(element).kind {
             // The elements of an INTEGER or REAL list are read as the numbers themselves (no
             // `Value` each: a PSSM holds thousands); they have no hook.
-            Kind::Integer(storage @ (Storage::Int2 | Storage::Int4)) => {
-                // `integer` checked the storage's range.
-                Value::Int4s(self.integers(element, storage, skip, |value| value as i32)?)
+            // Each storage has its own loop (`integers`), which reads its elements with no
+            // dispatch on the storage; `integer` checked the storage's range.
+            Kind::Integer(Storage::Int4) => {
+                Value::Int4s(self.integers(element, skip, |r, skip| {
+                    Ok(r.integer_number(Storage::Int4, skip)?
+                        .map(|value| value as i32))
+                })?)
+            }
+            Kind::Integer(Storage::Int2) => {
+                Value::Int4s(self.integers(element, skip, |r, skip| {
+                    Ok(r.integer_number(Storage::Int2, skip)?
+                        .map(|value| value as i32))
+                })?)
+            }
+            Kind::Integer(Storage::Uint4) => {
+                Value::Ints(self.integers(element, skip, |r, skip| {
+                    r.integer_number(Storage::Uint4, skip)
+                })?)
+            }
+            Kind::Integer(Storage::Int8) => {
+                Value::Ints(self.integers(element, skip, |r, skip| {
+                    r.integer_number(Storage::Int8, skip)
+                })?)
             }
             Kind::Integer(storage @ (Storage::Position | Storage::UnsignedPosition)) => {
                 self.positions(element, storage == Storage::Position, skip)?
-            }
-            Kind::Integer(storage) => {
-                Value::Ints(self.integers(element, storage, skip, |value| value)?)
             }
             Kind::Real => Value::Reals(self.reals(element, skip)?),
             _ => {
@@ -1951,17 +1968,16 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         Ok(Step::Done(Value::List(self.held_elements.split_off(base))))
     }
 
-    /// The elements of an INTEGER list of the type `element`, each `store`d as the list keeps
-    /// it (none when the values are not kept, `keep`). Not inlined, as `reals`: the loop over a
-    /// PSSM's scores keeps its own registers, which the walk of `start` around it would share
-    /// (line RG-F3, PR 2: callgrind of `-in_pssm` text).
+    /// The elements of an INTEGER list of the type `element`, each read by `number` (one
+    /// storage's `integer_number`: none when skipped) and kept when the values are (`keep`).
+    /// Not inlined, as `reals`: the loop over a PSSM's scores keeps its own registers, which the
+    /// walk of `start` around it would share (line RG-F3, PR 2: callgrind of `-in_pssm` text).
     #[inline(never)]
     fn integers<T>(
         &mut self,
         element: u16,
-        storage: Storage,
         skip: bool,
-        store: impl Fn(i64) -> T,
+        number: impl Fn(&mut Self, bool) -> R<Option<T>>,
     ) -> R<Vec<T>> {
         // Read directly into the target list and shrink in place at the end rather than holding a
         // reader-owned buffer (a large PSSM's `scores` list holds over a million numbers, where a
@@ -1970,14 +1986,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         while self.inp.begin_element()? {
             let number = if I::NAMED_TYPES {
                 let count = self.begin_names(element, skip)?;
-                let number = self.integer_number(storage, skip);
+                let number = number(self, skip);
                 self.end_names(count, number)?
             } else {
-                self.integer_number(storage, skip)?
+                number(self, skip)?
             };
             if let Some(value) = number {
                 if keep {
-                    values.push(store(value));
+                    values.push(value);
                 }
             }
             self.inp.end_element()?;
@@ -1989,59 +2005,169 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// The elements of a list of positions (`Storage::Position`, `signed`: a Dense-seg's starts;
     /// `Storage::UnsignedPosition`: a Dense-diag's), each read as NCBI's `Int4` or `Uint4` except
     /// a subject row's of a two-row Seq-align of a BLAST archive's results, which reads to
-    /// 2^63 - 1 (`wide_start`, asked only of a number past NCBI's storage: Owner 2026-11-30
+    /// 2^63 - 1 (`position_past`, asked only of a number past NCBI's storage: Owner 2026-11-30
     /// Q-LS-OUT=A). A Dense-seg's starts are kept as `Int4`s, as NCBI's storage holds them,
-    /// until a start past it (from there on the list is kept as numbers, `Value::Ints`); a
-    /// Dense-diag's as numbers, as every `Uint4` list. Not inlined, as `integers`.
+    /// until a start past it (from there on the list is kept as numbers, `Value::Ints`:
+    /// `widened_starts`); a Dense-diag's as numbers, as every `Uint4` list (`position_numbers`).
+    /// A list that is skipped or not kept is `unkept_positions`. Not inlined, as `integers`: the
+    /// loop over the starts reads, checks against `Int4` once and keeps each start; whatever a
+    /// start past `Int4`'s needs is in the cold functions it calls.
     #[inline(never)]
     fn positions(&mut self, element: u16, signed: bool, skip: bool) -> R<Value> {
-        let (mut starts, mut wide, keep) = (Vec::<i32>::new(), Vec::<i64>::new(), self.keep);
-        let mut index = 0usize;
-        while self.inp.begin_element()? {
-            let number = if I::NAMED_TYPES {
-                let count = self.begin_names(element, skip)?;
-                let number = self.position_number(signed, skip, index);
-                self.end_names(count, number)?
+        if skip || !self.keep {
+            self.unkept_positions(element, signed, skip)?;
+            return Ok(if signed {
+                Value::Int4s(Vec::new())
             } else {
-                self.position_number(signed, skip, index)?
-            };
-            index += 1;
-            if let Some(value) = number {
-                if keep {
-                    if !signed || !wide.is_empty() {
-                        wide.push(value);
-                    } else if let Ok(start) = i32::try_from(value) {
-                        starts.push(start);
-                    } else {
-                        wide = widened(&mut starts, value);
-                    }
-                }
+                Value::Ints(Vec::new())
+            });
+        }
+        if !signed {
+            return Ok(Value::Ints(self.position_numbers(
+                element,
+                false,
+                Vec::new(),
+            )?));
+        }
+        let mut starts = Vec::<i32>::new();
+        while self.inp.begin_element()? {
+            // (Each start is kept: the start's index is the count kept before it.)
+            let index = starts.len();
+            let start =
+                self.position_element(element, true, |r, n, mark| match i32::try_from(n) {
+                    Ok(start) => Ok(Ok(start)),
+                    Err(_) => r.position_past(n, mark, index, true).map(Err),
+                })?;
+            match start {
+                Ok(start) => starts.push(start),
+                Err(wide) => return self.widened_starts(element, starts, wide),
             }
             self.inp.end_element()?;
         }
-        Ok(if signed && wide.is_empty() {
-            starts.shrink_to_fit();
-            Value::Int4s(starts)
-        } else {
-            wide.shrink_to_fit();
-            Value::Ints(wide)
-        })
+        starts.shrink_to_fit();
+        Ok(Value::Int4s(starts))
     }
 
-    /// The element `index` of a list of positions (`positions`), or its skip.
+    /// The element of a list of positions (`positions`) that is read: its number to 2^63 - 1
+    /// (`Input::read_position`) given to `check` with where it starts (`Input::number_mark`),
+    /// inside the frames of its type's names (`begin_names`), which a refusal of `check` ends as
+    /// a refusal of the read does.
     #[inline(always)]
-    fn position_number(&mut self, signed: bool, skip: bool, index: usize) -> R<Option<i64>> {
-        if skip {
-            self.inp.skip_number(signed)?;
-            return Ok(None);
-        }
-        let (open, held_members, root) = (&self.open, &self.held_members, self.root);
-        let wide = || root == named::BLAST4_ARCHIVE && wide_start(open, held_members, index);
-        if signed {
-            self.inp.read_signed_position(wide).map(Some)
+    fn position_element<T>(
+        &mut self,
+        element: u16,
+        signed: bool,
+        check: impl FnOnce(&mut Self, i64, usize) -> R<T>,
+    ) -> R<T> {
+        let count = if I::NAMED_TYPES {
+            self.begin_names(element, false)?
         } else {
-            self.inp.read_unsigned_position(wide).map(Some)
+            0
+        };
+        let mark = self.inp.number_mark();
+        let read = match self.inp.read_position(signed) {
+            Ok(n) => check(self, n, mark),
+            Err(fail) => Err(fail),
+        };
+        if I::NAMED_TYPES {
+            self.end_names(count, read)
+        } else {
+            read
         }
+    }
+
+    /// `n`, a position at `index` of a list of positions (`positions`) read from `mark`, when
+    /// NCBI's `Int4` (`signed`) or `Uint4` holds it; else `position_past`.
+    #[inline(always)]
+    fn position_number(&mut self, n: i64, mark: usize, index: usize, signed: bool) -> R<i64> {
+        let held = if signed {
+            i32::try_from(n).is_ok()
+        } else {
+            u32::try_from(n).is_ok()
+        };
+        if held {
+            Ok(n)
+        } else {
+            self.position_past(n, mark, index, signed)
+        }
+    }
+
+    /// A position `n` at `index` of a list of positions (`positions`), read from `mark`, that
+    /// NCBI's `Int4` (`signed`) or `Uint4` does not hold: one past it in a subject row of a
+    /// two-row Seq-align of a BLAST archive's results (`wide_start`) is kept; any other (a
+    /// negative one too: below `Int4`'s) ends as NCBI's reading ends (`Input::refuse_position`).
+    #[cold]
+    #[inline(never)]
+    fn position_past(&mut self, n: i64, mark: usize, index: usize, signed: bool) -> R<i64> {
+        if n >= 0
+            && self.root == named::BLAST4_ARCHIVE
+            && wide_start(&self.open, &self.held_members, index)
+        {
+            return Ok(n);
+        }
+        self.inp.refuse_position(mark, signed)
+    }
+
+    /// The Dense-seg starts `starts` read so far, then `first`, the first start past `Int4`'s,
+    /// which a subject row keeps (`positions`): the element ended, the list from there on as
+    /// numbers (`Value::Ints`).
+    #[cold]
+    #[inline(never)]
+    fn widened_starts(&mut self, element: u16, mut starts: Vec<i32>, first: i64) -> R<Value> {
+        let values = widened(&mut starts, first);
+        self.inp.end_element()?;
+        Ok(Value::Ints(self.position_numbers(element, true, values)?))
+    }
+
+    /// The elements of a kept list of positions as numbers, after `values` (`positions`): a
+    /// Dense-diag's starts, or (`signed`) a Dense-seg's from its first start past `Int4`'s on.
+    #[inline(never)]
+    fn position_numbers(
+        &mut self,
+        element: u16,
+        signed: bool,
+        mut values: Vec<i64>,
+    ) -> R<Vec<i64>> {
+        while self.inp.begin_element()? {
+            let index = values.len();
+            let value = self.position_element(element, signed, |r, n, mark| {
+                r.position_number(n, mark, index, signed)
+            })?;
+            values.push(value);
+            self.inp.end_element()?;
+        }
+        values.shrink_to_fit();
+        Ok(values)
+    }
+
+    /// A list of positions that is skipped (`skip`: `SkipSNumber` or `SkipUNumber` of each
+    /// element, with no range) or read and not kept (`keep`: each element read and refused as a
+    /// kept list's, at its index).
+    #[inline(never)]
+    fn unkept_positions(&mut self, element: u16, signed: bool, skip: bool) -> R<()> {
+        let mut index = 0usize;
+        while self.inp.begin_element()? {
+            if skip {
+                let count = if I::NAMED_TYPES {
+                    self.begin_names(element, true)?
+                } else {
+                    0
+                };
+                let skipped = self.inp.skip_number(signed);
+                if I::NAMED_TYPES {
+                    self.end_names(count, skipped)?;
+                } else {
+                    skipped?;
+                }
+            } else {
+                self.position_element(element, signed, |r, n, mark| {
+                    r.position_number(n, mark, index, signed)
+                })?;
+            }
+            index += 1;
+            self.inp.end_element()?;
+        }
+        Ok(())
     }
 
     /// The elements of a REAL list of the type `element` (not inlined, as `integers`).

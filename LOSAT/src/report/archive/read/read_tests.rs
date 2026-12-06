@@ -1572,8 +1572,11 @@ fn first_dense_seg_starts(archive: &Value) -> &Value {
 /// until a subject row's start past 2^31 - 1; from the list's first such start on, the list is
 /// held as numbers (`Value::Ints`, `TypedReader::positions`). Every start keeps its value, the
 /// starts before the first wide one (a gap's -1 among them) included, wherever that one is (index
-/// 1 or 3 of a Dense-seg of two segments), read from text and from binary; a query row's start past
-/// 2^31 - 1 after a wide one is still NCBI's overflow, on its line.
+/// 1 or 3 of a Dense-seg of two segments), read from text and from binary; `Int4`'s least,
+/// -2^31, is a start, and a start below it, or a query row's start past 2^31 - 1, before or
+/// after a wide one, is NCBI's overflow, on its line. The requests' read of the same archives
+/// (`ArchiveReader::next_request`: the results read and not kept, `TypedReader::unkept_positions`)
+/// takes and refuses the same starts.
 #[test]
 fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
     let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
@@ -1645,19 +1648,42 @@ fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
         ([0, P33_5, 300, -1], ints([0, P33_5, 300, -1])),
         ([0, 50, 300, P31], ints([0, 50, 300, P31])),
         ([7, -1, 300, P33_5], ints([7, -1, 300, P33_5])),
+        ([-P31, 50, 300, 350], int4s([i32::MIN, 50, 300, 350])),
     ] {
         assert_eq!(held(starts), [expected.clone(), expected], "{starts:?}");
+        assert!(
+            request_error(two_segments(starts).as_bytes()).is_none(),
+            "{starts:?}"
+        );
     }
     let query_line = 1 + text[..starts_at].matches('\n').count();
     for (starts, line) in [
         ([0, P31, P31, 350], query_line + 3),
         ([0, 50, P31, P31], query_line + 3),
         ([0, P31, 300, -P31 - 1], query_line + 4),
+        ([0, 50, -P31 - 1, 350], query_line + 3),
+        ([-P31 - 1, P31, 300, 350], query_line + 1),
     ] {
-        let (read, error) = archives(two_segments(starts).as_bytes());
+        let edited = two_segments(starts);
+        let (read, error) = archives(edited.as_bytes());
         assert!(read.is_empty(), "{starts:?}");
         assert_eq!(overflow_line(error), line, "{starts:?}");
+        let error = request_error(edited.as_bytes());
+        assert_eq!(overflow_line(error), line, "{starts:?}: requests");
     }
+}
+
+/// The first error of reading the requests of the archives of the text `text`
+/// (`ArchiveReader::next_request`), if any.
+fn request_error(text: &[u8]) -> Option<ReadError> {
+    let guessed = guess_encoding(text);
+    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    while let Some(read) = reader.next_request() {
+        if let Err(error) = read {
+            return Some(error);
+        }
+    }
+    None
 }
 
 /// The archive text `edited` read (the archives of the text, without an error), written back as

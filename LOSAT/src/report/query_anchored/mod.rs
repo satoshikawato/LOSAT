@@ -213,15 +213,16 @@ impl Hsps {
 
     /// Adds an HSP whose query row is the sequence `query` (`Hsp::query`; `SeqKey::Query` in the
     /// search programs) and of subject `subject`, its Dense-seg's `starts` (two per segment, the
-    /// query's then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`)
-    /// and `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
-    /// ranges, `RemapToQueryLoc` and `s_RemapToSubjectLoc`), and its rows' `strands`.
+    /// query's then the subject's, `-1` for a gap: the stored cells of
+    /// `report::serial::seqalign::Segments::stored_starts`) and `lens`, each start moved by
+    /// `query_offset` and `subject_offset` (the remaps of the ranges, `RemapToQueryLoc` and
+    /// `s_RemapToSubjectLoc`), and its rows' `strands`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_dense_seg(
         &mut self,
         query: SeqKey,
         subject: u32,
-        starts: impl IntoIterator<Item = SubjectPos>,
+        starts: StoredStarts<'_>,
         lens: &[i32],
         query_offset: u32,
         subject_offset: u64,
@@ -237,22 +238,17 @@ impl Hsps {
         let query_pos =
             |start: SubjectPos| (start >= 0).then(|| (start as u32).wrapping_add(query_offset));
         let seg_base = self.segments.len();
-        self.segments.reserve(lens.len());
-        let mut starts = starts.into_iter();
-        for (idx, &len) in lens.iter().enumerate() {
-            let (Some(query_start), Some(subject_start)) = (starts.next(), starts.next()) else {
-                break;
-            };
-            let subject = (subject_start >= 0).then(|| {
-                self.wide_subjects
-                    .encode(seg_base + idx, subject_start as u64 + subject_offset)
-            });
-            self.segments.push(Segment {
-                query: query_pos(query_start),
-                subject,
-                len: len as u32,
-            });
-        }
+        let wide_subjects = &mut self.wide_subjects;
+        self.segments
+            .extend(starts.pairs().zip(lens).enumerate().map(
+                |(idx, ([query_start, subject_start], &len))| Segment {
+                    query: query_pos(query_start),
+                    subject: (subject_start >= 0).then(|| {
+                        wide_subjects.encode(seg_base + idx, subject_start as u64 + subject_offset)
+                    }),
+                    len: len as u32,
+                },
+            ));
         self.hsps.push(HspMeta {
             subject,
             end: self.segments.len(),

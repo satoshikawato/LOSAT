@@ -99,7 +99,7 @@ fn subject_hsps_at(
         hsps.push_dense_seg(
             SeqKey::Query,
             subject,
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             0,
             subject_offset,

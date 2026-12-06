@@ -113,7 +113,7 @@ fn section(
         hsps.push_dense_seg(
             SeqKey::Query,
             subject,
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             0,
             0,
@@ -1358,7 +1358,7 @@ fn thrown(
         hsps.push_dense_seg(
             SeqKey::Query,
             subject,
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             0,
             0,

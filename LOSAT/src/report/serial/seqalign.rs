@@ -251,19 +251,11 @@ pub struct Segments {
 }
 
 impl Segments {
-    /// The numbers of the segments' rows: `starts` (2 per segment, query then subject,
-    /// `GAP_VALUE` for a gap; in the searched letters, before the remaps of the query's and
-    /// the subject's ranges) in the order of their cells, `lens` and `strands` (2 per segment).
-    pub(crate) fn starts(&self) -> impl ExactSizeIterator<Item = SubjectPos> + Clone + '_ {
-        self.starts
-            .iter()
-            .enumerate()
-            .map(|(cell, &stored)| self.wide.decode(cell, stored) as SubjectPos)
-    }
-
-    /// The starts in their cells with their side list (`subject_pos::StoredStarts`): what a
-    /// report's Dense-seg copies (`query_anchored::HspAlnVec::set`) and compares with an
-    /// archive's.
+    /// The starts (2 per segment, query then subject, `GAP_VALUE` for a gap; in the searched
+    /// letters, before the remaps of the query's and the subject's ranges) in their cells with
+    /// their side list (`subject_pos::StoredStarts`): what a report's Dense-seg copies
+    /// (`query_anchored::HspAlnVec::set`) and compares with an archive's, and what the Dense-seg
+    /// writer and the query-anchored HSPs read by segment (`StoredStarts::pairs`).
     #[inline(always)]
     pub(crate) fn stored_starts(&self) -> StoredStarts<'_> {
         StoredStarts {
@@ -1161,8 +1153,7 @@ fn write_dense_seg<E: Encoder>(
     // indices) use `big_int` so positions >= 2^31 are written as their values.
     let q_off = offsets[0];
     let s_off = offsets[1];
-    let mut starts = segments.starts();
-    while let (Some(q), Some(s)) = (starts.next(), starts.next()) {
+    for [q, s] in segments.stored_starts().pairs() {
         enc.element();
         enc.int(if q >= 0 { (q + q_off) as i32 } else { q as i32 });
         enc.element();

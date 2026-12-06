@@ -317,11 +317,30 @@ pub(crate) struct StoredStarts<'a> {
     pub(crate) wide: &'a WidePositions,
 }
 
-impl StoredStarts<'_> {
+impl<'a> StoredStarts<'a> {
     /// The start of cell `cell` (NCBI's -1, `u64::MAX` as a `SubjectPos` -1, for a gap).
     #[inline(always)]
     pub(crate) fn get(self, cell: usize) -> SubjectPos {
         self.wide.decode(cell, self.cells[cell]) as SubjectPos
+    }
+
+    /// The starts of a two-row Dense-seg by segment, the query's then the subject's, each as
+    /// [`get`](Self::get) gives it: the cells two at a time, each decoded in place (an escaped
+    /// start read from the side list, cold). A last cell without its pair is not given.
+    #[inline(always)]
+    pub(crate) fn pairs(self) -> impl ExactSizeIterator<Item = [SubjectPos; 2]> + 'a {
+        let wide = self.wide;
+        self.cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .map(move |(segment, &[query, subject])| {
+                [
+                    wide.decode(2 * segment, query) as SubjectPos,
+                    wide.decode(2 * segment + 1, subject) as SubjectPos,
+                ]
+            })
     }
 
     /// Sets a table's `cells` and side list `wide` to these starts, reusing their room: the cells

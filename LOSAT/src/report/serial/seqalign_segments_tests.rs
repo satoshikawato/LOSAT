@@ -1,5 +1,5 @@
 //! `Segments` (`seqalign.rs`): its starts held in 4 bytes each, as dev's `i32` starts, and read
-//! back whole (`starts`, `start`, `is_gap`) by every reader.
+//! back whole (`stored_starts().pairs()`, `start`, `is_gap`) by every reader.
 
 use super::*;
 use crate::core::subject_pos::NARROW_ESCAPE;
@@ -30,11 +30,12 @@ fn pair(starts: &[SubjectPos]) -> PairDenseg {
     PairDenseg::new(starts, lens, [Strand::Plus, Strand::Minus], [1, 1])
 }
 
-/// Every reader's view of `segments`: `starts()`, `start(cell)` and `is_gap(cell)` agree with
-/// `expected`.
+/// Every reader's view of `segments`: `stored_starts().pairs()`, `start(cell)` and
+/// `is_gap(cell)` agree with `expected`.
 fn assert_reads(segments: &Segments, expected: &[SubjectPos]) {
-    assert_eq!(segments.starts().len(), expected.len());
-    assert_eq!(segments.starts().collect::<Vec<_>>(), expected);
+    assert_eq!(segments.stored_starts().pairs().len(), expected.len() / 2);
+    let pairs = segments.stored_starts().pairs().flatten();
+    assert_eq!(pairs.collect::<Vec<_>>(), expected);
     for (cell, &start) in expected.iter().enumerate() {
         assert_eq!(segments.start(cell), start, "cell {cell}");
         assert_eq!(segments.is_gap(cell), start == -1, "cell {cell}");
@@ -109,7 +110,7 @@ fn reused_segments_keep_no_stale_wide_start() {
 
     // `push_starts` after `clear`, as the builders do.
     segments.clear();
-    assert!(segments.wide.is_empty() && segments.starts().len() == 0);
+    assert!(segments.wide.is_empty() && segments.stored_starts().cells.is_empty());
     segments.push_starts([0, 7]);
     assert_reads(&segments, &[0, 7]);
 }
@@ -165,11 +166,63 @@ fn stored_starts_compare_as_their_starts() {
             assert_eq!(same, starts == other, "{starts:?} {other:?}");
             assert_eq!(
                 same,
-                segments.starts().eq(ds.starts()),
+                segments.stored_starts().pairs().flatten().eq(ds.starts()),
                 "{starts:?} {other:?}"
             );
             equal += usize::from(same);
         }
     }
     assert_eq!(equal, lists.len(), "each list equals itself only");
+}
+
+/// The Dense-seg writer (`write_dense_seg`) reads the starts by segment
+/// (`StoredStarts::pairs`): each start is written as its value moved by its row's remap, a
+/// query start in NCBI's 32 bits, a gap's -1 (and a held start below it) as itself, a subject
+/// start that the cells or the side list hold (`EDGES`) at its true value, past 2^32 after a
+/// remap too.
+#[test]
+fn the_dense_seg_writer_writes_each_start_moved_by_its_rows_remap() {
+    use crate::report::seqid::SeqId;
+    use crate::report::serial::asn_text::AsnTextEncoder;
+
+    let queries: [SubjectPos; 5] = [0, -1, 7, i64::from(i32::MAX) - 10, 3];
+    let mut segments = Segments::default();
+    let mut starts = Vec::new();
+    for (query, subject) in queries.iter().cycle().zip(EDGES) {
+        segments.push_starts([*query, subject]);
+        starts.extend([*query, subject]);
+    }
+    for offsets in [[0, 0], [3, (1 << 32) + 5]] {
+        let mut out = Vec::new();
+        let mut enc = AsnTextEncoder::new(&mut out);
+        let (query, subject) = (SeqId::Local("q"), SeqId::Local("s"));
+        write_dense_seg(&mut enc, &query, &subject, &segments, offsets);
+        assert_eq!(enc.error(), None);
+        let text = String::from_utf8(out).expect("text");
+        let list = &text[text.find("starts {").expect("the starts") + "starts {".len()..];
+        let list = &list[..list.find('}').expect("the list's end")];
+        let written: Vec<SubjectPos> = list
+            .split(',')
+            .map(|number| number.trim().parse().expect("a number"))
+            .collect();
+        let expected: Vec<SubjectPos> = starts
+            .chunks_exact(2)
+            .flat_map(|pair| {
+                let (query, subject) = (pair[0], pair[1]);
+                [
+                    i64::from(if query >= 0 {
+                        (query + offsets[0]) as i32
+                    } else {
+                        query as i32
+                    }),
+                    if subject >= 0 {
+                        subject + offsets[1]
+                    } else {
+                        subject
+                    },
+                ]
+            })
+            .collect();
+        assert_eq!(written, expected, "{offsets:?}");
+    }
 }

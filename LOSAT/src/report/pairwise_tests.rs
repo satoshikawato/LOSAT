@@ -1156,8 +1156,8 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
         let mut segments = crate::report::serial::seqalign::Segments::default();
         crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
         assert_eq!(
-            segments.starts().collect::<Vec<_>>(),
-            [(q_start - 1) as crate::core::subject_pos::SubjectPos, 50],
+            segments.stored_starts().pairs().collect::<Vec<_>>(),
+            [[(q_start - 1) as crate::core::subject_pos::SubjectPos, 50]],
             "{label} starts"
         );
         assert_eq!(segments.lens(), [600], "{label} lens");

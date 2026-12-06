@@ -998,7 +998,7 @@ pub fn run(
 ) -> Result<(), Error> {
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
@@ -1050,7 +1050,8 @@ pub fn run(
             posted?;
         }
         Ok(())
-    })
+    })?;
+    log.end()
 }
 
 /// `posts`, the `-html` posts of the reports of a call's later search (`ReportOutputs::html_posts`),
@@ -1101,7 +1102,7 @@ pub fn run_to_file(
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
     // `-logfile` file, as its other errors (`RunLog::failed`).
@@ -1138,7 +1139,8 @@ pub fn run_to_file(
             result
         };
         result.map(drop).map_err(|error| sink.failed(&error))
-    })
+    })?;
+    log.end()
 }
 
 /// What one search of `run_collect` gathered.
@@ -1360,6 +1362,7 @@ pub fn run_collect(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     if start.dry_run() {
+        start.take_log().end()?;
         return Ok(Outcome {
             reports: formats
                 .iter()
@@ -1450,6 +1453,7 @@ pub fn run_collect(
             });
         }
     }
+    log.end()?;
     Ok(Outcome {
         reports: reports
             .into_iter()

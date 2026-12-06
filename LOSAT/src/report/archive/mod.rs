@@ -928,7 +928,7 @@ pub(crate) fn pssm_unwritten(
         encoding,
         gap: None,
     };
-    crate::report::serial::pssm::write_value(&mut check, pssm);
+    crate::report::serial::pssm::write_value(&mut check, pssm, &mut |_| {});
     check.gap
 }
 

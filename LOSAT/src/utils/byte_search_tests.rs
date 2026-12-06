@@ -226,3 +226,32 @@ fn count_byte_is_the_number_of_equal_bytes() {
         }
     }
 }
+
+#[test]
+fn leading_bytes_is_the_run_of_the_byte_at_the_start() {
+    // Every run length around the 8-byte words, ended by another byte or by the text's end, with
+    // bytes after it (a byte of the run again, and others).
+    for run in 0..=40 {
+        for tail in [&b""[..], b"<", b"<a> ", b"\n  x", b"        "] {
+            for byte in [b' ', 0, u8::MAX] {
+                let mut text = vec![byte; run];
+                text.extend(
+                    tail.iter()
+                        .map(|&b| if b == b' ' && byte != b' ' { b'x' } else { b }),
+                );
+                let expected = text.iter().take_while(|&&b| b == byte).count();
+                assert_eq!(
+                    leading_bytes(&text, byte),
+                    expected,
+                    "{run} {tail:?} {byte}"
+                );
+            }
+        }
+    }
+    for text in search_texts() {
+        for byte in [b' ', b'a', 0] {
+            let expected = text.iter().take_while(|&&b| b == byte).count();
+            assert_eq!(leading_bytes(&text, byte), expected);
+        }
+    }
+}

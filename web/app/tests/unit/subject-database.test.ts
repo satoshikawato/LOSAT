@@ -38,13 +38,12 @@ class FailingMakeblastdb extends FakeEngine {
 function setup(engine: FakeEngine = new FakeEngine()) {
   let token = 0;
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   let id = 0;
   const coordinator = new Coordinator({

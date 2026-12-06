@@ -486,7 +486,6 @@ scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
-scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
 scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
 scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	

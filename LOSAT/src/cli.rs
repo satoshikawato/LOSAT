@@ -236,20 +236,26 @@ where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr)
+    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr, None)
 }
 
 /// `try_parse_from` for a caller whose calls run an NCBI application start of their own and return
 /// reports: the library API (`api::search`). `-logfile`, `-conffile` and `-dryrun` are the
 /// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
 /// command line's; the versions and `-xmlhelp`, whose texts the library has no place for, are
-/// refused (`version_word_refusal`, `xml_help_refusal`).
-pub(crate) fn try_parse_with_own_start<I, S>(argv: I, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// refused (`version_word_refusal`, `xml_help_refusal`). The reader takes `checked`, the start's
+/// reading of the same words (`api::start::Started::reading`), as the command line's takes its own
+/// (`reader::read_argv`).
+pub(crate) fn try_parse_with_own_start<I, S>(
+    argv: I,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::OwnStart, target)
+    read_cli(argv, reader::Caller::OwnStart, target, checked)
 }
 
 /// `try_parse_from` for LOSAT Web's ABI v2, whose runs make their own NCBI application start
@@ -259,27 +265,34 @@ where
 /// command line's, and `-xmlhelp` prints the XML, as on the command line (`ArgvError::Printed`).
 /// The versions are printed before the arguments are read (`ncbi_version_request`,
 /// `api::start::CallerStart::version`), so a version word that reaches this reader is refused
-/// (`version_word_refusal`).
+/// (`version_word_refusal`). The reader takes `checked`, the start's reading of the same words
+/// (`api::start::CallerStart`), as the command line's takes its own (`reader::read_argv`).
 pub(crate) fn try_parse_with_printing_start<I, S>(
     argv: I,
     target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
 ) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::PrintingStart, target)
+    read_cli(argv, reader::Caller::PrintingStart, target, checked)
 }
 
 /// `reader::read_argv` of `argv` for `caller`, with the posts of an argument error going to
-/// `target`, as `Cli`.
-fn read_cli<I, S>(argv: I, caller: reader::Caller, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// `target` and the start's reading `checked`, as `Cli`.
+fn read_cli<I, S>(
+    argv: I,
+    caller: reader::Caller,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
     let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    reader::read_argv(&argv, caller, target).map(|command| Cli { command })
+    reader::read_argv(&argv, caller, target, checked).map(|command| Cli { command })
 }
 
 /// What LOSAT's top level writes for `argv` (`losat <words>`, whose first word names no program on

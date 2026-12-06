@@ -2763,3 +2763,14 @@ nh_hl0_15	-archive in/opt_hitlist0.asn -outfmt 15
 nh_hl0_16	-archive in/opt_hitlist0.asn -outfmt 16
 nh_bxe_15na0	-archive in/bx_empty.asn -outfmt 15 -num_alignments 0
 nh_bxe_5na0	-archive in/bx_empty.asn -outfmt 5 -num_alignments 0
+# Rows from kbd4c_tn_n1_0 on (line RG-KB item X7-3 PR-D d-4c, 12g review 8 MEDIUM-1, 2026-12-07): NCBI BLAST+ 2.17.0 (makeblastdb, tblastn and blast_formatter of the official release build on the local machine), every NCBI run twice with identical bytes under unshare -rn, prlimit and timeout, in this directory, with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/K/kb/ix73/t6a/probe/ncbi.sh: in/db/kbd4c_n1 and kbd4c_n2 by makeblastdb -in in/<name>.fna -dbtype nucl -parse_seqids -blastdb_version 5 (kbd4c_n1: sp|P0E1A2.1|, the Seq-id of the protein query of in/kbd4c_q.faa (40 letters), on a nucleotide entry of 180 letters coding it, and lcl|other; kbd4c_n2: the same Seq-id on an entry of 300 letters with a second copy on the minus strand, and lcl|other), in/kbd4c_tn_n1.asn and in/kbd4c_tn_n2.asn by tblastn -query in/kbd4c_q.faa -db in/db/<name> -parse_deflines -outfmt 11 (the query saved as a location on its Seq-id). NCBI's scope finds the database's nucleotide entry for the query location sp|P0E1A2.1|, and each report reads that Bioseq: outfmt 0 shows the entry's title and length as the query's; the merge of the query-anchored formats (1 to 4) holds no protein and sets no widths, so every row shows nucleotides (the query's row the entry's first letters, each subject's row untranslated).
+kbd4c_tn_n1_0	-archive in/kbd4c_tn_n1.asn -outfmt 0
+kbd4c_tn_n1_1	-archive in/kbd4c_tn_n1.asn -outfmt 1
+kbd4c_tn_n1_2	-archive in/kbd4c_tn_n1.asn -outfmt 2
+kbd4c_tn_n1_3	-archive in/kbd4c_tn_n1.asn -outfmt 3
+kbd4c_tn_n1_4	-archive in/kbd4c_tn_n1.asn -outfmt 4
+kbd4c_tn_n2_0	-archive in/kbd4c_tn_n2.asn -outfmt 0
+kbd4c_tn_n2_1	-archive in/kbd4c_tn_n2.asn -outfmt 1
+kbd4c_tn_n2_2	-archive in/kbd4c_tn_n2.asn -outfmt 2
+kbd4c_tn_n2_3	-archive in/kbd4c_tn_n2.asn -outfmt 3
+kbd4c_tn_n2_4	-archive in/kbd4c_tn_n2.asn -outfmt 4

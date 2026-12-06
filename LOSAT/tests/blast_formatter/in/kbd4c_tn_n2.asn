@@ -1,0 +1,335 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 39,
+          strand unknown,
+          id swissprot {
+            name "E1A2_TEST",
+            accession "P0E1A2",
+            release "reviewed",
+            version 1
+          }
+        }
+      },
+      subject database "in/db/kbd4c_n2",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 4818
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 211
+          },
+          {
+            id str "blast_score",
+            value int 211
+          },
+          {
+            id str "e_value",
+            value real { 23092150054051, 10, -42 }
+          },
+          {
+            id str "bit_score",
+            value real { 858853427986055, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 40
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 40
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              swissprot {
+                name "E1A2_TEST",
+                accession "P0E1A2",
+                release "reviewed",
+                version 1
+              },
+              swissprot {
+                accession "P0E1A2",
+                release "reviewed",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 39,
+                strand unknown,
+                id swissprot {
+                  name "E1A2_TEST",
+                  accession "P0E1A2",
+                  release "reviewed",
+                  version 1
+                }
+              },
+              int {
+                from 30,
+                to 149,
+                strand plus,
+                id swissprot {
+                  accession "P0E1A2",
+                  release "reviewed",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 166
+          },
+          {
+            id str "blast_score",
+            value int 166
+          },
+          {
+            id str "e_value",
+            value real { 154360438218724, 10, -36 }
+          },
+          {
+            id str "bit_score",
+            value real { 685513618823246, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 31
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 31
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 78, 10, 0 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              swissprot {
+                name "E1A2_TEST",
+                accession "P0E1A2",
+                release "reviewed",
+                version 1
+              },
+              swissprot {
+                accession "P0E1A2",
+                release "reviewed",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 30,
+                strand unknown,
+                id swissprot {
+                  name "E1A2_TEST",
+                  accession "P0E1A2",
+                  release "reviewed",
+                  version 1
+                }
+              },
+              int {
+                from 177,
+                to 269,
+                strand minus,
+                id swissprot {
+                  accession "P0E1A2",
+                  release "reviewed",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 208
+          },
+          {
+            id str "blast_score",
+            value int 208
+          },
+          {
+            id str "e_value",
+            value real { 286574996590792, 10, -43 }
+          },
+          {
+            id str "bit_score",
+            value real { 847297440708535, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 40
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 40
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              swissprot {
+                name "E1A2_TEST",
+                accession "P0E1A2",
+                release "reviewed",
+                version 1
+              },
+              local str "other"
+            },
+            loc {
+              int {
+                from 0,
+                to 39,
+                strand unknown,
+                id swissprot {
+                  name "E1A2_TEST",
+                  accession "P0E1A2",
+                  release "reviewed",
+                  version 1
+                }
+              },
+              int {
+                from 60,
+                to 179,
+                strand plus,
+                id local str "other"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 323023089996218, 10, -15 },
+        k { 138409661875776, 10, -15 },
+        h { 427524054562414, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 4818",
+      "Effective search space used: 4818",
+      "Length adjustment: 7"
+    }
+  }
+}

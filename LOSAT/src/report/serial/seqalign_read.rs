@@ -13,7 +13,7 @@
 //! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
 //! [`Stop::Exception`]s with NCBI's texts.
 
-use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
+use crate::report::archive::read::{invalid_row, seq_align_id, std_seg_row_id, Stop};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::{Value, M};
@@ -313,29 +313,34 @@ impl<'a> ReadAlign<'a> {
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:320-357
     /// `GetSeq_id` of `row`: a piece's (the Seq-align of one Dense-diag or Std-seg that
     /// `PrepareBlastUngappedSeqalign` makes) from its ids, a Std-seg's else from its location of
-    /// the row (`seq_loc_id`, as `seq_align_id` reads a Seq-align of Std-segs).
+    /// the row (`std_seg_row_id`, as `seq_align_id` reads a Seq-align of Std-segs). A Dense-seg's
+    /// and Std-segs' Seq-align are read from the segments held (`seq_align_id`'s reads of those
+    /// variants, without reading the variant again); every other one, and a Dense-seg without
+    /// the row (its exception), through `seq_align_id`.
     pub(crate) fn seq_id(&self, row: usize) -> Result<&'a ParsedSeqId, Stop> {
         let Some(piece) = self.piece_value() else {
-            return seq_align_id(self.align_value(), row);
+            let segs = self.segs_view();
+            return match self.segs_variant {
+                SegsVariant::Denseg => match segs.field(member::dense_seg::IDS).item(row) {
+                    Some(id) => Ok(id.seq_id()),
+                    None => seq_align_id(self.align_value(), row),
+                },
+                SegsVariant::Std => segs
+                    .items()
+                    .find_map(|seg| std_seg_row_id(seg, row))
+                    .ok_or_else(invalid_row),
+                _ => seq_align_id(self.align_value(), row),
+            };
         };
-        let ids = match self.segs_variant {
-            SegsVariant::Dendiag => piece.get(member::dense_diag::IDS),
-            SegsVariant::Std => piece.get(member::std_seg::IDS),
+        let id = match self.segs_variant {
+            SegsVariant::Dendiag => piece
+                .get(member::dense_diag::IDS)
+                .and_then(|ids| ids.item(row))
+                .map(|id| id.seq_id()),
+            SegsVariant::Std => std_seg_row_id(piece, row),
             _ => None,
         };
-        if let Some(id) = ids.and_then(|ids| ids.item(row)) {
-            return Ok(id.seq_id());
-        }
-        if self.segs_variant == SegsVariant::Std {
-            if let Some(id) = piece
-                .field(member::std_seg::LOC)
-                .item(row)
-                .and_then(seq_loc_id)
-            {
-                return Ok(id);
-            }
-        }
-        Err(invalid_row())
+        id.ok_or_else(invalid_row)
     }
 
     /// The Seq-align's own score list (`GetScore()`, `None` where it has none): a piece's is its

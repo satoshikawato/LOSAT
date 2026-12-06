@@ -18,8 +18,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::archive::{
-    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error,
-    Output,
+    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign_len, psi_round,
+    stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
@@ -918,23 +918,35 @@ impl Document {
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
         let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
+        // The subject id of each Seq-align that the pruning keeps (`None`: `disc`) and whether it
+        // starts a new subject there (`prune_seqalign_len`).
+        let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         for (q, set) in sets.iter().enumerate() {
             if located {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
-            let pruned = prune_seqalign(&all, self.head.hitlist).map_err(stop_error)?;
+            subject_ids.clear();
+            let kept = prune_seqalign_len(&all, self.head.hitlist, |id, new_subject| {
+                subject_ids.push((id, new_subject));
+            })
+            .map_err(stop_error)?;
             let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
             let mut prev_id: Option<&ParsedSeqId> = None;
-            for align in pruned {
-                if align.variant() == "disc" {
+            for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
+                let Some(sid) = sid else {
                     return Err(refused("a discontinuous (disc) Seq-align"));
-                }
+                };
                 let query_id = align.seq_id(0).map_err(stop_error)?;
                 let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
-                let sid = align.seq_id(1).map_err(stop_error)?;
-                let same = prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes);
+                // Where the hit so far is the Seq-align before alone, the pruning compared the two
+                // ids already (`prev_id` is that Seq-align's subject id).
+                let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
+                    !new_subject
+                } else {
+                    prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes)
+                };
                 if same {
                     if let Some(group) = groups.last_mut() {
                         // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's

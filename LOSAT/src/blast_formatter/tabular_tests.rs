@@ -700,3 +700,44 @@ fn the_held_ids_are_those_of_the_two_passes() {
         assert_eq!(asked_one, asked_two, "form {kinds:?}");
     }
 }
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): a result whose Seq-id is its query's own
+// (the same reference) is answered by one walk over the index; its answer is the one of the same
+// bytes in another place (the keys read again). Over every form of six queries (two sharing an id,
+// two of ids that match, gb `AB000011` and `AB000011.1`, and others), each result its query's own
+// id, a copy of it, another query's id, or none.
+#[test]
+fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let queries: Vec<ParsedSeqId> = [
+        "lcl|a",
+        "lcl|a",
+        "gb|AB000011|",
+        "gb|AB000011.1|",
+        "lcl|b",
+        "dbj|AB000033.1|",
+    ]
+    .iter()
+    .map(|text| id(text))
+    .collect();
+    let copies = queries.clone();
+    let n = queries.len();
+    for form in 0..4usize.pow(n as u32) {
+        let kinds: Vec<usize> = (0..n).map(|q| form / 4usize.pow(q as u32) % 4).collect();
+        // The result of query `q`; its own id is the query's (`copy`: a copy of it).
+        let result = |q: usize, copy: bool| match kinds[q] {
+            0 if copy => Some(&copies[q]),
+            0 => Some(&queries[q]),
+            1 => Some(&copies[q]),
+            2 => Some(&queries[(q + 2) % n]),
+            _ => None,
+        };
+        let own = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, false))));
+        let copied = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, true))));
+        assert_eq!(own, copied, "form {kinds:?}");
+    }
+}

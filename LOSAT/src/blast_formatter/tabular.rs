@@ -51,9 +51,7 @@ use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
-use crate::report::serial::seqalign_read::{
-    iter_set, read_set, PairDenseg, ReadAlign, ReadStop,
-};
+use crate::report::serial::seqalign_read::{iter_set, read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular::{
     failed_database_subject, failed_record_title, row_stop_refusal, taxdb_warning_line_of,
     HeaderTarget, MapLengthLookup, SubjectLookup, TabularField, TabularKind, TabularNames,
@@ -443,7 +441,10 @@ fn refused(what: &str) -> anyhow::Error {
 /// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and
 /// NCBI BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the
 /// queries' match keys (`defline_set::match_keys`, which every pair that matches shares), sorted,
-/// so that each result compares the queries of its keys alone, the least first.
+/// so that each result compares the queries of its keys alone, the least first. A result whose
+/// Seq-id is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its
+/// query, the index's of the query: one walk over the index answers those, and only a result whose
+/// walk finds no query reads its keys again.
 pub(super) fn shown_of<'i>(
     ids: impl IntoIterator<Item = (Option<&'i ParsedSeqId>, Option<&'i ParsedSeqId>)>,
 ) -> Vec<Option<usize>> {
@@ -462,30 +463,47 @@ pub(super) fn shown_of<'i>(
     let matches = |s: usize, id: &ParsedSeqId| {
         query_ids[s].is_some_and(|other| compare(other, id) == Sic::Yes)
     };
-    result_ids
-        .iter()
-        .enumerate()
-        .map(|(q, id)| {
-            let Some(id) = id else {
-                return Some(q);
-            };
-            keys.clear();
-            match_keys(id, &mut keys);
-            if keys.is_empty() {
-                return (0..query_ids.len()).find(|&s| matches(s, id));
+    // The first query of each key's queries that matches a result (the least of them).
+    let first_match = |from: usize, key: u64, id: &ParsedSeqId| {
+        index[from..]
+            .iter()
+            .take_while(|&&(each, _)| each == key)
+            .map(|&(_, s)| s)
+            .find(|&s| matches(s, id))
+    };
+    let mut shown: Vec<Option<usize>> = vec![None; result_ids.len()];
+    let mut group = 0;
+    for (at, &(key, q)) in index.iter().enumerate() {
+        if index[group].0 != key {
+            group = at;
+        }
+        if let (Some(query_id), Some(id)) = (query_ids[q], result_ids[q]) {
+            if std::ptr::eq(query_id, id) {
+                if let Some(s) = first_match(group, key, id) {
+                    shown[q] = Some(shown[q].map_or(s, |least| least.min(s)));
+                }
             }
-            keys.iter()
-                .filter_map(|&key| {
-                    let from = index.partition_point(|&(each, _)| each < key);
-                    index[from..]
-                        .iter()
-                        .take_while(|&&(each, _)| each == key)
-                        .map(|&(_, s)| s)
-                        .find(|&s| matches(s, id))
-                })
-                .min()
-        })
-        .collect()
+        }
+    }
+    let mut answer = |q: usize, id: Option<&ParsedSeqId>| {
+        let Some(id) = id else {
+            return Some(q);
+        };
+        keys.clear();
+        match_keys(id, &mut keys);
+        if keys.is_empty() {
+            return (0..query_ids.len()).find(|&s| matches(s, id));
+        }
+        keys.iter()
+            .filter_map(|&key| first_match(index.partition_point(|&(each, _)| each < key), key, id))
+            .min()
+    };
+    for (q, &id) in result_ids.iter().enumerate() {
+        if shown[q].is_none() {
+            shown[q] = answer(q, id);
+        }
+    }
+    shown
 }
 
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,
@@ -1175,8 +1193,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             },
         };
         if keyed {
-            lookups.key_buf.clear();
-            let _ = write_found_key(id, &mut lookups.key_buf);
+            // `key_buf` still holds the key written above (only this method writes it).
             lookups.found.insert(FoundKey(lookups.key_buf.clone()), at);
             lookups.last_found = Some((id.clone(), at));
         }
@@ -3968,16 +3985,18 @@ fn prefetch_reads<'a>(
     let mut ids = Vec::with_capacity(sets.iter().map(|set| set.len()).sum());
     for set in sets {
         for align in iter_set(&alignments[set.clone()], false) {
-            let read = seq_align_id(align.align_value(), 1)
-                .map_err(ReadStop::Stop)
-                .and_then(|id| match align.variant() {
-                    "denseg" | "dendiag" => align.dense_seg(false).map(|_| id),
-                    "std" => align.std_range(1).map(|_| id),
-                    "disc" => Err(ReadStop::Unsupported(DISC_SEG)),
-                    _ => Err(ReadStop::Unsupported(
-                        "segments other than a Dense-seg, Dense-diags or Std-segs",
-                    )),
-                });
+            let read =
+                align
+                    .seq_id(1)
+                    .map_err(ReadStop::Stop)
+                    .and_then(|id| match align.variant() {
+                        "denseg" | "dendiag" => align.dense_seg(false).map(|_| id),
+                        "std" => align.std_range(1).map(|_| id),
+                        "disc" => Err(ReadStop::Unsupported(DISC_SEG)),
+                        _ => Err(ReadStop::Unsupported(
+                            "segments other than a Dense-seg, Dense-diags or Std-segs",
+                        )),
+                    });
             // A form LOSAT does not read is refused in the formats of the run (`format`).
             let read = read.map_err(|stop| match stop {
                 ReadStop::Unsupported(what) => End::Refusal(refused_in(format, what)),

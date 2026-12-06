@@ -476,3 +476,110 @@ fn next_request_matches_each_object_for_archive_databases() {
     assert!(summarize_req(&null_results).is_empty());
     assert!(summarize_req(&null_messages).is_empty());
 }
+
+/// A Seq-align for `PruneSeqalign`: its subject id, `None` for a `disc` one.
+#[derive(Clone, Copy)]
+struct PrunedId<'a>(Option<&'a ParsedSeqId>);
+
+impl<'a> Pruned<'a> for PrunedId<'a> {
+    fn disc(self) -> bool {
+        self.0.is_none()
+    }
+
+    fn subject_id(self) -> Result<&'a ParsedSeqId, Stop> {
+        Ok(self.0.expect("not disc"))
+    }
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): `prune_seqalign_len` keeps the first
+// Seq-aligns that `PruneSeqalign` keeps (the Vec of `prune_seqalign` before it, written out here)
+// and hands each kept Seq-align's subject id with whether it starts a new subject: for two
+// Seq-aligns in a row that are not `disc`, that their ids do not match (`compare`), which the
+// XML, XML2 and JSON reports reuse where a hit holds the Seq-align before alone.
+#[test]
+fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let old = |set: &[PrunedId<'_>], number: u32| -> usize {
+        let mut kept = 0;
+        let mut previous: Option<&ParsedSeqId> = None;
+        let mut count: u32 = 0;
+        for &align in set {
+            match align.0 {
+                None => count = count.wrapping_add(1),
+                Some(subject) => {
+                    if previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes) {
+                        count = count.wrapping_add(1);
+                    }
+                    if count > number {
+                        break;
+                    }
+                    previous = Some(subject);
+                }
+            }
+            kept += 1;
+        }
+        kept
+    };
+    // Equal bytes, an id that matches another's bytes (`AB000011` and `AB000011.1`), other ids,
+    // and `disc` Seq-aligns among them.
+    let ids = [
+        id("lcl|a"),
+        id("lcl|a"),
+        id("gb|AB000011|"),
+        id("gb|AB000011.1|"),
+        id("lcl|b"),
+        id("lcl|a"),
+    ];
+    let sets: Vec<Vec<PrunedId<'_>>> = vec![
+        ids.iter().map(|each| PrunedId(Some(each))).collect(),
+        vec![
+            PrunedId(Some(&ids[0])),
+            PrunedId(None),
+            PrunedId(Some(&ids[1])),
+            PrunedId(Some(&ids[2])),
+            PrunedId(None),
+            PrunedId(None),
+            PrunedId(Some(&ids[3])),
+            PrunedId(Some(&ids[4])),
+        ],
+        vec![PrunedId(None), PrunedId(Some(&ids[5]))],
+        Vec::new(),
+    ];
+    for (n, set) in sets.iter().enumerate() {
+        for number in [0, 1, 2, 3, 4, 100, u32::MAX] {
+            let mut handed = Vec::new();
+            let kept = prune_seqalign_len(set, number, |id, new_subject| {
+                handed.push((id, new_subject));
+            })
+            .unwrap();
+            assert_eq!(kept, old(set, number), "set {n}, number {number}");
+            assert_eq!(
+                prune_seqalign(set, number).unwrap().len(),
+                kept,
+                "set {n}, number {number}"
+            );
+            assert_eq!(handed.len(), kept);
+            for (at, &(id, new_subject)) in handed.iter().enumerate() {
+                assert_eq!(
+                    id.map(|id| id as *const _),
+                    set[at].0.map(|id| id as *const _)
+                );
+                match (at.checked_sub(1).map(|before| set[before].0), id) {
+                    (Some(Some(before)), Some(id)) => {
+                        assert_eq!(
+                            new_subject,
+                            compare(id, before) != Sic::Yes,
+                            "set {n} at {at}"
+                        )
+                    }
+                    (None, _) | (_, None) => assert!(new_subject, "set {n} at {at}"),
+                    (Some(None), Some(_)) => {}
+                }
+            }
+        }
+    }
+}

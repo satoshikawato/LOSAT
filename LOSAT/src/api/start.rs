@@ -156,6 +156,10 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
+    /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
+    /// not keep the target (`log`).
+    start_log_failed: bool,
 }
 
 impl CallStart {
@@ -190,6 +194,7 @@ impl CallStart {
             .settings
             .map_err(|reason| Error::Search(reason.into()))?;
         Ok(CallStart {
+            start_log_failed: started.target.write_failed(),
             settings,
             log: run_messages_follow_log(program)
                 .then_some(started.target)
@@ -236,13 +241,21 @@ impl CallStart {
     /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
     /// the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
-        RunLog(self.log.take())
+        RunLog {
+            target: self.log.take(),
+            start_failed: self.start_log_failed,
+        }
     }
 }
 
 /// The `-logfile` target of a run whose messages go there (`CallStart::take_log`: tblastx's), or
-/// none.
-pub(super) struct RunLog(Option<DiagTarget>);
+/// none, and how the run's posts to the file of `-logfile` ended (`RunLog::end`).
+pub(super) struct RunLog {
+    target: Option<DiagTarget>,
+    /// Whether a post of the start to the file of `-logfile` failed, where the run does not keep
+    /// the target (`CallStart::start_log_failed`).
+    start_failed: bool,
+}
 
 impl RunLog {
     /// The writer of one search's messages. With `to_log` they go where the run's messages go
@@ -266,7 +279,7 @@ impl RunLog {
     /// Where the messages of a sink with `to_log` end up (`RunSink::write`): the target's place
     /// (`DiagTarget::place`), or the caller's diagnostics without a target.
     pub(super) fn place(&self) -> TextPlace {
-        self.0
+        self.target
             .as_ref()
             .map_or(TextPlace::StandardError, DiagTarget::place)
     }
@@ -277,7 +290,7 @@ impl RunLog {
     /// (`cerr`, the ranges of `messages` that hold them, in order), which go to the call's
     /// diagnostics whatever the target, as `RunSink` sends them.
     pub(super) fn route(&mut self, messages: Vec<u8>, cerr: &[std::ops::Range<usize>]) -> Vec<u8> {
-        match &mut self.0 {
+        match &mut self.target {
             Some(target) => {
                 let mut rest = Vec::new();
                 let mut at = 0;
@@ -311,8 +324,37 @@ impl RunLog {
     /// Writes `text`, the message of a `NativeError` of the run, to the `-logfile` file (on disk or
     /// in memory), when the run's messages go there (`RunLog::post`).
     fn post_text(&mut self, text: &[u8]) {
-        if let Some(target) = &mut self.0 {
+        if let Some(target) = &mut self.target {
             target.write_to_file(text);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+    // `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+    /// The end of a run that ended without an error, after its posts to the file of `-logfile`:
+    /// where one failed (`DiagTarget::write_failed`, the start's too), LOSAT's error of a failed
+    /// write (`cli::NativeError::write_failure`: "BLAST failed to write output", exit status 6 on
+    /// the command line, `cli::main_entry`), where NCBI's run ends with exit status 0: a failed
+    /// run never ends without an error (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T
+    /// item W2i). A run that ends with an error keeps it.
+    pub(super) fn end(&self) -> Result<(), Error> {
+        if self.start_failed || self.target.as_ref().is_some_and(DiagTarget::write_failed) {
+            return Err(Error::search(
+                &crate::cli::NativeError::write_failure().into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl RunLog {
+    /// The log of a run whose start's post to the file of `-logfile` failed (`start_failed`; a
+    /// malformed `.ncbirc`'s post to `/dev/full`), for the tests of the batches' end.
+    pub(super) fn start_failed_for_tests() -> RunLog {
+        RunLog {
+            target: None,
+            start_failed: true,
         }
     }
 }
@@ -346,7 +388,7 @@ impl Write for RunSink<'_> {
     /// line writes it on the terminal's standard error, not in the file of `-logfile`
     /// (`ostream::terminal_cerr`).
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match (&mut self.log.0, self.to_log) {
+        match (&mut self.log.target, self.to_log) {
             (Some(target), true) if !crate::report::ostream::writing_cerr() => {
                 target.write_text(buf, &mut *self.diagnostics);
                 Ok(buf.len())
@@ -486,9 +528,14 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
             .err()
             .map(|error| error.to_string()),
     };
-    let (log, target) = match follows {
-        true => (RunLog(Some(opened.target)), None),
-        false => (RunLog(None), Some(opened.target)),
+    let start_failed = opened.target.write_failed();
+    let (target, other) = match follows {
+        true => (Some(opened.target), None),
+        false => (None, Some(opened.target)),
+    };
+    let log = RunLog {
+        target,
+        start_failed,
     };
     Ok(CallerStart {
         ended,
@@ -496,7 +543,7 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
         dry_run: matches!(preparse(words), Preparsed::Words { dryrun: true, .. }),
         version,
         log,
-        target,
+        target: other,
     })
 }
 
@@ -550,10 +597,17 @@ impl CallerStart {
     /// The run's `-logfile` target, where the posts of an argument error go
     /// (`web_adapter::try_parse_cli`), as the command line's go to its own: `cerr` without one.
     pub(crate) fn target(&self) -> &DiagTarget {
-        match (&self.log.0, &self.target) {
+        match (&self.log.target, &self.target) {
             (Some(target), _) | (None, Some(target)) => target,
             (None, None) => &DiagTarget::Stderr,
         }
+    }
+
+    /// The end of a run that ended without an error, after its posts to the file of `-logfile`
+    /// (`RunLog::end`): where one failed, LOSAT's error of a failed write, as the command line's
+    /// (line RG-T item W2i).
+    pub fn log_end(&self) -> Result<(), String> {
+        self.log.end().map_err(|error| error.to_string())
     }
 
     /// Closes the file of `-logfile` at the end of the run, after its last message: an opening of

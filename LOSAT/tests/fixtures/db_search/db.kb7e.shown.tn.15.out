@@ -1,0 +1,141 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/tslice"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "AB000001.1",
+          "query_title": "q one",
+          "query_len": 30,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "m_plus MelaMJNV 36001-44000 with ambiguity codes and an N block"
+                }
+              ],
+              "len": 8000,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 58.5362,
+                  "score": 140,
+                  "evalue": 1.01536e-15,
+                  "identity": 28,
+                  "positive": 30,
+                  "query_from": 1,
+                  "query_to": 30,
+                  "hit_from": 933,
+                  "hit_to": 1022,
+                  "hit_frame": 3,
+                  "align_len": 30,
+                  "gaps": 0,
+                  "qseq": "MASLGLLSTLRGILQGKRNADIENLISKLH",
+                  "hseq": "MASLGLLSTLRGILQGKRNADIENIMSKLH",
+                  "midline": "MASLGLLSTLRGILQGKRNADIEN++SKLH"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 5,
+            "db_len": 33385,
+            "hsp_len": 5,
+            "eff_space": 277575,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/tslice"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "AB000001.1",
+          "query_title": "q one",
+          "query_len": 30,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "m_plus MelaMJNV 36001-44000 with ambiguity codes and an N block"
+                }
+              ],
+              "len": 8000,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 58.5362,
+                  "score": 140,
+                  "evalue": 1.01536e-15,
+                  "identity": 28,
+                  "positive": 30,
+                  "query_from": 1,
+                  "query_to": 30,
+                  "hit_from": 933,
+                  "hit_to": 1022,
+                  "hit_frame": 3,
+                  "align_len": 30,
+                  "gaps": 0,
+                  "qseq": "MASLGLLSTLRGILQGKRNADIENLISKLH",
+                  "hseq": "MASLGLLSTLRGILQGKRNADIENIMSKLH",
+                  "midline": "MASLGLLSTLRGILQGKRNADIEN++SKLH"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 5,
+            "db_len": 33385,
+            "hsp_len": 5,
+            "eff_space": 277575,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

@@ -2124,23 +2124,30 @@ fn a_held_report_made_before_the_prefetch_loads_its_hits_before_it() {
 }
 
 // PS15b-5 (rows `k5.*.q21.it0.*.pd.e1`): deltablast's batch [q2, q1], whose round 1 NCBI prefetches
-// in one pass of the batch's results in the Seq-ids' order. q2's result is B (`gb|BB000001.1|`,
-// which holds A's id on its second line), q1's A (`gb|AA000001.1|`): A's id comes first, finds A
-// and stays in the batch's scope, and q1's report (made after q2's prefetch in that scope) writes
+// in one pass of the batch's results in `CSeq_id_Handle`'s order. q2's result is B (`gb|BB000003.1|`,
+// which holds A's id on its second line), q1's A (`gb|AA000001.1|`): A's id comes first (its
+// packed number 1 before B's 3, as `ref|NP_100001.1|` before `ref|NP_300001.1|` in the rows), finds
+// A and stays in the batch's scope, and q1's report (made after q2's prefetch in that scope) writes
 // A. The first call's walk takes the later call's subjects (`CallReads::batch_pass`) into its
-// prefetch, and its note gives the later call A; without them the note held B for A's id.
+// prefetch, and its note gives the later call A; without them the note held B for A's id. Where
+// the two ids have one packed number (`gb|BB000001.1|`), NCBI orders them by their infos'
+// addresses, which LOSAT does not know (`ScopeWalk::bulk_ties`): the later call's load is not
+// written as A's.
 #[test]
 fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
     let a = sequence(vec![gb("AA000001", 1)], 0);
-    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
-        .in_database(DbSequence::of_unrestricted(1));
+    let holder = |own: &str| {
+        lines(vec![vec![gb(own, 1)], vec![gb("AA000001", 1)]])
+            .in_database(DbSequence::of_unrestricted(1))
+    };
     let read = ReportRead {
         one_by_one: false,
         batch: Some(0),
         prefetch_fails: false,
     };
     let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
-    let later_load = |pass: bool| {
+    let later_load = |pass: bool, own: &str| {
+        let b = holder(own);
         let record: SharedRecord =
             std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
         record.write().unwrap().set_keeps_scope(Some(false));
@@ -2184,8 +2191,9 @@ fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
         );
         later.load(0)
     };
-    assert_eq!(later_load(true), HitLoad::Loaded);
-    assert_ne!(later_load(false), HitLoad::Loaded);
+    assert_eq!(later_load(true, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(false, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(true, "BB000001"), HitLoad::Loaded);
 }
 
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw

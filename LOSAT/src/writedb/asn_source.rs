@@ -546,7 +546,7 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
 }
 
 /// Whether one `Bioseq` value can query [`TseFeatureIndex`] (`entry_needs_feature_index`).
-fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
+pub(crate) fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
     let Some(inst) = bio.member(member::bioseq::INST.index()) else {
         return true;
     };

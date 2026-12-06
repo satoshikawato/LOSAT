@@ -117,7 +117,18 @@ impl SubjectNames {
     /// generated definition line), or where `GenerateDefline` throws the catch's
     /// (`SubjectNames::of_unknown` of `lcl|Subject_N`). `protein`: the record is a protein.
     pub fn of_record(id: &[u8], title: &[u8], protein: bool) -> Result<Self, Refusal> {
-        let Some((xml_id, title)) = names::xml_subject_names(id, title, protein)? else {
+        Self::of_generated(
+            id,
+            crate::report::defline::generate_defline(title, protein, false),
+        )
+    }
+
+    /// `of_record` of a record `id` whose Bioseq's `GenerateDefline` (no flags) gave `defline`.
+    fn of_generated(
+        id: &[u8],
+        defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+    ) -> Result<Self, Refusal> {
+        let Some((xml_id, title)) = names::xml_subject_names_of(id, defline)? else {
             return Ok(Self::of_unknown(names::fasta_id(id, None)));
         };
         Ok(SubjectNames {
@@ -235,10 +246,29 @@ impl SubjectNames {
         title: &[u8],
         protein: bool,
     ) -> Result<Self, Refusal> {
+        Self::of_bioseq(ids, title, None, protein)
+    }
+
+    /// `of_believed` of a Bioseq of a blast_formatter request with the ids `ids`, its title
+    /// descriptor's text `title` and the titles that NCBI generates of the whole Bioseq (`titles`;
+    /// `None` for a record, whose titles are its title's).
+    pub fn of_bioseq(
+        ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
+        title: &[u8],
+        titles: Option<&Arc<crate::report::defline::BioseqTitles>>,
+        protein: bool,
+    ) -> Result<Self, Refusal> {
         if ids.subject_local() {
-            return Self::of_record(ids.bare_id().as_bytes(), title, protein);
+            let defline = match titles {
+                Some(titles) => titles.get(false),
+                None => crate::report::defline::generate_defline(title, protein, false),
+            };
+            return Self::of_generated(ids.bare_id().as_bytes(), defline);
         }
-        let subject = ParsedSubject::of_record(ids, title);
+        let mut subject = ParsedSubject::of_record(ids, title);
+        if let Some(titles) = titles {
+            subject = subject.with_bioseq_titles(Arc::clone(titles));
+        }
         let (id, accession) = subject.record_xml_ids();
         let Ok(title) = subject.bioseq_title(protein, false) else {
             return Ok(Self::of_unknown(names::fasta_id(b"", Some(ids))));

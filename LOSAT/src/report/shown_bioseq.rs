@@ -136,7 +136,7 @@ impl FoundBioseq {
             length: record.length,
             tax_deflines: vec![crate::report::tax_report::TaxDefline::of_record(
                 id,
-                record.title,
+                crate::report::defline::generate_defline(record.title, protein, false),
                 protein,
             )],
             letters: bioseq_letters(record.letters),

@@ -101,6 +101,10 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// The titles that NCBI generates of a Bioseq of the request from the whole Bioseq (its own
+    /// descriptors: `with_bioseq_titles`); `None` for a database sequence and a record from
+    /// FASTA, whose titles `bioseq_title` makes of the line's title.
+    titles: Option<std::sync::Arc<crate::report::defline::BioseqTitles>>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4704,6 +4708,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
         })
     }
 
@@ -4748,6 +4753,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
         })
     }
 
@@ -4821,6 +4827,16 @@ impl ParsedSubject {
         self.set.utf8
     }
 
+    /// This record of a Bioseq of a request (`of_record`) with the titles that NCBI generates of
+    /// the whole Bioseq (`titles`), which `bioseq_title` gives.
+    pub fn with_bioseq_titles(
+        mut self,
+        titles: std::sync::Arc<crate::report::defline::BioseqTitles>,
+    ) -> Self {
+        self.titles = Some(titles);
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:458-466
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:257-264
     /// The `-subject` record with the ids `ids` and the FASTA title `title` under
@@ -4858,6 +4874,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
         }
     }
 
@@ -6035,6 +6052,9 @@ impl ParsedSubject {
         protein: bool,
         leave_prefix_suffix: bool,
     ) -> Result<Defline, UnknownEncoding> {
+        if let Some(titles) = &self.titles {
+            return titles.get(leave_prefix_suffix);
+        }
         let title = self.target().title.as_deref().unwrap_or_default();
         generate_bioseq_defline(title, protein, leave_prefix_suffix, &self.bioseq_facts())
     }

@@ -46,6 +46,7 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -2455,6 +2456,9 @@ pub(super) struct BioseqRecords {
     length_of: Box<dyn Fn(usize) -> usize>,
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
+    /// The titles that NCBI's formatters generate of each Bioseq (`bioseq_titles`), by subject
+    /// index (`None` for a database subject).
+    pub(super) titles: Vec<Option<Arc<BioseqTitles>>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
@@ -2494,6 +2498,36 @@ fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
     !matches!(bioseq.molecule(), 1 | 2 | 4)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:925-926
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+/// The titles that NCBI's formatters make of the Bioseq `bioseq` of the request (a `-subject` or
+/// query Bioseq, which the scope holds alone): `GenerateDefline` of the whole Bioseq, its Seq-ids,
+/// its own descriptors (a BioSource's names among them) and its `inst`. `Err` with LOSAT's reason
+/// where LOSAT does not make them, after "a Bioseq": one with annotations whose features its
+/// title may read (NCBI's object manager indexes them), or one with a descriptor stated as NULL.
+pub(crate) fn bioseq_titles(bioseq: Bioseq<'_>) -> std::result::Result<BioseqTitles, &'static str> {
+    use crate::report::serial::asn_types::Value;
+    let value = bioseq.value().value;
+    let annotated = value
+        .member(member::bioseq::ANNOT.index())
+        .is_some_and(|annot| !matches!(annot, Value::List(items) if items.is_empty()));
+    if annotated && crate::writedb::asn_source::bioseq_needs_feature_index(value, false) {
+        return Err("with annotations whose features its title may read");
+    }
+    let descr = match value.member(member::bioseq::DESCR.index()) {
+        Some(Value::List(items)) => items.as_slice(),
+        _ => &[],
+    };
+    let inst = bioseq.value().field(member::bioseq::INST).value;
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    let length = u64::try_from(bioseq.length().unwrap_or(0)).unwrap_or(0);
+    let shape = crate::writedb::asn_defline::BioseqShape::of_inst(inst, length);
+    crate::writedb::asn_defline::generate_lone_bioseq_titles(&ids, descr, inst, shape)
+        .map_err(|()| "with a descriptor stated as NULL")
+}
+
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
 /// whose taxid `sequence::GetTaxId` reads.
 fn taxon_descriptor(descr: Option<V<'_>>) -> bool {
@@ -2511,16 +2545,19 @@ impl BioseqRecords {
     /// formatter's `-parse_deflines` is `believe` and that searched a database (`database`) or
     /// `-subject` sequences. The local id of a subject id is kept where `s_ReplaceLocalId`'s flag
     /// (`m_ParseSubjectDefline` unset) is set: always for a database object, with `-parse_deflines`
-    /// for a `-subject` object (bl2seq's). Where the rows print the taxonomy (`taxonomy`), a
-    /// Bioseq with a BioSource or an Org-ref of its own is refused: NCBI shows its taxid
-    /// (`x_SetTaxInfo`'s `GetTaxId`), which LOSAT does not read. Those of the sets around a query
-    /// Bioseq are not read: NCBI's scope holds each query Bioseq alone (`Queries::bioseqs`).
+    /// for a `-subject` object (bl2seq's). Where the rows read the subject Bioseq's taxid
+    /// (`reads_taxid`: the tabular rows' taxonomy columns, `x_SetTaxInfo`'s `GetTaxId`), a
+    /// Bioseq with a BioSource or an Org-ref of its own is refused: NCBI shows that taxid, which
+    /// LOSAT does not read (the organism report reads a taxid only from a Blast-def-line,
+    /// taxFormat.cpp:959-964). Those of the sets around a query Bioseq are not read: NCBI's scope
+    /// holds each query Bioseq alone (`Queries::bioseqs`). Each Bioseq's titles are
+    /// `bioseq_titles`.
     pub(super) fn of(
         sources: &[SubjectSource],
         scope: &ScopeBioseqs<'_, '_>,
         believe: bool,
         database: bool,
-        taxonomy: bool,
+        reads_taxid: bool,
         formats: FormatsName,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
@@ -2532,6 +2569,7 @@ impl BioseqRecords {
             records: Vec::new(),
             length_of: Box::new(|_| 0),
             protein: Vec::new(),
+            titles: Vec::new(),
         };
         for source in sources {
             let (bioseq, parse_local) = match *source {
@@ -2544,6 +2582,7 @@ impl BioseqRecords {
                         .push(FastaRecord::new(String::new(), b"", b""));
                     records.lengths.push(0);
                     records.protein.push(false);
+                    records.titles.push(None);
                     continue;
                 }
                 SubjectSource::Bioseq(at) => (scope.subjects[at], believe),
@@ -2552,7 +2591,7 @@ impl BioseqRecords {
                     database || believe,
                 ),
             };
-            if taxonomy && taxon_descriptor(bioseq.value().get(member::bioseq::DESCR)) {
+            if reads_taxid && taxon_descriptor(bioseq.value().get(member::bioseq::DESCR)) {
                 return Err(refused(
                     "a subject Bioseq with a BioSource or an Org-ref, \
                      whose taxid NCBI BLAST+ shows",
@@ -2560,6 +2599,9 @@ impl BioseqRecords {
             }
             let protein = bioseq_protein(bioseq);
             records.protein.push(protein);
+            let titles = bioseq_titles(bioseq)
+                .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
+            let titles = Arc::new(titles);
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let locals = ids
@@ -2582,13 +2624,18 @@ impl BioseqRecords {
                     // parsed unless `-parse_deflines`), for the `sall` ids where
                     // `m_ParseLocalIds` (`-parse_deflines`): with the option the record shows its
                     // local id as a record of `-parse_deflines` does (`believing`).
-                    let id = if parse_local {
-                        crate::report::defline::listed_subject_id(text.as_bytes(), title, protein)
-                    } else {
-                        crate::report::defline::tabular_subject_id(text.as_bytes(), title, protein)
-                    }
-                    .ok()
-                    .map(Arc::from);
+                    // The token of a local id is the first word of the title descriptor
+                    // (tabular.cpp:486); a `Subject_` id's is the generated title's
+                    // (`listed_subject_id`).
+                    let replaced = crate::report::defline::replaced_local_text(
+                        text.as_bytes(),
+                        title,
+                        parse_local,
+                    );
+                    let id =
+                        crate::report::defline::listed_subject_id(replaced, || titles.get(false))
+                            .ok()
+                            .map(Arc::from);
                     records.parsed.push(None);
                     records.ids.push(id);
                     let record = FastaRecord::new(text, title, b"");
@@ -2616,15 +2663,17 @@ impl BioseqRecords {
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
                     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-                    records
-                        .parsed
-                        .push(Some(Arc::new(ParsedSubject::of_record(&believed, title))));
+                    records.parsed.push(Some(Arc::new(
+                        ParsedSubject::of_record(&believed, title)
+                            .with_bioseq_titles(Arc::clone(&titles)),
+                    )));
                     records.ids.push(None);
                     records
                         .records
                         .push(FastaRecord::new(String::new(), title, b""));
                 }
             }
+            records.titles.push(Some(titles));
             records.lengths.push(length);
         }
         let lengths = records.lengths.clone();

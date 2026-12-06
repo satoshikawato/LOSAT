@@ -59,7 +59,6 @@ use crate::report::blast_xml::{
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
-use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{Denseg, SeqKey};
@@ -436,14 +435,14 @@ fn seq_id_string(bioseq: Bioseq<'_>) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Query ID and generated title for XML5 / XML2 (`GenerateDefline` + `GetSeqIdString`).
+/// Query ID and generated title for XML5 / XML2 (`GenerateDefline` of the whole query Bioseq,
+/// `tabular::bioseq_titles`, + `GetSeqIdString`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
-fn xml_query_identity(bioseq: Bioseq<'_>, protein: bool) -> Result<(Vec<u8>, Vec<u8>)> {
-    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    let title_raw = bioseq.title().unwrap_or_default();
-    let facts = bioseq_facts(&ids);
-    match generate_bioseq_defline(title_raw, protein, false, &facts) {
+fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
+    let titles = super::tabular::bioseq_titles(bioseq)
+        .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
+    match titles.get(false) {
         Ok(defline) => {
             if defline.reads_past_end {
                 return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
@@ -853,11 +852,10 @@ impl Document {
         }
 
         // Prepare query identities (and save stale queries for any following Error object, D3).
-        let query_protein = !self.head.nucleotide;
         let mut stale = Vec::with_capacity(queries.len());
         for query in &queries {
             let bioseq = query_bioseq(query);
-            let (id, title) = xml_query_identity(bioseq, query_protein)?;
+            let (id, title) = xml_query_identity(bioseq)?;
             let mut fasta_id = Vec::new();
             if let Some(best) = bioseq.best_id() {
                 crate::seqid::label::fasta(best, &mut fasta_id);
@@ -1497,7 +1495,9 @@ fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNam
     let title = bioseq.title().unwrap_or_default();
     let len = bioseq.length().unwrap_or(0) as i32;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-    let mut names = SubjectNames::of_believed(&believed, title, protein)
+    let titles = super::tabular::bioseq_titles(bioseq)
+        .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
+    let mut names = SubjectNames::of_bioseq(&believed, title, Some(&Arc::new(titles)), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`
     // archive) emits its own `HitDescr` with no `<accession>` when its best id is local.

@@ -310,13 +310,14 @@ pub(super) fn print_object(
     }
 
     // The subjects as the report shows them, checked as the search programs check the subjects
-    // that their organism reports show.
+    // that their organism reports show. The rows read no Bioseq's own taxid (a taxid comes from a
+    // Blast-def-line alone, taxFormat.cpp:959-964).
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
         inputs.believe,
         db.is_some(),
-        true,
+        false,
         inputs.formats(),
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
@@ -383,9 +384,10 @@ pub(super) fn print_object(
                 },
             }
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Record {
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
             local_id: records.records[s].local_id.as_bytes(),
             title: &records.records[s].title,
+            titles: records.titles[s].as_deref().expect("a Bioseq's titles"),
         },
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned

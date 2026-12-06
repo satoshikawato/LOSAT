@@ -9254,7 +9254,7 @@ pub(crate) fn generate_asn_bioseq_title(
     }
 }
 
-/// What `generate_asn_bioseq_title` and `generate_lone_bioseq_title` read of a Bioseq's `inst`:
+/// What `generate_asn_bioseq_title` and `generate_lone_bioseq_titles` read of a Bioseq's `inst`:
 /// its molecule (`is_aa`, `is_na`), `repr` and length.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BioseqShape {
@@ -9367,23 +9367,27 @@ fn asn_defline_input<'a>(
 
 /// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds alone (no sets, so no
 /// ancestor descriptors) and whose titles read no feature (`generate_asn_bioseq_title` without
-/// a feature index), with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`): the
-/// formatters' title of a Bioseq of a request (`report::defline::BioseqTitles`). The accession
-/// guide's warnings are not written, as the formatters' other titles write none
-/// (`report::defline::bioseq_facts`). `Err(())` where a descriptor is stated as NULL.
+/// a feature index): the formatters' titles of a Bioseq of a request, with the flags 0 and
+/// `fLeavePrefixSuffix` (`report::defline::BioseqTitles`). The accession guide's warnings are
+/// not written, as the formatters' other titles write none (`report::defline::bioseq_facts`).
+/// `Err(())` where a descriptor is stated as NULL.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn generate_lone_bioseq_title(
+pub(crate) fn generate_lone_bioseq_titles(
     ids: &[ParsedSeqId],
     bio_descr: &[Value],
     inst: &Value,
     shape: BioseqShape,
-    leave_prefix_suffix: bool,
-) -> Result<Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>, ()> {
+) -> Result<crate::report::defline::BioseqTitles, ()> {
     let mut posts = Vec::new();
     let mut inp = asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts)?;
-    inp.leave_prefix_suffix = leave_prefix_suffix;
-    Ok(generate_defline_core(&inp, None))
+    let heading = generate_defline_core(&inp, None);
+    inp.leave_prefix_suffix = true;
+    let description = generate_defline_core(&inp, None);
+    Ok(crate::report::defline::BioseqTitles::new(
+        heading,
+        description,
+    ))
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

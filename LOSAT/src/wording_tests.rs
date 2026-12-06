@@ -1351,9 +1351,15 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     ));
     rendered.push((
         "blast_formatter::pairwise::check_bioseq_record_title",
-        check_bioseq_record_title(punct, true)
-            .unwrap_err()
-            .to_string(),
+        check_bioseq_record_title(
+            &crate::report::defline::BioseqTitles::new(
+                crate::report::defline::generate_defline(punct, true, false),
+                crate::report::defline::generate_defline(punct, true, true),
+            ),
+            true,
+        )
+        .unwrap_err()
+        .to_string(),
     ));
     let descr = [Value::Choice(
         u16::try_from(member::seqdesc::TITLE.index()).unwrap(),

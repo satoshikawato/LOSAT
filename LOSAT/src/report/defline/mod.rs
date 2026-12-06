@@ -60,6 +60,50 @@ pub struct Defline {
     pub reads_past_end: bool,
 }
 
+/// `CDeflineGenerator::GenerateDefline` of a whole Bioseq of a request (an archive's `-subject`
+/// or query Bioseq: its Seq-ids, its own descriptors and its `inst`;
+/// `writedb::asn_defline::generate_lone_bioseq_title`), for the alignment heading (flags 0) and
+/// for the description table (`fLeavePrefixSuffix`). A record from FASTA is such a Bioseq with a
+/// title descriptor alone, whose titles `generate_defline` makes.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BioseqTitles {
+    heading: Result<Defline, UnknownEncoding>,
+    description: Result<Defline, UnknownEncoding>,
+}
+
+impl BioseqTitles {
+    /// The titles made with the flags 0 (`heading`) and `fLeavePrefixSuffix` (`description`).
+    pub fn new(
+        heading: Result<Defline, UnknownEncoding>,
+        description: Result<Defline, UnknownEncoding>,
+    ) -> Self {
+        BioseqTitles {
+            heading,
+            description,
+        }
+    }
+
+    /// The title for the alignment heading (`leave_prefix_suffix` false) or for the description
+    /// table (true), as `generate_defline` gives a record's.
+    pub fn get(&self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
+        if leave_prefix_suffix {
+            self.description.clone()
+        } else {
+            self.heading.clone()
+        }
+    }
+
+    /// Whether NCBI's `x_CleanAndCompress` reads past the end of either title (`Defline`).
+    pub fn reads_past_end(&self) -> bool {
+        [&self.heading, &self.description]
+            .into_iter()
+            .any(|title| title.as_ref().is_ok_and(|defline| defline.reads_past_end))
+    }
+}
+
 /// `CDeflineGenerator::GenerateDefline` of a record from FASTA with the title `title`: for the
 /// alignment heading (`leave_prefix_suffix` false, flags 0) or for the description table (true,
 /// `fLeavePrefixSuffix`), of a protein or a nucleotide record.
@@ -632,7 +676,9 @@ pub fn tabular_subject_id(
     title: &[u8],
     protein: bool,
 ) -> Result<Vec<u8>, UnknownEncoding> {
-    listed_subject_id(replaced_local_text(local_id, title, false), title, protein)
+    listed_subject_id(replaced_local_text(local_id, title, false), || {
+        generate_defline(title, protein, false)
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
@@ -650,16 +696,15 @@ pub fn replaced_local_text<'a>(local_id: &'a [u8], title: &'a [u8], keep: bool) 
 
 /// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
 /// `replaced` (`tabular_subject_id`; blast_formatter's `-parse_deflines` keeps the local ID's
-/// text), its title `title`: `GetSeqIdList`'s first word of the title that `GenerateDefline`
-/// makes where `replaced` names a local `Subject_` ID, else `replaced`.
+/// text): `GetSeqIdList`'s first word of the title that `GenerateDefline` makes of the subject
+/// Bioseq (`generated`, flags 0) where `replaced` names a local `Subject_` ID, else `replaced`.
 #[inline]
 pub fn listed_subject_id(
     replaced: &[u8],
-    title: &[u8],
-    protein: bool,
+    generated: impl FnOnce() -> Result<Defline, UnknownEncoding>,
 ) -> Result<Vec<u8>, UnknownEncoding> {
     if replaced.starts_with(b"Subject_") || contains_bytes(replaced, b"lcl|Subject_") {
-        let defline = generate_defline(title, protein, false)?.text;
+        let defline = generated()?.text;
         let token = first_word(&defline);
         if !token.is_empty() {
             return Ok(token.to_vec());

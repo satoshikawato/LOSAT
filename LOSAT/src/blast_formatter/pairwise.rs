@@ -138,15 +138,14 @@ fn refused(what: &str) -> anyhow::Error {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-/// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
-/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
-pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
-    let reads_past_end = protein
-        && [false, true].into_iter().any(|leave_prefix| {
-            crate::report::defline::generate_defline(title, true, leave_prefix)
-                .is_ok_and(|defline| defline.reads_past_end)
-        });
-    if reads_past_end {
+/// Refuses a subject Bioseq shown as a record, of a protein (`protein`), whose generated title
+/// (`titles`, `tabular::bioseq_titles`) is one of punctuation that NCBI's `x_CleanAndCompress`
+/// reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
+pub(crate) fn check_bioseq_record_title(
+    titles: &crate::report::defline::BioseqTitles,
+    protein: bool,
+) -> Result<()> {
+    if protein && titles.reads_past_end() {
         return Err(refused(concat!(
             "a subject Bioseq with a title ",
             crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
@@ -3057,6 +3056,7 @@ fn source_shown(
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
+            let titles = records.titles[at].clone().expect("a Bioseq's titles");
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and
@@ -3079,7 +3079,11 @@ fn source_shown(
                         bioseq.ids().cloned().collect(),
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
-                    Arc::new(ParsedSubject::of_record(&ids, title).showing_gis(show_gis))
+                    Arc::new(
+                        ParsedSubject::of_record(&ids, title)
+                            .showing_gis(show_gis)
+                            .with_bioseq_titles(Arc::clone(&titles)),
+                    )
                 }
             };
             match subject.shown_as_record() {
@@ -3089,7 +3093,7 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    check_bioseq_record_title(title, protein)?;
+                    check_bioseq_record_title(&titles, protein)?;
                 }
             }
             Ok(SourceShown {

@@ -84,6 +84,10 @@ path = "tests/blastn_report_stream_api.rs"
 name = "thread_memory"
 path = "tests/thread_memory.rs"
 
+[[test]]
+name = "psiblast_archive_join"
+path = "tests/psiblast_archive_join.rs"
+
 [dependencies]
 anyhow = "1.0"
 rayon = { version = "1.11", optional = true }

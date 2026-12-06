@@ -69,9 +69,15 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     };
     let psiblast = command(Program::Psiblast, &[]);
     assert_eq!(search_groups(&psiblast, &[6, 11]), vec![vec![0, 1]]);
-    assert_eq!(search_groups(&psiblast, &[0, 6, 7, 11]), vec![vec![0, 1, 2, 3]]);
+    assert_eq!(
+        search_groups(&psiblast, &[0, 6, 7, 11]),
+        vec![vec![0, 1, 2, 3]]
+    );
     assert_eq!(search_groups(&psiblast, &[11, 6]), vec![vec![0], vec![1]]);
-    assert_eq!(search_groups(&psiblast, &[6, 11, 18]), vec![vec![0], vec![1, 2]]);
+    assert_eq!(
+        search_groups(&psiblast, &[6, 11, 18]),
+        vec![vec![0], vec![1, 2]]
+    );
     assert_eq!(search_groups(&psiblast, &[8, 5]), vec![vec![0], vec![1]]);
     assert_eq!(
         search_groups(&psiblast, &[6, 5, 7, 11, 8, 9, 10]),
@@ -206,14 +212,25 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
 #[test]
 fn blastp_archive_beside_other_formats_keeps_its_queries_messages() {
     let search = validate(Program::Blastp, &[]).unwrap();
-    let mut query = b">q1 hyphen\nMKTAYIAKQ-RQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n".to_vec();
-    query.extend_from_slice(b">q2 digit\nMKTAYIAKQRQIS1FVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKAL\n");
+    let mut query =
+        b">q1 hyphen\nMKTAYIAKQ-RQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n"
+            .to_vec();
+    query.extend_from_slice(
+        b">q2 digit\nMKTAYIAKQRQIS1FVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKAL\n",
+    );
     query.extend_from_slice(b">q3 x\nXXXXXXXXXXXXXXXXXXXX\n");
     let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
-    assert!(queries[0].warnings.len() + queries[1].warnings.len() > 0, "the reader's posts");
+    assert!(
+        queries[0].warnings.len() + queries[1].warnings.len() > 0,
+        "the reader's posts"
+    );
     let (_, subjects) = one_protein();
     let inputs = Inputs::new(&queries, &subjects);
-    let alone = run_collect(&search, inputs, &["11"]).unwrap().reports.remove(0).bytes;
+    let alone = run_collect(&search, inputs, &["11"])
+        .unwrap()
+        .reports
+        .remove(0)
+        .bytes;
     for formats in [&["0", "6", "7", "11"][..], &["6", "11"]] {
         let outcome = run_collect(&search, inputs, formats).unwrap();
         assert!(

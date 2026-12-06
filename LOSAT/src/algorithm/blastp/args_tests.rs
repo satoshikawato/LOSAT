@@ -677,9 +677,17 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
         (&[], &[]),
     ];
     for &(numbers, joined) in cases {
-        assert_eq!(psiblast.search_cuts_with(numbers, true), joined, "{numbers:?}");
+        assert_eq!(
+            psiblast.search_cuts_with(numbers, true),
+            joined,
+            "{numbers:?}"
+        );
         let own: Vec<ListCut> = numbers.iter().map(|&n| psiblast.list_cut(n)).collect();
-        assert_eq!(psiblast.search_cuts_with(numbers, false), own, "{numbers:?} =0");
+        assert_eq!(
+            psiblast.search_cuts_with(numbers, false),
+            own,
+            "{numbers:?} =0"
+        );
     }
     // The rule is the cuts': rpsblast's formats cut after the merge of its volumes as psiblast's
     // cut after the PSSM; BLASTP's lists are never cut, so its archive is one search with the

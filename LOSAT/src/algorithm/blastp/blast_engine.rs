@@ -12034,7 +12034,9 @@ fn prefetch_call<'a>(
         outputs
             .formats
             .iter()
-            .filter_map(|format| crate::blastinput::app::parse_formatting_string(format.outfmt).ok())
+            .filter_map(|format| {
+                crate::blastinput::app::parse_formatting_string(format.outfmt).ok()
+            })
             .map(|choice| choice.number),
     );
     // What the steps from here to the labels of the reports read (`report_prep::ReportSetup`).

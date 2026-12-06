@@ -590,7 +590,10 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
 /// The cuts by which the output formats `numbers` (in the order of the call's searches) are
 /// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
 /// programs' are not cut).
-fn search_cuts(command: &Commands, numbers: &[i32]) -> Vec<crate::algorithm::blastp::args::ListCut> {
+fn search_cuts(
+    command: &Commands,
+    numbers: &[i32],
+) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
         Commands::Psiblast(_) => BlastpApp::Psiblast.search_cuts(numbers),

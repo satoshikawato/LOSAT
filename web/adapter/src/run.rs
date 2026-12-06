@@ -1592,10 +1592,12 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
     ordered.sort_by_key(|format| format.number <= 4);
     let sizes: Vec<usize> = ordered
         .iter()
-        .map(|format| match descriptions.is_none() && alignments.is_none() {
-            true => 0,
-            false => hit_list_size(command, format.number),
-        })
+        .map(
+            |format| match descriptions.is_none() && alignments.is_none() {
+                true => 0,
+                false => hit_list_size(command, format.number),
+            },
+        )
         .collect();
     // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
     // searches write them (the argv's own first, below), so that the archive joins a search only

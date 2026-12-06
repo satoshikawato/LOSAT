@@ -1,6 +1,6 @@
 //! Checks how the files of `LOSAT/tests/` are built into test binaries. `Cargo.toml` turns
-//! automatic test discovery off and lists eight binaries: six suites (`tests/suites/<name>.rs`,
-//! one `#[path]` module per file) and two files that change the process environment or
+//! automatic test discovery off and lists nine binaries: six suites (`tests/suites/<name>.rs`,
+//! one `#[path]` module per file) and three files that change the process environment or
 //! process-wide state and so stay alone. A file that no binary lists would silently not build, a
 //! file in two binaries would run twice, and a suite member that changes the process environment
 //! or process-wide state (the panic hook, rayon's global pool, the global allocator) would disturb

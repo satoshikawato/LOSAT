@@ -3938,9 +3938,8 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
 }
 
 /// Counts the identities, mismatches and positives of `hsp` again on the letters that the reports
-/// show for its query and subject (`query`, `subject`; `recount_shown_identities`, whose one
-/// per-HSP body it is, for a call's lists and for a held report's `Hit` that writes another record
-/// where NCBI makes the report): the rows of the alignment as read (`PHI`: PHI-BLAST's, whose rows
+/// show for its query and subject (`query`, `subject`; the per-HSP body of
+/// `recount_shown_identities`): the rows of the alignment as read (`PHI`: PHI-BLAST's, whose rows
 /// past the end of a sequence's letters show the gap character), the query's read back by
 /// `q_offset` (the start of its `-query_loc` interval, where the HSP is in the records'
 /// coordinates). The engine's counts that it replaced (`num_ident`, `num_positives`), or `None`
@@ -4138,9 +4137,8 @@ struct RowLetters<'a> {
 
 /// The row of one final HSP `hit` (with its composition adjustment, its Seq-align's `num_ident`
 /// and its linked set's size, `collect_hits_and_methods_from_hit_lists`) on the letters `letters`,
-/// with the rows' matrix `matrix`, rendered or not and PHI-BLAST's or not (`render`): the one body
-/// of `build_pairwise_hits`, for a call's rows and for a held report's `Hit` that writes another
-/// record where NCBI makes the report.
+/// with the rows' matrix `matrix`, rendered or not and PHI-BLAST's or not (`render`): the per-HSP
+/// body of `build_pairwise_hits`.
 fn pairwise_row(
     (mut hit, comp_adjustment_method, seqalign_num_ident, num): (Hit, u8, usize, i32),
     letters: RowLetters<'_>,

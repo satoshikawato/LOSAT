@@ -857,3 +857,32 @@ fn a_held_report_that_fails_where_it_is_made_asks_no_record_of_its_hits() {
         }
     }
 }
+
+// A kept `Hit` that writes another record where NCBI makes its report than its call wrote posts
+// the lookups of that record's names there, at the epilog as at a later query's arrival: a made
+// form whose names have a taxid asks the taxonomy database (before, the epilog stopped there with
+// LOSAT's internal error mid-output); a `Hit` that writes its call's record posts its call's text.
+#[test]
+fn a_made_form_with_a_taxid_posts_its_own_lookups_where_the_report_is_made() {
+    let notes = crate::algorithm::common::database::TaxdbNotes::default();
+    let mut printer = notes.printer();
+    let call = HeldHitText {
+        asks: false,
+        text: b"the call's lookups\n".to_vec(),
+    };
+    let made = SubjectNames {
+        taxid: 9606,
+        ..own_names()
+    };
+    let written = XmlHit::of(&made, 100);
+    let asks = Some(HeldHitText {
+        asks: true,
+        text: Vec::new(),
+    });
+    let made_posts = kept_hit_text(Some(&call), (&written, Some(&made)), (&mut printer, true));
+    assert_eq!(made_posts.unwrap(), asks);
+    let kept_posts = kept_hit_text(Some(&call), (&written, None), (&mut printer, true));
+    assert_eq!(kept_posts.unwrap(), Some(call.clone()));
+    let unposted = kept_hit_text(Some(&call), (&written, Some(&made)), (&mut printer, false));
+    assert_eq!(unposted.unwrap(), None);
+}

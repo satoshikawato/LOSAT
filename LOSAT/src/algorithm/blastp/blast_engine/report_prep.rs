@@ -1836,13 +1836,10 @@ fn held_made_records(
     // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
     let others_made =
         (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
-    let (reads, words, tables) = subject_reads(format_plans);
-    let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+    let (reads, words, _) = subject_reads(format_plans);
     let making = database::HeldMaking {
         reads,
         words,
-        tables,
-        writers: &writers,
         seen: listed_titles
             .as_ref()
             .map(|titles| titles.seen())
@@ -2902,58 +2899,19 @@ impl HeldLetters {
             let end = ends
                 .binary_search_by_key(&(rank as u32), |&(rank, _)| rank)
                 .map_or(0, |index| ends[index].1);
-            held.push((
-                rank as u32,
-                Self::holder_letters(
-                    DomainRecords::database_of(domain, rank, (database, next)),
-                    ordinal,
-                    end,
-                    program,
-                )?,
-            ));
+            let (mut aa_seq, aa_len) = DomainRecords::database_of(domain, rank, (database, next))
+                .seqdb()
+                .x_read_protein_head(ordinal, end, (super::STORED_GAP, end))
+                .map_err(|error| {
+                    crate::algorithm::common::database::database_error(error, program)
+                })?;
+            // The gap residue past the holder's end up to `end`, then the closing sentinel: both
+            // are `STORED_GAP`, the sentinel byte the read gave.
+            aa_seq.resize(end + 2, super::STORED_GAP);
+            held.push((rank as u32, EncodedProtein { aa_seq, aa_len }));
         }
         held.sort_unstable_by_key(|&(rank, _)| rank);
         Ok(held)
-    }
-
-    /// The letters of a holder whose record a held report's `Hit` writes where NCBI makes the
-    /// report (`held_report::HeldRecords::hit`): the holder `ordinal`'s letters read from
-    /// `database` to the end of the `Hit`'s HSPs `hsps` (as `holders` reads them to the end of the
-    /// subject's HSPs in a call's reports).
-    #[expect(
-        dead_code,
-        reason = "the held report's writer reads it from the next step on"
-    )]
-    pub(super) fn of_held_hit(
-        database: &database::BlastpDatabase,
-        ordinal: u32,
-        hsps: &[crate::algorithm::blastp::hsp::BlastpHsp],
-        program: &str,
-    ) -> Result<EncodedProtein> {
-        let end = hsps.iter().map(subject_read_end).max().unwrap_or(0);
-        Self::holder_letters(database, ordinal, end, program)
-    }
-
-    /// The residues of the holder `ordinal` read from `database` between two sentinels, with the
-    /// gap residue past its end up to `end` (exclusive, 0-based), to which a subject's rows read
-    /// them in its place (as `shown_residues` gives them), in a buffer of exactly those bytes
-    /// (`SeqDb::x_read_protein_head`: none of the pool's, no letter past that end): the one read
-    /// of a holder's letters, for a call's reports (`holders`) and a held report's `Hit`
-    /// (`of_held_hit`).
-    fn holder_letters(
-        database: &database::BlastpDatabase,
-        ordinal: u32,
-        end: usize,
-        program: &str,
-    ) -> Result<EncodedProtein> {
-        let (mut aa_seq, aa_len) = database
-            .seqdb()
-            .x_read_protein_head(ordinal, end, (super::STORED_GAP, end))
-            .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
-        // The gap residue past the holder's end up to `end`, then the closing sentinel: both are
-        // `STORED_GAP`, the sentinel byte the read gave.
-        aa_seq.resize(end + 2, super::STORED_GAP);
-        Ok(EncodedProtein { aa_seq, aa_len })
     }
 
     /// The holders' letters `held` (by rank, ascending: the residues between two sentinels, as

@@ -942,16 +942,11 @@ fn make_kept<W: StructuredXml>(
             buf,
             |hit, written, made| {
                 match *hit {
-                    // A `Hit` that writes another record than its call wrote posts the lookups of
-                    // that record's names here (`HeldRecords::form`).
-                    MadeHit::Kept(_) if made.is_some() => {
-                        if let Some(names) =
-                            made.filter(|_| posting && written.lookup_throws.is_none())
-                        {
-                            texts.push(taxdb_printer.held_hit(names)?);
-                        }
-                    }
-                    MadeHit::Kept(hit) => texts.extend(hit.text.clone()),
+                    MadeHit::Kept(hit) => texts.extend(super::held_report::kept_hit_text(
+                        hit.text.as_ref(),
+                        (written, made),
+                        (&mut *taxdb_printer, posting),
+                    )?),
                     // A held report's reads of the definition lines post nothing: psiblast and
                     // deltablast refuse a database whose titles post (`TitleReads::of_outfmts`).
                     MadeHit::Call { .. } if posting && written.lookup_throws.is_none() => {

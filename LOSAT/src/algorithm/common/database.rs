@@ -5823,41 +5823,15 @@ impl<'d> ShownHolders<'d> {
         (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
         queries: crate::report::query_bioseq::FoundFrom<'_>,
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
-        let Some(written) = loads.written_holder(key) else {
+        let Some((holder, line)) = loads.written_holder(key) else {
             return Ok(None);
         };
-        self.shown_holder(
-            (loads, crate::report::db_subject::HeldKey::Key(key), written),
-            (ordinal, subject),
-            (tables, finds),
-            queries,
-        )
-    }
-
-    /// [`ShownHolders::shown`] of the holder `holder` on its line `line` that a load gave for the
-    /// `Hit` at `key` (a subject of the call's reports, or a place among the `Hit`s that the calls
-    /// before handed on, `HeldKey::Carried`): the subject's written holder
-    /// (`HitLoads::written_holder`), or the answer of a held report's `Hit` where NCBI makes the
-    /// report (`HeldMade::answers`, `blastp::held_report::HeldRecord::Holder`), with the same
-    /// checks and refusals, of what the loads give that `Hit` (`HitLoads::holder_reads`).
-    pub(crate) fn shown_holder(
-        &self,
-        (loads, key, (holder, line)): (
-            &crate::report::db_subject::HitLoads,
-            crate::report::db_subject::HeldKey,
-            (crate::seqdb::DbSequence, usize),
-        ),
-        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
-        (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
-        queries: crate::report::query_bioseq::FoundFrom<'_>,
-    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         if finds.every {
             return Ok(None);
         }
         let refuse = |why: &str| {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
-        let reads = loads.holder_reads(key);
         let record = self.holder_record(holder)?;
         let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
             .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
@@ -5895,7 +5869,7 @@ impl<'d> ShownHolders<'d> {
         // The written holder's texts against the lookups before each batch's prefetch that gave
         // another sequence for the subject (RG-D pf-batch D2).
         self.lookups
-            .each_shown(reads.prefetched, |_, lookups| {
+            .each_shown(loads.prefetched_batches(key), |_, lookups| {
                 if lookups.load_differs(
                     self.db,
                     texts,
@@ -5909,10 +5883,11 @@ impl<'d> ShownHolders<'d> {
                 }
                 Ok(())
             })?;
-        if let Some(why) = Self::holder_lines(reads, (&set, line), subject.alignment_id()) {
+        if let Some(why) = self.holder_lines(loads, key, (&set, line), subject.alignment_id()) {
             return Err(refuse(why));
         }
-        if tables.light_length && reads.read_alone && !self.one_length_for_id(ordinal, subject) {
+        if tables.light_length && loads.read_alone(key) && !self.one_length_for_id(ordinal, subject)
+        {
             return Err(refuse(
                 "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run, and the sequences that may hold that id are not all as long as the subject)",
             ));
@@ -5925,13 +5900,13 @@ impl<'d> ShownHolders<'d> {
                 "where its Seq-align id differs from this one in letter case only (NCBI takes the two for one handle, whose spelling decides the sequence that its places give)",
             ));
         }
-        if reads.anchored_row == Some(None) {
+        if loads.anchored_row(key) == Some(None) {
             return Err(refuse(
                 "in outfmt 1 to 4 where that Bioseq is another row's of a query's section, whose rows LOSAT does not merge as NCBI does",
             ));
         }
         use crate::report::db_subject::Described;
-        let bioseq = match reads.described_line {
+        let bioseq = match loads.described_line(key) {
             None => bioseq,
             Some(Some(Described::Line(line))) => bioseq
                 .described_by(line as usize)
@@ -5998,8 +5973,8 @@ impl<'d> ShownHolders<'d> {
     // (cited at `DeflineSet::bioseq_defline`: a load of the holder's blob for the Seq-align id
     // reads its Bioseq with that id as the target, and stops where no line holds it)
     /// Why LOSAT does not write the record of the holder with the definition lines `set`, loaded
-    /// by its line `line`, for the `Hit` whose loads give `reads` (`HitLoads::holder_reads`) and
-    /// whose Seq-align id is `target`: a load of its blob for that id by the
+    /// by its line `line`, for the subject `key` of `loads` whose Seq-align id is `target`: a
+    /// load of its blob for that id by the
     /// loader (`HitLoads::loaded_for_id`; not the scope's weak match, `ShownBy::Weak`) where
     /// none of its lines holds it (`DeflineSet::bioseq_defline`: NCBI stops there; row
     /// `db.id.blastp.look.held.pdb.6.reject`, `pdb|1abc|A` for `pdb|1ABC|A`), and a line that
@@ -6008,16 +5983,18 @@ impl<'d> ShownHolders<'d> {
     /// names the Bioseq's id in the Seq-align id's form, which LOSAT does not follow; rows
     /// `db.hr1.bp.lru*.6t`). `None` where neither holds.
     fn holder_lines(
-        reads: crate::report::db_subject::HolderReads<'_>,
+        &self,
+        loads: &crate::report::db_subject::HitLoads,
+        key: usize,
         (set, line): (&crate::seqid::DeflineSet, usize),
         target: &crate::seqid::ParsedSeqId,
     ) -> Option<&'static str> {
         use crate::report::db_subject::{HitLoad, ShownBy};
-        let weak = matches!(reads.load, HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
+        let weak = matches!(loads.load(key), HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
         // Only a holder whose blob the loader loaded by the id is read with it as the target; one
         // that the scope's places held before (review 4's `zq` family: a `ref|` line for an
         // `emb|` id; review 3's `plZ`: `pdb|1ABC|A` for `pdb|1abc|A`) is not, and NCBI writes it.
-        if !weak && reads.loaded_for_id && set.bioseq_defline(target).is_none() {
+        if !weak && loads.loaded_for_id(key) && set.bioseq_defline(target).is_none() {
             return Some(
                 "where its definition lines do not hold the Seq-align id (NCBI BLAST+ 2.17.0 stops where it loads that sequence for the id: oid headers do not contain target gi/seq_id)",
             );
@@ -8590,6 +8567,16 @@ impl TaxdbRun {
         TaxdbRun {
             app: RunPrefix::Unset,
             ..TaxdbRun::default()
+        }
+    }
+
+    /// The notes of the lookups of a held report's `Hit`s where NCBI makes it, which open nothing
+    /// ([`read_reported_taxonomy`] without `opens`): the run's prefix (`prefix`), no texts of
+    /// opening.
+    pub(crate) fn held_notes(&self, program: &str) -> TaxdbNotes {
+        TaxdbNotes {
+            program: self.prefix(program),
+            open: Vec::new(),
         }
     }
 
@@ -14275,7 +14262,7 @@ impl TaxdbPrinter<'_> {
     }
 
     /// Whether the `Hit` of a subject named `names` asks the taxonomy database (`at_names`).
-    pub(crate) fn asks(names: &crate::report::blast_xml::subjects::SubjectNames) -> bool {
+    fn asks(names: &crate::report::blast_xml::subjects::SubjectNames) -> bool {
         use crate::report::blast_xml::HitTaxonomy;
         if names.descriptions.is_empty() {
             return names.taxid != 0;

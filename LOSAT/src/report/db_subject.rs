@@ -8645,10 +8645,6 @@ pub struct HitLoads {
     /// The subjects with a written holder whose blob NCBI's loader loaded by the subject's
     /// Seq-align id ([`HitLoads::loaded_for_id`]).
     loader_holds: std::collections::HashSet<usize>,
-    /// The places of the `Hit`s handed on from the calls before (`CallReads::held_in`) whose
-    /// load where this call made their report gave a holder whose blob NCBI's loader loaded by
-    /// the subject's Seq-align id ([`HitLoads::holder_reads`], as `loader_holds` for a key).
-    carried_loader_holds: std::collections::HashSet<usize>,
     /// The reads after the reports ([`CallReads::after`]) for which a load gives another
     /// sequence, by report and key ([`HitLoads::read_after`], made by `HitLoads::load_after`).
     after_shown: std::collections::HashMap<(usize, usize), ShownInstead>,
@@ -8844,24 +8840,6 @@ pub struct HeldCarry {
 pub enum HeldKey {
     Key(usize),
     Carried(usize),
-}
-
-/// What the loads of one `Hit` give the writer of a holder's record
-/// (`common::database::ShownHolders::shown_holder`, [`HitLoads::holder_reads`]): the `Hit`'s load
-/// ([`HitLoads::load`]), the answers of the batches' prefetches for it
-/// ([`HitLoads::prefetched_batches`]), whether NCBI's loader loaded the holder's blob by the
-/// subject's Seq-align id ([`HitLoads::loaded_for_id`]), whether a report of a batch without the
-/// prefetch reads it alone ([`HitLoads::read_alone`]), the row that its HSPs join in outfmt 1 to
-/// 4 ([`HitLoads::anchored_row`]) and what a pairwise description line writes for it
-/// ([`HitLoads::described_line`]).
-#[derive(Clone, Copy, Debug)]
-pub struct HolderReads<'l> {
-    pub load: HitLoad,
-    pub prefetched: &'l [PrefetchAnswer],
-    pub loaded_for_id: bool,
-    pub read_alone: bool,
-    pub anchored_row: Option<Option<usize>>,
-    pub described_line: Option<Option<Described>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
@@ -9626,20 +9604,6 @@ impl HitLoads {
             .map(|(&key, _)| key)
             .filter(|&key| {
                 parsed(key)
-                    .and_then(|subject| subject.sequence)
-                    .is_some_and(|sequence| walk.loaded_by_loader(sequence.ordinal()))
-            })
-            .collect();
-        loads.carried_loader_holds = loads
-            .carried
-            .iter()
-            .enumerate()
-            .filter(|(_, load)| matches!(load, HitLoad::Shown(shown) if shown.written().is_some()))
-            .map(|(place, _)| place)
-            .filter(|&place| {
-                call.held_in[place]
-                    .subject
-                    .as_deref()
                     .and_then(|subject| subject.sequence)
                     .is_some_and(|sequence| walk.loaded_by_loader(sequence.ordinal()))
             })
@@ -10449,8 +10413,6 @@ impl HitLoads {
             prefetched: self.prefetched.renamed(&key),
             read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
             loader_holds: self.loader_holds.into_iter().filter_map(&key).collect(),
-            // By place among the `Hit`s handed on: no key to rename.
-            carried_loader_holds: self.carried_loader_holds,
             after_shown: self
                 .after_shown
                 .into_iter()
@@ -10781,33 +10743,6 @@ impl HitLoads {
     /// scope's places held before.
     pub fn loaded_for_id(&self, key: usize) -> bool {
         self.loader_holds.contains(&key)
-    }
-
-    /// What the writer of a holder's record (`common::database::ShownHolders::shown_holder`) reads
-    /// of the loads of the `Hit` at `key` ([`HolderReads`]): a subject of the call's reports, by
-    /// its key, or a `Hit` that the calls before handed on, by its place (`HeldKey::Carried`),
-    /// loaded only where this call made their report ([`HitLoads::carried`]): no batch's prefetch
-    /// gave it, and no table, pairwise description line or query-anchored row of the call reads
-    /// it.
-    pub fn holder_reads(&self, key: HeldKey) -> HolderReads<'_> {
-        match key {
-            HeldKey::Key(key) => HolderReads {
-                load: self.load(key),
-                prefetched: self.prefetched_batches(key),
-                loaded_for_id: self.loaded_for_id(key),
-                read_alone: self.read_alone(key),
-                anchored_row: self.anchored_row(key),
-                described_line: self.described_line(key),
-            },
-            HeldKey::Carried(place) => HolderReads {
-                load: self.carried(place),
-                prefetched: &[],
-                loaded_for_id: self.carried_loader_holds.contains(&place),
-                read_alone: false,
-                anchored_row: None,
-                described_line: None,
-            },
-        }
     }
 
     /// The other sequence, and its definition line that NCBI's Bioseq of it names, whose record

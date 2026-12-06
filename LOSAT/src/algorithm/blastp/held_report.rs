@@ -601,6 +601,29 @@ pub(crate) trait HeldRecords {
     fn hsps(&self, hit: &Self::Hit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()>;
 }
 
+/// The text that a `Hit` of a held report that an earlier call kept posts where NCBI makes the
+/// report (`write_held_report`'s `made_hit`, at a later query's arrival, `blast_xml::make_kept`,
+/// and at the epilog): where it writes another record than its call wrote (`made`, the names of
+/// its made form, [`HeldRecords::form`]), the lookups of that record's names (`printer`, where the
+/// writer posts, `posting`, and the `Hit` does not throw, `XmlHit::lookup_throws`), else the text
+/// of the lookups that its call made (`text`, `HeldSearchHit::text`).
+pub(crate) fn kept_hit_text(
+    text: Option<&HeldHitText>,
+    (written, made): (&XmlHit<'_>, Option<&SubjectNames>),
+    (printer, posting): (
+        &mut crate::algorithm::common::database::TaxdbPrinter<'_>,
+        bool,
+    ),
+) -> std::io::Result<Option<HeldHitText>> {
+    match made {
+        None => Ok(text.cloned()),
+        Some(names) if posting && written.lookup_throws.is_none() => {
+            printer.held_hit(names).map(Some)
+        }
+        Some(_) => Ok(None),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 /// Writes the held report `searches` (its rounds' `Search`es, in order) through `document` of the
 /// run `run` to `out` where NCBI makes it, with that point's answers `made` of the walk that

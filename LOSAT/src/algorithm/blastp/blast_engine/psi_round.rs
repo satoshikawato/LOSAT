@@ -2575,14 +2575,11 @@ fn epilog_made_loads(
         &super::call_setup::requested_reports(args, outputs)?.0,
         args,
     );
-    let (reads, words, tables) = super::report_prep::subject_reads(&plans);
-    let writers = super::BlastpReport::found_writers(args, &plans, None);
+    let (reads, words, _) = super::report_prep::subject_reads(&plans);
     let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
     let making = super::database::HeldMaking {
         reads,
         words,
-        tables,
-        writers: &writers,
         seen: Default::default(),
         arrival: &arrival,
     };
@@ -2608,6 +2605,11 @@ fn write_round_epilogs(
     let pairwise_database = subject_source
         .database()
         .map(|database| super::with_domain_database(args, database.pairwise_database()));
+    // The posts of the lookups of the records that the epilog's walk makes (`made_records`).
+    let taxdb_notes = subject_source
+        .database()
+        .map(super::database::BlastpDatabase::held_taxdb_notes)
+        .unwrap_or_default();
     let taxdb_found = match subject_source.database() {
         Some(database) => database.taxdb_found(),
         None => args.subject_taxdb_found,
@@ -2731,6 +2733,7 @@ fn write_round_epilogs(
                         (
                             held_failure.as_ref(),
                             held_arrival.as_ref().filter(|_| format_index == 0),
+                            &taxdb_notes,
                         ),
                         format,
                         &mut *outputs.diagnostics,

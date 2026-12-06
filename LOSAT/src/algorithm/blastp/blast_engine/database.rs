@@ -308,17 +308,6 @@ impl BlastpDatabase {
     ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
         use crate::algorithm::blastp::held_report::{HeldRecord, MadeRecord};
         use crate::report::db_subject::HeldHitCheck;
-        let holders = making.map(|making| {
-            shared::ShownHolders::new(
-                self.seqdb(),
-                (
-                    crate::blastinput::app::Program::Blastp,
-                    Some(making.writers),
-                ),
-                self.program,
-                shared::PrefetchLookups::unknown(&self.taxdb),
-            )
-        });
         let mut records = Vec::new();
         for made in loads.made() {
             if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
@@ -377,14 +366,21 @@ impl BlastpDatabase {
                     HeldRecord::Holder(holder, line)
                 });
                 let record = HeldRecord::written(load);
-                if let (Some(making), Some(holders), Some(subject), None) =
-                    (making, &holders, &hit.subject, made.thrown)
-                {
+                // The checks above refuse every load that gives another record than the kept one
+                // but a refused load (`HitLoad::Refused`) that gives the subject's own record
+                // where its call wrote a holder's.
+                if let (Some(making), Some(subject), None) = (making, &hit.subject, made.thrown) {
                     if record != kept {
+                        if record != HeldRecord::Own {
+                            anyhow::bail!(
+                                "LOSAT internal error: a carried Hit's load gives another holder's \
+                                 record where NCBI makes the report"
+                            );
+                        }
                         records.push(self.made_record(
                             (made.at, place, (hit.ordinal, subject)),
-                            (loads, record),
-                            (making, holders),
+                            loads,
+                            making,
                         )?);
                     }
                 }
@@ -395,15 +391,15 @@ impl BlastpDatabase {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
-    /// The record that the load of the `Hit` at place `place` of those that the calls before handed
-    /// on (the subject `ordinal` with the record `subject`) gives where the call makes its report at
-    /// the arrival of report `at`, `record`: a holder's (`shared::ShownHolders::shown_holder` of the
-    /// `Hit`'s reads, `HeldKey::Carried`) or the subject's own, checked as the call's own subjects'
-    /// records are (`ListedTitles::check_parsed_reports`) in the scope of the arrival's query alone
-    /// (NCBI makes the report in the formatter's scope, which holds that query's batch: the scope
-    /// of the query that found the `Hit` was reset), with its names (the taxonomy database's
-    /// answers for its definition lines, `shared::read_reported_taxonomy`; the posts of those
-    /// lookups are the made report's writer's) and its length.
+    /// The subject's own record that the load of the `Hit` at place `place` of those that the
+    /// calls before handed on (the subject `ordinal` with the record `subject`) gives where the
+    /// call makes its report at the arrival of report `at`, where the call of its report wrote a
+    /// holder's: checked as the call's own subjects' records are
+    /// (`ListedTitles::check_parsed_reports`) in the scope of the arrival's query alone (NCBI
+    /// makes the report in the formatter's scope, which holds that query's batch: the scope of
+    /// the query that found the `Hit` was reset), with its names (the taxonomy database's answers
+    /// for its definition lines, `shared::read_reported_taxonomy`; the posts of those lookups are
+    /// the made report's writer's) and its length.
     fn made_record(
         &self,
         (at, place, (ordinal, subject)): (
@@ -414,42 +410,16 @@ impl BlastpDatabase {
                 &std::sync::Arc<crate::report::db_subject::ParsedSubject>,
             ),
         ),
-        (loads, record): (&HitLoads, crate::algorithm::blastp::held_report::HeldRecord),
-        (making, holders): (&HeldMaking<'_>, &shared::ShownHolders<'_>),
+        loads: &HitLoads,
+        making: &HeldMaking<'_>,
     ) -> Result<crate::algorithm::blastp::held_report::MadeRecord> {
-        use crate::algorithm::blastp::held_report::HeldRecord;
         let refused = |reason: &str| {
             shared::parsed_refusal(self.oid_map().oid(ordinal), reason, self.program)
         };
         let finds = making.seen.scope_finds([at], ordinal);
-        let shown = match record {
-            HeldRecord::Own => None,
-            HeldRecord::Found => anyhow::bail!(
-                "LOSAT internal error: a found query's record is made from a database sequence's load"
-            ),
-            HeldRecord::Holder(holder, line) => {
-                let shown = holders.shown_holder(
-                    (
-                        loads,
-                        crate::report::db_subject::HeldKey::Carried(place),
-                        (holder, line),
-                    ),
-                    (ordinal, subject),
-                    (making.tables, finds),
-                    making.seen,
-                )?;
-                if shown.is_none() {
-                    return Err(refused(
-                        "has a Seq-align id that the scope of the query whose report arrives where NCBI BLAST+ makes the held report finds as a query, whose record NCBI BLAST+ 2.17.0 then writes for it",
-                    ));
-                }
-                shown
-            }
-        };
-        let written =
-            crate::report::shown_bioseq::Written::of(shown.as_ref(), (ordinal, subject), || {
-                loads.carried(place)
-            });
+        let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
+            loads.carried(place)
+        });
         written
             .record
             .fetched_with_scope(
@@ -476,10 +446,16 @@ impl BlastpDatabase {
         );
         Ok(crate::algorithm::blastp::held_report::MadeRecord {
             place,
-            record,
+            record: crate::algorithm::blastp::held_report::HeldRecord::Own,
             names,
             len: i32::try_from(self.db.protein_length(written.ordinal)?)?,
         })
+    }
+
+    /// The notes of the lookups of the names of the records that `made_record` makes, which the
+    /// writer of the held report posts where NCBI makes it (`shared::TaxdbRun::held_notes`).
+    pub(super) fn held_taxdb_notes(&self) -> shared::TaxdbNotes {
+        self.taxdb.held_notes(self.program)
     }
 
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
@@ -2440,16 +2416,13 @@ enum LoaderShown {
 /// What a call reads of the records that its walk gives the `Hit`s that the calls before handed on
 /// where it makes their report (`BlastpDatabase::check_held_in`), as it reads its own subjects'
 /// (`ListedTitles::check_parsed_reports`): what the formats that read a Bioseq write of it
-/// (`reads`), the ids that a table prints (`words`), what the tables read of a holder (`tables`),
-/// the call's reports as line RG item X7 sorts them (`writers`), the query Bioseqs that the
+/// (`reads`), the ids that a table prints (`words`), the query Bioseqs that the
 /// scopes of the call's queries find (`seen`, `ListedTitles::seen`), and the carried `Hit`s for
 /// which the scope of the call's query whose report's arrival makes the held report finds a query
 /// (`arrival`, `report_prep::arrival_finds`).
 pub(super) struct HeldMaking<'m> {
     pub(super) reads: crate::report::db_subject::BioseqReads,
     pub(super) words: crate::report::tabular::PrintedIds,
-    pub(super) tables: shared::HolderTables,
-    pub(super) writers: &'m crate::report::query_bioseq::FoundWriters<'m>,
     pub(super) seen: crate::report::query_bioseq::FoundFrom<'m>,
     pub(super) arrival: &'m [ArrivalFind<'m>],
 }

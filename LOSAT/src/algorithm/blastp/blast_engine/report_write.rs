@@ -1176,8 +1176,9 @@ pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bo
 /// `Hit` threw, `made` `None` with `failure`),
 /// which fails with `failure` where a `Hit` of it threw there (`HitLoads::held_failure`), then the
 /// document's end, with the
-/// posts of the held report on the run's diagnostics (`write_document_end`). `params` is the
-/// run's (`blastp_xml2_run`).
+/// posts of the held report on the run's diagnostics (`write_document_end`; a made form's
+/// lookups as the database's held report posts them, `taxdb_notes`,
+/// `held_report::kept_hit_text`). `params` is the run's (`blastp_xml2_run`).
 pub(super) fn write_xml2_round_end(
     args: &ResolvedBlastpArgs,
     (kind, params): (
@@ -1190,9 +1191,10 @@ pub(super) fn write_xml2_round_end(
         Option<&crate::report::db_subject::HeldMade>,
         &[crate::algorithm::blastp::held_report::MadeRecord],
     ),
-    (failure, arrival): (
+    (failure, arrival, taxdb_notes): (
         Option<&crate::ncbi_exception::NcbiException>,
         Option<&crate::report::blast_xml2::HeldArrival>,
+        &crate::algorithm::common::database::TaxdbNotes,
     ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
@@ -1219,6 +1221,7 @@ pub(super) fn write_xml2_round_end(
         };
         let run = head.xml_run();
         let mut texts = Vec::new();
+        let mut printer = taxdb_notes.printer();
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),
@@ -1233,18 +1236,12 @@ pub(super) fn write_xml2_round_end(
                 },
                 head.flags,
                 &mut buf,
-                |hit, _, made| {
-                    // The epilog posts no lookups of a made form's names (`HeldRecords::form`):
-                    // LOSAT does not write the posts of names that ask the taxonomy database
-                    // there; a found query's names (`HeldRecord::Found`) ask nothing.
-                    if made.is_some_and(crate::algorithm::common::database::TaxdbPrinter::asks) {
-                        anyhow::bail!(
-                            "LOSAT internal error: the held report's Hit of database sequence {} \
-                             writes another record at the epilog",
-                            hit.ordinal
-                        );
-                    }
-                    texts.extend(hit.text.clone().filter(|_| made.is_none()));
+                |hit, written, made| {
+                    texts.extend(held_report::kept_hit_text(
+                        hit.text.as_ref(),
+                        (written, made),
+                        (&mut printer, true),
+                    )?);
                     Ok(())
                 },
             )

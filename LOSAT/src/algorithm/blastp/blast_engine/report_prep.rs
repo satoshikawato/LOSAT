@@ -977,31 +977,7 @@ pub(super) fn prefetch_reported_subjects(
     // A `Hit` that the calls before handed on and whose load here gives another record than the
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`MadeForms`).
-    let mut made_records = Vec::new();
-    if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
-        // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
-        let others_made = (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain)
-            .then(|| args.app.name());
-        let (reads, words, tables) = subject_reads(format_plans);
-        let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
-        let scopes = prep.batch_scopes();
-        let arrival = |at: usize, subject: &crate::report::db_subject::ParsedSubject| {
-            scopes.arrival_finds(at, subject)
-        };
-        let making = database::HeldMaking {
-            reads,
-            words,
-            tables,
-            writers: &writers,
-            seen: listed_titles
-                .as_ref()
-                .map(|titles| titles.seen())
-                .unwrap_or_default(),
-            arrival: &arrival,
-        };
-        made_records =
-            database.check_held_in(&call_reads.held_in, &hit_loads, others_made, Some(&making))?;
-    }
+    let made_records = held_made_records(prep, (&call_reads, &hit_loads), held_of)?;
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -1747,6 +1723,52 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
     })
+}
+
+/// The records that the loads of the `Hit`s that the calls before handed on give where the call
+/// makes their report, where they differ from the ones that the calls of their reports wrote
+/// (`BlastpDatabase::check_held_in`, which refuses what LOSAT does not write as NCBI does), for
+/// the writer (`held_report::MadeForms`); none where the call has no such `Hit`s.
+fn held_made_records(
+    prep: &ReportPrep<'_, '_>,
+    (call_reads, hit_loads): (
+        &crate::report::db_subject::CallReads,
+        &crate::report::db_subject::HitLoads,
+    ),
+    held_of: crate::algorithm::blastp::held_report::HeldOf,
+) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
+    let ReportPrep {
+        args,
+        reports,
+        database,
+        listed_titles,
+        format_plans,
+        ..
+    } = *prep;
+    let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
+    let others_made =
+        (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
+    let (reads, words, tables) = subject_reads(format_plans);
+    let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+    let scopes = prep.batch_scopes();
+    let arrival = |at: usize, subject: &crate::report::db_subject::ParsedSubject| {
+        scopes.arrival_finds(at, subject)
+    };
+    let making = database::HeldMaking {
+        reads,
+        words,
+        tables,
+        writers: &writers,
+        seen: listed_titles
+            .as_ref()
+            .map(|titles| titles.seen())
+            .unwrap_or_default(),
+        arrival: &arrival,
+    };
+    database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389

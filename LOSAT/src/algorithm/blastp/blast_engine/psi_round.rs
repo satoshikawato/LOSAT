@@ -2267,9 +2267,15 @@ fn run_queries(
             };
             strategy.note_searched(batch_queries.clone(), searched)?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-        if let Some(database) = subject_source.database() {
+        // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
+        // (`-in_pssm`, `-in_msa`) is added outside it and never reset, so the rounds' epilog
+        // makes the held report in the last round's scope (`report_write::epilog_scope_kept`).
+        if let Some(database) = subject_source
+            .database()
+            .filter(|_| !super::report_write::epilog_scope_kept(args, true))
+        {
             database.reset_scope();
         }
     }

@@ -637,6 +637,12 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             );
         }
     }
+    // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`)
+    // writes no `Hit`: NCBI leaves it out with the exception's post. No `Hit` of it asks for the
+    // record of its answer; each writes the one that its call wrote (the document fails the
+    // report at the `Hit` that throws, `XmlHit::lookup_throws`, or after it is made,
+    // `HeldMade::failure`).
+    let fails = made.is_some_and(|(_, made)| made.thrown.is_some());
     let mut answers = made
         .map_or(&[][..], |(_, made)| made.answers.as_slice())
         .iter()
@@ -650,7 +656,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
         let answered = answered(search);
         document.query(run, &query, out, |sink| {
             for hit in hits {
-                let (answer, key) = match answered {
+                let (answer, key) = match answered && !fails {
                     true => (answers.next(), keys.next()),
                     false => (None, None),
                 };

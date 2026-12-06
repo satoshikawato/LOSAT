@@ -303,6 +303,16 @@ fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
     search: &HeldSearch,
     answers: Vec<HitLoad>,
 ) -> Result<Vec<u8>> {
+    held_bytes_thrown(kind, records, search, (answers, None))
+}
+
+/// `held_bytes_of` where the load of the `Hit` at `thrown` throws (`HeldMade::thrown`).
+fn held_bytes_thrown<R: HeldRecords<Search = HeldSearch>>(
+    kind: Xml2Kind,
+    records: &R,
+    search: &HeldSearch,
+    (answers, thrown): (Vec<HitLoad>, Option<usize>),
+) -> Result<Vec<u8>> {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(&matrix);
     let mut document = writer(kind);
@@ -310,7 +320,7 @@ fn held_bytes_of<R: HeldRecords<Search = HeldSearch>>(
         at: 1,
         hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
         answers,
-        thrown: None,
+        thrown,
         exception: None,
     };
     let mut out = Vec::new();
@@ -823,5 +833,27 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
         assert_eq!(posts, format!("{:?}", held.take_posts()));
         // The making call's own head writes its own parameters.
         assert_ne!(made_by(None).0, today);
+    }
+}
+
+// Line PS, PS15b-7 review r1 B1: a held report whose load of a later `Hit` throws where NCBI
+// makes it fails there (`HeldMade::thrown`) and writes no `Hit`, so no `Hit` before the throw
+// asks for the record of its answer: one kept as a holder's record whose answer places its own,
+// and one kept with its own record whose answer gives a holder, write the records that their
+// calls kept (before, both were LOSAT's internal error mid-output: no form of another record).
+#[test]
+fn a_held_report_that_fails_where_it_is_made_asks_no_record_of_its_hits() {
+    let holder = DbSequence::of_unrestricted(0);
+    let shown = HitLoad::Shown(ShownInstead::new(Some(holder), ShownBy::Holder, 0));
+    let mut kept_holder = search(false);
+    kept_holder.hits[0].record = HeldRecord::Holder(holder, 0);
+    let cases = [(&kept_holder, HitLoad::Placed), (&search(false), shown)];
+    for (search, answer) in cases {
+        for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+            let records = KeptRecords(&MadeForms(&[]));
+            let answers = vec![answer, HitLoad::Throws];
+            assert!(held_bytes_thrown(kind, &records, search, (answers.clone(), Some(1))).is_ok());
+            assert!(held_bytes_of(kind, &records, search, answers).is_err());
+        }
     }
 }

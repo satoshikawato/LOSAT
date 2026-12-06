@@ -282,9 +282,10 @@ impl HitData {
     }
 }
 
-/// One iteration or `-subject` search buffered for the currently held XML2/JSON query so
-/// `CScope::AddScope` conflicts from subsequent iterations of the same query are evaluated at
-/// NCBI's flush point (`x_PrintXML2Report` / `PrintEpilog`).
+/// One iteration or `-subject` search of an XML2/JSON query: buffered for the currently held
+/// query so `CScope::AddScope` conflicts from subsequent iterations of the same query are
+/// evaluated at NCBI's flush point (`x_PrintXML2Report` / `PrintEpilog`), or, where it is not
+/// held, written at once with the query's names borrowed.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct HeldIter<'n> {

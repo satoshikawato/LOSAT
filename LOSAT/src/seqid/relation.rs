@@ -194,7 +194,13 @@ impl NameBlockers<'_> {
     /// (`Some(false)`) or may block (`None`, `Unknown`) the name match of the `pir` or `prf`
     /// accession alone `text`: only an accession that packs is blocked.
     fn blocks(self, tree: u8, text: &TextseqId) -> Option<bool> {
-        let Some(prefix) = textseq_pack_prefix(text) else {
+        self.blocks_packed(tree, textseq_pack_prefix(text))
+    }
+
+    /// `blocks` of an accession whose packed prefix (`mask_handle::textseq_pack_prefix`) is
+    /// `prefix` (`None`: it does not pack).
+    fn blocks_packed(self, tree: u8, prefix: Option<&[u8]>) -> Option<bool> {
+        let Some(prefix) = prefix else {
             return Some(false);
         };
         match self {
@@ -269,13 +275,21 @@ fn for_each_name_held_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
             emit(name_kind_key(&name, accession, NameRelease::Any));
         }
     }
-    if !accession && text.version.is_none() && text.release.is_none() {
-        emit(name_kind_key(
-            &name,
-            false,
-            NameRelease::OnlyName(handle_tree(id)),
-        ));
+    if let Some(tree) = only_name_tree(id) {
+        emit(name_kind_key(&name, false, NameRelease::OnlyName(tree)));
     }
+}
+
+/// The handle tree (`handle_tree`) of `id` where it is a text Seq-id with a name and no accession,
+/// version or release, which a `pir` or `prf` accession alone finds by that name in that tree
+/// (`NameRelease::OnlyName`).
+fn only_name_tree(id: &ParsedSeqId) -> Option<u8> {
+    let text = id.textseq()?;
+    (text.name.is_some()
+        && text.accession.is_none()
+        && text.version.is_none()
+        && text.release.is_none())
+    .then(|| handle_tree(id))
 }
 
 /// Adds to `keys` the keys by which an id finds the text Seq-id `id` by its name
@@ -368,6 +382,13 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 /// accession alone that packs finds the name in the trees that they do not block alone
 /// (`GetMatchingHandles` asks every text tree's `FindMatch`).
 pub(crate) fn weak_keys_with(id: &ParsedSeqId, blockers: NameBlockers<'_>, keys: &mut Vec<u64>) {
+    weak_keys_in(id, blockers, u32::MAX, keys);
+}
+
+/// [`weak_keys_with`] of a lookup in a data source whose name-alone keys are those of the handle
+/// trees `trees` (bit `1 << tree`, `ScopeIndex::only_name_trees`): the name-alone keys of the
+/// other trees, which find nothing there, are not made.
+fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: &mut Vec<u64>) {
     let Some(text) = id.textseq() else {
         return;
     };
@@ -378,9 +399,17 @@ pub(crate) fn weak_keys_with(id: &ParsedSeqId, blockers: NameBlockers<'_>, keys:
     if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
         (id, &text.accession, text.version, &text.name, &text.release)
     {
+        let mut open = TEXT_TREES
+            .into_iter()
+            .filter(|&tree| trees & (1 << tree) != 0)
+            .peekable();
+        if open.peek().is_none() {
+            return;
+        }
         let name = part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART]));
-        for tree in TEXT_TREES {
-            if blockers.blocks(tree, text) != Some(true) {
+        let prefix = textseq_pack_prefix(text);
+        for tree in open {
+            if blockers.blocks_packed(tree, prefix) != Some(true) {
                 keys.push(name_kind_key(&name, false, NameRelease::OnlyName(tree)));
             }
         }
@@ -554,6 +583,9 @@ pub(crate) struct ScopeIndex {
     /// Bit 0: a Bioseq with a name and no accession was added; bit 1: with a name and an
     /// accession (`name_kind_bit`).
     name_kinds: u8,
+    /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
+    /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
+    only_name_trees: u32,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -754,7 +786,13 @@ impl ScopeIndex {
         for &key in own {
             self.insert(key, held);
         }
-        self.name_kinds |= name_kind_bit(id);
+        let name_kind = name_kind_bit(id);
+        self.name_kinds |= name_kind;
+        if name_kind & 1 != 0 {
+            if let Some(tree) = only_name_tree(id) {
+                self.only_name_trees |= 1 << tree;
+            }
+        }
         for_each_kind_key(id, |key| self.insert(key, held));
     }
 
@@ -814,7 +852,7 @@ impl ScopeIndex {
     /// `id` finds a Bioseq. The weak keys are made only there.
     fn found_weakly(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
         let mut weak = Vec::new();
-        weak_keys_with(id, blockers, &mut weak);
+        weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
         self.found(&weak)
     }
 
@@ -893,6 +931,7 @@ impl ScopeIndex {
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         self.name_kinds |= other.name_kinds;
+        self.only_name_trees |= other.only_name_trees;
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }

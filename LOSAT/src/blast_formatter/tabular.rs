@@ -1009,8 +1009,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone
-    /// (`ScopeIndex::holds_name_alone`), the only ids that match can find; `None` elsewhere.
-    handles: RefCell<Option<UnpackedAccessions>>,
+    /// (`ScopeIndex::holds_name_alone`), the only ids that match can find; `None` elsewhere (a
+    /// lookup there takes no borrow).
+    handles: Option<RefCell<UnpackedAccessions>>,
 }
 
 impl<'r> ScopeBioseqs<'_, 'r> {
@@ -1082,7 +1083,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
-            handles: RefCell::new(handles),
+            handles: handles.map(RefCell::new),
         }
     }
 
@@ -1095,8 +1096,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// handles at a lookup decide, not those of the whole archive (probes B7L, D1L and
     /// `PRE_FETCH_SEQS_LIMIT=0`).
     pub(super) fn note_handles<'i>(&self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
-        if let Some(held) = self.handles.borrow_mut().as_mut() {
-            held.add_ids(ids);
+        if let Some(held) = &self.handles {
+            held.borrow_mut().add_ids(ids);
         }
     }
 
@@ -1104,6 +1105,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `note_handles` of a load of the database sequence `source`: the ids of every definition
     /// line of it, which the load registers (`RegisterIds`).
     pub(super) fn note_load(&self, source: &SubjectSource) {
+        if self.handles.is_none() {
+            return;
+        }
         if let SubjectSource::Database {
             header: ReportedHeader::Parsed(subject),
             ..
@@ -1116,7 +1120,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Whether the lookups see the handles at their moment (`handles`: a data source holds a name
     /// alone), so that the order of the lookups and the loads decides their answers.
     pub(super) fn keeps_handles(&self) -> bool {
-        self.handles.borrow().is_some()
+        self.handles.is_some()
     }
 
     /// What the lookups know now of the handles' unpacked accessions (`handles`).
@@ -1126,11 +1130,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// `with_blockers` of a lookup at the moment `moment` (`handles_now` then; `None`: now).
     fn with_blockers_at<T>(&self, moment: Option<u32>, f: impl FnOnce(NameBlockers<'_>) -> T) -> T {
-        match self.handles.borrow().as_ref() {
-            Some(held) => f(NameBlockers::Known(
-                held,
-                moment.unwrap_or_else(|| held.now()),
-            )),
+        match &self.handles {
+            Some(held) => {
+                let held = held.borrow();
+                f(NameBlockers::Known(
+                    &held,
+                    moment.unwrap_or_else(|| held.now()),
+                ))
+            }
             None => f(NameBlockers::Unknown),
         }
     }
@@ -1138,7 +1145,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The moment of the handles now (`UnpackedAccessions::now`; `None` where they are not kept):
     /// a later lookup at it sees the handles as they are now (`display_holding`).
     pub(super) fn handles_now(&self) -> Option<u32> {
-        self.handles.borrow().as_ref().map(UnpackedAccessions::now)
+        self.handles.as_ref().map(|held| held.borrow().now())
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
@@ -2440,6 +2447,9 @@ impl<'db> Subjects<'db> {
         let has_known = !self.keys.is_empty();
         let pieces_decide = inputs.database.is_some() && scope.keeps_handles();
         let mut every: Vec<&ParsedSeqId> = Vec::new();
+        // The lookups of one piece (the order of the ids, no load between them) as the ids come,
+        // where the pieces do not decide; else after the pieces are known.
+        let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
         for id in ids {
             if pieces_decide {
                 every.push(id);
@@ -2449,40 +2459,50 @@ impl<'db> Subjects<'db> {
             }
             last_seen = Some(id);
             if (!has_known || self.known(id).is_none()) && seen.insert(id) {
-                todo.push(id);
-            }
-        }
-        // Where LOSAT does not know NCBI's pieces (`pass_pieces` gives `None`), one piece.
-        let piece_of: Vec<u32> = match pieces_decide.then(|| pass_pieces(&every)).flatten() {
-            Some(pieces) => {
-                let by_id: FxHashMap<&ParsedSeqId, u32> =
-                    every.iter().copied().zip(pieces).collect();
-                todo.iter().map(|id| by_id[id]).collect()
-            }
-            None => vec![0; todo.len()],
-        };
-        let mut by_piece: Vec<usize> = (0..todo.len()).collect();
-        by_piece.sort_by_key(|&at| piece_of[at]);
-        let mut found: Vec<(usize, SubjectSource)> = Vec::with_capacity(todo.len());
-        let mut pieces = by_piece
-            .chunk_by(|&a, &b| piece_of[a] == piece_of[b])
-            .peekable();
-        while let Some(piece) = pieces.next() {
-            for &at in piece {
-                found.push((at, self.source_of(inputs, scope, todo[at])?));
-            }
-            if pieces.peek().is_some() {
-                for (_, source) in &found[found.len() - piece.len()..] {
-                    scope.note_load(source);
+                if pieces_decide {
+                    todo.push(id);
+                } else {
+                    pending.push((id, self.source_of(inputs, scope, id)?));
                 }
             }
         }
-        // In the order of the ids (`found` holds each once).
-        found.sort_unstable_by_key(|&(at, _)| at);
-        let pending: Vec<(&ParsedSeqId, SubjectSource)> = found
-            .into_iter()
-            .map(|(at, source)| (todo[at], source))
-            .collect();
+        // Several pieces only where LOSAT knows them (`pass_pieces`); else one.
+        let pieces = pieces_decide
+            .then(|| pass_pieces(&every))
+            .flatten()
+            .filter(|pieces| pieces.iter().any(|&piece| piece != 0));
+        pending.reserve(todo.len());
+        match pieces {
+            None => {
+                for &id in &todo {
+                    pending.push((id, self.source_of(inputs, scope, id)?));
+                }
+            }
+            Some(pieces) => {
+                let by_id: FxHashMap<&ParsedSeqId, u32> =
+                    every.iter().copied().zip(pieces).collect();
+                let piece_of: Vec<u32> = todo.iter().map(|id| by_id[id]).collect();
+                let mut by_piece: Vec<usize> = (0..todo.len()).collect();
+                by_piece.sort_by_key(|&at| piece_of[at]);
+                let mut found: Vec<(usize, SubjectSource)> = Vec::with_capacity(todo.len());
+                let mut pieces = by_piece
+                    .chunk_by(|&a, &b| piece_of[a] == piece_of[b])
+                    .peekable();
+                while let Some(piece) = pieces.next() {
+                    for &at in piece {
+                        found.push((at, self.source_of(inputs, scope, todo[at])?));
+                    }
+                    if pieces.peek().is_some() {
+                        for (_, source) in &found[found.len() - piece.len()..] {
+                            scope.note_load(source);
+                        }
+                    }
+                }
+                // In the order of the ids (`found` holds each once).
+                found.sort_unstable_by_key(|&(at, _)| at);
+                pending.extend(found.into_iter().map(|(at, source)| (todo[at], source)));
+            }
+        }
         let mut order = Vec::new();
         if let Some((_, db)) = inputs.database {
             let parsed = pending

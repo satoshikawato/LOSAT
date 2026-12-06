@@ -159,21 +159,14 @@ New entries go into `PD-LOSAT-DATABASE-SEARCH.d/<pull request number>.md`, one f
   BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that
   make no PSSM, by the generated id alone in `rpsblast`, psiblast's `-in_pssm` and psiblast's rounds after the
   first, and in a round that makes a PSSM by the generated id too (its next PSSM checked after the round's
-  report; `PD-LOSAT-NCBI-DEFECTS` version 1.153); on 2026-12-04 line RG-XT item X7-2c wrote the same sequence in BLAST
-  XML, XML2 and JSON (outfmt 5, 13 to 16) in those programs for those ids, from the query's Bioseq (outfmt 5 from the
-  scope that NCBI keeps for the run, psiblast's and deltablast's outfmt 13 to 16 of a dropped query from the database
-  sequence that holds its Seq-id; `PD-LOSAT-NCBI-DEFECTS` version 1.157); on 2026-12-05 line RG item X7-3 PR-B wrote such a
+  report; `PD-LOSAT-NCBI-DEFECTS` version 1.153); on 2026-12-05 line RG item X7-3 PR-B wrote such a
   sequence, found by the query's own or weak id, in the pairwise report (outfmt 0, also with `-html` and
   `-show_gis`) of BLASTP, BLASTN, `rpsblast` and psiblast's (without `-phi_pattern`) and deltablast's calls that write it in the
   tables, with the title of a query that NCBI's scope finds by a description line's display id there,
   and a profile found by the query's own or weak id in `rpsblast` and deltablast's `-show_domain_hits` domain
   sections, in every format that BLASTP writes it in (`PD-LOSAT-NCBI-DEFECTS` version 1.156); on the same day line RG item X7-3 PR-C wrote such a sequence in the
   query-anchored formats (outfmt 1 to 4) of BLASTP, BLASTN, `rpsblast` and psiblast's (without `-phi_pattern`) and deltablast's calls that write it in the
-  tables, for the query's own, weak or display id (`PD-LOSAT-NCBI-DEFECTS` version 1.156); at the merge of dev a36922eba1 into
-  line RG-XT item X7-2c (2026-12-05, decision XT-X7-2c-15), the profile that NCBI's scope finds as a query by its own id is written in
-  BLAST XML, XML2 and JSON too, in `rpsblast` (outfmt 5 and 13 to 16) and in deltablast's domain sections (outfmt 5, and the XML2 and
-  JSON domain reports made before NCBI drops the query), and a dropped query whose lookup first gives a sequence that NCBI's scope
-  does not find the query in (`pdb|1ABC|` of a blank chain for `pdb|1ABC|AB`) is named by its id; the rest of this history
+  tables, for the query's own, weak or display id (`PD-LOSAT-NCBI-DEFECTS` version 1.156); the rest of this history
   under the maintainer's standing delegation (Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07))
 - Status: Accepted by the maintainer on 2026-10-12, after the probe and design of the

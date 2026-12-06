@@ -3348,9 +3348,10 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) without `-out_pssm`,
-  `-out_ascii_pssm` and `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and, where that format is 0
-  to 4, without `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`; `algorithm/blastp/args.rs`
+  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) that writes no PSSM
+  file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
+  or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and, where that format is
+  0 to 4, without `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`; `algorithm/blastp/args.rs`
   `BlastpArgs::archive_joins` (the rule and its `x_reach!` mark, asked once per call where the archive follows such a
   format) and `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's formats other than
   XML and JSON cut a copy of each round's hit lists to the shown number of subjects after the round's PSSM is made,
@@ -3381,7 +3382,13 @@ Rebuilding less:
   on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). The
   library's unit tests (`api/run_tests.rs`) compare each report of such calls with its format's alone with
   `-line_length` and `-sorthits` after formats 0 and 6, at two rounds, with `-subject` at three rounds where the
-  archive fails (outfmt 6 is written whole), with several queries on two threads, and with `-phi_pattern`.
+  archive fails (outfmt 6 is written whole), with `-in_pssm` and `-in_msa` against `-subject` at one round (the
+  archive fails apart), with `-query_loc` against a database and with `-query_loc` and `-subject_loc` against
+  `-subject` (joined: the copy is shifted), with several queries on two threads, and with `-phi_pattern`. A call
+  of `run` that fails keeps in its writers what was written before the error: where the joined search fails at a
+  later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
+  of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
+  `run_collect` returns no report on either side.
   Gain: <to refresh>. Memory: the copy of one round's lists, from its cut to the end of its reports; <to refresh>.
   Evidence: <to refresh>.
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,

@@ -336,6 +336,141 @@ fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
     assert!(tabular == six, "the tabular report is -outfmt 6's alone");
 }
 
+// review P2 L3 (D-F1-3): the archive of a PSSM query (`-in_pssm`) or of an alignment's master
+// (`-in_msa`) against `-subject` is an error at one round too (the rows `db.ps15b.pssm.tk.sub.11`
+// and `db.ps15b.msa.sub.11`), so it keeps its own search (`BlastpArgs::archive_joins`) on either
+// state of the switch: outfmt 6 runs to its end, each writer of `run` with [6, 11] holds the bytes
+// of its format alone, and the call's error is the archive's own.
+#[test]
+fn psiblast_archive_of_a_pssm_query_against_subjects_keeps_its_own_search() {
+    let pssm = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_run_tests_{}_ps4_tk_paja.asn",
+        crate::utils::test_dir::process_id()
+    ));
+    let mut inflated = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(
+            std::fs::read("tests/fixtures/pssm/ps4_tk_paja.asn.gz")
+                .unwrap()
+                .as_slice(),
+        ),
+        &mut inflated,
+    )
+    .unwrap();
+    std::fs::write(&pssm, inflated).unwrap();
+    let msa = std::path::Path::new("tests/fixtures/msa/ps6_b_db_0.aln");
+    let subject_name = "tests/fasta/PajaWSV.faa";
+    let subjects = crate::api::read_fasta(
+        Program::Psiblast,
+        crate::api::Role::Subject,
+        &std::fs::read(subject_name).unwrap(),
+    )
+    .unwrap();
+    let search = validate(Program::Psiblast, &[]).unwrap();
+    for (inputs, case) in [
+        (Inputs::pssm(&pssm, &subjects), "-in_pssm"),
+        (Inputs::msa(msa, &subjects), "-in_msa"),
+    ] {
+        let inputs = inputs.named("ignored", subject_name);
+        let command = search.command(inputs, &DiagTarget::Discard).unwrap();
+        assert_eq!(
+            search_groups(&command, &[6, 11]),
+            vec![vec![0], vec![1]],
+            "{case}: two searches"
+        );
+        let alone = |outfmt: &str| {
+            let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = run(
+                &search,
+                inputs,
+                &mut [(outfmt, &mut report)],
+                &mut diagnostics,
+            );
+            (report, result.map_err(|error| error.to_string()))
+        };
+        let (tabular_alone, tabular_result) = alone("6");
+        assert_eq!(tabular_result, Ok(()), "{case}: -outfmt 6 alone");
+        assert!(
+            !tabular_alone.is_empty(),
+            "{case}: -outfmt 6 alone has rows"
+        );
+        let (archive_alone, archive_result) = alone("11");
+        assert!(archive_result.is_err(), "{case}: -outfmt 11 alone fails");
+        let (mut tabular, mut archive, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
+        let result = run(
+            &search,
+            inputs,
+            &mut [("6", &mut tabular), ("11", &mut archive)],
+            &mut diagnostics,
+        );
+        assert_eq!(
+            result.map_err(|error| error.to_string()),
+            archive_result,
+            "{case}: the call's error is the archive's"
+        );
+        assert!(tabular == tabular_alone, "{case}: -outfmt 6 is its alone");
+        assert!(archive == archive_alone, "{case}: -outfmt 11 is its alone");
+    }
+    std::fs::remove_file(&pssm).unwrap();
+}
+
+// review P2 L4: joined calls of ranges, `-query_loc` against a database and `-query_loc` with
+// `-subject_loc` against `-subject`, where the cut drops subjects (`-max_target_seqs 2`): the
+// search shifts the copy of the lists that the archive writes into the records' coordinates as it
+// shifts the cut lists (`shift_hsp_to_records`), so each report of [6, 11] is its format's alone.
+#[test]
+fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
+    let joined = if crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+        vec![vec![0, 1]]
+    } else {
+        vec![vec![0], vec![1]]
+    };
+    let query_name = "tests/fasta/psiblast/ps5_pk.faa";
+    let database = validate(
+        Program::Psiblast,
+        &["-query_loc", "101-600", "-max_target_seqs", "2"],
+    )
+    .unwrap();
+    let (queries, _) =
+        crate::api::read_inputs(&database, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    let database_inputs =
+        Inputs::database(&queries, "tests/db_search/paja").named(query_name, "ignored");
+    let (subject_query_name, subject_name) =
+        ("tests/fasta/psiblast/tk.faa", "tests/fasta/PajaWSV.faa");
+    let subject = validate(
+        Program::Psiblast,
+        &[
+            "-query_loc",
+            "21-380",
+            "-subject_loc",
+            "51-400",
+            "-max_target_seqs",
+            "2",
+        ],
+    )
+    .unwrap();
+    let (subject_queries, subjects) = crate::api::read_inputs(
+        &subject,
+        &std::fs::read(subject_query_name).unwrap(),
+        &std::fs::read(subject_name).unwrap(),
+    )
+    .unwrap();
+    let subject_inputs =
+        Inputs::new(&subject_queries, &subjects).named(subject_query_name, subject_name);
+    for (search, inputs, case) in [
+        (&database, database_inputs, "-query_loc, -db"),
+        (
+            &subject,
+            subject_inputs,
+            "-query_loc -subject_loc, -subject",
+        ),
+    ] {
+        let command = search.command(inputs, &DiagTarget::Discard).unwrap();
+        assert_eq!(search_groups(&command, &[6, 11]), joined, "{case}");
+        each_report_is_its_formats_alone(search, inputs, &[&["6", "11"]], case);
+    }
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.

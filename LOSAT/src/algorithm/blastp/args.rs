@@ -1058,7 +1058,9 @@ impl BlastpArgs {
     /// search writes the bytes of the archive's own search (LOSAT_X_PSIARCH; psiblast only).
     /// The search's first format decides the reads of its subjects and the formatting handler's
     /// lines, so the archive joins where neither can change what it writes:
-    /// - one round (`-num_iterations 1`), no PSSM file (`-out_pssm`, `-out_ascii_pssm`) and no
+    /// - one round (`-num_iterations 1`) that writes no PSSM file (`writes_files`: `-out_pssm` or
+    ///   `-out_ascii_pssm` writes one at one round only with `-save_pssm_after_last_round`, or
+    ///   with `-in_pssm` or `-in_msa`, whose PSSM is written before the round) and no
     ///   `-phi_pattern`: the PSSM of a next round or of a file is made of the reads of the
     ///   database's subjects that the first format's prefetch and reports leave (the holders of a
     ///   Seq-align id, the taxonomy texts of the PSSM's loads), as NCBI's own runs of each format

@@ -342,4 +342,11 @@ fn found_query_rows_translate_found_letters() {
         rows(&short, b"MKFG", (1, 4, 1, 12), true, &[Sub(4)]),
         (None, 1, 11)
     );
+    // A subject range wholly past the found record's end reads none of its letters (no partial
+    // codon) and shows a gap in each column, as NCBI's report of db.tbn.inpssm.q1b.gint.pd does
+    // (Sbjct 38-127 of a found record of 30 letters, Identities 0/30).
+    assert_eq!(
+        rows(&found, b"MKFG", (1, 4, 13, 24), true, &[Sub(4)]),
+        (some("MKFG", "----"), 1, 12)
+    );
 }

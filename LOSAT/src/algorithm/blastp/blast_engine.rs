@@ -6998,7 +6998,7 @@ fn refuse_held_xml2_reports(
             refuse_rounds_join(batches, searched, span, program)?;
         }
     }
-    args.dropped_queries.set(dropped);
+    args.dropped_queries.set(dropped, searched_batches == 1);
     Ok(())
 }
 
@@ -7102,6 +7102,7 @@ fn refuse_dropped_hits(
     };
     if let (Some(database), false) = (database, dropped_loads.is_empty()) {
         titles.refuse_dropped_loads(
+            args.dropped_queries.one_batch().then_some(database),
             &ScopeDatabase {
                 sequence: DATABASE_SEQUENCE,
                 seqdb: database.seqdb(),

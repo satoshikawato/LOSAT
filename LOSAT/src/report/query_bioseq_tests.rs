@@ -1003,7 +1003,7 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
 }
 
 /// A run's dropped queries by local id (`DroppedQueries`): none before they are set, and the
-/// first set stays.
+/// first set stays, with its `one_batch`.
 #[test]
 fn a_runs_dropped_finds_are_set_once() {
     let query = |title: &[u8]| {
@@ -1019,13 +1019,15 @@ fn a_runs_dropped_finds_are_set_once() {
     };
     let finds = DroppedQueries::default();
     assert!(finds.find("Query_1").is_none());
-    finds.set(vec![("Query_1".to_owned(), query(b"first"))]);
-    finds.set(vec![("Query_2".to_owned(), query(b"second"))]);
+    assert!(!finds.one_batch());
+    finds.set(vec![("Query_1".to_owned(), query(b"first"))], true);
+    finds.set(vec![("Query_2".to_owned(), query(b"second"))], false);
     assert_eq!(
         finds.find("Query_1").map(|find| &find.title[..]),
         Some(&b"first"[..])
     );
     assert!(finds.find("Query_2").is_none());
+    assert!(finds.one_batch());
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).
@@ -3393,7 +3395,9 @@ fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holde
         other_database: None,
     };
     let serves = |database: &ScopeDatabase<'_, '_>, text: &str, several_batches: bool| {
-        database.serves(&id(text), several_batches).unwrap()
+        database
+            .serves(&id(text), LoaderLoads::of_batches(several_batches))
+            .unwrap()
     };
     for (text, first, other) in [("lcl|555", 0, 1), ("lcl|abc", 4, 5), ("lcl|ABC", 4, 5)] {
         assert_eq!(
@@ -3553,6 +3557,124 @@ fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
         .is_ok());
 }
 
+/// deltablast's domain database with `-show_domain_hits` (review 37 of line RG item X7-2c, F1d):
+/// LOSAT records none of the domain loader's loads, whose `m_Ids` the scope asks first, so in a
+/// run of one batch another sequence that holds an id of the query's handle refuses the query
+/// (`LoaderLoads::Domain`, `Unsure::DomainLoaded`; `ids/pshare_v5` as the domain database:
+/// `lcl|555` at OIDs 0 and 1, `lcl|Abc` against OID 4's `lcl|abc` and OID 5's `lcl|ABC`), where
+/// `-db`'s loads wait for the search (`LoaderLoads::AfterSearch`: the first-OID rule); a run of
+/// several batches keeps `Unsure::OtherBatch`, and a sequence that holds no id of the handle
+/// keeps the first-OID rule. `-db` with a domain database in the scope is unsure likewise
+/// (`LoaderLoads::DomainReports`, `Unsure::DomainReports`: the domain reports' loads of `-db`,
+/// which no record holds; `x7r/domqid` as the domain database serves neither id).
+#[test]
+fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
+    let shared = open_protein_db("ids/pshare_v5");
+    let lookup = shared.seqid_lookup().unwrap();
+    let domain = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    let serves = |text: &str, loads| domain.serves(&id(text), loads).unwrap();
+    assert_eq!(serves("lcl|555", LoaderLoads::AfterSearch), Served::Kept(0));
+    assert_eq!(
+        serves("lcl|555", LoaderLoads::Domain),
+        Served::Unsure(Unsure::DomainLoaded(1))
+    );
+    assert_eq!(
+        serves("lcl|555", LoaderLoads::OtherBatches),
+        Served::Unsure(Unsure::OtherBatch(1))
+    );
+    assert!(matches!(
+        serves("lcl|Abc", LoaderLoads::Domain),
+        Served::Unsure(Unsure::DomainLoaded(4 | 5))
+    ));
+    for text in ["gb|FFF00032.1|", "gb|fff00032.1|"] {
+        assert_eq!(serves(text, LoaderLoads::Domain), Served::Kept(3), "{text}");
+    }
+    assert_eq!(serves("lcl|zzz", LoaderLoads::Domain), Served::Nothing);
+    // `found_dropped_query`: the domain database, then `-db` (the last of the scope's databases).
+    let main = || ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    let refusal = found_dropped_query(&id("lcl|555"), None, &[domain, main()], 1, "deltablast")
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refusal,
+        "the query lcl|555 has the Seq-id of the domain database (-rpsdb) sequence 1, which holds \
+         the id or one that differs from it in letter case alone (NCBI BLAST+'s scope asks the \
+         domain database's data loader first, which gives a sequence that the run's domain \
+         reports have loaded for each id that it holds, before its lookup): NCBI BLAST+ makes \
+         the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA \
+         queries against a database after it drops the query from its scope, and can show that \
+         domain database (-rpsdb) sequence for the query; this is not supported by LOSAT's \
+         deltablast"
+    );
+    assert_eq!(
+        found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast").unwrap(),
+        Some((0, 0))
+    );
+    assert!(
+        found_dropped_query(&id("lcl|555"), None, &[main()], 2, "deltablast")
+            .unwrap_err()
+            .to_string()
+            .contains("in a run of 2 query batches")
+    );
+    assert_eq!(
+        main()
+            .serves(&id("lcl|555"), LoaderLoads::DomainReports)
+            .unwrap(),
+        Served::Unsure(Unsure::DomainReports(1))
+    );
+    let domqid = open_protein_db("x7r/domqid");
+    let domqid_lookup = domqid.seqid_lookup().unwrap();
+    let no_holder = || ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &domqid,
+        lookup: Some(&domqid_lookup),
+        indexed: None,
+        other_database: None,
+    };
+    assert_eq!(
+        found_dropped_query(
+            &id("lcl|555"),
+            None,
+            &[no_holder(), main()],
+            1,
+            "deltablast"
+        )
+        .unwrap_err()
+        .to_string(),
+        "the query lcl|555 has the Seq-id of the database sequence 1, which holds the id or one \
+         that differs from it in letter case alone (NCBI BLAST+'s data loader gives a sequence \
+         that it has loaded for each id that it holds, before its lookup, and the run's domain \
+         reports load one for each of their Seq-align ids that the domain database's data \
+         loader does not give): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) \
+         of psiblast's and deltablast's FASTA queries against a database after it drops the \
+         query from its scope, and can show that database sequence for the query; this is not \
+         supported by LOSAT's deltablast"
+    );
+    assert_eq!(
+        found_dropped_query(
+            &id("gb|FFF00032.1|"),
+            None,
+            &[no_holder(), main()],
+            1,
+            "deltablast"
+        )
+        .unwrap(),
+        Some((1, 3))
+    );
+}
+
 /// The data loader's rule (`ScopeDatabase::serves`, `x_GetOid`: one of the ids of the sequence
 /// that the lookup gives compares equal to the id; review 35 of line RG item X7-2c, B1, M1, M2):
 /// `dlz/pq` holds `lcl|AB000001` (OID 1) and `dlz/wdom2` holds `gb|AB000001.1|` (OID 1). The
@@ -3595,7 +3717,9 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     };
     for several_batches in [false, true] {
         let serves = |database: &ScopeDatabase<'_, '_>, text: &str| {
-            database.serves(&id(text), several_batches).unwrap()
+            database
+                .serves(&id(text), LoaderLoads::of_batches(several_batches))
+                .unwrap()
         };
         assert_eq!(serves(&main, "lcl|AB000001"), Served::Kept(1));
         assert_eq!(serves(&main, "gb|AB000001|"), Served::Nothing);
@@ -3666,7 +3790,9 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         ..plain
     };
     let serves = |database: &ScopeDatabase<'_, '_>, text: &str, several_batches: bool| {
-        database.serves(&id(text), several_batches).unwrap()
+        database
+            .serves(&id(text), LoaderLoads::of_batches(several_batches))
+            .unwrap()
     };
     for several_batches in [false, true] {
         assert_eq!(

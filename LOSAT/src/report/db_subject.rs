@@ -2545,8 +2545,8 @@ impl ScopeRecord {
         found
     }
 
-    /// The sequences that `m_Ids` may hold now, by ordinal id, in order (tests).
-    #[cfg(test)]
+    /// The sequences that `m_Ids` may hold now, by ordinal id, in order
+    /// (`common::database::TaxdbRun::loaded`).
     pub fn registered_sequences(&self) -> Vec<u32> {
         let mut ordinals: Vec<u32> = self
             .ids

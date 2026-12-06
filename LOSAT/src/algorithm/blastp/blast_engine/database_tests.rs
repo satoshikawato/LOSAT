@@ -2576,8 +2576,11 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
         "rank 0 has a Seq-align id that the domain database gives for a sequence whose header \
          holds a UTF8String, whose warning NCBI BLAST+ posts at its read"
     );
-    assert!(refusal(shown(&u8dom, "lcl|Query_1", true))
-        .contains("where the one has parsed Seq-ids and the other has none"));
+    // #1944's rule (line RG-KB item 12i-b): only a subject without parsed Seq-ids refuses here.
+    assert!(refusal(shown(&u8dom, "lcl|Query_1", true)).contains(
+        "has no parsed Seq-ids and a Seq-align id (gnl|BL_ORD_ID|n) that a sequence of the \
+         domain database with parsed Seq-ids holds"
+    ));
     let pq_pz = loader_db(format!("{} {}", dlz("pq"), dlz("pz")));
     for text in ["lcl|QUERY_1", "lcl|Query_9"] {
         assert!(!shown(&pq_pz, text, false).unwrap(), "{text}");

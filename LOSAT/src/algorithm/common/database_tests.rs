@@ -1811,7 +1811,7 @@ fn loader_oid_keeps_the_lookups_first_oid_of_several_holders() {
 /// that id, probe `o1.15` of slice M5), so the dropped query's find serves it.
 #[test]
 fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
-    use crate::report::query_bioseq::{ScopeDatabase, Served, DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{LoaderLoads, ScopeDatabase, Served, DATABASE_SEQUENCE};
     let db = loader_test_db(&["multidb/pU"]);
     let lookup = db.seqid_lookup().unwrap();
     let header = match loader_test_answer(&db, &lookup, "gnl|BL_ORD_ID|1", false) {
@@ -1843,7 +1843,9 @@ fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
     };
     for several_batches in [false, true] {
         assert_eq!(
-            database.serves(&id, several_batches).unwrap(),
+            database
+                .serves(&id, LoaderLoads::of_batches(several_batches))
+                .unwrap(),
             Served::Kept(1)
         );
     }
@@ -1863,7 +1865,9 @@ fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
 /// does not keep.
 #[test]
 fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
-    use crate::report::query_bioseq::{ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
     let db = loader_test_db(&["dlz/pq", "dlz/pz"]);
     let lookup = db.seqid_lookup().unwrap();
     assert_eq!(
@@ -1900,7 +1904,10 @@ fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
     };
     let serves = |several_batches: bool| {
         database
-            .serves(&loader_test_id("lcl|QUERY_1"), several_batches)
+            .serves(
+                &loader_test_id("lcl|QUERY_1"),
+                LoaderLoads::of_batches(several_batches),
+            )
             .unwrap()
     };
     assert_eq!(serves(false), Served::Nothing);
@@ -1955,7 +1962,9 @@ fn loader_oid_answers_the_header_utf8_string_before_the_test() {
 #[cfg(unix)]
 #[test]
 fn loader_oid_answers_the_lookups_own_utf8_string_read() {
-    use crate::report::query_bioseq::{ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
     // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
     let dir = crate::utils::test_dir::d4_with_utf8_title("loader-oid-utf8");
     let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
@@ -1987,7 +1996,10 @@ fn loader_oid_answers_the_lookups_own_utf8_string_read() {
     for several_batches in [false, true] {
         assert_eq!(
             database
-                .serves(&loader_test_id("ref|XP_800001.3|"), several_batches)
+                .serves(
+                    &loader_test_id("ref|XP_800001.3|"),
+                    LoaderLoads::of_batches(several_batches)
+                )
                 .unwrap(),
             Served::Unsure(Unsure::Utf8(record))
         );

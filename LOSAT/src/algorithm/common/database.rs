@@ -8933,8 +8933,11 @@ impl TaxdbRun {
         crate::report::db_subject::LoadsBefore::after_calls(self.calls_before)
     }
 
-    /// The sequences whose blobs the run's record registered, by ordinal id, in order (tests).
-    #[cfg(test)]
+    /// The sequences whose blobs the run's record registered, by ordinal id, in order: the
+    /// sequences whose ids NCBI's BLAST database data loader may hold in `m_Ids` after the loads
+    /// recorded so far (`ScopeRecord::registered_sequences`), which the check of a dropped query's
+    /// Seq-id after the search reads in a run of one query batch
+    /// (`ListedTitles::refuse_dropped_loads` of BLASTP, review 37 of line RG item X7-2c, F1d).
     pub(crate) fn loaded(&self) -> Vec<u32> {
         self.loaded
             .read()

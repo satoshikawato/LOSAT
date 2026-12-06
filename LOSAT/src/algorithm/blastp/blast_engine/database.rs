@@ -2247,25 +2247,50 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
     /// LOSAT's refusals of the call's queries whose XML2 and JSON reports NCBI makes after it
-    /// dropped them from its scope, where `-db` (`database`) holds the query's Seq-id in a sequence
-    /// that its batch loads, other than the one that `-db`'s loader served for it before the search
-    /// (`report::query_bioseq::DroppedQuery::refuse_loaded`): `loads`, the ranks that each call
-    /// query's batch loads (`report_prep::ReportedPrefetch::dropped_loads`), and `query(q)`, the
-    /// run's record of the call's query `q`.
+    /// dropped them from its scope, where `-db` (`database`) holds the query's Seq-id in a
+    /// sequence that its batch loads, other than the one that `-db`'s loader served for it before
+    /// the search (`report::query_bioseq::DroppedQuery::refuse_loaded`): `loads`, the ranks that
+    /// each call query's batch loads in this call (`report_prep::ReportedPrefetch::dropped_loads`),
+    /// and in a run of one searched query batch (`record`, `-db`'s handle there,
+    /// `report::query_bioseq::DroppedQueries::one_batch`) the sequences of the run's record of
+    /// `-db`'s loads (`shared::TaxdbRun::loaded`, noted by every psiblast and deltablast call
+    /// before its report, `ListedTitles::note_loaded`): NCBI's prefetch of a batch is one for all
+    /// its queries, where LOSAT's deltablast makes one call for each query, so the last query's
+    /// call reads the loads of the batch's earlier queries there (cells `g1a.dl.f15` and
+    /// `g1b.dl.f15` of review 37 of line RG item X7-2c, F1d, NCBI BLAST+ 2.17.0: the last query
+    /// `lcl|AB000001` shown as `gb|BB000001.1|`, which only the first query's hit loads). The
+    /// record of a run of one batch holds that batch's loads alone, which NCBI's loader loads too:
+    /// each recorded sequence's header is read once for each of the batch's dropped queries (at
+    /// most two). In a run of several batches the check before the search refused every other
+    /// holder of the id (`report::query_bioseq::LoaderLoads::OtherBatches`), so the record, which
+    /// grows with each batch, adds nothing and is not read. `query(q)`, the run's record of the
+    /// call's query `q`.
     pub(super) fn refuse_dropped_loads<'r>(
         &self,
+        record: Option<&BlastpDatabase>,
         database: &crate::report::query_bioseq::ScopeDatabase<'_, '_>,
         loads: &[(usize, Vec<usize>)],
         query: impl Fn(usize) -> Option<&'r crate::report::query_bioseq::DroppedQuery>,
     ) -> Result<()> {
+        let mut recorded: Option<Vec<u32>> = None;
         for (q, ranks) in loads {
             if let Some(dropped) = query(*q) {
+                let recorded = recorded
+                    .get_or_insert_with(|| record.map_or_else(Vec::new, |run| run.taxdb.loaded()));
+                let mut ordinals: Vec<u32> = ranks
+                    .iter()
+                    .map(|&rank| self.listed.ordinals[rank])
+                    .chain(recorded.iter().copied())
+                    .collect();
+                ordinals.sort_unstable();
+                ordinals.dedup();
                 dropped.refuse_loaded(
                     database,
-                    ranks
-                        .iter()
-                        .map(|&rank| self.oids.oid(self.listed.ordinals[rank]).get()),
+                    ordinals
+                        .into_iter()
+                        .map(|ordinal| self.oids.oid(ordinal).get()),
                     self.program,
                 )?;
             }

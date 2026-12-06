@@ -708,7 +708,7 @@ impl MadeRecords<'_> {
                         HitNames::Names(names) => text(names, &XmlHit::of(names, len))?,
                         HitNames::Unread => None,
                     },
-                    names: names.clone(),
+                    names: names.xml2_kept(),
                     len,
                     hsps: KeptHsps::of(
                         lists.iter().flat_map(|hsp_list| &hsp_list.hsps),

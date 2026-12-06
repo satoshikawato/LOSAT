@@ -2270,11 +2270,11 @@ fn run_queries(
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
         // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
-        // (`-in_pssm`, `-in_msa`) is added outside it and never reset, so the rounds' epilog
-        // makes the held report in the last round's scope (`report_write::epilog_scope_kept`).
+        // (`-in_pssm`, `-in_msa`) is added outside it and never reset
+        // (`report_write::scope_reset_after_batch`).
         if let Some(database) = subject_source
             .database()
-            .filter(|_| !super::report_write::epilog_scope_kept(args, true))
+            .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
             database.reset_scope();
         }
@@ -2517,8 +2517,8 @@ struct RoundEnds<'a> {
 
 /// What the epilog's walk gives the held report: its reads (`CallReads`), its loads, the
 /// exception of the first `Hit` whose load throws, which fails the report there, and the records
-/// that the loads give the `Hit`s where they differ from the ones that the calls of their reports
-/// wrote (`BlastpDatabase::check_held_in`, for the writer, `held_report::KeptRecords`).
+/// of the queries that the epilog's scope finds for `Hit`s (`BlastpDatabase::check_held_in`, for
+/// the writer, `held_report::KeptRecords`).
 type EpilogLoads = (
     crate::report::db_subject::CallReads,
     crate::report::db_subject::HitLoads,
@@ -2561,28 +2561,16 @@ fn epilog_held_loads(
     Ok((call, loads, failure, records))
 }
 
-/// `epilog_held_loads` of `-db`'s walk, with what the run's formats read of the records that the
-/// loads give (`HeldMaking`, as a call's, `report_prep::held_made_records`; no query of a call is
-/// in the scope) and the `Hit`s whose Seq-align id the epilog's scope finds as a query
-/// (`report_prep::epilog_finds`), in the last round's scope where `in_scope`.
+/// `epilog_held_loads` of `-db`'s walk, with the `Hit`s whose Seq-align id the epilog's scope
+/// finds as a query (`HeldMaking`, as a call's, `report_prep::held_made_records`;
+/// `report_prep::epilog_finds`), in the last round's scope where `in_scope`.
 fn epilog_made_loads(
     args: &ResolvedBlastpArgs,
-    outputs: &ReportOutputs<'_>,
     database: &super::database::BlastpDatabase,
     (held, in_scope): (&crate::report::db_subject::HeldCarry, bool),
 ) -> Result<EpilogLoads> {
-    let plans = super::BlastpReport::read_plans(
-        &super::call_setup::requested_reports(args, outputs)?.0,
-        args,
-    );
-    let (reads, words, _) = super::report_prep::subject_reads(&plans);
     let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
-    let making = super::database::HeldMaking {
-        reads,
-        words,
-        seen: Default::default(),
-        arrival: &arrival,
-    };
+    let making = super::database::HeldMaking { arrival: &arrival };
     epilog_held_loads(database, held, (Some(&making), in_scope))
 }
 
@@ -2605,11 +2593,6 @@ fn write_round_epilogs(
     let pairwise_database = subject_source
         .database()
         .map(|database| super::with_domain_database(args, database.pairwise_database()));
-    // The posts of the lookups of the records that the epilog's walk makes (`made_records`).
-    let taxdb_notes = subject_source
-        .database()
-        .map(super::database::BlastpDatabase::held_taxdb_notes)
-        .unwrap_or_default();
     let taxdb_found = match subject_source.database() {
         Some(database) => database.taxdb_found(),
         None => args.subject_taxdb_found,
@@ -2650,7 +2633,7 @@ fn write_round_epilogs(
         _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
         Some(database) if !ends.held.hits.is_empty() => {
             let (call, loads, failure, records) =
-                epilog_made_loads(args, outputs, database, (ends.held, in_scope))?;
+                epilog_made_loads(args, database, (ends.held, in_scope))?;
             let made = loads.made().first().cloned();
             let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {
@@ -2733,7 +2716,6 @@ fn write_round_epilogs(
                         (
                             held_failure.as_ref(),
                             held_arrival.as_ref().filter(|_| format_index == 0),
-                            &taxdb_notes,
                         ),
                         format,
                         &mut *outputs.diagnostics,

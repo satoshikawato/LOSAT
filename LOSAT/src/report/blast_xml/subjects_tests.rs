@@ -338,3 +338,36 @@ fn a_subject_record_s_xml_ids_put_the_title_s_first_word_for_an_lcl_subject_id_a
     assert_eq!(four.accession, b"Subject_4".to_vec());
     assert!(four.descriptions.is_empty());
 }
+
+// Line PS item PS15b-7 (review r2-A S-r2A-2): the names that a held XML2 or JSON report keeps
+// until NCBI makes it (`HitNames::xml2_kept`) drop outfmt 5's `id`, `title` and `accession` where
+// the writer writes the `HitDescr` list in their place (a subject with parsed Seq-ids), and keep
+// them where it writes them (no list); a `Hit` that no report loads keeps nothing.
+#[test]
+fn a_held_hit_keeps_only_the_names_that_xml2_and_json_write() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    let names = |text: &str, title: &[u8]| {
+        let believed = BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        HitNames::Names(Box::new(
+            SubjectNames::of_believed(&believed, title, true).unwrap(),
+        ))
+    };
+    let listed = names("ref|NP_000001.1|lcl|Subject_3", b"w3 three").xml2_kept();
+    let kept = listed.names().unwrap();
+    assert!(kept.id.is_empty() && kept.title.is_empty() && kept.accession.is_empty());
+    assert_eq!(kept.descriptions.len(), 1);
+    assert_eq!(kept.descriptions[0].accession, b"NP_000001".to_vec());
+    let unlisted = names("gi|123|lcl|Subject_1", b"myword rest of title").xml2_kept();
+    let kept = unlisted.names().unwrap();
+    assert_eq!(kept.id, b"gi|123|myword".to_vec());
+    assert_eq!(kept.accession, b"Subject_1".to_vec());
+    assert!(!kept.title.is_empty() && kept.descriptions.is_empty());
+    assert!(matches!(HitNames::Unread.xml2_kept(), HitNames::Unread));
+}

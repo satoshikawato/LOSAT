@@ -1159,10 +1159,21 @@ pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
 /// (`CallReads::epilog_in_scope`): where NCBI's formatter did not drop the queries there
 /// (`run_queries_dropped` of `epilog_query`), as for psiblast's PSSM query, which is added to
 /// the scope outside the loop of queries that resets it. The one rule of the epilog's walks (a
-/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`) and of the reset of
-/// the scope after each batch (`psi_round::run_queries`, which keeps it where this holds).
+/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`); the reset itself
+/// follows the loop (`scope_reset_after_batch`).
 pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bool {
     !run_queries_dropped(args, database, epilog_query(args))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// Whether the scope is reset after each batch of the run's queries (`ResetScopeHistory`,
+/// `psi_round::run_queries`): where they are FASTA queries (`epilog_query`), read by the loop of
+/// queries whose step resets it whatever the search, `-phi_pattern`'s too; psiblast's PSSM query
+/// of `-in_pssm` or `-in_msa` is added to the scope outside that loop and never reset, so the
+/// rounds' epilog makes its held report in the last round's scope (`epilog_scope_kept`).
+pub(super) fn scope_reset_after_batch(args: &ResolvedBlastpArgs) -> bool {
+    epilog_query(args).0
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562
@@ -1171,14 +1182,13 @@ pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bo
 /// query (`PrintEpilog`): the held report of that query's rounds (the state that the rounds'
 /// calls handed on, `carry`, `Xml2Carries`, and the `Search`es that they kept, `kept`,
 /// `HeldCarries::take_kept`, made with the epilog's answers `made` of `-db`'s walk and the
-/// records `made_records` that its loads give the `Hit`s where they differ from the kept ones,
+/// records `made_records` of the queries that the epilog's scope finds for `Hit`s,
 /// `held_report::KeptRecords`: the domain sections' `Hit`s write their kept records, which the
 /// domain database's walk checked, and none of the `-db` `Hit`s loads where a domain section's
 /// `Hit` threw, `made` `None` with `failure`),
 /// which fails with `failure` where a `Hit` of it threw there (`HitLoads::held_failure`), then the
 /// document's end, with the
-/// posts of the held report on the run's diagnostics (`write_document_end`; a made form's
-/// lookups as the database's held report posts them, `taxdb_notes`,
+/// posts of the held report on the run's diagnostics (`write_document_end`,
 /// `held_report::kept_hit_text`). `params` is the run's (`blastp_xml2_run`).
 pub(super) fn write_xml2_round_end(
     args: &ResolvedBlastpArgs,
@@ -1192,10 +1202,9 @@ pub(super) fn write_xml2_round_end(
         Option<&crate::report::db_subject::HeldMade>,
         &[crate::algorithm::blastp::held_report::MadeRecord],
     ),
-    (failure, arrival, taxdb_notes): (
+    (failure, arrival): (
         Option<&crate::ncbi_exception::NcbiException>,
         Option<&crate::report::blast_xml2::HeldArrival>,
-        &crate::algorithm::common::database::TaxdbNotes,
     ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
@@ -1222,7 +1231,11 @@ pub(super) fn write_xml2_round_end(
         };
         let run = head.xml_run();
         let mut texts = Vec::new();
-        let mut printer = taxdb_notes.printer();
+        // The made forms here are those of the queries that the epilog's scope finds
+        // (`MadeRecord::of_found`), whose names ask the taxonomy database nothing: each posts an
+        // empty text on its place.
+        let notes = crate::algorithm::common::database::TaxdbNotes::default();
+        let mut printer = notes.printer();
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),

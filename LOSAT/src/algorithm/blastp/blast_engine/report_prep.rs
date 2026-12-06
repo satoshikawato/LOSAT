@@ -1808,11 +1808,12 @@ pub(super) fn epilog_finds<'p>(
         .collect()
 }
 
-/// The records that the loads of the `Hit`s that the calls before handed on give where the call
-/// makes their report, where they differ from the ones that the calls of their reports wrote, and
-/// those of the queries that the scope there finds for them (`arrival`, `arrival_finds`)
-/// (`BlastpDatabase::check_held_in`, which refuses what LOSAT does not write as NCBI does), for
-/// the writer (`held_report::KeptRecords`); none where the call has no such `Hit`s.
+/// The records of the queries that the scope where the call makes the report of the `Hit`s that
+/// the calls before handed on finds for them (`arrival`, `arrival_finds`), for the writer
+/// (`held_report::KeptRecords`), after the checks of the loads of those `Hit`s there
+/// (`BlastpDatabase::check_held_in`, which refuses a load that gives another record than the one
+/// that the call of its report wrote, and what LOSAT does not write as NCBI does); none where the
+/// call has no such `Hit`s.
 fn held_made_records(
     prep: &ReportPrep<'_, '_>,
     (call_reads, hit_loads, arrival): (
@@ -1822,29 +1823,14 @@ fn held_made_records(
     ),
     held_of: crate::algorithm::blastp::held_report::HeldOf,
 ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
-    let ReportPrep {
-        args,
-        database,
-        listed_titles,
-        format_plans,
-        ..
-    } = *prep;
+    let ReportPrep { args, database, .. } = *prep;
     let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) else {
         return Ok(Vec::new());
     };
     // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
     let others_made =
         (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
-    let (reads, words, _) = subject_reads(format_plans);
-    let making = database::HeldMaking {
-        reads,
-        words,
-        seen: listed_titles
-            .as_ref()
-            .map(|titles| titles.seen())
-            .unwrap_or_default(),
-        arrival,
-    };
+    let making = database::HeldMaking { arrival };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
 }
 

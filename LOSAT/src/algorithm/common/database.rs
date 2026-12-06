@@ -8570,16 +8570,6 @@ impl TaxdbRun {
         }
     }
 
-    /// The notes of the lookups of a held report's `Hit`s where NCBI makes it, which open nothing
-    /// ([`read_reported_taxonomy`] without `opens`): the run's prefix (`prefix`), no texts of
-    /// opening.
-    pub(crate) fn held_notes(&self, program: &str) -> TaxdbNotes {
-        TaxdbNotes {
-            program: self.prefix(program),
-            open: Vec::new(),
-        }
-    }
-
     /// The prefix of the run's posts: the running application's name, else `program`'s in lower
     /// case; `None` where the application sets none ([`TaxdbRun::unprefixed`]).
     pub(crate) fn prefix(&self, program: &str) -> Option<String> {

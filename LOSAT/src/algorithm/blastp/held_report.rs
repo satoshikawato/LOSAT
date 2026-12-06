@@ -346,8 +346,9 @@ pub(crate) struct HeldForm {
 
 /// The record that a `Hit` that the calls before handed on writes where the call made its report
 /// (`HeldKey::Carried(place)`; the database sequence `ordinal`), other than the one that the call
-/// that found it wrote: its record's names and length as NCBI's walk reads them there
-/// (`BlastpDatabase::check_held_in`, the one producer, which checks that record as a call's own).
+/// that found it wrote: the record's names and length as NCBI's walk reads them there, that of
+/// the query that the scope there finds for its Seq-align id ([`MadeRecord::of_found`], which
+/// `BlastpDatabase::check_held_in` calls; it refuses every load that gives another record).
 #[derive(Clone)]
 pub(crate) struct MadeRecord {
     pub place: usize,

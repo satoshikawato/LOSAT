@@ -122,6 +122,10 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let run = run(&matrix);
     let held_run = Arc::new(HeldRun::of(&run, None, (None, None)));
     let kept = records.keep(&call, &held_run, |_, _| Ok(None)).unwrap();
+    // The kept `Hit` holds only the names that the held report's writer reads: its `HitDescr`
+    // list, not outfmt 5's title (`HitNames::xml2_kept`); the bytes below are the call's own.
+    let kept_names = kept.hits[0].names.names().unwrap();
+    assert!(kept_names.title.is_empty() && kept_names.descriptions.len() == 1);
     assert!(matches!(
         &kept.hits[0].hsps,
         KeptHsps::Aligned { hsps, rows } if hsps.len() == 2 && rows.len() == 2

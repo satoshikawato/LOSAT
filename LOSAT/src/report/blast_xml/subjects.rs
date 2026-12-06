@@ -433,6 +433,38 @@ pub enum HitNames {
 }
 
 impl HitNames {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    /// The names that a held XML2 or JSON report keeps until NCBI makes it
+    /// (`held_report::HeldSearchHit`): what its writer reads (`blast_xml2::writer`), which writes
+    /// the `HitDescr` list of a subject with parsed Seq-ids (`SubjectNames::descriptions`) in
+    /// place of outfmt 5's `id`, `title` (the joined title of every definition line) and
+    /// `accession`: those are kept only for a subject without the list.
+    pub fn xml2_kept(&self) -> Self {
+        let HitNames::Names(names) = self else {
+            return HitNames::Unread;
+        };
+        let outfmt5 = |field: &Vec<u8>| {
+            if names.descriptions.is_empty() {
+                field.clone()
+            } else {
+                Vec::new()
+            }
+        };
+        HitNames::Names(Box::new(SubjectNames {
+            id: outfmt5(&names.id),
+            title: outfmt5(&names.title),
+            accession: outfmt5(&names.accession),
+            taxid: names.taxid,
+            taxonomy: names.taxonomy.clone(),
+            descriptions: names.descriptions.clone(),
+            volume_taxids: names.volume_taxids.clone(),
+            defline_thrown: names.defline_thrown,
+            unloaded: names.unloaded,
+            lookup_throws: names.lookup_throws.clone(),
+            given_length: names.given_length,
+        }))
+    }
+
     /// The names of the subject `key` of `loads` as its `Hit` shows them: those of NCBI's `catch`
     /// for a `Hit` that throws (`HitLoad::Throws`, `SubjectNames::of_thrown` of `parsed`, the
     /// subject with parsed Seq-ids, which every subject whose lookup throws is), nothing for a

@@ -2135,6 +2135,15 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
 /// threshold (`x_mapped_record_entries`).
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 
+// No NCBI counterpart: the room a refused record writes over (item X-wasmcell of line RG-X).
+/// The most entries an `XSink` call makes: `many`'s row of `BLASTAA_SIZE` letters or `many_coded`'s
+/// group of `X_PAIR_GROUP` pairs (`XRecord::void_room`).
+const X_SINK_MOST: usize = if BLASTAA_SIZE > X_PAIR_GROUP {
+    BLASTAA_SIZE
+} else {
+    X_PAIR_GROUP
+};
+
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
 /// its own allocation: the first is allocated for the entries its builder gives it (a whole block
@@ -2187,11 +2196,13 @@ thread_local! {
 }
 
 impl<const BLOCK: usize> XRecord<BLOCK> {
-    /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows;
-    /// `refused` where the allocator refuses that block.
+    /// An empty record whose first block holds `first` entries (at most `BLOCK`, at least a sink
+    /// call's, `X_SINK_MOST`, the room `void_room` writes over) before it grows; `refused` where
+    /// the allocator refuses that block (its run then makes no appends, `record_offset`).
     fn new(first: usize) -> Self {
         let mut last = Vec::new();
-        let refused = x_try_reserve_exact(&mut last, first.min(BLOCK)).is_err();
+        let room = first.min(BLOCK).max(X_SINK_MOST.min(BLOCK));
+        let refused = x_try_reserve_exact(&mut last, room).is_err();
         Self {
             full: Vec::new(),
             last,
@@ -2221,6 +2232,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 
     /// The slices of entries appended since `mark` (`(full_idx, last_len)`), in order.
     fn blocks_from(&self, (full_idx, last_len): (usize, usize)) -> impl Iterator<Item = &[u32]> {
+        debug_assert!(!self.refused, "a refused record is void (`void_room`)");
         let (first, middle, tail) = if full_idx == self.full.len() {
             (&self.last[last_len..], &[][..], None)
         } else {
@@ -2241,55 +2253,65 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         self.kept_blocks.shrink_to_fit();
     }
 
-    /// The room of `n` more entries in the last block (one check per neighbour list), or `None`
-    /// where the allocator refused it (`refused`).
+    /// The room of `n` more entries in the last block: one check per neighbour list.
     #[inline(always)]
-    fn spare(&mut self, n: usize) -> Option<&mut [std::mem::MaybeUninit<u32>]> {
-        if self.last.capacity() - self.last.len() < n && !self.more(n) {
-            return None;
+    fn spare(&mut self, n: usize) -> &mut [std::mem::MaybeUninit<u32>] {
+        if self.last.capacity() - self.last.len() < n {
+            self.more(n);
         }
-        Some(self.last.spare_capacity_mut())
+        self.last.spare_capacity_mut()
     }
 
     /// The room of `n` more entries: the first block grown (up to `BLOCK` entries), or a new block
-    /// (taken from `kept_blocks` when one with room is kept from an earlier wave); `false`, with
-    /// `refused` set and the record unchanged, where the allocator refuses it (or refused one
-    /// before).
+    /// (taken from `kept_blocks` when one with room is kept from an earlier wave). Where the
+    /// allocator refuses it (or refused one before), `refused` is set and the room is the record's
+    /// own (`void_room`): the sinks write on as with room, so that the neighbour loops test no
+    /// refusal, and the run stops at its next offset (`XRunAppendState::record_offset`).
     #[cold]
     #[inline(never)]
-    fn more(&mut self, n: usize) -> bool {
-        if self.refused {
-            return false;
+    fn more(&mut self, n: usize) {
+        if self.refused || self.grow(n).is_err() {
+            self.refused = true;
+            self.void_room(n);
         }
+    }
+
+    /// `more`'s growth, or `XRefused` with the record's entries unchanged.
+    fn grow(&mut self, n: usize) -> Result<(), XRefused> {
         let len = self.last.len();
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
-            self.refused = x_try_reserve_exact(&mut self.last, grown - len).is_err();
-            return !self.refused;
+            return x_try_reserve_exact(&mut self.last, grown - len);
         }
         // The room of the last block's entry in `full` (one per block: it grows with the hits).
-        if x_try_reserve(&mut self.full, 1).is_err() {
-            self.refused = true;
-            return false;
-        }
+        x_try_reserve(&mut self.full, 1)?;
         let need = BLOCK.max(n);
         let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
                 reused.clear();
                 reused
             }
-            _ => match x_try_with_capacity(need) {
-                Ok(block) => block,
-                Err(XRefused) => {
-                    self.refused = true;
-                    return false;
-                }
-            },
+            _ => x_try_with_capacity(need)?,
         };
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
-        true
+        Ok(())
+    }
+
+    /// The room of `n` entries in a refused record, without an allocation: its last block's
+    /// entries are dropped and written over. The record is void: its run stops, the build ends out
+    /// of memory and reads none of it (`blocks_from`, `pop_back_with`); `before` takes the dropped
+    /// entries so that `len` still counts every append (`record_offset`).
+    fn void_room(&mut self, n: usize) {
+        self.before += self.last.len();
+        self.last.clear();
+        if self.last.capacity() < n {
+            // `new` gave the first block `X_SINK_MOST` entries and later blocks hold `BLOCK`: only a
+            // unit test's record of fewer entries per block (or a record refused when made, which
+            // makes no appends) is short of a sink call's room.
+            self.last.reserve_exact(n);
+        }
     }
 
     /// Hands the last `n` entries to `each`, from the last to the first; when `KEEP` is false,
@@ -2297,6 +2319,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     /// emptied blocks to `kept_blocks` so later waves reuse them without page faults or unmaps.
     #[inline(always)]
     fn pop_back_with<const KEEP: bool>(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
+        debug_assert!(!self.refused, "a refused record is void (`void_room`)");
         loop {
             let len = self.last.len();
             let read = n.min(len);
@@ -2351,20 +2374,14 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 impl<const BLOCK: usize> XSink for XRecord<BLOCK> {
     #[inline(always)]
     fn one(&mut self, index: u32) {
-        let Some(room) = self.spare(1) else {
-            return;
-        };
-        room[0].write(index);
+        self.spare(1)[0].write(index);
         // SAFETY: the entry past the length is written above, within the capacity (`spare`).
         unsafe { self.last.set_len(self.last.len() + 1) };
     }
 
     #[inline(always)]
     fn many(&mut self, partial: u32, last: &[u32]) {
-        let Some(room) = self.spare(last.len()) else {
-            return;
-        };
-        for (to, &letter) in room.iter_mut().zip(last) {
+        for (to, &letter) in self.spare(last.len()).iter_mut().zip(last) {
             to.write(partial + letter);
         }
         // SAFETY: the `last.len()` entries past the length are written above, within the capacity
@@ -2374,10 +2391,7 @@ impl<const BLOCK: usize> XSink for XRecord<BLOCK> {
 
     #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
-        let Some(room) = self.spare(codes.len()) else {
-            return;
-        };
-        for (to, &code) in room.iter_mut().zip(codes) {
+        for (to, &code) in self.spare(codes.len()).iter_mut().zip(codes) {
             to.write(partial + u32::from(code) * scale);
         }
         // SAFETY: as `many`'s.
@@ -3423,6 +3437,14 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
 
     #[inline(always)]
     fn record_offset(&mut self, offset: i32, emit: impl FnOnce(&mut XRecord<BLOCK>)) -> bool {
+        // One check per offset of the allocator's refusal (`XRecord::refused`), before its appends:
+        // a record refused its room when made, or at an earlier offset (whose appends it wrote over
+        // its own entries, `XRecord::void_room`), makes no more; its run stops, and so do the others
+        // (`stopped`); the build ends out of memory (`x_workers_stop`).
+        if self.worker.targets.refused {
+            self.stop = true;
+            return false;
+        }
         let before = self.worker.targets.len();
         emit(&mut self.worker.targets);
         let appends = self.worker.targets.len() - before;
@@ -3432,9 +3454,7 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
             }
             self.run_appends += appends;
         }
-        // One check per offset of the allocator's refusal (`XRecord::refused`): its run stops, and
-        // so do the others (`stopped`); the build ends out of memory (`x_workers_stop`).
-        if self.prior + self.run_appends > self.max_appends || self.worker.targets.refused {
+        if self.prior + self.run_appends > self.max_appends {
             self.stop = true;
             return false;
         }
@@ -3459,6 +3479,8 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
     }
 
     fn finish(mut self, part: usize, buckets: usize) {
+        // A refusal at the run's last offset (`record_offset` checks before each offset's appends).
+        self.stop |= self.worker.targets.refused;
         if self.stop {
             self.stopped.store(true, Ordering::Relaxed);
         } else if self.parts > 1 && self.run_appends > self.reported {
@@ -4024,8 +4046,9 @@ struct XBucketChunks {
     /// The query offset of the appends being made, above the cells' indices.
     high: u32,
     total: usize,
-    /// The allocator refused the room of a chunk (`XRefused`): the appends that need one are not
-    /// made, and the build ends out of memory (`x_bx_buckets_with`, one check per query offset).
+    /// The allocator refused the room of a chunk (`XRefused`): the appends that need one are
+    /// written over the arena's first chunk (`void_entry`), and the build ends out of memory
+    /// (`x_bx_buckets_with`, one check per query offset).
     refused: bool,
 }
 
@@ -4042,7 +4065,8 @@ static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 impl XBucketChunks {
     /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
     /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
-    /// lends none, an empty one).
+    /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
+    /// allocator refuses it (its part then makes no appends, `x_bx_buckets_with`).
     fn new(buckets: usize) -> Self {
         let first = x_mapped_record_entries();
         let idle = if first == 0 {
@@ -4052,7 +4076,7 @@ impl XBucketChunks {
         };
         let arena = match idle {
             Some(arena) => Ok(arena),
-            None => x_try_with_capacity(first),
+            None => x_try_with_capacity(first.max(X_BX_CHUNK as usize)),
         };
         let refused = arena.is_err();
         Self {
@@ -4068,13 +4092,15 @@ impl XBucketChunks {
         }
     }
 
-    /// A new chunk for bucket `b`: the arena index of its first entry; `None`, with `refused` set
-    /// and the chunks unchanged, where the allocator refuses its room (or refused one before).
+    /// A new chunk for bucket `b`: the arena index of its first entry. Where the allocator refuses
+    /// its room (or refused one before), `refused` is set and the index is `void_entry`'s, the
+    /// chunks unchanged: `one` writes on as into a chunk, so that the neighbour loops test no
+    /// refusal, and the part stops at its offset's end (`x_bx_buckets_with`).
     #[cold]
     #[inline(never)]
-    fn open(&mut self, b: usize) -> Option<u32> {
+    fn open(&mut self, b: usize) -> u32 {
         if self.refused {
-            return None;
+            return self.void_entry();
         }
         let chunk = self.link.len() as u32;
         let entries = self.arena.len() + X_BX_CHUNK as usize;
@@ -4084,8 +4110,7 @@ impl XBucketChunks {
             X_BX_ARENAS.x_disown(&self.arena);
             // `resize`'s growth.
             if x_try_reserve(&mut self.arena, X_BX_CHUNK as usize).is_err() {
-                self.refused = true;
-                return None;
+                return self.void_entry();
             }
         }
         self.arena.resize(entries, 0);
@@ -4096,8 +4121,7 @@ impl XBucketChunks {
             let growth = x_mapped_growth(&self.link, 4);
             if x_try_reserve_exact(&mut self.link, growth).is_err() {
                 self.arena.truncate(entries - X_BX_CHUNK as usize);
-                self.refused = true;
-                return None;
+                return self.void_entry();
             }
         }
         self.link.push(u32::MAX);
@@ -4107,7 +4131,21 @@ impl XBucketChunks {
         }
         self.last[b] = chunk;
         self.chunks[b] += 1;
-        Some(chunk * X_BX_CHUNK)
+        chunk * X_BX_CHUNK
+    }
+
+    /// The arena index a refused part's appends are written to, without an allocation: the last
+    /// entry of the arena's first chunk, so that a bucket's next append opens a chunk again (`one`)
+    /// and its count (`count`) stays as it was. The part's chunks are void: the build ends out of
+    /// memory and reads none of them.
+    fn void_entry(&mut self) -> u32 {
+        self.refused = true;
+        if self.arena.len() < X_BX_CHUNK as usize {
+            // Within the chunk's room `new` reserved (a part refused it there makes no appends).
+            debug_assert!(self.arena.capacity() >= X_BX_CHUNK as usize);
+            self.arena.resize(X_BX_CHUNK as usize, 0);
+        }
+        X_BX_CHUNK - 1
     }
 
     /// The entries of bucket `b`.
@@ -4180,10 +4218,7 @@ impl XSink for XBucketChunks {
         let b = (index >> X_BUCKET_SHIFT) as usize;
         let mut at = self.next_entry[b];
         if at & (X_BX_CHUNK - 1) == 0 {
-            let Some(opened) = self.open(b) else {
-                return;
-            };
-            at = opened;
+            at = self.open(b);
         }
         self.arena[at as usize] = self.high | (index & ((1 << X_BUCKET_SHIFT) - 1));
         self.next_entry[b] = at + 1;

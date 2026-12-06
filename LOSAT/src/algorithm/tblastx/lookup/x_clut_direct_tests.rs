@@ -2940,3 +2940,172 @@ fn a_refused_growth_of_a_later_waves_hits_ends_the_build_out_of_memory() {
         }
     });
 }
+
+/// Refuses the flat builders' allocations made on this thread of at least `limit` bytes
+/// (`X_TEST_REFUSED_BYTES`) and, where `unmapped`, builds as with an allocator other than 64-bit
+/// glibc's (`X_TEST_UNMAPPED`), until it is dropped.
+struct XRefusingHere;
+
+impl XRefusingHere {
+    fn new(limit: usize, unmapped: bool) -> Self {
+        X_TEST_REFUSED_BYTES.set(limit);
+        X_TEST_UNMAPPED.set(unmapped);
+        Self
+    }
+}
+
+impl Drop for XRefusingHere {
+    fn drop(&mut self) {
+        X_TEST_REFUSED_BYTES.set(usize::MAX);
+        X_TEST_UNMAPPED.set(false);
+    }
+}
+
+// Item X-wasmcell of line RG-X: a record that the allocator refused a block's room writes its
+// sinks' later entries over its own room (`XRecord::void_room`), so that the neighbour loops test
+// no refusal: no sink call, up to a row of `BLASTAA_SIZE` entries, panics or allocates (the
+// capacity stays the first block's, `X_SINK_MOST` entries), and `len` still counts every append
+// (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
+// `many` sets a length past the capacity), `void_room` allocating (the capacity grows), `void_room`
+// not adding the dropped entries to `before` (`len` falls), `new` without the floor (the first
+// block's room).
+#[test]
+fn a_refused_record_writes_over_its_own_room() {
+    let _refusing = XRefusingHere::new(4 * X_SINK_MOST + 1, false);
+    let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
+    let mut record = XRecord::<64>::new(0);
+    let room = record.last.capacity();
+    assert_eq!(room, X_SINK_MOST, "the first block's room");
+    record.many(0, &row[..X_SINK_MOST]);
+    assert!(!record.refused);
+    let mut made = X_SINK_MOST;
+    for i in 0..300u32 {
+        match i % 3 {
+            0 => {
+                record.many(i, &row);
+                made += row.len();
+            }
+            1 => {
+                record.many_coded(i, 1, &[0u8; X_PAIR_GROUP]);
+                made += X_PAIR_GROUP;
+            }
+            _ => {
+                record.one(i);
+                made += 1;
+            }
+        }
+        assert!(record.refused, "the second block's room is refused");
+        assert_eq!(record.last.capacity(), room, "no allocation");
+        assert!(record.last.len() <= room);
+        assert_eq!(record.len(), made);
+    }
+}
+
+// Item X-wasmcell of line RG-X: a run whose record the allocator refused its first block makes no
+// appends (`XRunAppendState::record_offset` checks before each offset's), so that `void_room`
+// never meets a record without room; a refusal at the run's last offset stops the run at its
+// `finish` (no `blocks_from` of a void record); both end `OutOfMemory` (`x_workers_stop`).
+// Mutations caught: the check after the appends (the first offset's appends are made), `finish`
+// not checking the refusal (the run is claimed: `blocks_from`'s debug assert, or `runs`).
+#[test]
+fn a_refused_record_stops_its_run() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    let (appended, stopped) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let worker = |first: usize| {
+        let (targets, per_offset) = x_worker_record::<64>(first, 16);
+        XWorkerRecord {
+            targets,
+            per_offset,
+            runs: Vec::new(),
+            stop: false,
+        }
+    };
+    // Refused when made: the first offset makes no appends.
+    let mut made_refused = {
+        let _refusing = XRefusingHere::new(4, false);
+        worker(1000)
+    };
+    assert!(made_refused.targets.refused);
+    let mut state = XRunAppendState::<64, X_COUNT_CHUNK>::new(
+        &mut made_refused,
+        0,
+        usize::MAX,
+        1,
+        &appended,
+        &stopped,
+    );
+    let mut emitted = false;
+    assert!(!state.record_offset(0, |_| emitted = true));
+    assert!(!emitted, "a record refused when made is written");
+    state.finish(0, 4);
+    assert!(made_refused.stop && made_refused.runs.is_empty());
+    assert_eq!(made_refused.targets.len(), 0);
+    // Refused at the run's last offset: the offset's appends are counted, the run stops at `finish`.
+    let mut refused_late = worker(0);
+    assert!(!refused_late.targets.refused);
+    {
+        let _refusing = XRefusingHere::new(4 * X_SINK_MOST + 1, false);
+        let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
+        let mut state = XRunAppendState::<64, X_COUNT_CHUNK>::new(
+            &mut refused_late,
+            0,
+            usize::MAX,
+            1,
+            &appended,
+            &stopped,
+        );
+        assert!(state.record_offset(0, |targets| {
+            targets.many(0, &row);
+            targets.many(0, &row);
+        }));
+        state.finish(0, 4);
+    }
+    assert!(refused_late.targets.refused);
+    assert!(refused_late.stop && refused_late.runs.is_empty());
+    assert_eq!(refused_late.targets.len(), 2 * BLASTAA_SIZE);
+    assert!(matches!(
+        x_workers_stop(&[made_refused, refused_late]),
+        XFlatStop::OutOfMemory
+    ));
+}
+
+// Item X-wasmcell of line RG-X: BLASTX's chunks that the allocator refused a chunk's room (with
+// an allocator that maps no first room, `X_TEST_UNMAPPED`: the arena holds one chunk when made)
+// write their later appends over the last entry of the arena's first chunk
+// (`XBucketChunks::void_entry`), so that the neighbour loops test no refusal: no append panics or
+// allocates, each bucket's count stays as at the refusal (a piece's counts, `count`, never fall),
+// and `total` counts every append. Mutations caught: `void_entry` at a chunk's first entry (the
+// counts fall), `open` allocating (the capacity grows), `new` without the floor (the arena's room).
+#[test]
+fn refused_chunks_write_over_their_first_chunk() {
+    let _refusing = XRefusingHere::new(4 * X_BX_CHUNK as usize + 1, true);
+    let buckets = 4;
+    let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
+    let mut chunks = XBucketChunks::new(buckets);
+    assert!(!chunks.refused);
+    assert_eq!(
+        chunks.arena.capacity(),
+        X_BX_CHUNK as usize,
+        "a chunk's room"
+    );
+    for i in 0..X_BX_CHUNK {
+        chunks.one(cell(0, i));
+    }
+    assert!(!chunks.refused);
+    let counts: Vec<u32> = (0..buckets).map(|b| chunks.count(b)).collect();
+    assert_eq!(counts, [X_BX_CHUNK, 0, 0, 0]);
+    for i in 0..500u32 {
+        chunks.one(cell(i % buckets as u32, i));
+        assert!(chunks.refused, "the second chunk's room is refused");
+        assert_eq!(
+            chunks.arena.capacity(),
+            X_BX_CHUNK as usize,
+            "no allocation"
+        );
+        assert_eq!(
+            (0..buckets).map(|b| chunks.count(b)).collect::<Vec<_>>(),
+            counts
+        );
+    }
+    assert_eq!(chunks.total, X_BX_CHUNK as usize + 500);
+}

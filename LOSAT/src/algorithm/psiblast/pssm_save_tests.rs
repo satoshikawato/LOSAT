@@ -312,7 +312,7 @@ fn asn_save_whose_close_fails_posts_ncbis_chain_and_the_run_goes_on() {
     let saves = AsciiStream::default();
     let mut diagnostics = Vec::new();
     let thrown = AsnText {
-        throws: true,
+        end: crate::report::ostream::DocumentEnd::Thrown,
         ..AsnText::of(b"pssm\n", None)
     };
     save_asn(

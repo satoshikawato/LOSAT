@@ -1419,6 +1419,7 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
 /// diagnostics: the post leaves with the write failure.
 #[test]
 fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
+    use DocumentEnd::{Thrown, Unwound, Whole};
     let mut doc = b"line1\nline2\n".repeat(350);
     doc.resize(13_000, b'A');
     let trace = "PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa";
@@ -1467,15 +1468,18 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
             &doc,
             first,
             "psiblast",
-            false,
+            Whole,
             &mut posts,
         );
         assert_eq!(text(unopened.map(|_| ())), want(4096));
-        let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", false, &mut posts);
+        let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", Whole, &mut posts);
         assert_eq!(text(opened.map(|_| ())), want(12_128));
-        // A write before NCBI's throw fails as without it.
-        let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", true, &mut posts);
-        assert_eq!(text(thrown.map(|_| ())), want(12_128));
+        // A write before NCBI's throw, or before an exception from outside the stream, fails as
+        // without it.
+        for end in [Thrown, Unwound] {
+            let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", end, &mut posts);
+            assert_eq!(text(thrown.map(|_| ())), want(12_128), "{end:?}");
+        }
     }
     assert!(diagnostics.is_empty());
     let side = write_side_document(&mut FailAt(0), &doc, third, true, Some("psiblast"), || None);
@@ -1483,20 +1487,27 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531
+// NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:201-214
 /// An object file whose object stream fails only at its `Close`'s flush (a document that its
 /// buffer holds whole) gets NCBI's chain of four posts on the run's diagnostics and the run goes
 /// on (`Ok(false)`), whatever runs it. Where NCBI's stream throws at the document's end (an element
 /// stated as `NULL`), the throw's flush is inside a handler that catches every exception and
 /// `Close` does not throw again: a failed open or device that no write of the buffer before the
-/// throw met is swallowed (`Ok(true)`), nothing posted.
+/// throw met is swallowed (`Ok(true)`), nothing posted. Where an exception from outside the stream
+/// leaves it (a delay buffer's read that failed), its `Close` flushes the bytes it holds at the
+/// document's length: the chain (a device that fails), or the write fault (a file that did not
+/// open), goes to the run's diagnostics (`Ok(false)`; NCBI BLAST+ 2.17.0, probes D.full and D.nodir
+/// of line WQA D48 review r2: `error at byte 282`, the document's length).
 #[test]
 fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it() {
+    use DocumentEnd::{Thrown, Unwound, Whole};
     let doc = b"PssmWithParameters ::= {}\n";
     let whole = || vec![BufferPiece::new(doc.len(), 0)];
+    let unopened = || Err::<std::io::Sink, _>(std::io::Error::other("no such directory"));
     let mut diagnostics = Vec::new();
     {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-        let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", false, &mut posts);
+        let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Whole, &mut posts);
         assert!(!closed.unwrap());
     }
     assert_eq!(
@@ -1506,19 +1517,45 @@ fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it(
     let mut diagnostics = Vec::new();
     {
         let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
-        let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", true, &mut posts);
+        let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Thrown, &mut posts);
         assert!(thrown.unwrap());
-        let unopened = write_object_file(
-            Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
-            doc,
-            Vec::new, // NCBI's stream threw before its first write of its buffer.
-            "psiblast",
-            true,
-            &mut posts,
-        );
+        // NCBI's stream threw before its first write of its buffer.
+        let unopened = write_object_file(unopened(), doc, Vec::new, "psiblast", Thrown, &mut posts);
         assert!(unopened.unwrap());
     }
     assert!(diagnostics.is_empty());
+    // The exception left the stream before its first write of its buffer: `Close` writes the
+    // document whole.
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(
+            Ok(FailAt(0)),
+            doc,
+            Vec::new,
+            "psiblast",
+            Unwound,
+            &mut posts,
+        );
+        assert!(!closed.unwrap());
+    }
+    assert_eq!(
+        diagnostics,
+        close_failure_posts("psiblast", doc.len()).concat()
+    );
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(unopened(), doc, Vec::new, "psiblast", Unwound, &mut posts);
+        assert!(!closed.unwrap());
+    }
+    assert_eq!(
+        String::from_utf8(diagnostics).unwrap(),
+        crate::wording::losat_text(&format!(
+            "Error: (802.5) [psiblast] CObjectOStream: error at byte {}: stack is empty: write fault\n",
+            doc.len()
+        ))
+    );
 }
 
 #[test]

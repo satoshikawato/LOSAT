@@ -758,6 +758,7 @@ fn write_strategy_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, request: &Ba
 /// exception raised before the document completed.
 pub(super) struct EncodedStrategyRequest {
     pub(super) bytes: Vec<u8>,
+    /// NCBI's writes of its buffer (those before the throw where its stream threw).
     pub(super) pieces: Vec<crate::report::serial::encoder::BufferPiece>,
     pub(super) posts: Vec<(u64, Vec<u8>)>,
     pub(super) thrown: Option<crate::cli::NativeError>,
@@ -787,6 +788,7 @@ pub(super) fn encode_strategy_request(
         };
         write_strategy_document(&mut out, &source);
         let thrown = out.enc.take_thrown();
+        let pieces = out.enc.pieces().to_vec();
         if thrown.is_some() {
             out.enc.flush_to(out.sink, true)?;
         } else if let Some(error) = out.enc.error() {
@@ -805,7 +807,7 @@ pub(super) fn encode_strategy_request(
             .collect();
         if let Some(thrown) = thrown {
             (
-                Vec::new(),
+                pieces,
                 posts,
                 Some(crate::cli::NativeError::thrown(
                     request.application,
@@ -813,7 +815,6 @@ pub(super) fn encode_strategy_request(
                 )),
             )
         } else {
-            let pieces = out.enc.pieces().to_vec();
             out.finish()?;
             (pieces, posts, None)
         }

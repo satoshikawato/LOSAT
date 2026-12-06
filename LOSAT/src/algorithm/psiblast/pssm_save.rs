@@ -275,14 +275,14 @@ impl AsciiStream {
 /// A PSSM's ASN.1 text for its file: its bytes and the object they write, with the six values of
 /// `finalData` written in place of the object's where given (`None`: no object stream to model,
 /// one write of the whole text), whose buffer's writes NCBI's position of a failure needs, and
-/// whether NCBI's object stream throws at the end of `bytes` (`throws`: an element stated as
-/// `NULL` in the query, `in_pssm_files::InputFiles::thrown`), which swallows a failed write there
-/// (`report::ostream::write_object_file`).
+/// how NCBI's object stream ends `bytes` (`end`: a throw at an element stated as `NULL` in the
+/// query, or a delay buffer's read that failed, `in_pssm_files::InputFiles::thrown`), which
+/// decides what a failed write there does (`report::ostream::write_object_file`).
 #[derive(Clone, Copy)]
 pub(crate) struct AsnText<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) object: Option<(&'a PssmWithParameters, Option<FinalKarlin>)>,
-    pub(crate) throws: bool,
+    pub(crate) end: crate::report::ostream::DocumentEnd,
 }
 
 impl<'a> AsnText<'a> {
@@ -291,7 +291,7 @@ impl<'a> AsnText<'a> {
         Self {
             bytes,
             object: object.map(|object| (object, None)),
-            throws: false,
+            end: crate::report::ostream::DocumentEnd::Whole,
         }
     }
 
@@ -342,7 +342,7 @@ pub(crate) fn save_asn_into(
         asn.bytes,
         || asn.pieces(),
         app,
-        asn.throws,
+        asn.end,
         diagnostics,
     )?;
     if !whole {

@@ -247,19 +247,22 @@ pub(crate) struct InputFiles {
     /// NCBI's posts of the bytes that the ASN.1 text's stream replaces.
     pub(crate) posts: Vec<ReplacedChar>,
     /// NCBI's error where its ASN.1 text stream threw at an element stated as `NULL` in the
-    /// query (`pssm::WrittenPssm::thrown`), which ends the run after the file is written.
+    /// query, or at a delay buffer whose read failed (`pssm::WrittenPssm::thrown`), which ends
+    /// the run after the file is written.
     pub(crate) thrown: Option<crate::cli::NativeError>,
+    /// How that stream ends the ASN.1 text (`ostream::DocumentEnd::of` the throw).
+    pub(crate) end: crate::report::ostream::DocumentEnd,
 }
 
 impl InputFiles {
     /// The ASN.1 file's text of the input PSSM `object` (`InPssmRounds::object`), which NCBI's
-    /// stream throws at its end where `thrown` is set (`pssm_save::AsnText::throws`).
+    /// stream ends as `end` (`pssm_save::AsnText::end`).
     pub(crate) fn asn_text<'a>(
         &'a self,
         object: Option<&'a PssmWithParameters>,
     ) -> Option<super::pssm_save::AsnText<'a>> {
         self.asn.as_deref().map(|bytes| super::pssm_save::AsnText {
-            throws: self.thrown.is_some(),
+            end: self.end,
             ..super::pssm_save::AsnText::of(bytes, object)
         })
     }
@@ -296,18 +299,25 @@ impl InPssmRounds {
                 ascii: None,
                 posts: Vec::new(),
                 thrown: None,
+                end: crate::report::ostream::DocumentEnd::Whole,
             });
         };
-        let (asn, posts, thrown) = match request.asn_path {
+        let (asn, posts, thrown, end) = match request.asn_path {
             Some(_) => {
                 let written = crate::report::serial::pssm::asn_text_written(object, None)
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
+                let end = crate::report::ostream::DocumentEnd::of(written.thrown.as_deref());
                 let thrown = written
                     .thrown
                     .map(|thrown| crate::cli::NativeError::thrown("psiblast", &thrown));
-                (Some(written.bytes), written.replaced, thrown)
+                (Some(written.bytes), written.replaced, thrown, end)
             }
-            None => (None, Vec::new(), None),
+            None => (
+                None,
+                Vec::new(),
+                None,
+                crate::report::ostream::DocumentEnd::Whole,
+            ),
         };
         let ascii = request
             .ascii_path
@@ -319,6 +329,7 @@ impl InPssmRounds {
             ascii,
             posts,
             thrown,
+            end,
         })
     }
 

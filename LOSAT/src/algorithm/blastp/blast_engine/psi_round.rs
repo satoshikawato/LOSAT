@@ -2258,7 +2258,7 @@ fn run_queries(
                             object: object
                                 .as_ref()
                                 .map(|(object, karlin)| (object, Some(*karlin))),
-                            throws: false,
+                            end: crate::report::ostream::DocumentEnd::Whole,
                         });
                         files.write(
                             asn,

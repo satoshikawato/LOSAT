@@ -52,7 +52,7 @@ use crate::report::serial::asn_text_reader::{
 };
 use crate::report::serial::asn_types::read::{ObjectStream, PostSink, ReadError, TypedReader};
 use crate::report::serial::asn_types::table::{member, named};
-use crate::report::serial::asn_types::{self};
+use crate::report::serial::asn_types::{self, Value};
 use crate::report::serial::pssm::{SEQ_INST_MOL, SEQ_INST_REPR};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
@@ -2046,17 +2046,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     }
 }
 
-/// Reads a `Seq-annot.data.ftable` (`SET OF Seq-feat`) under `TypedReader`, recording in `found`
-/// the first matching feature title (`Gene-ref.desc` when `is_na`, else the first `Prot-ref.name`)
-/// or the first `NULL` `Seq-feat` reached while `found` is `AnnotTitle::None`.
-// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:325-361
 /// `COrg_ref::GetTaxId` of the `org` of a `BioSource` value: the `id` of the first `Dbtag` of
 /// `org.db` named `taxon` whose tag is an `id` (`NULL` elements passed over), else 0.
 // NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
 // NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:184-195
 fn source_taxid(source: &Value) -> i64 {
     let Some(Value::List(tags)) = source
-        .member(member::bio_source::ORG.index())
+        .member(member::biosource::ORG.index())
         .and_then(|org| org.member(member::org_ref::DB.index()))
     else {
         return 0;
@@ -2065,15 +2061,19 @@ fn source_taxid(source: &Value) -> i64 {
         if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db == b"taxon") {
             continue;
         }
-        if let Some(Value::Choice(0, id)) = tag.member(member::dbtag::TAG.index()) {
-            if let Value::Int(id) = **id {
-                return id;
+        if let Some(Value::Choice(variant, id)) = tag.member(member::dbtag::TAG.index()) {
+            if let (true, Value::Int(id)) = (*variant == member::object_id::ID.at, &**id) {
+                return *id;
             }
         }
     }
     0
 }
 
+/// Reads a `Seq-annot.data.ftable` (`SET OF Seq-feat`) under `TypedReader`, recording in `found`
+/// the first matching feature title (`Gene-ref.desc` when `is_na`, else the first `Prot-ref.name`)
+/// or the first `NULL` `Seq-feat` reached while `found` is `AnnotTitle::None`.
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:325-361
 fn read_ftable_title<I: Input, P: PostSink>(
     r: &mut TypedReader<I, P>,
     ftable_ty: u16,

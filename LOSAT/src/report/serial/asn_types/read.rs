@@ -612,6 +612,20 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
         self.read_typed_member(root, steps, |r| r.read_value(ty, false).map(drop))
     }
 
+    /// [`read_value`](Self::read_value) of a value that the hand grammar uses: kept
+    /// (`TypedReader::keep`) and returned.
+    pub(crate) fn read_kept_value(
+        &mut self,
+        ty: u16,
+        root: u16,
+        steps: Vec<StackStep<'static>>,
+    ) -> std::result::Result<Value, ReadError> {
+        self.read_typed_member(root, steps, |r| {
+            r.keep = true;
+            r.read_value(ty, false)
+        })
+    }
+
     /// One value at the stream's position, inside an object that a hand grammar reads over the
     /// same input (`rpsbproc::archive`), read by a typed reader (`read`, on the reader's frames:
     /// `super::typed`) below `root` and `steps` (`TypedReader::outer`). Values that `read` hands

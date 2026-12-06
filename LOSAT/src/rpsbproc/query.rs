@@ -254,10 +254,10 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
 // twice.
 fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), ProcessError> {
     // `SeqDataTo1LtrSeq` (biodata_core.cpp:149-197) converts the encodings with
-    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding but NCBI8aa and NCBIstdaa
-    // codes from 28 (refused, before the length, as the conversion comes first; NCBIpaa and
-    // NCBIpna throw NCBI's exception), for the `seq-data` and for each literal of `ext delta`
-    // (`Get1LetterSeqData` converts each, in order).
+    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding (NCBIpaa and NCBIpna throw
+    // NCBI's exception), for the `seq-data` and for each literal of `ext delta`
+    // (`Get1LetterSeqData` converts each, in order). The conversion comes first: its exception
+    // comes before those of the length, the title and the `DefLine`.
     let residues = one_letter_residues(query).map_err(|(what, name)| {
         if name == UNCONVERTIBLE {
             return ProcessError::Std(UNCONVERTIBLE.to_string());
@@ -323,15 +323,23 @@ type LetterType = u8;
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:367-374,651-658,777-784
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1504-1507
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:886-893,950-958
-// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1822-1826
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:176,203-217
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_shared.cpp:41-55
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1822-1855
 // The tables `C2naToIupacna` and `C4naToIupacna` (sequtil_tables.cpp:498, 1094) spell the
 // bases of each byte from its high bits: NCBI2na codes 0 to 3 are `ACGT`, NCBI4na codes 0 to
 // 15 are `NACMGRSVTWYHKDBN` (code 0, a gap, is `N`); NCBI8na codes 16 and up are the byte
 // 0xff. A whole number of bytes is converted (`AdjustLength` keeps every base of the data), and
-// `Get1LetterSeqData` cuts the result to `inst.length`. iupacaa to ncbieaa copies the letters;
-// ncbistdaa codes 0 to 27 are the characters `-ABCDEFGHIKLMNPQRSTVWXYZU*OJ` and the other
-// codes, 0xff, are refused as in PS16a, and so is NCBI8aa (PS16a). NCBIpaa and NCBIpna have no
-// conversion in `CSeqportUtil`: NCBI's `runtime_error` (`UNCONVERTIBLE`).
+// `Get1LetterSeqData` cuts the result to `inst.length`. iupacaa to ncbieaa copies the letters.
+// NCBIstdaa and NCBI8aa (which `CSeqConvert` converts as NCBIstdaa) go through the table
+// `CStdaaToEaa`, indexed by the byte as unsigned: codes 0 to 27 are the characters
+// `-ABCDEFGHIKLMNPQRSTVWXYZU*OJ`, every other code the byte 0xff, as for NCBI8na. Every later
+// reader of the residues takes 0xff as a byte like any other, so nothing is refused for it: the
+// site lines print `toupper` of it (0xff, `EOF` as a signed `char`), the motif check compares
+// it with the motif's letters, and a nucleotide query's translation reads it as no base
+// (`sm_BaseToIdx`, indexed as `unsigned char`) while its complement leaves it out.
+// NCBIpaa and NCBIpna have no conversion in `CSeqportUtil`: NCBI's `runtime_error`
+// (`UNCONVERTIBLE`).
 fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'static str> {
     const STDAA_TO_EAA: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
     const NA2: &[u8; 4] = b"ACGT";
@@ -339,18 +347,13 @@ fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'
     let (name, bytes) = data;
     Ok(match name {
         "ncbieaa" | "iupacaa" => (0, bytes),
-        "ncbistdaa" => {
-            if bytes.iter().any(|&code| code >= 28) {
-                return Err(name);
-            }
-            (
-                0,
-                bytes
-                    .iter()
-                    .map(|&code| STDAA_TO_EAA[code as usize])
-                    .collect(),
-            )
-        }
+        "ncbistdaa" | "ncbi8aa" => (
+            0,
+            bytes
+                .iter()
+                .map(|&code| STDAA_TO_EAA.get(usize::from(code)).map_or(0xff, |&b| b))
+                .collect(),
+        ),
         "iupacna" => (1, bytes),
         "ncbi2na" => (
             1,

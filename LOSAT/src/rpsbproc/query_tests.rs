@@ -115,9 +115,8 @@ fn refusals_of_translated_hits() {
 }
 
 // `Get1LetterSeqData` (biodata_core.cpp:199-253, cited at `one_letter_residues`): the
-// literals of `ext delta` one after another (NCBIstdaa converted), cut to `inst.length`;
-// the `seq-data` first when both are set; a literal in an encoding LOSAT does not convert is
-// refused as a `seq-data` in it is.
+// literals of `ext delta` one after another (NCBIstdaa and NCBI8aa converted), cut to
+// `inst.length`; the `seq-data` first when both are set.
 #[test]
 fn residues_of_delta_literals() {
     let query =
@@ -142,16 +141,55 @@ fn residues_of_delta_literals() {
         residues(query(Some(("iupacaa", b"WW".to_vec())), delta)).ok(),
         Some(b"WW".to_vec())
     );
-    let Err(ProcessError::Unsupported(message)) = residues(query(
-        None,
-        vec![("ncbieaa", b"MK".to_vec()), ("ncbi8aa", vec![1])],
-    )) else {
-        panic!("a literal of NCBI8aa is refused");
-    };
     assert_eq!(
-        message,
-        "a query whose Seq-data of a delta literal is ncbi8aa is not supported by LOSAT's rpsbproc"
+        residues(query(
+            None,
+            vec![("ncbieaa", b"MK".to_vec()), ("ncbi8aa", vec![1, 28, 255])],
+        ))
+        .ok(),
+        Some(vec![b'M', b'K', b'A', 0xff, 0xff])
     );
+}
+
+// `CStdaaToEaa` (sequtil_tables.cpp:1822-1855, cited at `one_letter`): NCBIstdaa and NCBI8aa
+// codes from 28 are the byte 0xff, so a query with them meets NCBI's later errors: the
+// unassigned `inst.length`, then a `DefLine` that is not a string.
+#[test]
+fn ncbistdaa_codes_from_28() {
+    let query = |name: &'static str, length: Option<u32>, defline_error| Query {
+        ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))],
+        mol: 3,
+        length,
+        seq_data: Some((name, vec![0, 27, 28, 255])),
+        defline_error,
+        ..Query::default()
+    };
+    let message = |result: Result<_, ProcessError>| match result {
+        Ok(_) => panic!("an error"),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => {
+            panic!("{message}")
+        }
+    };
+    let int = Some(DeflineError::NonString("int"));
+    for name in ["ncbistdaa", "ncbi8aa"] {
+        assert_eq!(
+            fill_sequence(&mut query(name, Some(4), None))
+                .map(|(_, _, _, residues)| residues)
+                .ok(),
+            Some(vec![b'-', b'J', 0xff, 0xff])
+        );
+        assert_eq!(
+            message(fill_sequence(&mut query(name, None, int))),
+            "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length"
+        );
+        assert_eq!(
+            message(fill_sequence(&mut query(name, Some(4), int))),
+            "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+        );
+    }
 }
 
 // `SeqDataTo1LtrSeq` of the nucleotide encodings (biodata_core.cpp:149-197 and the

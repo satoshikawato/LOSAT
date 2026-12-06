@@ -905,8 +905,7 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
         assert!(line.contains(&format!("  {cover}%  ")), "{text}");
         assert!(line.contains(&format!("  {shown}%")), "{text}");
     }
-    let tail = ", where NCBI BLAST+ 2.17.0 writes spaces without end (CAlignFormatUtil::AddSpace \
-                of a negative size); run without -sorthits";
+    let tail = ", where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits";
     for cover in [10000, -1000] {
         assert_eq!(
             refused(row(cover, 50.0)),

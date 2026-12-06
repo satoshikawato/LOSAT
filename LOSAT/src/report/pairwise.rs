@@ -5025,9 +5025,7 @@ impl std::fmt::Display for SortColumnRefusal {
                 "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more than 9 characters as an int)"
             )?,
         }
-        f.write_str(
-            ", where NCBI BLAST+ 2.17.0 writes spaces without end (CAlignFormatUtil::AddSpace of a negative size); run without -sorthits",
-        )
+        f.write_str(", where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits")
     }
 }
 

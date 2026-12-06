@@ -816,6 +816,9 @@ pub(super) fn prefetch_reported_subjects(
         // epilog (`psi_round::write_round_epilogs`).
         epilog: reports.epilog && reports.xml2_carries.is_none(),
         later: reports.xml2_carries.is_some() || !reports.last_call,
+        // The call that makes it makes it after NCBI drops this call's batch where its report is
+        // the batch's last (`hand_held_on` makes its bytes in a scope of its own).
+        dropped: reports.made_after_drop(ranges),
         // The `Hit`s of the held report that the calls before handed on (`held_carry`).
         held_in: held_carry
             .map(|carries| carries.take_held_hits(held_of).hits)

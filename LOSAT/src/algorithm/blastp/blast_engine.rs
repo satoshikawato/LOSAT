@@ -9845,6 +9845,18 @@ struct BlastpReports<'a> {
 }
 
 impl<'a> BlastpReports<'a> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+    /// Whether NCBI makes the report held at the call's end after its loop drops the call's batch
+    /// from the scope (`ResetScopeHistory`; the next batch's first result or the epilog makes it):
+    /// where the call's batches are its own (no `scope_records`), or its report is its batch's
+    /// last (`ScopeRecords::dropped`). The one rule of the documents' query records
+    /// (`blast_xml2::queries_dropped`) and of the walk that makes the report's bytes
+    /// (`CallReads::dropped`).
+    fn made_after_drop(&self, ranges: &BlastpRanges<'_>) -> bool {
+        self.scope_records
+            .is_none_or(|scope| scope.dropped == Some(ranges.searched_base))
+    }
+
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the
     /// whole query or of all queries writes them, and the archive). `x_prolog`: an error of the
     /// call's search is written after the outfmt 0 prolog (`preliminary_search_error`).

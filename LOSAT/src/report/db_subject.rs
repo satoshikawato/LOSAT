@@ -2983,12 +2983,65 @@ impl ScopeWalk {
             self.batch_start = self.ids.clock;
         }
         if self.batch.is_some_and(|current| current != batch) && !self.keeps_scope {
-            self.scope = ScopePlaces::default();
-            self.scope_handles.clear();
-            self.in_record = false;
-            self.prune_blobs(false);
+            self.reset_scope();
         }
         self.batch = Some(batch);
+    }
+
+    /// Empties the walk's places of the current scope (NCBI's `ResetScopeHistory`): the loader's
+    /// registrations and its blobs stay.
+    fn reset_scope(&mut self) {
+        self.scope = ScopePlaces::default();
+        self.scope_handles.clear();
+        self.in_record = false;
+        self.prune_blobs(false);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The walk of a later call that makes the held report that this call hands on
+    /// ([`HitLoads::hand_held_on`]), as it starts: a copy of this one at the call's end, in a
+    /// scope of its own where NCBI's loop drops the call's batch from the scope before the report
+    /// is made (`dropped`, [`CallReads::dropped`]: the next batch's first result or the epilog
+    /// makes it), but where the run keeps one scope; the loader's registrations stay. The copy of
+    /// the walk that keeps one scope (`other`) is made the same way.
+    fn made_later(&self, dropped: bool) -> ScopeWalk {
+        let reset = dropped && !self.keeps_scope;
+        let mut made = ScopeWalk {
+            before: self.before.clone(),
+            ids: self.ids.clone(),
+            blob_ids: self.blob_ids.clone(),
+            maybe_blobs: self.maybe_blobs.clone(),
+            scope: if reset {
+                ScopePlaces::default()
+            } else {
+                self.scope.clone()
+            },
+            blobs: self.blobs.clone(),
+            scope_handles: if reset {
+                Default::default()
+            } else {
+                self.scope_handles.clone()
+            },
+            batch: self.batch,
+            batch_start: self.batch_start,
+            in_record: self.in_record,
+            keeps_scope: self.keeps_scope,
+            other: self
+                .other
+                .as_ref()
+                .map(|other| Box::new(other.made_later(dropped))),
+            held: Vec::new(),
+            loader_holds: self.loader_holds.clone(),
+        };
+        if dropped {
+            made.batch_start = made.ids.clock;
+            made.batch = Some(EPILOG_SCOPE);
+            if reset {
+                made.reset_scope();
+            }
+        }
+        made
     }
 
     /// Whether a load of the subject `ordinal` gave another sequence's blob that the loader loaded
@@ -3900,43 +3953,15 @@ impl ScopeWalk {
     /// lookup's own answer). For a failed prefetch ([`HitLoads::of_call`]): where a blob loaded before
     /// the failure registered the id of a subject whose lookup throws, the pass gave that blob.
     pub fn peek(&self, subject: &ParsedSubject) -> HitLoad {
-        self.peek_with(subject, false)
-    }
-
-    /// [`ScopeWalk::peek`], with step 4 where `lookup` and steps 1 and 3 give nothing (a cache
-    /// entry of nothing gives nothing, as a load's): the place that the lookup of `subject` gives
-    /// ([`ScopeWalk::lookup_place`]), as a load there would give it, without loading anything.
-    fn peek_with(&self, subject: &ParsedSubject, lookup: bool) -> HitLoad {
-        let mut resolved = subject.id_handle().and_then(|handle| {
+        let resolved = subject.id_handle().and_then(|handle| {
             self.cached(handle)
                 .or_else(|| self.registered_place(handle))
         });
-        if lookup && resolved.is_none() {
-            resolved = self.lookup_place(subject);
-        }
         let answer = Self::answer(subject, resolved);
         match &self.other {
-            Some(other) => Self::either(answer, other.peek_with(subject, lookup)),
+            Some(other) => Self::either(answer, other.peek(subject)),
             None => answer,
         }
-    }
-
-    /// Step 4 of a load of `subject` as a place, without its records ([`ScopeWalk::loader`] after
-    /// step 3): in a call after the first a holder that the calls before may have registered, a
-    /// lookup that gives the record whose Bioseq's build throws, else the blob that the lookup
-    /// gives (by its first line that holds the id), or nothing.
-    fn lookup_place(&self, subject: &ParsedSubject) -> Option<Resolved> {
-        if self.before.unrecorded {
-            if let Some(holder) = subject.resolution.unrecorded.loader.first() {
-                return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
-            }
-        }
-        if subject.load_throws_by_id() {
-            return Some(Resolved::Throws);
-        }
-        let blob = subject.loaded_blob_ref()?;
-        let (sequence, line) = (blob.sequence(), line_number(blob.line()));
-        Some(Resolved::Blob(sequence, ShownBy::Holder, line))
     }
 
     /// The blob that a load of `subject` by the loader would give without the scope's index
@@ -8640,11 +8665,14 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// results do not join it (`joins`, by report), after that report's batch's prefetch, or at the
 /// epilog (`epilog`: the call's end is the run's epilog; `later`: a later call makes it, and the
 /// call hands the held report on, [`HitLoads::held_out`]; neither: the run stops after the call,
-/// and NCBI never makes it), so a `Hit` that throws ends the run there; `held_in`: the `Hit`s of
-/// the held report that the calls before handed on (psiblast's rounds and queries, each a call of
-/// its own), loaded at this call's first arrival or its epilog. A held report's `Hit`s give the
-/// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
-/// not as the cache of their batch's prefetch does, which no writer reads.
+/// and NCBI never makes it), so a `Hit` that throws ends the run there; `dropped`: the call that
+/// makes the report handed on (`later`) makes it after NCBI drops this call's batch from the
+/// scope (the batch's last report: the next batch's first result or the epilog makes it);
+/// `held_in`: the `Hit`s of the held report that the calls before handed on (psiblast's rounds
+/// and queries, each a call of its own), loaded at this call's first arrival or its epilog. A
+/// held report's `Hit`s give the written holders as their loads where it is made give them (or
+/// the loads of `hand_held_on`), not as the cache of their batch's prefetch does, which no writer
+/// reads.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8657,6 +8685,7 @@ pub struct CallReads {
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
+    pub dropped: bool,
 }
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
@@ -9431,7 +9460,13 @@ impl HitLoads {
                 }
                 // A later call (psiblast's next round or query) makes it.
                 HeldEnd::Later => {
-                    loads.hand_held_on(&mut pending, run, walk, &parsed, (&loaded, &mut passed));
+                    loads.hand_held_on(
+                        &mut pending,
+                        (run, call),
+                        walk,
+                        &parsed,
+                        (&loaded, &mut passed),
+                    );
                 }
                 HeldEnd::Never => {}
             }
@@ -9697,19 +9732,22 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     /// Hands the held report's `Hit`s `pending` on to a later call (`held_out`), which makes the
     /// report at its arrival or epilog. Until then the call makes the report's bytes as the `Hit`s'
-    /// loads would give them now, without loading anything: the scope's cache, the loader's
-    /// registrant, else the `Hit`'s own lookup ([`ScopeWalk::peek_with`]): another sequence
-    /// (`HitLoad::Shown`, refused; its holder is the written one, after the loads `loaded`, as
-    /// `HitLoads::make_held` notes a load's), or the exception of a lookup that throws (no holder
-    /// written, as `make_held`'s), after which the report's later `Hit`s load nothing; the
-    /// arrival's walk refuses a `Hit` for which it gives another sequence and fails the report at
-    /// the first that throws there.
+    /// loads would give them where it is made, without loading anything in its own walk: in a copy
+    /// of the walk as the later call starts ([`ScopeWalk::made_later`]: a scope of its own where
+    /// NCBI drops the call's batch first, `CallReads::dropped`), each `Hit` loads its subject in the
+    /// report's order (a `Hit` handed on to this call too, `HeldKey::Carried`, whose blob
+    /// registers its ids for the later ones), as `HitLoads::make_held` loads them: another
+    /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
+    /// `loaded`), or the exception of a lookup that throws (no holder written), after which the
+    /// report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it gives
+    /// another sequence than written and fails the report at the first that throws there.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
-        run: Option<RunThrow>,
+        (run, call): (Option<RunThrow>, &CallReads),
         walk: &ScopeWalk,
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
         (loaded, passed): (
@@ -9717,32 +9755,39 @@ impl HitLoads {
             &mut std::collections::HashSet<usize>,
         ),
     ) {
+        let mut made = run.map(|_| walk.made_later(call.dropped));
         let mut thrown = false;
         for (hit, keys) in pending.iter() {
-            let HeldKey::Key(key) = *hit else {
-                continue;
-            };
             if thrown {
                 passed.extend(keys.iter().copied());
                 continue;
             }
-            let Some(subject) = run.and(parsed(key)) else {
+            let subject = match *hit {
+                HeldKey::Key(key) => parsed(key),
+                HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
+            };
+            let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
-            match walk.peek_with(subject, true) {
-                HitLoad::Shown(shown) => {
-                    self.shown.insert(key, shown);
-                    self.note_shown(key, shown, loaded);
-                }
-                _ => {
+            let load = made.load(subject);
+            let exception = match load {
+                HitLoad::Throws => subject.lookup_throws(),
+                _ => None,
+            };
+            thrown = exception.is_some();
+            if let HeldKey::Key(key) = *hit {
+                match load {
+                    HitLoad::Shown(shown) => {
+                        self.shown.insert(key, shown);
+                        self.note_shown(key, shown, loaded);
+                    }
                     // A load that throws writes no holder, as where the call makes the report
                     // (`make_held`).
-                    self.note_own(key);
-                    if let Some(exception) = subject.lookup_throws() {
-                        self.throws.insert(key, exception);
-                        passed.extend(keys.iter().copied().filter(|&other| other != key));
-                        thrown = true;
-                    }
+                    _ => self.note_own(key),
+                }
+                if let Some(exception) = exception {
+                    self.throws.insert(key, exception);
+                    passed.extend(keys.iter().copied().filter(|&other| other != key));
                 }
             }
         }

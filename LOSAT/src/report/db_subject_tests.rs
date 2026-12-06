@@ -1944,7 +1944,7 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
             crate::seqdb::tax_files::NO_ACCESSION_INFO,
         ))))];
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-    assert_eq!(walk.peek_with(&parsed[0], true), HitLoad::Throws);
+    assert_eq!(walk.made_later(true).load(&parsed[0]), HitLoad::Throws);
     let mut loads = HitLoads::default();
     let none = std::collections::HashSet::new();
     loads.note_shown(0, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
@@ -1953,7 +1953,10 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let mut passed = std::collections::HashSet::new();
     loads.hand_held_on(
         &mut pending,
-        Some(RunThrow::every_row(AfterThrow::EndsRun)),
+        (
+            Some(RunThrow::every_row(AfterThrow::EndsRun)),
+            &CallReads::default(),
+        ),
         &walk,
         &|key: usize| parsed.get(key),
         (&none, &mut passed),
@@ -2006,6 +2009,61 @@ fn a_held_report_handed_on_writes_the_holder_that_its_lookup_gives() {
     assert_eq!(loads.held_out(), &[HeldKey::Key(1)]);
     assert_eq!(loads.load(1), shown_at(0, ShownBy::Holder, 1));
     assert_eq!(loads.written_holder(1), Some((s, 1)));
+}
+
+// Line PS, PS15b-5 (fix 24): deltablast's two queries in one batch against `-db "vA vB"`, where
+// vA's A has the id X (`gb|AA000001.1|`) and vB's B has the id Y on its first line and X on its
+// second: the second query's call holds its report of B, then A, at the batch's end, and the
+// epilog makes it after NCBI's loop drops the batch from the scope (`CallReads::dropped`). There
+// B's load registers both of its ids with the loader, and A's load by X finds B, whose record the
+// call writes for A; where the batch's scope stays (the first query's load of A cached X), A's
+// load finds A. The call that hands the report on makes its bytes in that scope
+// (`HitLoads::hand_held_on`, `ScopeWalk::made_later`), not in its own walk's (which wrote A's
+// record for A and the epilog refused it).
+#[test]
+fn a_held_report_handed_on_past_its_batch_writes_what_a_scope_of_its_own_gives() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b_sequence = DbSequence::of_unrestricted(1);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]]).in_database(b_sequence);
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let loads = |dropped: bool| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            dropped,
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            // The batch's scope after the first query's report, which loaded A.
+            recorded(0, &[&a], Some(0), false),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(1), Some(0)])],
+            parsed,
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let dropped = loads(true);
+    assert!(dropped.made().is_empty());
+    assert_eq!(dropped.held_out(), &[HeldKey::Key(1), HeldKey::Key(0)]);
+    assert_eq!(
+        dropped.written_holder(0).map(|(holder, _)| holder),
+        Some(b_sequence)
+    );
+    assert_eq!(dropped.written_holder(1), None);
+    let kept = loads(false);
+    assert_eq!(kept.held_out(), &[HeldKey::Key(1), HeldKey::Key(0)]);
+    assert_eq!(kept.written_holder(0), None);
+    assert_eq!(kept.written_holder(1), None);
 }
 
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw

@@ -149,14 +149,19 @@ pub(super) fn search_rounds(
             // invalid residues, `PssmQueryStop::after_round_files`).
             // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too,
             // as does NCBI's throw in the search strategy's request (`PsiSearch::
-            // writes_round_files`).
-            let search_error = error.downcast_ref::<crate::cli::NativeError>().is_some()
-                && args.psi_search.as_deref().is_some_and(|psi| {
-                    psi.writes_round_files(
-                        args.strategy.is_some(),
-                        subject_source.database().is_some(),
-                    )
-                });
+            // writes_round_files`). LOSAT's refusal of a value of the PSSM that only the search or
+            // its reports read (`StopError::Refused` of the query set-up's stop, line WQA
+            // DECISIONS 153) comes where NCBI's run would go on past round 1's files: they are
+            // written first, as for NCBI's own error there.
+            let search_error = args.psi_search.as_deref().is_some_and(|psi| {
+                let (strategy, database) =
+                    (args.strategy.is_some(), subject_source.database().is_some());
+                psi.writes_round_files(strategy, database)
+                    && (error.downcast_ref::<crate::cli::NativeError>().is_some()
+                        || psi
+                            .stop_before_search(strategy, database)
+                            .is_some_and(|stop| stop.after_round_files()))
+            });
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;

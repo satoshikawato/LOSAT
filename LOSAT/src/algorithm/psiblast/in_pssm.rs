@@ -99,17 +99,17 @@ pub(crate) fn check_in_pssm_options(
     if psi.annot.abort.is_some() {
         return Ok(());
     }
-    // The XML and JSON query definition of a query whose annotations NCBI reads for it
-    // (`in_pssm::refuse_annot_defline`), in every run that writes a report and for each
-    // requested format.
-    for &number in outfmts {
-        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, number, "PSIBLAST")?;
-    }
     // A run that stops before its search, or whose search strategy's request NCBI's stream throws
     // in (`PsiSearch::searches`: NCBI BLAST+ 2.17.0 probe u2.m2.s11n of line WQA D48, the error
-    // archive, rc 255), writes no round's archive.
+    // archive, rc 255), writes no report and no round's archive.
     if !psi.searches(args.strategy.is_some(), args.db.is_some()) {
         return Ok(());
+    }
+    // The XML and JSON query definition of a query whose annotations NCBI reads for it
+    // (`in_pssm::refuse_annot_defline`): only the search's reports read it (line WQA DECISIONS
+    // 153, row 22), so it applies to a run that searches, for each requested format.
+    for &number in outfmts {
+        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, number, "PSIBLAST")?;
     }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):
     // `-in_pssm`'s object, whose delayed member of another format the archive's stream writes

@@ -441,6 +441,22 @@ impl PsiSearch {
         Ok(query)
     }
 
+    /// LOSAT's refusal of a value of the PSSM where it is the run's stop after the search
+    /// strategy's request (`stop_before_search`, `strategy` and `database` as there:
+    /// `StopError::Refused` of `PssmQueryStop::Scores` or `PssmQueryStop::Setup`) for a query
+    /// that joins the scope, `None` otherwise: `-in_msa`'s read keeps it as its error
+    /// (`psiblast::in_msa::read_in_msa`).
+    pub(crate) fn refusal_after_request(&self, strategy: bool, database: bool) -> Option<String> {
+        if !self.joins_scope() {
+            return None;
+        }
+        match self.stop_before_search(strategy, database)? {
+            PssmQueryStop::Scores(StopError::Refused(refusal))
+            | PssmQueryStop::Setup(StopError::Refused(refusal)) => Some(refusal),
+            _ => None,
+        }
+    }
+
     /// Whether the PSSM's query joins NCBI's scope: false where NCBI's object manager ends the run
     /// as it adds the query's Seq-entry (`annot.abort`, `scope->AddTopLevelSeqEntry`, and
     /// `GetSeq()` of a set, psiblast_app.cpp:537-540, tblastn_app.cpp:226-228). Such a run makes

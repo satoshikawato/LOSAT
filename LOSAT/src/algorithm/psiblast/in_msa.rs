@@ -547,6 +547,7 @@ pub(crate) fn read_in_msa(
     crate::algorithm::pssm_search::in_pssm::InPssmFile,
 )> {
     let pssm = pssm_from_msa(input, scoring, diagnostics)?;
+    let (strategy, database) = (reader.strategy, reader.database);
     let (mut search, file) = if pssm.pssm.query.is_none() {
         crate::algorithm::pssm_search::in_pssm::psi_search_unset_query(pssm)
     } else {
@@ -556,6 +557,15 @@ pub(crate) fn read_in_msa(
             crate::algorithm::pssm_search::in_pssm::IDS_OF_THE_MASTER_SEQUENCE,
         )?
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
+    // NCBI makes the alignment's PSSM as it reads the arguments, where it reads `-in_pssm`'s; a
+    // refusal of a value of the PSSM that `-in_pssm` makes the run's stop after the search
+    // strategy's request (`PsiSearch::refusal_after_request`, line WQA DECISIONS 153: the master
+    // sequence's Seq-ids and title) stays `-in_msa`'s error of the read, before any output, as it
+    // was: NCBI's order for an alignment's master sequence is not probed yet (line WQA D48 b2).
+    if let Some(refusal) = search.refusal_after_request(strategy, database) {
+        anyhow::bail!("{refusal}");
+    }
     search.from_msa = true;
     Ok((search, file))
 }

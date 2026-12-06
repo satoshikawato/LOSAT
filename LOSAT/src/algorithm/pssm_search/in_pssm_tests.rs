@@ -177,6 +177,32 @@ fn gunzip(name: &str) -> Vec<u8> {
     out
 }
 
+/// The stage of a PSSM query's run at which a refusal of a value of its PSSM stops it, after the
+/// search strategy's request (line WQA DECISIONS 153): where NCBI's PSSM engine or psiblast's
+/// round files first read the value (`PssmQueryStop::Scores`), or where only the search or its
+/// reports read it (`PssmQueryStop::Setup`, after the round files).
+#[derive(Debug, Clone, Copy)]
+enum Stage {
+    Scores,
+    Setup,
+}
+
+/// LOSAT's refusal that the PSSM search `search` (read without an error) stops with at `stage`,
+/// for a run with a database and no search strategy.
+fn refused_at(search: &PsiSearch, stage: Stage) -> String {
+    use crate::algorithm::pssm_search::{PssmQueryStop, StopError};
+    match (stage, search.stop_before_search(false, true)) {
+        (Stage::Scores, Some(PssmQueryStop::Scores(StopError::Refused(refusal))))
+        | (Stage::Setup, Some(PssmQueryStop::Setup(StopError::Refused(refusal)))) => refusal,
+        (stage, stop) => panic!("{stage:?}: {stop:?}"),
+    }
+}
+
+/// [`refused_at`] of the PSSM search of `pssm`, whose read succeeds.
+fn read_and_refused_at(pssm: PssmWithParameters, stage: Stage) -> String {
+    refused_at(&psi_search_of(pssm).expect("the read"), stage)
+}
+
 // psiblast's own PSSM (the frozen one of `db.ps.asn.rnd.6`, 30 letters): the query record,
 // the 28 rows of each position and the six statistical values of its file.
 #[test]
@@ -280,7 +306,8 @@ fn the_query_entry_joins_the_scope_as_ncbis_object_manager_adds_it() {
     assert_eq!(plain.matches(annot).count(), 1);
     let go_on = plain.replace(annot, "");
     let pssm = crate::blastinput::pssm_text::read_pssm_with_parameters(go_on.as_bytes()).unwrap();
-    let refusal = psi_search_of(pssm).unwrap_err().to_string();
+    // NCBI's engine set-up reads the coding first (line WQA DECISIONS 153, row 4).
+    let refusal = read_and_refused_at(pssm, Stage::Scores);
     assert!(refusal.contains("whose Seq-data is ncbi8aa"), "{refusal}");
     // Two Seq-ids of one handle (GenBank and EMBL share an accession alone): NCBI's exception
     // with the spelling of the handle's first Seq-id (`r5/out_ids5/ncbi/ps.one_emb_gb`).
@@ -588,7 +615,8 @@ fn a_pssm_without_scaled_scores_is_refused_after_the_request() {
 // A PSSM of frequency ratios only (the tk PSSM without its scores) gets NCBI's engine's
 // scores, which are the tk PSSM's own (NCBI 2.17.0 searches both to the same bytes, fixture
 // rows db.ps.inpssm.cbs.ratios.6 and db.ps.inpssm.cbs.tk.6), and the engine's gapped values;
-// its ungapped values stay absent. By row it is refused.
+// its ungapped values stay absent. By row it is refused where the engine reads it, after the
+// search strategy's request (line WQA DECISIONS 153, row 5).
 #[test]
 fn a_pssm_of_frequency_ratios_only_gets_the_engines_scores() {
     let read = |name: &str| {
@@ -604,9 +632,7 @@ fn a_pssm_of_frequency_ratios_only_gets_the_engines_scores() {
     assert!((kappa - file_kappa).abs() < 1e-15, "{kappa} {file_kappa}");
     assert_eq!(ratios.stats.lambda_ungapped, None);
     assert_eq!(ratios.stats.kappa_ungapped, None);
-    let error = psi_search_of(read("pssm/ps4_rnd_ratios_byrow.asn.gz"))
-        .unwrap_err()
-        .to_string();
+    let error = read_and_refused_at(read("pssm/ps4_rnd_ratios_byrow.asn.gz"), Stage::Scores);
     assert!(
         error.contains("a PSSM of frequency ratios only written by row"),
         "{error}"
@@ -614,7 +640,8 @@ fn a_pssm_of_frequency_ratios_only_gets_the_engines_scores() {
 }
 
 // `CPsiBlastValidate::Pssm`'s errors are kept for the search (after the prolog), in NCBI's
-// order; a PSSM whose sizes do not match is LOSAT's refusal.
+// order; a PSSM whose sizes do not match is LOSAT's refusal, where NCBI's round files and
+// engine read the matrix (line WQA DECISIONS 153, row 16).
 #[test]
 fn ncbis_checks_and_the_size_refusal() {
     let read = || {
@@ -647,10 +674,11 @@ fn ncbis_checks_and_the_size_refusal() {
     );
     let mut short = read();
     short.pssm.num_columns = 29;
-    assert!(psi_search_of(short)
-        .unwrap_err()
-        .to_string()
-        .contains("dimensions (28 rows, 29 columns)"));
+    let refusal = read_and_refused_at(short, Stage::Scores);
+    assert!(
+        refusal.contains("dimensions (28 rows, 29 columns)"),
+        "{refusal}"
+    );
 }
 
 fn rnd() -> PssmWithParameters {
@@ -662,7 +690,8 @@ fn rnd() -> PssmWithParameters {
 
 // The review of Q4c, S1: the columns' largest scores of a PSSM must add up to less than 2^30,
 // NCBI's `MININT` margin (`Int4` sums past it can overflow); with every score `INT2_MAX`,
-// 32,769 columns pass (2^30 - 1) and 32,770 are refused.
+// 32,769 columns pass (2^30 - 1) and 32,770 are refused where the search would sum them (line
+// WQA DECISIONS 153, row 18).
 #[test]
 fn a_pssm_whose_scores_can_add_up_to_2_30_is_refused() {
     use crate::report::serial::pssm::SeqData;
@@ -687,8 +716,9 @@ fn a_pssm_whose_scores_can_add_up_to_2_30_is_refused() {
         }
         psi_search_of(pssm)
     };
-    assert!(with_columns(32_769).is_ok());
-    let error = with_columns(32_770).unwrap_err().to_string();
+    let fits = with_columns(32_769).unwrap();
+    assert_eq!(fits.stop_before_search(false, true), None);
+    let error = refused_at(&with_columns(32_770).unwrap(), Stage::Setup);
     assert!(
         error.contains("largest scores add up to 1073774590"),
         "{error}"
@@ -696,7 +726,8 @@ fn a_pssm_whose_scores_can_add_up_to_2_30_is_refused() {
 }
 
 // The review of PS4a, S1: titles that NCBI's Query= line and its tabular query id read
-// differently (several titles; white space at a title's ends) are refused; one title is read.
+// differently (several titles; white space at a title's ends) are refused where the reports
+// read them (line WQA DECISIONS 153, row 12); one title is read.
 #[test]
 fn query_titles_that_ncbi_reads_two_ways_are_refused() {
     let with_titles = |titles: &[&[u8]]| {
@@ -712,14 +743,18 @@ fn query_titles_that_ncbi_reads_two_ways_are_refused() {
                 .map(|title| Seqdesc::Title(title.to_vec()))
                 .collect(),
         );
-        psi_search_of(pssm).map(|search| search.query.title)
+        psi_search_of(pssm).unwrap()
     };
-    assert_eq!(with_titles(&[b"rnd random"]).unwrap(), b"rnd random");
-    assert_eq!(with_titles(&[b""]).unwrap(), b"");
-    let error = with_titles(&[b"rnd", b"second"]).unwrap_err().to_string();
+    let read = with_titles(&[b"rnd random"]);
+    assert_eq!(read.stop_before_search(false, true), None);
+    assert_eq!(read.query.title, b"rnd random");
+    let read = with_titles(&[b""]);
+    assert_eq!(read.stop_before_search(false, true), None);
+    assert_eq!(read.query.title, b"");
+    let error = refused_at(&with_titles(&[b"rnd", b"second"]), Stage::Setup);
     assert!(error.contains("a PSSM query with 2 titles"), "{error}");
     for title in [&b" rnd"[..], b"rnd ", b"  sp1  two  words  "] {
-        let error = with_titles(&[title]).unwrap_err().to_string();
+        let error = refused_at(&with_titles(&[title]), Stage::Setup);
         assert!(error.contains("starts or ends with white space"), "{error}");
     }
 }
@@ -898,12 +933,22 @@ fn a_query_with_other_seq_ids_shows_them() {
 // `Q/SURVEY_Q1b.md` of line RG: a query without a Seq-id, a Geninfo import id (NCBI: `Failed to
 // resolve SeqId: gim|77`), a database ordinal, a local id among other ids (shown as no FASTA
 // query is), an empty local id, a byte outside the visible range and a Textseq-id with neither
-// an accession nor a name (NCBI: a database error) are refused.
+// an accession nor a name (NCBI: a database error) are refused: a query without a Seq-id as the
+// PSSM is read (NCBI's application takes its first Seq-id there), the others where the search or
+// its reports read the id (line WQA DECISIONS 153, rows 6 to 11).
 #[test]
 fn query_seq_ids_that_are_refused() {
     use crate::seqid::model::{Dbtag, GiimportId};
+    let mut pssm = rnd();
+    pssm.pssm
+        .query
+        .as_mut()
+        .and_then(SeqEntry::seq_mut)
+        .unwrap()
+        .ids = Vec::new();
+    let error = psi_search_of(pssm).unwrap_err().to_string();
+    assert!(error.contains("without a Seq-id"), "{error}");
     for (ids, refusal) in [
-        (vec![], "without a Seq-id"),
         (
             vec![ParsedSeqId::Giim(GiimportId {
                 id: 77,
@@ -945,25 +990,28 @@ fn query_seq_ids_that_are_refused() {
             .and_then(SeqEntry::seq_mut)
             .unwrap()
             .ids = ids;
-        let error = psi_search_of(pssm).unwrap_err().to_string();
+        let error = read_and_refused_at(pssm, Stage::Setup);
         assert!(error.contains(refusal), "{error}");
     }
 }
 
-// The review of PS4a, N8: a score outside one letter pair's range (`Int2`) is refused;
-// `BLAST_SCORE_MIN` and `BLAST_SCORE_MAX` are scores.
+// The review of PS4a, N8: a score outside one letter pair's range (`Int2`) is refused where the
+// search would read it (line WQA DECISIONS 153, row 17); `BLAST_SCORE_MIN` and `BLAST_SCORE_MAX`
+// are scores.
 #[test]
 fn scores_outside_int2_are_refused() {
     let with_score = |score: i32| {
         let mut pssm = rnd();
         pssm.pssm.final_data.as_mut().unwrap().scores[5] = score;
-        psi_search_of(pssm)
+        psi_search_of(pssm).unwrap()
     };
     for score in [BLAST_SCORE_MIN, BLAST_SCORE_MAX] {
-        assert_eq!(with_score(score).unwrap().pssm.rows[0][5], score);
+        let search = with_score(score);
+        assert_eq!(search.stop_before_search(false, true), None);
+        assert_eq!(search.pssm.rows[0][5], score);
     }
     for score in [BLAST_SCORE_MIN - 1, BLAST_SCORE_MAX + 1, i32::MAX] {
-        let error = with_score(score).unwrap_err().to_string();
+        let error = refused_at(&with_score(score), Stage::Setup);
         assert!(
             error.contains(&format!("a PSSM score of {score}, outside")),
             "{error}"
@@ -1166,7 +1214,8 @@ fn scores_fill_28_rows_by_column_or_by_row() {
 // Line RG D3c-3a, finding 2: NCBI BLAST+ 2.17.0's psiblast ends by a signal on a binary PSSM whose
 // query Seq-inst length (a Uint4) is not the count of its letters: `02 01 ff` (255 for 30 letters:
 // SIGSEGV) and `02 05 00 ff ff ff ff` (2^32 - 1: SIGABRT); inputs kept in `D/d3/c3a/crash`. LOSAT
-// refuses the query as it refuses that text PSSM.
+// refuses the query as it refuses that text PSSM, where NCBI's round files and query set-up read
+// the letters (line WQA DECISIONS 153, row 15).
 #[test]
 fn a_binary_query_whose_length_is_not_its_letters_is_refused() {
     let base = fixture("pssm/ps9_ber_base.asnb");
@@ -1180,11 +1229,10 @@ fn a_binary_query_whose_length_is_not_its_letters_is_refused() {
     for value in [&b"\x02\x01\xff"[..], b"\x02\x05\x00\xff\xff\xff\xff"] {
         let bytes = [&base[..at + 2], value, &base[at + 5..]].concat();
         let read = crate::blastinput::pssm_text::read_pssm_binary(&bytes);
-        let Err(error) = psi_search_and_object(read.result.unwrap(), PssmReader::PSIBLAST) else {
-            panic!("read");
-        };
+        let (search, _) = psi_search_and_object(read.result.unwrap(), PssmReader::PSIBLAST)
+            .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            error.to_string(),
+            refused_at(&search, Stage::Scores),
             "a PSSM query whose letters are missing or of another length than its Seq-inst \
              (NCBI BLAST+ 2.17.0 writes outside its query buffer or crashes unless there is one \
              letter more than the Seq-inst's length) is not supported by LOSAT's PSIBLAST"
@@ -1368,7 +1416,7 @@ fn a_query_with_one_letter_more_than_its_length_is_searched_as_its_first_letters
 // 255, 1000 and 65,536 for 30 letters, valgrind clean for 29 and 1000); a shorter `length` writes
 // past NCBI's query buffer (valgrind: 27 and 28 of 30, 0 of 1; for 30 letters NCBI aborts on 0 and
 // 1), and a longer one asks for a buffer whose allocation depends on the host's memory: both
-// refused.
+// refused where NCBI's PSSM engine sets the query up (line WQA DECISIONS 153, row 14).
 #[test]
 fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_in_its_buffer() {
     use crate::report::serial::pssm::{SeqData, SeqEntry};
@@ -1408,10 +1456,11 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
         (Some(1 << 30), "depending on the host's memory"),
         (Some(u32::MAX), "depending on the host's memory"),
     ] {
-        let Err(error) = with_length(length) else {
-            panic!("{length:?}");
-        };
-        assert!(error.to_string().contains(words), "{length:?}: {error}");
+        let (search, file) =
+            with_length(length).unwrap_or_else(|error| panic!("{length:?}: {error}"));
+        let error = refused_at(&search, Stage::Scores);
+        assert!(error.contains(words), "{length:?}: {error}");
+        assert!(!file.valid, "{length:?}");
     }
     // A 1-letter ratios-only PSSM with length 0 writes outside NCBI's query buffer under valgrind.
     let mut one = crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(
@@ -1426,13 +1475,11 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
         query.inst.length = Some(0);
         query.inst.seq_data = Some(SeqData::Ncbistdaa(vec![1]));
     }
-    let Err(error) = psi_search_and_object(one, PssmReader::PSIBLAST) else {
-        panic!("1-letter ratios-only length 0");
-    };
+    let (search, _) = psi_search_and_object(one, PssmReader::PSIBLAST)
+        .unwrap_or_else(|error| panic!("1-letter ratios-only length 0: {error}"));
+    let error = refused_at(&search, Stage::Scores);
     assert!(
-        error
-            .to_string()
-            .contains("has length 0 (NCBI BLAST+ 2.17.0 writes outside its query buffer)"),
+        error.contains("has length 0 (NCBI BLAST+ 2.17.0 writes outside its query buffer)"),
         "{error}"
     );
     // A PSSM with scores whose Seq-inst has no length stops in query set-up (`setup_error`) in

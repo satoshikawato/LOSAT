@@ -10005,7 +10005,7 @@ pub(super) struct BatchOthers {
     pub(super) seq_aligns: usize,
     /// Whether a subject of theirs fails the prefetch (a lookup that throws on the id,
     /// `shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
-    /// load what it did not ([`shared::BatchPrefetch::loads_one_by_one`]).
+    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`).
     pub(super) prefetch_fails: bool,
 }
 

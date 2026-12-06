@@ -319,11 +319,28 @@ impl<const BLOCK: usize> Drop for XAccumWorkerSlot<'_, BLOCK> {
     }
 }
 
+// No NCBI counterpart: what `x_record_uncapped_runs` returns.
+struct XUncappedRuns {
+    /// The batch's records (its Wave 0 appends, or its only wave's).
+    appends: usize,
+    /// With `count`, the words of all waves of the starts counted (all of them, or those counted
+    /// before the count reached `settle`); else `appends`.
+    words: usize,
+    /// Whether the records passed `max_appends` (the batch stopped part-way).
+    stopped: bool,
+    /// Each run's word starts, in the order of the runs.
+    starts: Vec<Vec<XWordStart>>,
+    /// The runs whose starts were not all counted: the run's slot and its first start not counted
+    /// (the count stops at a prefix of each run's starts).
+    uncounted: Vec<(usize, usize)>,
+}
+
 // No NCBI counterpart: records one uncapped batch (Batch 0 or Case A `block_words <= k_most`)
 // into `worker_pool`, assigning global run slots `run_slots[i]`, and with `count` counts each
-// recorded offset's words of all waves (`x_offset_words`). Returns `(batch_appends, batch_words,
-// stopped, per_run_word_starts)`: `batch_words` is the counted words with `count`, else the
-// batch's records.
+// recorded offset's words of all waves (`x_offset_words`) until the words counted reach `settle`
+// (0: none), where the cut no longer depends on the rest (`x_pass1_close_block`); recording goes
+// on. One rule for every input: each part counts while the shared `settled` is unset, so which
+// part counted which offsets changes only the words counted past `settle`, never a decision.
 #[allow(clippy::too_many_arguments)]
 fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: bool>(
     words: &XWords<'_>,
@@ -333,6 +350,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     run_slots: &[usize],
     wave_letters: &std::ops::Range<u32>,
     count: bool,
+    settle: usize,
     wave_buckets: usize,
     prior_appends: usize,
     max_appends: usize,
@@ -341,15 +359,25 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     first_cap: usize,
     worker_pool: &Mutex<Vec<XWorkerRecord<BLOCK>>>,
     seg_pool: &Mutex<Vec<Vec<u32>>>,
-) -> (usize, usize, bool, Vec<Vec<XWordStart>>) {
+) -> XUncappedRuns {
     let run_count = runs.len();
     if run_count == 0 {
-        return (0, 0, false, Vec::new());
+        return XUncappedRuns {
+            appends: 0,
+            words: 0,
+            stopped: false,
+            starts: Vec::new(),
+            uncounted: Vec::new(),
+        };
     }
     let appended = AtomicUsize::new(prior_appends);
     let stopped = AtomicBool::new(false);
     let batch_added = AtomicUsize::new(0);
     let batch_counted = AtomicUsize::new(0);
+    // The words counted by every part, and whether they reached `settle` (once set, a part's later
+    // loads see it set: its starts counted are a prefix of its run's).
+    let counted_all = AtomicUsize::new(0);
+    let settled = AtomicBool::new(settle == 0);
     let run_starts = passes.run(
         run_count,
         false,
@@ -359,6 +387,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             let before_run = worker.targets.len();
             let mut local_starts = Vec::new();
             let mut counted = 0usize;
+            let mut counted_starts = 0usize;
             let mut scratch = XWordsScratch::default();
             let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
                 worker,
@@ -375,8 +404,13 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
                             return true;
                         };
                         local_starts.push(start);
-                        if count {
-                            counted += x_offset_words(words, &start, word, &mut scratch);
+                        if count && !settled.load(Ordering::Relaxed) {
+                            let n = x_offset_words(words, &start, word, &mut scratch);
+                            counted += n;
+                            counted_starts += 1;
+                            if counted_all.fetch_add(n, Ordering::Relaxed) + n >= settle {
+                                settled.store(true, Ordering::Relaxed);
+                            }
                         }
                         state.record_offset(offset, |targets| {
                             words.for_each_word_from(&start, word, wave_letters, targets);
@@ -393,20 +427,50 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             batch_added.fetch_add(added, Ordering::Relaxed);
             batch_counted.fetch_add(counted, Ordering::Relaxed);
             state.finish(run_slots[idx], wave_buckets);
-            local_starts
+            (local_starts, counted_starts)
         },
     );
-    let added = batch_added.into_inner();
-    (
-        added,
-        if count {
+    let appends = batch_added.into_inner();
+    let mut starts = Vec::with_capacity(run_count);
+    let mut uncounted = Vec::new();
+    for (&slot, (run, counted_starts)) in run_slots.iter().zip(run_starts) {
+        if count && counted_starts < run.len() {
+            uncounted.push((slot, counted_starts));
+        }
+        starts.push(run);
+    }
+    XUncappedRuns {
+        appends,
+        words: if count {
             batch_counted.into_inner()
         } else {
-            added
+            appends
         },
-        stopped.load(Ordering::Relaxed),
-        run_starts,
-    )
+        stopped: stopped.load(Ordering::Relaxed),
+        starts,
+        uncounted,
+    }
+}
+
+// No NCBI counterpart: the words of all waves (`x_offset_words`) of the word starts that
+// `x_record_uncapped_runs` left uncounted (`uncounted`: a run slot of `word_starts` and its first
+// start not counted).
+fn x_uncounted_words(
+    words: &XWords<'_>,
+    word_size: usize,
+    query: &[u8],
+    word_starts: &[Vec<XWordStart>],
+    uncounted: &[(usize, usize)],
+) -> usize {
+    let mut scratch = XWordsScratch::default();
+    uncounted
+        .iter()
+        .flat_map(|&(slot, first)| &word_starts[slot][first..])
+        .map(|start| {
+            let off = start.offset as usize;
+            x_offset_words(words, start, &query[off..off + word_size], &mut scratch)
+        })
+        .sum()
 }
 
 // No NCBI counterpart: gives the items of an ordered `XBlockCarry` their slots, strictly
@@ -866,6 +930,12 @@ struct XWave0BlockResult<const BLOCK: usize> {
     batch_runs: Vec<(usize, usize)>,
     accepted_batches: usize,
     max_batch_words: usize,
+    /// The batch whose count stopped once the cut was settled (`x_record_uncapped_runs`; at most
+    /// one per block, since every batch after it is Case B): its starts not counted (run slot,
+    /// first start) and its words counted (`settled_words`), from which `x_finish_block_waves`
+    /// takes its words of all waves where the later waves pass `max_appends`.
+    uncounted: Vec<(usize, usize)>,
+    settled_words: usize,
     carry: Option<XBlockCarry<BLOCK>>,
     too_large: bool,
     unused_segments: Vec<Vec<u32>>,
@@ -923,6 +993,19 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // builder's table) finish counts that last batch's words itself, so the largest batch is that
     // of all waves there too. Where wave 0 alone passes it (`too_large` below) a batch stops
     // part-way, as before.
+    //
+    // And batch 0 and Case A count only until the cut is settled (`settle`,
+    // `x_record_uncapped_runs`). Let M = max_batch_words and B = block_words before the batch (batch
+    // 0: B = 0, its carried words counted first), w its words, s = max(M, k_most + 1 - B). If
+    // w < s the count never stops (w exact). Else it stops at some w' with s <= w' <= w: B + w' >
+    // k_most, so every later batch is Case B, as with w; its room k_most + max(M, w') - (B + w') - S
+    // = k_most - B - S (S = later accepted batches) is the room with w, since max(M, w) = w and
+    // max(M, w') = w'; an accepted Case-B batch has at most that room < s <= w' words, so the
+    // running largest batch is w' here and w with the full count. The success path takes every
+    // accepted batch's words from the finished waves (`x_finish_block_waves`), which restores w;
+    // the two TooLarge paths count the rest (`x_uncounted_words`: batch 0's below, `uncounted` in
+    // finish; Case A's `overflow_max` follows no batch that stopped). Which part stopped where
+    // changes only w', never a decision: the cut is the same at every thread count.
     let decides = batch_locs
         .iter()
         .rposition(|locs| !locs.is_empty())
@@ -938,7 +1021,8 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
 
     // Batch 0 (always accepted into this block).
     let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
-    let (b0_appends, b0_words, b0_runs, b0_stopped) = if let Some(carry) = carry_in {
+    let b0_settle = prev_max_batch_words.max(k_most.saturating_add(1));
+    let (b0_appends, b0_words, b0_runs, b0_stopped, b0_uncounted) = if let Some(carry) = carry_in {
         let (records, run_slots, slotted_runs, total_slots) =
             x_merge_carry_and_runs(word_size, carry, b0_pieces);
         if WAVED {
@@ -1016,7 +1100,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         let new_slots: Vec<usize> = slotted_runs.iter().map(|&(slot, _)| slot).collect();
         let new_runs: Vec<Vec<(i32, i32)>> =
             slotted_runs.into_iter().map(|(_, segs)| segs).collect();
-        let (added, added_words, stopped, new_starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+        let recorded = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
             words,
             word_size,
             query,
@@ -1024,6 +1108,8 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             &new_slots,
             wave_letters,
             counts(0),
+            // 0 where the carried words settle the cut alone.
+            b0_settle.saturating_sub(carried_words),
             wave_buckets,
             carried_appends,
             max_appends,
@@ -1034,15 +1120,16 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             &seg_pool,
         );
         if WAVED {
-            for (slot, starts) in new_slots.into_iter().zip(new_starts) {
+            for (slot, starts) in new_slots.into_iter().zip(recorded.starts) {
                 all_word_starts[slot] = starts;
             }
         }
         (
-            carried_appends + added,
-            carried_words + added_words,
+            carried_appends + recorded.appends,
+            carried_words + recorded.words,
             total_slots,
-            stopped,
+            recorded.stopped,
+            recorded.uncounted,
         )
     } else if batch_locs[0].is_empty() {
         // Run any extra Karlin tasks on the pool even when batch 0 is split or all-masked.
@@ -1050,7 +1137,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             let _ =
                 XBucketPasses::latched(tasks, Some(extra_tasks)).run(0, false, || (), |_, _| ());
         }
-        (0, 0, 0, false)
+        (0, 0, 0, false, Vec::new())
     } else {
         let b0_cuts = if parts > 1 {
             x_offset_parts(word_size, &batch_locs[0], b0_pieces)
@@ -1058,7 +1145,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             vec![batch_locs[0].clone()]
         };
         let b0_slots: Vec<usize> = (0..b0_cuts.len()).collect();
-        let (added, added_words, stopped, starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+        let recorded = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
             words,
             word_size,
             query,
@@ -1066,6 +1153,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             &b0_slots,
             wave_letters,
             counts(0),
+            b0_settle,
             wave_buckets,
             0,
             max_appends,
@@ -1076,12 +1164,22 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             &seg_pool,
         );
         if WAVED {
-            all_word_starts = starts;
+            all_word_starts = recorded.starts;
         }
-        (added, added_words, b0_cuts.len(), stopped)
+        (
+            recorded.appends,
+            recorded.words,
+            b0_cuts.len(),
+            recorded.stopped,
+            recorded.uncounted,
+        )
     };
 
     if b0_stopped || b0_appends > max_appends {
+        // The largest batch takes the words of all waves of every recorded start, those the count
+        // left once the cut was settled too.
+        let b0_words =
+            b0_words + x_uncounted_words(words, word_size, query, &all_word_starts, &b0_uncounted);
         return XWave0BlockResult {
             workers: Vec::new(),
             word_starts: Vec::new(),
@@ -1090,6 +1188,8 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             batch_runs: Vec::new(),
             accepted_batches: 1,
             max_batch_words: prev_max_batch_words.max(b0_words),
+            uncounted: Vec::new(),
+            settled_words: 0,
             carry: None,
             too_large: true,
             unused_segments: Vec::new(),
@@ -1099,6 +1199,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     let mut block_appends = b0_appends;
     let mut block_words = b0_words;
     let mut max_batch_words = prev_max_batch_words.max(b0_words);
+    let (mut uncounted, mut settled_words) = (b0_uncounted, b0_words);
     let mut total_runs = b0_runs;
     let mut batch_runs = vec![(b0_runs, b0_appends)];
     let mut accepted_batches = 1usize;
@@ -1122,37 +1223,42 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 if block_words <= k_most {
                     // Case A: prior words stay within `k_most`, so this batch fits regardless of size.
                     let slots: Vec<usize> = (total_runs..total_runs + cuts.len()).collect();
-                    let (added, added_words, stopped, starts) =
-                        x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
-                            words,
-                            word_size,
-                            query,
-                            &cuts,
-                            &slots,
-                            wave_letters,
-                            counts(batch),
-                            wave_buckets,
-                            block_appends,
-                            max_appends,
-                            parts,
-                            passes,
-                            first_cap,
-                            &worker_pool,
-                            &seg_pool,
-                        );
-                    if stopped || block_appends + added > max_appends {
-                        block_appends += added;
+                    let recorded = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+                        words,
+                        word_size,
+                        query,
+                        &cuts,
+                        &slots,
+                        wave_letters,
+                        counts(batch),
+                        max_batch_words.max(k_most + 1 - block_words),
+                        wave_buckets,
+                        block_appends,
+                        max_appends,
+                        parts,
+                        passes,
+                        first_cap,
+                        &worker_pool,
+                        &seg_pool,
+                    );
+                    if recorded.stopped || block_appends + recorded.appends > max_appends {
+                        block_appends += recorded.appends;
                         overflow_max = true;
                         break;
                     }
                     if WAVED {
-                        all_word_starts.extend(starts);
+                        all_word_starts.extend(recorded.starts);
                     }
-                    block_appends += added;
-                    block_words += added_words;
-                    max_batch_words = max_batch_words.max(added_words);
+                    if !recorded.uncounted.is_empty() {
+                        debug_assert!(uncounted.is_empty(), "one batch of a block stops its count");
+                        uncounted = recorded.uncounted;
+                        settled_words = recorded.words;
+                    }
+                    block_appends += recorded.appends;
+                    block_words += recorded.words;
+                    max_batch_words = max_batch_words.max(recorded.words);
                     total_runs += cuts.len();
-                    batch_runs.push((total_runs, added));
+                    batch_runs.push((total_runs, recorded.appends));
                     accepted_batches += 1;
                 } else {
                     // Case B: prior words exceed `k_most`; this batch fits only within remaining `room`.
@@ -1201,6 +1307,9 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     }
 
     if overflow_max {
+        // A Case A batch follows no batch whose count stopped (that one leaves `block_words` above
+        // `k_most`), so every accepted batch's words were counted in full.
+        debug_assert!(uncounted.is_empty(), "Case A after a settled count");
         return XWave0BlockResult {
             workers: Vec::new(),
             word_starts: Vec::new(),
@@ -1209,6 +1318,8 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             batch_runs: Vec::new(),
             accepted_batches,
             max_batch_words,
+            uncounted: Vec::new(),
+            settled_words: 0,
             carry: None,
             too_large: true,
             unused_segments: Vec::new(),
@@ -1233,6 +1344,8 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         batch_runs,
         accepted_batches,
         max_batch_words,
+        uncounted,
+        settled_words,
         carry: carry_out,
         too_large: false,
         unused_segments,
@@ -1605,7 +1718,15 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
         // counted the words of all waves of every accepted batch but the window's last non-empty
         // one (`x_pass1_close_block`), the batch of the last run slot (no run slot is an empty
         // batch): count that batch's here, so the largest batch is that of all waves, as below.
-        // Only this path counts; a batch Pass 1 counted (Case B) gives the same words again.
+        // Only this path counts; a batch Pass 1 counted (Case B) gives the same words again. It
+        // also counts the starts that the count left in the batch whose count stopped once the cut
+        // was settled (`uncounted`; the words counted before are `settled_words`).
+        if let Some(run_starts) = word_starts.as_deref() {
+            max_batch_words = max_batch_words.max(
+                res.settled_words
+                    + x_uncounted_words(words, word_size, query, run_starts, &res.uncounted),
+            );
+        }
         let mut slot = 0usize;
         let mut last = None;
         for &(runs_end, _) in &batch_runs {

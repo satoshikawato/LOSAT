@@ -544,25 +544,57 @@ pub(crate) fn x_emission_position(k: u32, n: u32) -> u32 {
 /// A cell's offsets, given in the order of their appends (o_0..o_{n-1}), put in NCBI's scan order in
 /// place: o_k at `x_emission_position(k, n)`. That order keeps o_0..o_2 and takes the n >> 2 groups
 /// after them (groups of four, the last one of (n & 3) + 1 offsets) last group first, each group in
-/// its own order; so the slots after the third are reversed, and then the first group of the
-/// reversed slots (the last group's) and each group of four after it are reversed back. No copy of
-/// the cell is made (the unit test `scan_order_in_place_is_the_emission_positions` compares it with
-/// `x_emission_position` for 0 to 300 offsets).
+/// its own order. The moves have no NCBI counterpart: tail = cell[3..] = G_0..G_{m-1} (4 offsets
+/// each) + L (r = 1..=4 offsets); scan order = o_0..o_2, L, G_{m-1}, .., G_0: G_k goes to
+/// tail[r + 4 (m - 1 - k)], L to tail[0..r]. Constant-size moves only: no memcpy call, no shuffle,
+/// no branch on r or on the parity of m. No copy of the cell is made (the unit test
+/// `scan_order_in_place_is_the_emission_positions` compares it with `x_emission_position` for 0 to
+/// 300 offsets).
 #[inline(always)]
-pub(crate) fn x_to_scan_order<T>(cell: &mut [T]) {
+pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
     // `x_emission_position`'s `cells`: with one group (n <= 7, the cells of 5 or fewer offsets
     // among them) the order is the order of the appends.
-    let groups = cell.len() >> 2;
+    let n = cell.len();
+    let groups = n >> 2;
     if groups < 2 {
         return;
     }
-    let tail = &mut cell[3..];
-    tail.reverse();
-    let last_len = tail.len() - 4 * (groups - 1);
-    let (last, full) = tail.split_at_mut(last_len);
-    last.reverse();
-    for group in full.chunks_exact_mut(4) {
-        group.reverse();
+    let m = groups - 1;
+    let r = n - 3 - 4 * m;
+    debug_assert!((1..=4).contains(&r));
+    let p = cell.as_mut_ptr();
+    // SAFETY: n >= 8 (groups >= 2), so m >= 1 and 1 <= r <= 4, and n = 3 + 4m + r. Every access is
+    // a 4-element window (the head a 3-element one) inside cell[0..n]: reads at 3 + 4k for
+    // k <= m - 1 (end 3 + 4m <= n - 1) and at n - 4 >= 4; writes at 3 + r + 4k for k <= m - 1
+    // (end 3 + r + 4m = n) and at r - 1 >= 0 (end r + 3 <= 7 < n); the head at 0..3. Unaligned
+    // reads/writes of `[T; 4]` from a `*mut T` into the slice are valid for any `T: Copy`. Order:
+    // the head and L's window are read before any write; in the pair loop (i, j) G_j and G_{i+1}
+    // are read before the two writes, the write at tail[r + 4i] covers only G_i (held in `front`)
+    // and the head of G_{i+1} (just read), the write at tail[r + 4j] covers only the end of G_j
+    // (just read) and the head of G_{j+1} (read at the previous step; for j = m - 1 the head of L,
+    // read first); the final writes cover only groups already moved or o_0..o_2 (restored last).
+    unsafe {
+        let ld = |a: usize| (p.add(a) as *const [T; 4]).read_unaligned();
+        let st = |a: usize, v: [T; 4]| (p.add(a) as *mut [T; 4]).write_unaligned(v);
+        let head = (p as *const [T; 3]).read_unaligned();
+        let last = ld(n - 4);
+        let mut front = ld(3);
+        let (mut i, mut j) = (0usize, m - 1);
+        while i < j {
+            let back = ld(3 + 4 * j);
+            let next = ld(3 + 4 * i + 4);
+            st(3 + r + 4 * i, back);
+            st(3 + r + 4 * j, front);
+            front = next;
+            i += 1;
+            j -= 1;
+        }
+        // Odd m: the middle group; even m: rewrites G_{m/2} where the last pair put it.
+        st(3 + r + 4 * j, front);
+        // L to tail[0..r]: a 4-wide window ending there (its first 4 - r lanes land on
+        // o_{r-1}..o_2), then o_0..o_2 back.
+        st(r - 1, last);
+        (p as *mut [T; 3]).write_unaligned(head);
     }
 }
 

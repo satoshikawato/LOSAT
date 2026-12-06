@@ -1220,6 +1220,355 @@ fn later_waves_too_large_keeps_the_largest_batch_of_all_waves() {
     }
 }
 
+// No NCBI counterpart: each offset's words of all waves and its Wave 0 records, in the order of
+// `x_for_each_offset` over `locs` (the order of one part's run).
+fn offset_words_and_wave0(
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    locs: &[(i32, i32)],
+) -> Vec<(usize, usize)> {
+    let header = XHeader::new(word_size).expect("header");
+    let scores = matrix.score_matrix(header.alphabet).expect("matrix");
+    let info = CompressedNeighborInfo::new(&scores, header.alphabet);
+    let words = XWords::new(&header, threshold, &scores, &info);
+    let wave0 = x_bucket_wave(0, x_wave_letters(&header, X_WAVE_CELLS), &header);
+    let mut out = Vec::new();
+    let _ = x_for_each_offset(word_size, query, locs, |_, word| {
+        let mut all = XCountSink(0);
+        words.for_each_word(word, &mut all);
+        let mut first = XCountSink(0);
+        words.for_each_word_in(word, &wave0.letters, &mut first);
+        out.push((all.0, first.0));
+        true
+    });
+    out
+}
+
+// No NCBI counterpart: the prefix sums of the offsets' words of all waves of `locs`, in the order
+// of one part's run (`offset_words_and_wave0`).
+fn offset_word_sums(
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    locs: &[(i32, i32)],
+) -> Vec<usize> {
+    let mut sum = 0usize;
+    offset_words_and_wave0(matrix, word_size, threshold, query, locs)
+        .into_iter()
+        .map(|(words, _)| {
+            sum += words;
+            sum
+        })
+        .collect()
+}
+
+// No NCBI counterpart: the blocks of `batch_locs` built one after another as the search does
+// (`build_blocks` without its fresh builds): each block's batch range and the running largest
+// batch after it.
+fn cut_blocks(
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    k_most: usize,
+    threads: usize,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut out = Vec::new();
+    let mut next_batch = 0usize;
+    let mut max_batch = 0usize;
+    let mut carry: Option<XBlockCarry<16>> = None;
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        while next_batch < batch_locs.len() {
+            let fill = XRecordFill {
+                parts: threads,
+                ..XRecordFill::default()
+            };
+            let (built, accepted, next_max, next_carry) = pool
+                .install(|| {
+                    x_buckets_block_with::<_, 16, 8>(
+                        matrix,
+                        word_size,
+                        threshold,
+                        query,
+                        &batch_locs[next_batch..],
+                        max_batch,
+                        carry.take(),
+                        fill,
+                        Some(k_most),
+                        None,
+                    )
+                })
+                .expect("block build");
+            assert!(matches!(built, XFlatBuild::Table(_)), "unexpected TooLarge");
+            out.push((next_batch..next_batch + accepted, next_max));
+            next_batch += accepted;
+            max_batch = next_max;
+            carry = next_carry;
+        }
+        Ok(())
+    })
+    .expect("pool");
+    assert!(carry.is_none(), "leftover carry at end");
+    out
+}
+
+// No NCBI counterpart: R5 (C2), batch 0 and Case A count their words only until the cut is
+// settled (`x_record_uncapped_runs`' `settle`), and the cut is the full count's: for windows of 7
+// and 8 batches at word sizes 6 (T 1600) and 7 (T 1100), `k_most` at 24 values over its range and at
+// batch 0's prefix sums of words P_j (the first five with P_j - 1 and P_j + 1, then every sixth;
+// not every P_j, for the test's time), at 1 and 3 threads, the blocks are `expected_block_ranges`'
+// of all waves' words and the largest batch after each block is `running_max_batch`'s. It fails
+// where the count stops at `k_most` rather than past it (at k_most = P_j the next batch is then
+// Case A) and where batch 0's settle leaves out the largest batch before it (a later block's batch
+// 0 above `k_most` and below that batch: the sweep holds such cases).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn lazy_count_cut_is_the_full_count_cut() {
+    let matrix = ScoringMatrix::Blosum62;
+    let windows: [(&str, u64, usize, i32, &[usize]); 2] = [
+        (
+            "w6",
+            0x2b7e_1516_28ae_d2a6,
+            6,
+            1600,
+            &[90, 40, 70, 25, 60, 35, 50],
+        ),
+        (
+            "w7",
+            0x9e37_79b9_7f4a_7c15,
+            7,
+            1100,
+            &[80, 30, 60, 45, 20, 70, 35, 55],
+        ),
+    ];
+    let mut below_largest = 0usize;
+    for (name, seed, word_size, threshold, lens) in windows {
+        let (query, locs, batch_ends) = make_query_and_batches(seed, lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+        let total: usize = all.iter().sum();
+        let prefix = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
+        assert_eq!(prefix.last(), Some(&all[0]), "{name}: batch 0's words");
+        let mut sweep: Vec<usize> = (1..=24).map(|i| total * i / 24).collect();
+        for (j, &sum) in prefix.iter().enumerate() {
+            if j < 5 {
+                sweep.extend([sum.saturating_sub(1), sum, sum + 1]);
+            } else if j % 6 == 0 {
+                sweep.push(sum);
+            }
+        }
+        sweep.retain(|&k_most| k_most >= 1);
+        sweep.sort_unstable();
+        sweep.dedup();
+        for k_most in sweep {
+            let want = expected_block_ranges(&all, k_most);
+            let want_most = running_max_batch(&all, &want);
+            for (i, block) in want.iter().enumerate().skip(1) {
+                let first = all[block.start];
+                below_largest += usize::from(
+                    first > k_most + 1 && first < want_most[i - 1] && block.start + 1 < all.len(),
+                );
+            }
+            let want: Vec<_> = want.into_iter().zip(want_most).collect();
+            for threads in [1usize, 3] {
+                let got = cut_blocks(
+                    matrix,
+                    word_size,
+                    threshold,
+                    &query,
+                    &batch_locs,
+                    k_most,
+                    threads,
+                );
+                assert_eq!(
+                    got, want,
+                    "{name} k_most={k_most} t={threads}: blocks and largest batches (all={all:?})"
+                );
+            }
+        }
+    }
+    assert!(
+        below_largest > 0,
+        "a later block's batch 0 above k_most and below the largest batch before it"
+    );
+}
+
+// No NCBI counterpart: R5 (C2), where the count stops. A window of two batches [big, small], one
+// part, `k_most` = P_5 - 1 (P_j: batch 0's prefix sums of its offsets' words, in their order):
+// batch 0 counts its first five offsets (the count reaches its settle `k_most + 1` = P_5 there) and
+// batch 1, Case B, counts until its words pass its room `k_most` (Q_i, the first prefix sum that
+// passes it, or all of its words). The count on this thread (`X_OFFSET_WORDS_COUNTED`; the finish
+// counts none) is P_5 + Q_i, and the block and its largest batch are the full count's. It fails
+// where the count never stops (the sum takes all of batch 0) and where it stops one offset late
+// (`>` for `>=`).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn lazy_count_stops_once_the_cut_is_settled() {
+    let (word_size, matrix, threshold) = (6usize, ScoringMatrix::Blosum62, 1600);
+    let (query, locs, batch_ends) = make_query_and_batches(0x6a09_e667_f3bc_c908, &[120, 40]);
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+    let p = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
+    let q = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[1]);
+    let k_most = p[4] - 1;
+    assert!(p[5] < all[0], "batch 0 has words past its sixth offset");
+    let q_i = q
+        .iter()
+        .copied()
+        .find(|&sum| sum > k_most)
+        .unwrap_or(all[1]);
+    let want = expected_block_ranges(&all, k_most);
+    let want_most = running_max_batch(&all, &want);
+
+    X_OFFSET_WORDS_COUNTED.with(|counted| counted.set(0));
+    let fill = XRecordFill {
+        parts: 1,
+        ..XRecordFill::default()
+    };
+    let (built, accepted, most, _carry) = x_buckets_block_with::<_, 16, 8>(
+        matrix,
+        word_size,
+        threshold,
+        &query,
+        &batch_locs,
+        0,
+        None,
+        fill,
+        Some(k_most),
+        None,
+    )
+    .expect("block build");
+    let counted = X_OFFSET_WORDS_COUNTED.with(std::cell::Cell::get);
+    assert!(matches!(built, XFlatBuild::Table(_)), "a table");
+    assert_eq!(0..accepted, want[0], "the block");
+    assert_eq!(most, want_most[0], "largest batch of all waves");
+    assert_eq!(
+        counted,
+        p[4] + q_i,
+        "words counted: batch 0's first five offsets and batch 1's up to its room"
+    );
+}
+
+// No NCBI counterpart: R5 (C2), the largest batch where the build gives the reference builder's
+// table (`TooLarge`) after a count that stopped once the cut was settled. (a) Batch 0's Wave 0
+// records pass `max_appends` in Pass 1 (one part, `k_most` 1, `max_appends` half of them): the
+// largest batch is the words of all waves of the offsets recorded up to the stop (the first
+// offset whose records pass it included). (b) The later waves pass it in `x_finish_block_waves`:
+// batch 0 the larger, its count stopped past `k_most` = batch 1's words; batch 1 (Case B) fits,
+// with `max_appends` batch 0's Wave 0 records plus batch 1's words (Case B's budget is the smaller
+// of its room and what `max_appends` leaves); the largest batch is batch 0's words of all waves, at
+// 1 and 3 threads. It fails where either path keeps only the words counted before the stop.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn lazy_count_too_large_keeps_the_full_batch_words() {
+    let (word_size, matrix, threshold) = (6usize, ScoringMatrix::Blosum62, 1600);
+    // (a) Pass 1.
+    let (query, locs, batch_ends) = make_query_and_batches(0xbb67_ae85_84ca_a73b, &[120, 40]);
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+    let wave0 = wave0_words(matrix, word_size, threshold, &query, &batch_locs);
+    let max_appends = wave0[0] / 2;
+    let (mut want, mut appends) = (0usize, 0usize);
+    for (words, records) in
+        offset_words_and_wave0(matrix, word_size, threshold, &query, &batch_locs[0])
+    {
+        want += words;
+        appends += records;
+        if appends > max_appends {
+            break;
+        }
+    }
+    // The count stops at its settle 2, by the second offset.
+    let prefix = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
+    assert!(
+        prefix[1] < want && want < all[0],
+        "(a) the stop is past the second offset and before the batch's end"
+    );
+    let fill = XRecordFill {
+        parts: 1,
+        ..XRecordFill::default()
+    };
+    let (built, accepted, most, carry) = x_buckets_block_with::<_, 16, 8>(
+        matrix,
+        word_size,
+        threshold,
+        &query,
+        &batch_locs,
+        0,
+        None,
+        fill,
+        Some(1),
+        Some(max_appends),
+    )
+    .expect("block build");
+    assert!(
+        matches!(built, XFlatBuild::TooLarge) && carry.is_none(),
+        "(a) TooLarge in Pass 1, no carry"
+    );
+    assert_eq!(accepted, 1, "(a) batch 0");
+    assert_eq!(most, want, "(a) words of all waves of the offsets recorded");
+
+    // (b) The later waves.
+    let (query, locs, batch_ends) = make_query_and_batches(0x3c6e_f372_a54f_f53a, &[150, 8]);
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
+    let wave0 = wave0_words(matrix, word_size, threshold, &query, &batch_locs);
+    let prefix = offset_word_sums(matrix, word_size, threshold, &query, &batch_locs[0]);
+    let k_most = all[1];
+    assert!(
+        all[1] > 0 && wave0[0] < all[0] && prefix.iter().any(|&sum| sum > k_most && sum < all[0]),
+        "(b) batch 1 has words, batch 0 later words and a count that stops before its end \
+         (all={all:?}, wave0={wave0:?})"
+    );
+    let max_appends = wave0[0] + all[1];
+    for threads in [1usize, 3] {
+        let (built, accepted, most, carry) =
+            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                Ok(pool.install(|| {
+                    x_buckets_block_with::<_, 16, 8>(
+                        matrix,
+                        word_size,
+                        threshold,
+                        &query,
+                        &batch_locs,
+                        0,
+                        None,
+                        XRecordFill {
+                            parts: threads,
+                            ..XRecordFill::default()
+                        },
+                        Some(k_most),
+                        Some(max_appends),
+                    )
+                }))
+            })
+            .expect("pool")
+            .expect("block build");
+        assert!(
+            matches!(built, XFlatBuild::TooLarge) && carry.is_none(),
+            "(b) t={threads}: TooLarge in the later waves, no carry"
+        );
+        assert_eq!(accepted, 2, "(b) t={threads}: both batches in the block");
+        assert_eq!(
+            most, all[0],
+            "(b) t={threads}: batch 0's words of all waves"
+        );
+    }
+}
+
 // No NCBI counterpart: pins the take of a Pass 1 worker record (3a R5, take path). A record made
 // on a kept first block asks for no advice (`x_no_huge_pages`: a `madvise` that takes the
 // process's `mmap_lock` for writing, so it waits out the page return of the give that Pass 1

@@ -3298,23 +3298,26 @@ fn x_push_ungapped(hits: &mut Vec<UngappedHit>, hit: UngappedHit) {
     hits.push(hit);
 }
 
-/// The growth of a list of initial hits whose capacity is reached (`x_reserve_ungapped`), or
-/// `false`, having grown nothing, where the list is full (`X_HITS_MAX`).
+/// The growth of a list of initial hits whose capacity is reached (`x_reserve_ungapped`, mapped
+/// with LOSAT_X_BNMAPPED), or `false`, having grown nothing, where the list is full
+/// (`X_HITS_MAX`).
 #[cold]
 #[inline(never)]
 fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) -> bool {
     if x_hits_full(hits) {
         return false;
     }
-    x_reserve_ungapped(hits, 1);
+    x_reserve_ungapped(hits, 1, x_bn_mapped());
     true
 }
 
 /// No NCBI counterpart: room for `additional` more hits in a list of initial hits, which the
-/// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, with
-/// LOSAT_X_BNMAPPED `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the
-/// list's capacity never passes it (a push at the bound then reaches `x_grow_ungapped`).
-fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize) {
+/// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, or with
+/// `mapped` (LOSAT_X_BNMAPPED, the seed stages' pushes, `x_grow_ungapped`)
+/// `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the list's capacity
+/// never passes it (a push at the bound then reaches `x_grow_ungapped`). The merge of the folded
+/// strips (`x_pair_seed_part.rs`) grows its list as `Vec` does (`mapped` false).
+fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize, mapped: bool) {
     let max = x_hits_max();
     let need = hits.len().saturating_add(additional);
     debug_assert!(need <= max, "the caller checked that the hits fit");
@@ -3325,7 +3328,7 @@ fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize) {
     // (Vec's first capacity, 4 hits, and a mapped buffer's least length, `x_mapped_capacity`,
     // are far below the bound).
     if need.max(hits.capacity().saturating_mul(2)) <= max {
-        if x_bn_mapped() {
+        if mapped {
             crate::utils::x_mapped::x_reserve_mapped(hits, additional);
         } else {
             hits.reserve(additional);
@@ -11338,9 +11341,11 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 /// `db_hard_split` (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`,
 /// blast_engine.c:162-176: NCBI's are the full range, which only its "no chunking" branch reads
 /// and LOSAT's hard chunks never do, `next_hard_chunk`); the caller gives the soft ranges' buffer
-/// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error goes to `error_cell` (the first by ordinal id, which the batch
-/// returns after the preliminary stage), and `None` ends the sequence's search. Out of line and
-/// cold: the per-sequence path of a search without the options only tests them.
+/// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error
+/// goes to `error_cell` at the sequence's ordinal id and offset 0
+/// (`prelim_subject::record_first_error`: the first, which the batch returns after the
+/// preliminary stage), and `None` ends the sequence's search. Out of line and cold: the
+/// per-sequence path of a search without the options only tests them.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -11352,7 +11357,7 @@ fn read_db_seq_ranges(
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
-    error_cell: &std::sync::Mutex<Option<(u32, anyhow::Error)>>,
+    error_cell: &prelim_subject::ErrorCell,
 ) -> Option<Vec<(i32, i32)>> {
     let hard = kind == crate::blastinput::db_mask::MaskKind::Hard;
     let mut ranges = std::mem::take(if hard {
@@ -11374,13 +11379,7 @@ fn read_db_seq_ranges(
         )),
     };
     if let Err(error) = read {
-        let mut first = error_cell.lock().expect("the error cell is not poisoned");
-        if first
-            .as_ref()
-            .is_none_or(|(smallest, _)| (s_idx as u32) < *smallest)
-        {
-            *first = Some((s_idx as u32, error));
-        }
+        prelim_subject::record_first_error(error_cell, (s_idx as u32, 0), error);
         if hard {
             ranges.clear();
             subject_scratch.db_hard_split.ranges = ranges;
@@ -12396,7 +12395,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let db_hard_mask: Option<i32> = db_mask
         .filter(|&(_, _, kind)| kind == crate::blastinput::db_mask::MaskKind::Hard)
         .map(|(_, algo_id, _)| algo_id);
-    let db_mask_error: std::sync::Mutex<Option<(u32, anyhow::Error)>> = std::sync::Mutex::new(None);
+    let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
     // index volumes that the preliminary stage reaches searched here, one after another on the
@@ -12614,8 +12613,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                 &shown,
             )
         })?;
-    // The first error of the database masks' reads (`db_mask_error`), as the preliminary stage's
-    // read errors are reported (`database_search_error`).
+    // The first error of the database masks' reads, the chunks' merges and full lists
+    // (`db_mask_error`, `prelim_subject::record_first_error`), as the preliminary stage's read
+    // errors are reported (`database_search_error`).
     let db_mask_error = db_mask_error
         .lock()
         .expect("the error cell is not poisoned")

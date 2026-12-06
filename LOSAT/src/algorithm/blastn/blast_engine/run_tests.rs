@@ -2674,15 +2674,17 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
     );
     assert!(!x_grow_ungapped(&mut list), "a full list does not grow");
 
-    // a doubling past the bound is cut at it
-    let mut list: Vec<UngappedHit> = Vec::with_capacity(600);
-    list.extend_from_slice(&hits[..600]);
-    x_reserve_ungapped(&mut list, 1);
-    assert!(
-        (601..=1_000).contains(&list.capacity()),
-        "capacity {}",
-        list.capacity()
-    );
+    // a doubling past the bound is cut at it, for the seed stages' growth and the merge's
+    for mapped in [true, false] {
+        let mut list: Vec<UngappedHit> = Vec::with_capacity(600);
+        list.extend_from_slice(&hits[..600]);
+        x_reserve_ungapped(&mut list, 1, mapped);
+        assert!(
+            (601..=1_000).contains(&list.capacity()),
+            "mapped {mapped}: capacity {}",
+            list.capacity()
+        );
+    }
 
     // the largest list that is not full
     let mut chunk = hits[..999].to_vec();
@@ -2707,6 +2709,90 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
     assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
     assert_eq!(counts.expect("grouped by query").iter().sum::<u32>(), 999);
     assert_eq!(total, 999);
+}
+
+// No NCBI counterpart (X_HITS_MAX, decision X-68-3; review R2 F3 of RG-X C4): a search whose
+// chunk's list of initial hits is full ends with LOSAT's out-of-memory report, exit status 4
+// (the full-list branch of `prelim_subject::chunk_hsp_list`): a subject of 30 copies of the query
+// gives 30 hits, past this thread's bound of 10 (`XHitsMaxGuard`; one thread, so the search runs
+// on this thread), with outfmt 0 and 6 and with `-ungapped`, and writes no hit; the same search
+// without the bound reports its hits. Without the branch the full list goes on to the sort and
+// the search does not end with the report.
+#[test]
+fn a_search_with_a_full_list_ends_with_the_out_of_memory_report() {
+    let mut state = 0x9E37_79B9_u32;
+    let mut letters = |n: usize| -> String {
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                b"ACGT"[(state >> 7) as usize % 4] as char
+            })
+            .collect()
+    };
+    let query_letters = letters(200);
+    let subject_letters: String = (0..30)
+        .map(|_| format!("{query_letters}{}", letters(60)))
+        .collect();
+    let query = format!(">q\n{query_letters}\n");
+    let subject = format!(">s\n{subject_letters}\n");
+    let search = |outfmt: &str, ungapped: bool| {
+        let mut argv = vec![
+            "losat",
+            "blastn",
+            "-query",
+            "memory-query",
+            "-subject",
+            "memory-subject",
+            "-outfmt",
+            outfmt,
+            "-num_threads",
+            "1",
+        ];
+        if ungapped {
+            argv.push("-ungapped");
+        }
+        let options = crate::cli::try_parse_from(argv).unwrap();
+        let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+        let result = run_local(
+            options.blastn(),
+            &reader_records(&query, ReaderConfig::query("BLASTN", false, false)),
+            &crate::api::QueryEnd::Input,
+            &reader_records(&subject, ReaderConfig::subject("BLASTN", false, false)),
+            &mut ReportOutputs::single(outfmt, OutputSink::Writer(&mut output), &mut diagnostics),
+        );
+        (result, output)
+    };
+    for (outfmt, ungapped) in [("6", false), ("0", false), ("6", true)] {
+        let label = format!("outfmt {outfmt}, ungapped {ungapped}");
+        let (result, output) = search(outfmt, ungapped);
+        let hits = String::from_utf8(output).unwrap();
+        assert!(result.is_ok(), "{label}: {result:?}");
+        let reported = |text: &str| {
+            if outfmt == "0" {
+                text.contains("Sbjct")
+            } else {
+                !text.is_empty()
+            }
+        };
+        assert!(reported(&hits), "{label}: {hits}");
+
+        let _bound = XHitsMaxGuard::set(10);
+        let (result, output) = search(outfmt, ungapped);
+        let native = result
+            .expect_err("a full list ends the search")
+            .downcast::<crate::cli::NativeError>()
+            .expect("LOSAT's out-of-memory report");
+        assert_eq!(native.exit, 4, "{label}");
+        assert_eq!(
+            native.message,
+            crate::cli::NativeError::out_of_memory().message,
+            "{label}"
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(!reported(&output), "{label}: {output}");
+    }
 }
 
 // No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the in-place sort takes no scratch:

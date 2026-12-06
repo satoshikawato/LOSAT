@@ -202,6 +202,49 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
     assert_eq!(below, want);
 }
 
+// No NCBI counterpart (LOSAT_X_BNMAPPED; review R2 F2 of RG-X C4): the merge of a stage grows
+// its list as `Vec` does (`x_reserve_ungapped` with `mapped` false), as before the bound, not to
+// a mapped buffer's capacity: 40,000 hits (1.25 MiB, past the 1 MiB from which a mapped buffer
+// takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
+// threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
+// a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
+// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,705.
+#[test]
+fn the_merge_grows_its_list_as_vec_does() {
+    let strips = 4;
+    let mut states: Vec<PartState> = (0..2).map(|_| PartState::new()).collect();
+    for index in 0..40_000usize {
+        let st = &mut states[index % 2];
+        st.out
+            .hit_keys
+            .push((((index / 10_000) as u64) << 32) | (index % 10_000) as u64);
+        st.hits.push(hit_of(index));
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut on_pool = Vec::new();
+    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &states, strips, 4));
+    let mut here = Vec::new();
+    hits_by_strips_here(&mut here, &states, strips, &mut Vec::new());
+    let mut merged = Vec::new();
+    let mut hash = DiagHashTable::new(16);
+    let occ0 = hash.occupancy;
+    merge(
+        &mut hash,
+        &mut merged,
+        &mut states,
+        occ0,
+        strips,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    for (name, hits) in [("pool", &on_pool), ("here", &here), ("merge", &merged)] {
+        assert_eq!((hits.len(), hits.capacity()), (40_000, 40_000), "{name}");
+    }
+}
+
 // LOSAT_X_PAIRPARMERGE: `hits_by_strips_on_pool` on pools of 2, 3 and 8 threads, cut into 1,
 // 2, 7, one per strip and more ranges than strips, and `hits_by_strips_here` off a pool (its
 // `runs` left over from the stage before), put the hits after those already in the list in

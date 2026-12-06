@@ -1577,7 +1577,7 @@ fn hits_by_strips_here(
     runs: &mut Vec<(u64, u32, u32)>,
 ) {
     let mut cur = vec![0usize; states.len()];
-    super::super::x_reserve_ungapped(hits, states.iter().map(|st| st.hits.len()).sum());
+    super::super::x_reserve_ungapped(hits, states.iter().map(|st| st.hits.len()).sum(), false);
     hits_of_strips(states, 0..strips, &mut cur, runs, |hit| hits.push(hit));
     // every key is of one of the stage's strips
     assert!(cur.iter().zip(states).all(|(&c, st)| c == st.hits.len()));
@@ -1618,7 +1618,7 @@ fn hits_by_strips_on_pool(
     // every key is of one of the stage's strips
     assert_eq!(total, states.iter().map(|st| st.hits.len()).sum::<usize>());
     let len0 = hits.len();
-    super::super::x_reserve_ungapped(hits, total);
+    super::super::x_reserve_ungapped(hits, total, false);
     let mut rest = &mut hits.spare_capacity_mut()[..total];
     let mut slices = Vec::with_capacity(ranges);
     for r in 0..ranges {
@@ -1740,7 +1740,7 @@ fn merge(
             );
         }
         order.sort_unstable();
-        super::super::x_reserve_ungapped(hits, order.len());
+        super::super::x_reserve_ungapped(hits, order.len(), false);
         for &(_, p, j) in order.iter() {
             hits.push(states[p as usize].hits[j as usize]);
         }

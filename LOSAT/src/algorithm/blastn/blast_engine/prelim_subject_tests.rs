@@ -148,14 +148,14 @@ fn chunk_batches_hold_jobs_of_at_most_ncbi_s_chunk_length() {
 // (`-gilist`, `-seqidlist`, `-taxids`, alias ranges) report the real OID rather than the ordinal.
 #[test]
 fn record_chunk_merge_error_names_mapped_oid_and_orders_by_ordinal() {
-    let cell: std::sync::Mutex<Option<(u32, anyhow::Error)>> = std::sync::Mutex::new(None);
+    let cell: ErrorCell = std::sync::Mutex::new(None);
     let oid_of = |ordinal: u32| ordinal + 100;
 
-    record_chunk_merge_error(&cell, 42, oid_of, "BLASTN");
+    record_chunk_merge_error(&cell, 42, 0, oid_of, "BLASTN");
     {
         let guard = cell.lock().unwrap();
         let (key, error) = guard.as_ref().expect("recorded ordinal 42");
-        assert_eq!(*key, 42);
+        assert_eq!(*key, (42, 0));
         assert!(
             error.is::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>(),
             "expected ShortChunkSeedRefusal, got {error:?}"
@@ -167,20 +167,20 @@ fn record_chunk_merge_error_names_mapped_oid_and_orders_by_ordinal() {
     }
 
     // A later subject (higher ordinal) does not replace an earlier ordinal.
-    record_chunk_merge_error(&cell, 50, oid_of, "BLASTN");
+    record_chunk_merge_error(&cell, 50, 0, oid_of, "BLASTN");
     {
         let guard = cell.lock().unwrap();
         let (key, error) = guard.as_ref().expect("kept ordinal 42");
-        assert_eq!(*key, 42);
+        assert_eq!(*key, (42, 0));
         assert!(error.to_string().contains("BLASTN: sequence of OID 142"));
     }
 
     // An earlier subject (lower ordinal) replaces the higher ordinal and names its mapped OID.
-    record_chunk_merge_error(&cell, 5, oid_of, "BLASTN");
+    record_chunk_merge_error(&cell, 5, 0, oid_of, "BLASTN");
     {
         let guard = cell.lock().unwrap();
         let (key, error) = guard.as_ref().expect("replaced with ordinal 5");
-        assert_eq!(*key, 5);
+        assert_eq!(*key, (5, 0));
         let text = error.to_string();
         assert!(text.contains("BLASTN: sequence of OID 105"), "{text}");
         assert!(!text.contains("OID 5"), "{text}");
@@ -221,14 +221,14 @@ fn a_full_list_of_initial_hits_records_the_out_of_memory_report() {
     assert_eq!(hits.len(), 100);
     assert!(x_hits_full(&hits));
 
-    let cell: std::sync::Mutex<Option<(u32, anyhow::Error)>> = std::sync::Mutex::new(None);
-    record_full_hit_list(&mut hits, &cell, 7);
+    let cell: ErrorCell = std::sync::Mutex::new(None);
+    record_full_hit_list(&mut hits, &cell, 7, 0);
     assert_eq!((hits.len(), hits.capacity()), (0, 0), "the list is freed");
     let expected = crate::cli::NativeError::out_of_memory();
     {
         let guard = cell.lock().unwrap();
-        let (ordinal, error) = guard.as_ref().expect("recorded ordinal 7");
-        assert_eq!(*ordinal, 7);
+        let (at, error) = guard.as_ref().expect("recorded ordinal 7");
+        assert_eq!(*at, (7, 0));
         let native = error
             .downcast_ref::<crate::cli::NativeError>()
             .expect("LOSAT's out-of-memory report");
@@ -237,9 +237,128 @@ fn a_full_list_of_initial_hits_records_the_out_of_memory_report() {
     }
     // a later subject keeps the first; an earlier one replaces it, and a chunk-merge refusal of a
     // later one does not
-    record_full_hit_list(&mut Vec::new(), &cell, 9);
-    assert_eq!(cell.lock().unwrap().as_ref().map(|entry| entry.0), Some(7));
-    record_full_hit_list(&mut Vec::new(), &cell, 3);
-    record_chunk_merge_error(&cell, 5, |ordinal| ordinal, "BLASTN");
-    assert_eq!(cell.lock().unwrap().as_ref().map(|entry| entry.0), Some(3));
+    record_full_hit_list(&mut Vec::new(), &cell, 9, 0);
+    assert_eq!(
+        cell.lock().unwrap().as_ref().map(|entry| entry.0),
+        Some((7, 0))
+    );
+    record_full_hit_list(&mut Vec::new(), &cell, 3, 0);
+    record_chunk_merge_error(&cell, 5, 0, |ordinal| ordinal, "BLASTN");
+    assert_eq!(
+        cell.lock().unwrap().as_ref().map(|entry| entry.0),
+        Some((3, 0))
+    );
+}
+
+// No NCBI counterpart (review R2 F1 of RG-X C4; origin/dev AGENTS.md rule 8): the error a search
+// reports does not depend on the thread count. A subject whose chunk at offset `C` merges with a
+// refusal and whose next chunk (offset `2C`) has a full list: the one-thread loop meets the
+// refusal and ends the subject, so the full list is never searched; the threads search the
+// batch's chunks before they merge them, so the out-of-memory report of the chunk at `2C` is
+// recorded before the refusal. Both report the refusal, the first by chunk (`ErrorAt`). Every
+// order of recording a set of errors (chunk-merge refusals, full lists, a failed read of a
+// subject's masks at offset 0, `read_db_seq_ranges`) keeps the one of the smallest ordinal id and
+// chunk offset. On the code before (the first by ordinal id only) the threads' order kept the
+// out-of-memory report, exit status 4, where one thread reported the refusal.
+#[test]
+fn the_error_reported_is_the_first_chunks_at_any_thread_count() {
+    // the second chunk's offset in a long subject (`MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP`)
+    const C: usize = 4_999_900;
+    #[derive(Clone, Copy)]
+    enum Met {
+        Refusal,
+        Full,
+        Read,
+    }
+    let record = |cell: &ErrorCell, (met, s_idx, offset): (Met, usize, usize)| match met {
+        Met::Refusal => {
+            record_chunk_merge_error(cell, s_idx, offset, |ordinal| ordinal + 100, "BLASTN")
+        }
+        Met::Full => record_full_hit_list(&mut Vec::new(), cell, s_idx, offset),
+        Met::Read => record_first_error(
+            cell,
+            (s_idx as u32, offset),
+            anyhow::anyhow!("the masks of {s_idx} were not read"),
+        ),
+    };
+    // the error kept: where, its text, and its exit status where it is LOSAT's own report
+    let report = |cell: ErrorCell| {
+        let (at, error) = cell.into_inner().unwrap().expect("an error");
+        let exit = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .map(|native| native.exit);
+        (at, format!("{error:#}"), exit)
+    };
+    let one: ErrorCell = std::sync::Mutex::new(None);
+    record(&one, (Met::Refusal, 7, C));
+    let threads: ErrorCell = std::sync::Mutex::new(None);
+    record(&threads, (Met::Full, 7, 2 * C));
+    record(&threads, (Met::Refusal, 7, C));
+    let (one, threads) = (report(one), report(threads));
+    assert_eq!(one, threads);
+    assert_eq!(one.0, (7, C));
+    assert_eq!(one.2, None, "the refusal, not the out-of-memory report");
+    assert!(one.1.contains("sequence of OID 107"), "{}", one.1);
+
+    // every order of each set keeps its smallest
+    let sets: [(&[(Met, usize, usize)], (u32, usize), Option<i32>); 3] = [
+        (
+            &[
+                (Met::Full, 7, 2 * C),
+                (Met::Refusal, 7, C),
+                (Met::Read, 9, 0),
+                (Met::Refusal, 7, 3 * C),
+                (Met::Full, 8, C),
+            ],
+            (7, C),
+            None,
+        ),
+        (
+            &[
+                (Met::Refusal, 7, 2 * C),
+                (Met::Full, 7, C),
+                (Met::Refusal, 7, 0),
+            ],
+            (7, 0),
+            None,
+        ),
+        (
+            &[
+                (Met::Refusal, 7, 2 * C),
+                (Met::Full, 7, 0),
+                (Met::Read, 8, 0),
+            ],
+            (7, 0),
+            Some(4),
+        ),
+    ];
+    // every order of `n` errors
+    fn orders(n: usize) -> Vec<Vec<usize>> {
+        if n == 0 {
+            return vec![Vec::new()];
+        }
+        let mut all = Vec::new();
+        for order in orders(n - 1) {
+            for at in 0..=order.len() {
+                let mut next = order.clone();
+                next.insert(at, n - 1);
+                all.push(next);
+            }
+        }
+        all
+    }
+    for (errors, first, exit) in sets {
+        let reports: Vec<_> = orders(errors.len())
+            .iter()
+            .map(|order| {
+                let cell: ErrorCell = std::sync::Mutex::new(None);
+                for &index in order {
+                    record(&cell, errors[index]);
+                }
+                report(cell)
+            })
+            .collect();
+        assert!(reports.iter().all(|got| *got == reports[0]), "{reports:?}");
+        assert_eq!((reports[0].0, reports[0].2), (first, exit));
+    }
 }

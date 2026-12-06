@@ -1795,7 +1795,8 @@ pub(crate) fn check(
 /// loader's loads, cells `g2a.dl.f15` and `g2b.dl.f15` of review 37 of X7-2c, F1d), and so is
 /// `-db` there (`Unsure::DomainReports`: nor of `-db`'s loads that the domain reports make). With
 /// several searched batches (`batches`), LOSAT also refuses a query whose id another sequence of a database holds, or holds
-/// in another letter case alone, that the loader does not give for it
+/// as an id the search takes as the same (one that differs from it in letter case alone, or the same accession under
+/// GenBank, EMBL or DDBJ), that the loader does not give for it
 /// (`ScopeDatabase::other_holder`): NCBI's scope can take the two ids for one once another
 /// batch's prefetch has loaded that sequence, and its report then shows that sequence for the
 /// query (probes `qc_then_other.f15` and `unrel_then_other.f15` of line RG item X7-2c, round
@@ -2464,8 +2465,8 @@ pub(crate) enum Unsure {
     /// database's lookup files do not open.
     LookupFails,
     /// In a run of several query batches, this sequence holds an id of the Seq-id's handle (the
-    /// id, or one that differs from it in letter case alone where the handle takes the two for
-    /// one), and the loader does not give it for the Seq-id (`ScopeDatabase::other_holder`): once
+    /// id, or one that the handle takes as the same: one that differs from it in letter case alone,
+    /// or the same accession under GenBank, EMBL or DDBJ), and the loader does not give it for the Seq-id (`ScopeDatabase::other_holder`): once
     /// another batch's search has loaded it, NCBI's scope can take it for the id.
     OtherBatch(u32),
     /// The lookup throws for the lack of the accession table, and this sequence of the files with

@@ -418,7 +418,7 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 /// handle). The scope walks the handles in their order (`GetMatchingHandles`, a set by
 /// `CSeq_id_Handle::operator<`) and takes each one that the one it took before is not better than
 /// ([`better_handle`]), so a handle better than every other wins in any order. That order is
-/// [`mask_handle_order`] of the packed values, then the memory address, which no pure function
+/// `mask_handle_order` of the packed values, then the memory address, which no pure function
 /// knows: the handles of one packed value (every unpacked one) are walked in each of their orders,
 /// and `None` where two orders end at two holders (`gb|X.1|` and `tpg|X.2|`, two trees). The one
 /// owner of this choice: the archive's listed record (`report::db_subject::archive_listed`) and

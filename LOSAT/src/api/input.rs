@@ -77,7 +77,9 @@ impl<'a> QueryFile<'a> {
 /// (outfmt 11) and the search strategy (`-export_search_strategy`). The command line's reader keeps
 /// the deflines for either (`ReaderConfig::with_defline`), and only the archive's list of the
 /// `-subject` records answers two records of one weak id family (`ReaderConfig::with_archive`):
-/// a run that writes the strategy alone reads as the command line's reader of that run does.
+/// a run that writes the strategy alone reads as the command line's reader of that run does. A
+/// reading without them (`read_inputs`) reads those records as the archive's reader does, and the
+/// search refuses them where it writes another format (`check_subject_id_families`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecordFiles {
     /// The search writes the BLAST archive (outfmt 11).
@@ -117,7 +119,8 @@ fn reader_config(
     };
     match files {
         // The archive (outfmt 11) shows each record's defline as it is written, and the formats of
-        // the searches of the records are not known here (`check_archive_inputs`).
+        // the searches of the records are not known here (`check_archive_inputs`,
+        // `check_subject_id_families`).
         None => config.with_defline(true).with_archive_unknown(),
         // The command line's reader, which keeps the deflines for the archive and the strategy and
         // refuses as it reads what the archive cannot write (`refuse_range_in_archive`).
@@ -150,6 +153,35 @@ pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Resu
         });
         if ranged {
             return Err(Error::search(&refuse_range_in_archive(role, name)));
+        }
+    }
+    Ok(())
+}
+
+// No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that
+// does not write the archive refuses these records as it reads them (`believed::duplicate_id`).
+/// The refusal of a search that writes a format other than the BLAST archive (outfmt 11) of two
+/// `-subject` records of one weak id family under `-parse_deflines` (a name with and without an
+/// accession, an accession with and without a version), with the message of the command line's
+/// reader of that format, which refuses the second as it reads it. The reader of `read_inputs`,
+/// which does not know the formats, reads them as the archive's reader does: only the archive's
+/// list of the records answers them (`report::db_subject::archive_listed`). The records are
+/// checked in their order as that reader checks them, each id after the ids before it.
+pub(super) fn check_subject_id_families(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
+    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
+    let name = program.reader_name();
+    let mut seen = SeenIdSet::default();
+    for record in inputs.subject {
+        let Some(believed) = record
+            .source
+            .as_ref()
+            .and_then(|source| source.believed.as_deref())
+        else {
+            continue;
+        };
+        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name, false)
+        {
+            return Err(Error::search(&refusal));
         }
     }
     Ok(())
@@ -501,7 +533,8 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// it reads it, as the command line's reader does (`refuse_range_in_archive`); two subject records
 /// of one weak id family are read for the archive alone. `None` where the formats are not known yet
 /// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
-/// archive (`check_archive_inputs`). `data_loaders` is whether NCBI's data loaders are on
+/// archive (`check_archive_inputs`); two subject records of one weak id family are read, and the
+/// search refuses them when it writes another format (`check_subject_id_families`). `data_loaders` is whether NCBI's data loaders are on
 /// (`ApplicationSettings::data_loaders` of the search's start; the library reads with them on,
 /// `CallStart::settings`), under which the reader refuses a first line that NCBI would fetch as a
 /// Seq-id and without which it reads that line as data. A subject's reader error is the command

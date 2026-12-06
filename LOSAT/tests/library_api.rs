@@ -2343,6 +2343,36 @@ fn a_pssm_query_is_the_command_lines() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// Two `-subject` records of one weak id family under `-parse_deflines` (`gb|LOCUSV.1|`,
+/// `gb|LOCUSV.2|`, `gb|LOCUSV|`: one accession with and without a version): `read_inputs` reads
+/// them, as the command line's reader of a run that writes the archive does, and NCBI's archive of
+/// them is the row `db.x7.s7.bp.v3.f11` (`tests/db_search_fixtures.py check --library`); a search
+/// that writes another format refuses them with the message of the command line's reader of that
+/// format (line DBID item s7wk-a11).
+#[test]
+fn weak_id_family_subjects_by_format() {
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let (queries, subjects) = read_inputs(
+        &search,
+        &std::fs::read(engine_tests("db_search/x7s7/q.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/s_v3.fa")).unwrap(),
+    )
+    .unwrap();
+    let inputs = Inputs::new(&queries, &subjects);
+    for formats in [&["6"][..], &["11", "6"]] {
+        let error = run_collect(&search, inputs, formats).unwrap_err();
+        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
+        assert!(
+            error.to_string().starts_with(
+                "two subject records have the accession of gb|LOCUSV| with and without a version \
+                 under -parse_deflines (NCBI BLAST+ shows them as one sequence)"
+            ),
+            "{formats:?}: {error}"
+        );
+    }
+    run_collect(&search, inputs, &["11"]).unwrap();
+}
+
 /// A query alignment (line LIB item 1.6): `Inputs::msa` and `Inputs::msa_database`, the command
 /// line's `-in_msa` of psiblast, against records and a database. The PS6 alignments are those
 /// `tests/db_search_manifest/psiblast.tsv` freezes from NCBI 2.17.0; the whole set of them

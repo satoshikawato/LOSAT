@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_archive_inputs, is_protein, Inputs, Role};
+use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -934,6 +934,9 @@ fn searches(
         .collect::<Result<_, _>>()?;
     if numbers.contains(&ARCHIVE_FORMAT) {
         check_archive_inputs(search.program(), inputs)?;
+    }
+    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
+        check_subject_id_families(search.program(), inputs)?;
     }
     let command = start.command_ref();
     let groups = search_groups(command, &numbers);

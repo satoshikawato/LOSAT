@@ -51,7 +51,10 @@ pub struct ReaderConfig {
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
     /// Whether the reader knows that the run writes the archive when it keeps the deflines
     /// (`keep_defline`), and refuses what the archive cannot write as it reads
-    /// (`refuse_range_in_archive`). The library API reads before it knows the formats.
+    /// (`refuse_range_in_archive`). The library API reads before it knows the formats: its
+    /// subject reader then leaves two records of one weak id family to the search as the
+    /// archive's reader does (`writes_archive`), which refuses them where it writes another format
+    /// (`api::input::check_subject_id_families`).
     pub archive_known: bool,
     /// Whether the run writes the archive (`-outfmt 11`), whose list of the `-subject` records
     /// answers two records of one accession with and without a version, or of one name with and
@@ -69,7 +72,8 @@ impl ReaderConfig {
 
     // No NCBI counterpart: NCBI reads for one format; a caller of the library reads the records
     // before it asks for its formats (`api::read_fasta`), and the refusal comes with the search.
-    /// The reader of a caller that keeps every defline, whatever the formats of its searches
+    /// The reader of a caller that keeps every defline, whatever the formats of its searches, and
+    /// reads two subject records of one weak id family as the archive's reader does
     /// (`archive_known`).
     pub fn with_archive_unknown(mut self) -> Self {
         self.archive_known = false;

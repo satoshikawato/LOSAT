@@ -713,7 +713,10 @@ impl<R: Read> FastaReader<R> {
                         self.config.role,
                         self.config.program,
                         self.config.program,
-                        self.config.writes_archive,
+                        // The library's reader, which does not know the formats yet, reads them as
+                        // the archive's does; its search refuses them for another format
+                        // (`api::input::check_subject_id_families`).
+                        self.config.writes_archive || !self.config.archive_known,
                     )
                 })
                 .flatten()

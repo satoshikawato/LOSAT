@@ -332,7 +332,9 @@ impl SeenIds for HashSet<u64> {
 /// before, `report::db_subject::archive_listed`; probes of line DBID item s7wk-a11,
 /// `blastdb-ids-20261021/R/ad70/a11/i2/probe/` s_v2 to s_v4, n_v4 of BLASTN, which writes no
 /// warning there, and `R/ad72/a11/fix1/probe/` nd to n2, a name with and without an accession in
-/// either order): they are not refused here.
+/// either order): they are not refused here. The library's reader, which reads before it knows
+/// the formats, reads them so too, and its search checks the records again with `archive` false
+/// where it writes another format (`api::input::check_subject_id_families`).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,

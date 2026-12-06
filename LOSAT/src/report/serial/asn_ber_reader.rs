@@ -787,12 +787,12 @@ impl<S: AsnSource> BerReader<S> {
         self.read_std_unsigned32()
     }
 
-    /// `read_position` of a `TSeqPos`: `read_std_unsigned32` (`ReadStdUnsigned` of a `Uint4`) widened
-    /// to the eight bytes of an `Int8`. Bytes before the last eight must be zero (:527, as
-    /// `Uint4`'s); the first byte of the last eight, or of four to eight content bytes, with its
-    /// high bit set is the overflow that `Uint4`'s throws at that byte: :537 when it is the first
-    /// of exactly four, else :527 (it lies in the zero bytes that `Uint4` skips). Every other
-    /// number is its value: one of four or fewer bytes is `Uint4`'s.
+    /// `read_position` of a `TSeqPos`: `read_std_unsigned32` (`ReadStdUnsigned` of a `Uint4`)
+    /// widened to the eight bytes of an `Int8`. Bytes before the last eight must be zero (:527,
+    /// as `Uint4`'s); the first byte of the last eight, or of four to eight content bytes, with
+    /// its high bit set is the overflow that `Uint4`'s throws at that byte: :537 when it is the
+    /// first of exactly four, else :527 (it lies in the zero bytes that `Uint4` skips). Every
+    /// other number is its value: one of four or fewer bytes is `Uint4`'s.
     #[inline(never)]
     fn read_unsigned_position_bytes(&mut self) -> R<i64> {
         self.expect_integer_tag()?;
@@ -839,12 +839,12 @@ impl<S: AsnSource> BerReader<S> {
         }
     }
 
-    /// `read_position` of a Dense-seg start: `ReadStdSigned` of an `Int4` (four or fewer content bytes, or a
-    /// first byte with its high bit set: a negative number or `Int4`'s overflow, exactly) or of
-    /// an `Int8` (more than four content bytes with a first byte below 0x80). For more than four
-    /// bytes `Int4`'s reading throws wherever the `Int8`'s does, at the same byte: :488 and :493
-    /// at the same bytes, and the `Int8`'s :499 at the first of the last eight is :493 of `Int4`
-    /// there (inside the bytes that it takes as sign bytes, and not zero).
+    /// `read_position` of a Dense-seg start: `ReadStdSigned` of an `Int4` (four or fewer content
+    /// bytes, or a first byte with its high bit set: a negative number or `Int4`'s overflow,
+    /// exactly) or of an `Int8` (more than four content bytes with a first byte below 0x80). For
+    /// more than four bytes `Int4`'s reading throws wherever the `Int8`'s does, at the same byte:
+    /// :488 and :493 at the same bytes, and the `Int8`'s :499 at the first of the last eight is
+    /// :493 of `Int4` there (inside the bytes that it takes as sign bytes, and not zero).
     #[inline(never)]
     fn read_signed_position_bytes(&mut self) -> R<i64> {
         self.expect_integer_tag()?;

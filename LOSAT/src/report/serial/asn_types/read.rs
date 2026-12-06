@@ -604,9 +604,10 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// Where the posts go when they are made (`Posts`).
     posts: Posts<P>,
     /// Whether the values read are kept: not in a value that a hand grammar does not use
-    /// (`ObjectStream::read_value`), except those that a hook or the reading of a subject row's
-    /// positions reads (`hooks::reads_its_value`), which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
-    /// its errors and its frames are the same.
+    /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
+    /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
+    /// its errors and its frames are the same; in a BLAST archive it holds what the reading of a
+    /// subject row's positions reads (`holds_rows_member`, `holds_places`).
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
     unkept: Vec<u8>,
@@ -722,7 +723,8 @@ impl Open {
     }
 
     /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
-    /// before its rows (DEFAULT 2), is absent or 2.
+    /// before its rows (DEFAULT 2), is absent or 2. The `dim` is held where the values are not
+    /// kept too (`rows_member`, `TypedReader::holds_rows_member`).
     fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)]) -> bool {
         let Open::Sequence { base, held, .. } = *self else {
             return false;
@@ -742,8 +744,9 @@ impl Open {
     }
 
     /// The place of the element that `held`, the innermost open list, is reading (the elements
-    /// before it are kept in `held_elements` from `base`: a BLAST archive's are), or `None` for
-    /// anything else.
+    /// before it are kept in `held_elements` from `base`: a BLAST archive's are, or a place for
+    /// each where the values are not kept, `TypedReader::holds_places`), or `None` for anything
+    /// else.
     fn element(held: Option<&Open>, held_elements: &[Value]) -> Option<usize> {
         match held {
             Some(Open::List { base, .. }) => Some(held_elements.len() - *base),
@@ -869,6 +872,25 @@ fn walk_position_rows(open: &[Open], held_members: &[(u16, Value)]) -> PositionR
     } else {
         PositionRows::Other
     }
+}
+
+/// Whether the member at `reading` of the SEQUENCE `ty` is one that the reading of a subject
+/// row's positions reads (`Open::two_rows`): the `dim` of a Dense-seg, a Dense-diag or a Std-seg.
+#[inline(always)]
+fn rows_member(ty: u16, reading: usize) -> bool {
+    use super::table::member::{dense_diag, dense_seg, std_seg};
+    [dense_seg::DIM, dense_diag::DIM, std_seg::DIM]
+        .into_iter()
+        .any(|dim| dim.of == ty && dim.index() == reading)
+}
+
+/// Whether the list being read, held by the value on top of `open`, is a Std-seg's locations,
+/// whose places `wide_interval` reads (`Open::element`: the subject row's is the second).
+#[inline(never)]
+fn std_seg_locations(open: &[Open]) -> bool {
+    use super::table::member::std_seg;
+    let mut cursor = open.len();
+    prev_held(open, &mut cursor).is_some_and(|seg| seg.reads(std_seg::LOC))
 }
 
 /// What the reader does next: read a value of a type (`skip`), or give a value read to the one
@@ -1519,8 +1541,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 self.open.push(Open::Named { count });
             }
         }
-        // A value that a hook or the reading of a subject row's positions reads is kept inside
-        // one that is not.
+        // A value that a hook reads is kept inside one that is not.
         let kept = !self.keep && !skip && super::hooks::reads_its_value(target);
         self.keep |= kept;
         // The end of `ReadObject` waits for the value only where it does something: a skip's
@@ -1610,7 +1631,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 skip,
                 base,
             } => {
-                self.element_read(refs, skip, value)?;
+                self.element_read(element, refs, skip, value)?;
                 self.next_element(element, refs, skip, base)
             }
             Open::Delayed { start } => Ok(Step::Done(Value::Delayed {
@@ -1646,11 +1667,32 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                     self.frames[at].num_rows = Some(*rows as i32);
                 }
             }
-            if self.keep {
+            if self.keep || self.holds_rows_member(ty, reading) {
                 self.held_members.push((reading as u16, value));
             }
         }
         Ok(())
+    }
+
+    /// Whether a read that keeps no values (`keep`) holds the member at `reading` of the
+    /// SEQUENCE `ty` read: a `dim` that the reading of a subject row's positions reads
+    /// (`rows_member`), in a BLAST archive, the only root under which it is asked
+    /// (`position_past`, `read_integer`), so that the read takes and refuses the positions that
+    /// a read that keeps the values does. It ends with its SEQUENCE (`next_member`).
+    #[inline(always)]
+    fn holds_rows_member(&self, ty: u16, reading: usize) -> bool {
+        self.root == super::table::named::BLAST4_ARCHIVE && rows_member(ty, reading)
+    }
+
+    /// Whether a read that keeps no values (`keep`) holds a place (`Value::Null`) for each
+    /// element, of the type `element`, of the list being read: a Std-seg's locations
+    /// (`std_seg_locations`) in a BLAST archive, as `holds_rows_member`. They end with the list
+    /// (`next_element`).
+    #[inline(always)]
+    fn holds_places(&self, element: u16) -> bool {
+        element == super::table::named::SEQ_LOC
+            && self.root == super::table::named::BLAST4_ARCHIVE
+            && std_seg_locations(&self.open)
     }
 
     /// The value of the variant `index` of the CHOICE being read: the ends of the variant and
@@ -1667,14 +1709,18 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         Ok(Value::Choice(index, Box::new(value)))
     }
 
-    /// The value of an element of the SEQUENCE OF or SET OF being read: `EndArrayElement`, and
-    /// the value kept in `held_elements`.
+    /// The value of an element, of the type `element`, of the SEQUENCE OF or SET OF being read:
+    /// `EndArrayElement`, and the value kept in `held_elements` (or its place, `holds_places`).
     #[inline(always)]
-    fn element_read(&mut self, refs: bool, skip: bool, value: Value) -> R<()> {
+    fn element_read(&mut self, element: u16, refs: bool, skip: bool, value: Value) -> R<()> {
         self.inp.end_element()?;
-        if !skip && self.keep {
-            self.null_element |= refs && matches!(value, Value::Null);
-            self.held_elements.push(value);
+        if !skip {
+            if self.keep {
+                self.null_element |= refs && matches!(value, Value::Null);
+                self.held_elements.push(value);
+            } else if self.holds_places(element) {
+                self.held_elements.push(Value::Null);
+            }
         }
         Ok(())
     }
@@ -1824,6 +1870,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         self.inp.end_class()?;
         self.drop_frame();
+        // What a read that keeps no values held ends with the SEQUENCE (`holds_rows_member`).
+        if !self.keep {
+            self.held_members.truncate(base);
+        }
         Ok(Step::Done(Value::Sequence(
             self.held_members.split_off(base),
         )))
@@ -1940,7 +1990,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Null {
                 if !skip {
                     self.null_element = true;
-                    if self.keep {
+                    if self.keep || self.holds_places(element) {
                         self.held_elements.push(Value::Null);
                     }
                 }
@@ -1966,9 +2016,13 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             let Some(Open::List { .. }) = self.open.pop() else {
                 unreachable!("the element's list")
             };
-            self.element_read(refs, skip, value)?;
+            self.element_read(element, refs, skip, value)?;
         }
         self.end_list(element)?;
+        // The places that a read that keeps no values held end with the list (`holds_places`).
+        if !self.keep {
+            self.held_elements.truncate(base);
+        }
         Ok(Step::Done(Value::List(self.held_elements.split_off(base))))
     }
 

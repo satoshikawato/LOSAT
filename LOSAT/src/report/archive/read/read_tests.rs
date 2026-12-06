@@ -2306,8 +2306,9 @@ fn a_binary_position_is_ncbis_integer_or_a_subject_rows_wider_one() {
 /// D3 of line RG-D2 item ls (`blastn_multi.asn` with its first Dense-seg's `dim 3` and row 1's
 /// start 2^31; ls/probe_fixC/D3.ncbi.err): NCBI 2.17.0's blast_formatter ends in "number overflow
 /// in line 178" in the Dense-seg's starts; the same start of a Dense-seg of `dim 2`, stated or
-/// DEFAULT, is read. A Dense-diag's and a Std-seg's of `dim 3` overflow NCBI's `TSeqPos`; in an
-/// archive's binary, a Dense-seg's of `dim 3` is NCBI's `Int4`.
+/// DEFAULT, is read. A Dense-diag's and a Std-seg's of `dim 3` overflow NCBI's `TSeqPos` (of
+/// `dim` DEFAULT 2 they are read); in an archive's binary, a Dense-seg's of `dim 3` is NCBI's
+/// `Int4`.
 #[test]
 fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
     // The report that ends the read, the same as the requests' read's (`next_request`).
@@ -2392,6 +2393,28 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
         error.contains(&format!("number overflow in line {line}")),
         "{error}"
     );
+    // Of `dim` DEFAULT 2 (no `dim`), its subject start of 2^32 is read, and so it is by the
+    // requests' read, which keeps no values and holds the `dim`s that it reads.
+    assert!(diag[dim_at..].starts_with("dim 2,\n"));
+    let line_at = diag[..dim_at].rfind('\n').expect("its line") + 1;
+    let edited = format!(
+        "{}{}{}{}",
+        &diag[..line_at],
+        &diag[dim_at + "dim 2,\n".len()..start_at],
+        1u64 << 32,
+        &diag[start_at + 2..]
+    );
+    let (read, error) = archives(edited.as_bytes());
+    assert_eq!(
+        (read.len(), error),
+        (1, None),
+        "Dense-diag dim DEFAULT, start 2^32"
+    );
+    assert_eq!(
+        request_error(edited.as_bytes()),
+        None,
+        "Dense-diag dim DEFAULT, start 2^32: requests"
+    );
     // A Std-seg of `dim 3`: its second location's interval is NCBI's `TSeqPos`.
     let rps = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
     let std = "segs std {\n          {\n            dim 2,";
@@ -2417,6 +2440,21 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
     assert!(
         error.contains(&format!("number overflow in line {line}")),
         "{error}"
+    );
+    // Of `dim` DEFAULT 2, its second location's interval from 2^32 is read, by the requests'
+    // read too (which holds the place of each location, not the locations).
+    let edited = rps.replacen(std, "segs std {\n          {", 1).replacen(
+        &interval(135),
+        &interval(1 << 32),
+        1,
+    );
+    let (read, error) = archives(edited.as_bytes());
+    assert_eq!(error, None, "Std-seg dim DEFAULT, from 2^32");
+    assert!(!read.is_empty(), "Std-seg dim DEFAULT, from 2^32");
+    assert_eq!(
+        request_error(edited.as_bytes()),
+        None,
+        "Std-seg dim DEFAULT, from 2^32: requests"
     );
     // In binary: 2^31 in five bytes, a Dense-seg's row 1 of `dim 3` is NCBI's `Int4` (its sign
     // check, objistrasnb.cpp:499, at the second byte); of `dim 2` it is read.

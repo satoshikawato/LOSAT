@@ -1085,9 +1085,6 @@ struct DeltaCall<'s> {
     ordinal: usize,
     /// The results that the run formatted before this one's (`search_delta_batch`).
     formatted: usize,
-    /// The subject of the result among the run's subjects (`DeltaResult::first_subject`): its
-    /// subject set's index 0, the result's index among the query's results (`subject_results`).
-    first_subject: usize,
     io: PsiRoundIo,
     call_source: BlastpSubjectSource<'s>,
     call_placements: seq_range::Placements,
@@ -1399,7 +1396,6 @@ fn search_delta_batch(
             query,
             ordinal,
             formatted: round_formatted(index, result_index),
-            first_subject: result_index,
             io: PsiRoundIo {
                 later_subject: result_index > 0,
                 ..round_io(
@@ -1474,6 +1470,9 @@ fn search_delta_batch(
             }
         };
         let mut pieces = subject_results(searched, results).into_iter();
+        // The result's index among its query's results is its index in `held` modulo `results`
+        // (the prefetch's `DeltaResult::first_subject`).
+        debug_assert_eq!(held.len() % results, 0);
         held.push((call, pieces.next().expect("a round's first result")));
         let records = subject_source.fasta_records();
         for (subject, searched) in pieces.enumerate().map(|(at, searched)| (at + 1, searched)) {
@@ -1482,6 +1481,7 @@ fn search_delta_batch(
                 BlastpSubjectSource::Fasta(&records[subject..subject + 1]),
                 seq_range::Placements(subjects.placements.get(subject).into_iter().collect()),
             );
+            debug_assert_eq!(held.len() % results, subject);
             held.push((call, searched));
         }
         if index == 0 {
@@ -1612,7 +1612,10 @@ fn search_delta_batch(
                     delta_result: Some(super::DeltaResult {
                         batch_seq_aligns,
                         run_believed: &run_believed,
-                        first_subject: call.first_subject,
+                        // `held` holds each query's `results` results in order (the first,
+                        // then its later subjects'), so the result's index among its query's
+                        // results is the run's index of its call's subject 0.
+                        first_subject: index % results,
                         last: index == last,
                     }),
                     ..round_reports(

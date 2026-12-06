@@ -4402,7 +4402,7 @@ fn section_joins(
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
-/// (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
+/// (`query_anchored::merge_stop`: `MergeStop::Aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
 /// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the

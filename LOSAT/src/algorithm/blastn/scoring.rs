@@ -2,7 +2,6 @@
 //! Karlin-Altschul blocks of the queries.
 
 use super::args::BlastnArgs;
-use super::blast_engine::NO_DATA_MESSAGE;
 use super::coordination::determine_scoring_params;
 use super::pairwise::query_ungapped_karlin_blastna;
 use crate::blastinput::report_counts::{run_report_counts_with, ReportCounts};
@@ -214,8 +213,8 @@ use crate::core::subject_split::DBSEQ_CHUNK_OVERLAP;
 
 /// NCBI's error for scores or gap costs without Karlin-Altschul values, raised when the
 /// first batch with a valid query is set up: every query of that batch gets the message,
-/// and a query without letters (`true` in `empty_queries`, one item per query of the
-/// batch) keeps its set-up warning after it.
+/// and a query invalid from its set-up (`setup_messages`, one item per query of the batch:
+/// `report::query_warnings::setup_message`) keeps its set-up warning after it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:94-102
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1013-1024
@@ -234,15 +233,15 @@ use crate::core::subject_split::DBSEQ_CHUNK_OVERLAP;
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
 pub(crate) fn karlin_error(
     message: &str,
-    empty_queries: impl IntoIterator<Item = bool>,
+    setup_messages: impl IntoIterator<Item = Option<String>>,
 ) -> anyhow::Error {
     use crate::ncbi_exception::Severity;
     use crate::report::query_warnings::push_search_message;
     let mut messages = Vec::new();
-    for empty in empty_queries {
+    for setup in setup_messages {
         push_search_message(&mut messages, Severity::Error, message.as_bytes());
-        if empty {
-            push_search_message(&mut messages, Severity::Warning, NO_DATA_MESSAGE.as_bytes());
+        if let Some(setup) = setup {
+            push_search_message(&mut messages, Severity::Warning, setup.as_bytes());
         }
     }
     crate::blastinput::app::engine_error(messages)

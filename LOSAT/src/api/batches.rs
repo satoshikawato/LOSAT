@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::error::Error;
-use super::input::Inputs;
+use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
     FormatObserver, FormatOutput, HspIndex, OutputSink, ReportOutputs, ReportedSubject,
 };
@@ -29,8 +29,7 @@ use super::view::{self, QueryHits};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::ScopeRefusal;
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes};
+use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, ScopeRefusal};
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
@@ -202,6 +201,8 @@ pub struct Batches<'a> {
     /// (`query_batch::BatchCount`, `batch_count`).
     count: Option<BatchCount>,
     next_query: usize,
+    /// Searched queries (non-skipped) in the batches before `next_query`, numbering `run_scopes`.
+    searched_before: usize,
     /// Whether the end of the query records (`Inputs::query_end`: blank lines or a reader error)
     /// is still to come: in the batch that reads past the last record, or in a batch of its own
     /// when the last batch reached its size.
@@ -268,6 +269,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             count: None,
             lengths,
             next_query: 0,
+            searched_before: 0,
             end_pending: false,
             hsps_before: 0,
             searched_one: false,
@@ -307,6 +309,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         run_scopes,
         count,
         next_query: 0,
+        searched_before: 0,
         end_pending: inputs.query_file.is_none() && !inputs.end().is_input(),
         hsps_before: 0,
         searched_one: false,
@@ -325,8 +328,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
 /// records alone: each batch joins it before its call (`Batches::search_batch`), with every record
 /// read, those that `-query_loc` skips too (BLASTX's too since line WQA D10 round 6,
 /// `blastx::input::scope_records`). Where a record of the batch has the id of a query of an
-/// earlier batch, the call gets LOSAT's refusal (`query_batch::ScopeRefusal`, the program's
-/// `scope_refusal` argument), which the program's add of the call's batch gives where the command
+/// earlier batch, the call gets the batch scope (`query_batch::BatchScope`, the program's
+/// `batch_scope` argument: either `BatchScope::Refusal` or `BatchScope::Repeats` for pre-applied
+/// repeat views), which the program's add of the call's batch gives where the command
 /// line's add of that batch gives it: the batch stops in the one form of every program, after its
 /// checks before the set-up, with NCBI's error of the set-up of its records that are first in the
 /// scope where that set-up fails, else with the refusal (`query_batch::refused_batch_error`; line
@@ -367,6 +371,58 @@ fn run_scopes(
             .with_strand(strand)
             .with_query_masks(query_masks),
     )
+}
+
+/// Builds batch-local query views and local `RepeatQuery` entries when a batch in `run_batches`
+/// contains at least one repeat referencing an earlier batch (`repeat.first_input < range.start`):
+/// `Batches` holds the run's full `inputs.query`, so every repeat of the batch (same-batch and
+/// cross-batch alike) is viewed from its earlier record before the single-batch `run_local` call,
+/// matching `run_collect` and the CLI byte-for-byte. Returns `(None, Vec::new())` when no repeat
+/// crosses a batch boundary, avoiding any per-batch copy.
+fn cross_batch_repeat_views(
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    all_queries: &[FastaRecord],
+    skipped: &[bool],
+    range: Range<usize>,
+    first_searched: usize,
+    batch_searched: usize,
+    program: crate::api::Program,
+) -> (
+    Option<Vec<FastaRecord>>,
+    Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+) {
+    use crate::api::Program;
+    use crate::blastinput::query_batch::QueryScopes;
+    let repeats = QueryScopes::repeats_in(
+        Some(scopes),
+        first_searched..first_searched + batch_searched,
+    );
+    if !repeats
+        .iter()
+        .any(|&(_, repeat)| repeat.first_input < range.start)
+    {
+        return (None, Vec::new());
+    }
+    let nucleotide = matches!(
+        program,
+        Program::Blastn | Program::Blastx | Program::Tblastx
+    );
+    let local_ordinals: Vec<usize> = skipped[range.clone()]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| (!s).then_some(i))
+        .collect();
+    let mut viewed = all_queries[range.clone()].to_vec();
+    let mut local_repeats = Vec::with_capacity(repeats.len());
+    for &(abs_query, repeat) in repeats {
+        let local_query = abs_query - first_searched;
+        let local_input = local_ordinals[local_query];
+        if let Some(first) = all_queries.get(repeat.first_input) {
+            repeat.set_up_view(&mut viewed[local_input], first, nucleotide);
+        }
+        local_repeats.push((local_query, repeat));
+    }
+    (Some(viewed), local_repeats)
 }
 
 /// NCBI's count of the query records into the batches under `-parse_deflines`
@@ -435,57 +491,99 @@ impl Batches<'_> {
         reads_on: bool,
     ) -> Result<(Batch, bool), Error> {
         let ends_reading = reads_on && range.end == self.lengths.len();
-        let inputs = match self.inputs.query_file {
-            Some(_) => self.inputs,
-            None => Inputs {
-                query: &self.inputs.query[range.clone()],
-                query_end: self.inputs.query_end.filter(|_| ends_reading),
-                ..self.inputs
-            },
-        };
+        let batch_query_end = self.inputs.query_end.filter(|_| ends_reading);
         if ends_reading {
             self.end_pending = false;
         }
         let mut command = self.start.command();
         let query_range = query_range_of(&command);
+        // A batch that a reader error ends is never delivered to the scope: its reader error
+        // comes first, as on the command line.
+        let batch_reader_error = matches!(batch_query_end, Some(QueryEnd::Error(_)));
+        let first_searched = self.searched_before;
+        let batch_searched = self.skipped[range.clone()]
+            .iter()
+            .filter(|&&skipped| !skipped)
+            .count();
         // The batch joins the run's scope of the queries before its call (`run_scopes`).
-        let scope_refusal = match self.run_scopes.as_mut().map(|scopes| {
-            scopes.add_batch_with_prior(
-                &self.inputs.query[range.clone()],
-                &self.skipped[range.clone()],
-                Some(&self.inputs.query[..range.start]),
-                range.start,
+        let scope_refusal = if batch_reader_error {
+            None
+        } else {
+            match self.run_scopes.as_mut().map(|scopes| {
+                scopes.add_batch_records(
+                    self.inputs.query[range.clone()]
+                        .iter()
+                        .zip(&self.skipped[range.clone()])
+                        .map(|(record, &skipped)| {
+                            (record.believed(), record.seq().len(), !skipped)
+                        }),
+                    first_searched,
+                )
+            }) {
+                Some(Err(error)) => match ScopeRefusal::of(&error) {
+                    Some(refusal) => Some(refusal.clone()),
+                    None => return Err(Error::search(&error)),
+                },
+                _ => None,
+            }
+        };
+        let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
+            self.run_scopes.as_ref().map_or_else(
+                || (None, Vec::new()),
+                |scopes| {
+                    cross_batch_repeat_views(
+                        scopes,
+                        self.inputs.query,
+                        &self.skipped,
+                        range.clone(),
+                        first_searched,
+                        batch_searched,
+                        self.search.program(),
+                    )
+                },
             )
-        }) {
-            Some(Err(error)) => match ScopeRefusal::of(&error) {
-                Some(refusal) => Some(refusal.clone()),
-                None => return Err(Error::search(&error)),
+        } else {
+            (None, Vec::new())
+        };
+        self.searched_before += batch_searched;
+        let inputs = match self.inputs.query_file {
+            Some(_) => self.inputs,
+            None => Inputs {
+                query: viewed_queries
+                    .as_deref()
+                    .unwrap_or(&self.inputs.query[range.clone()]),
+                query_end: batch_query_end,
+                ..self.inputs
             },
-            _ => None,
+        };
+        let batch_scope = match scope_refusal {
+            Some(refusal) => Some(BatchScope::Refusal(refusal)),
+            None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
+            None => None,
         };
         match &mut command {
             Commands::Blastn(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
             }
             Commands::Tblastn(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
                 use crate::algorithm::psiblast::pssm::PssmCheckScope;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
                 // The command line checks the PSSM files of all its queries before its first
                 // byte: the first batch checks the run's, where the command line does.
@@ -501,7 +599,7 @@ impl Batches<'_> {
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
+                args.batch_scope = batch_scope;
             }
             // rpsblast and rpstblastn are refused by `Program::parse`.
             Commands::Rpsblast(_)

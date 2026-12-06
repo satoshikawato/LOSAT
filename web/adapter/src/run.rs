@@ -3540,6 +3540,11 @@ mod tests {
         };
         let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
         let dup: &[u8] = b">a x\nACGTACGTACGTAAACCCGGGTTT\n>a y\nACGTACGTAAAACCCGGGTTTAAA\n";
+        // A query record whose ids meet an earlier record's in part (`gi|5|lcl|a` after `a`);
+        // two query records named `a` are searched as NCBI BLAST+ searches them (line RG-KB item
+        // 7d).
+        let meets: &[u8] =
+            b">a x\nACGTACGTACGTAAACCCGGGTTT\n>gi|5|lcl|a y\nACGTACGTAAAACCCGGGTTTAAA\n";
         let no_defline: &[u8] = b"ACGTACGTACGT\n";
         let gap: &[u8] = b">q1 x\nACGT\n>?10\nACGT\n";
         let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
@@ -3548,12 +3553,12 @@ mod tests {
         };
         let dup_subject = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI \
                            BLAST+ shows the first for both); this is not supported by LOSAT's BLASTN";
+        assert!(try_registered_streams(&words("6"), dup, good).is_ok());
         assert_eq!(
-            error("6", dup, good),
+            error("6", meets, good),
             "two query records have the Seq-id lcl|a under -parse_deflines in one query batch, or \
-             in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s \
-             scope holds both and searches the letters of the first for both); this is not \
-             supported by LOSAT's BLASTN"
+             in any with -subject or outfmt 5 (NCBI BLAST+'s scope picks among partial or split id \
+             matches); this is not supported by LOSAT's BLASTN"
         );
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);
@@ -3673,11 +3678,11 @@ mod tests {
             )),
             "{listed}"
         );
-        // Two records of one id in batch 1 end the run there, before the reading of batch 2 meets
-        // the refused database-ordinal id, as on the CLI.
-        // The second `q1` has another defline: a record repeated as written is searched as read.
+        // A record whose ids meet q1's in part in batch 1 ends the run there, before the reading of
+        // batch 2 meets the refused database-ordinal id, as on the CLI (two records named q1 are
+        // searched as NCBI BLAST+ searches them, line RG-KB item 7d).
         let mut dup_names = names.clone();
-        dup_names[1] = "q1 other";
+        dup_names[1] = "gi|5|lcl|q1";
         let mut dup = fasta(&dup_names);
         dup.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1"]));
         let (result, _) = registered_run(&parse, &dup, &subject).unwrap();

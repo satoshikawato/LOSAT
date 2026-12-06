@@ -254,11 +254,7 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
                     .unwrap()
                     .into()
             }),
-            ("closed pipe", "pipe", || {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
-                writer.into()
-            }),
+            ("closed pipe", "pipe", crate::closed_pipe::closed_pipe),
         ];
         for (sink, tag, stdout) in sinks {
             let out = dir.join(format!("{prog}.{tag}.o6"));

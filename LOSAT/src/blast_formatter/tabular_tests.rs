@@ -589,3 +589,77 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
     assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
 }
+
+// NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
+// that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
+// is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
+// query, is not read, and the reports are those of the archive without it. One on the query
+// Bioseq itself is still refused.
+#[test]
+fn a_biosource_on_a_set_of_the_queries_is_not_read() {
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let run = |archive: &str, words: &[&str]| {
+        let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
+        line.extend(words.iter().map(std::ffi::OsString::from));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut archive.as_bytes(), &mut out, &mut err);
+        (status, out, String::from_utf8(err).unwrap())
+    };
+    // The `-subject` self-hits of `in/self_subj.asn`: each subject is found as its query.
+    let plain = String::from_utf8(
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/blast_formatter/in/self_subj.asn"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let queries = "queries bioseq-set {\n        seq-set {\n";
+    let first = plain.find(queries).unwrap() + queries.len();
+    let first_end =
+        first + plain[first..].find("\n          },\n").unwrap() + "\n          }".len();
+    let on_set = plain.replacen(
+        queries,
+        &format!("queries bioseq-set {{\n        descr {{ {SOURCE} }},\n        seq-set {{\n"),
+        1,
+    );
+    let on_inner_set = format!(
+        "{}set {{ descr {{ {SOURCE} }}, seq-set {{ {} }} }}{}",
+        &plain[..first],
+        &plain[first..first_end],
+        &plain[first_end..]
+    );
+    let own_descr = "            descr {\n              user {";
+    assert!(plain[first..first_end].contains(own_descr));
+    let on_query = plain.replacen(
+        own_descr,
+        &format!("            descr {{\n              {SOURCE},\n              user {{"),
+        1,
+    );
+    for words in [
+        &["-outfmt", "18"][..],
+        &["-outfmt", "6 qseqid sseqid staxids"],
+    ] {
+        let expected = run(&plain, words);
+        assert_eq!(expected.0, 0, "{words:?}: {}", expected.2);
+        assert_eq!(
+            run(&on_set, words),
+            expected,
+            "{words:?}: on the queries' set"
+        );
+        assert_eq!(
+            run(&on_inner_set, words),
+            expected,
+            "{words:?}: on a set around a query"
+        );
+        let (status, out, err) = run(&on_query, words);
+        assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
+        assert!(
+            err.contains(
+                "a subject Bioseq with a BioSource or an Org-ref, whose taxid NCBI BLAST+ shows"
+            ),
+            "{words:?}: {err}"
+        );
+    }
+}

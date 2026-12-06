@@ -911,9 +911,7 @@ fn on_failing_device(command: &mut Command, device: FailingDevice) {
             );
         }
         FailingDevice::StdoutClosed => {
-            let (reader, writer) = std::io::pipe().expect("make a pipe");
-            drop(reader);
-            command.stdout(writer);
+            command.stdout(crate::closed_pipe::closed_pipe());
         }
     }
 }
@@ -1362,9 +1360,7 @@ fn a_failed_write_of_blast_formatter_s_logfile_ends_with_status_6() {
             .args(["-logfile", logfile])
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
         if closed_stdout {
-            let (reader, writer) = std::io::pipe().expect("make a pipe");
-            drop(reader);
-            command.stdout(writer);
+            command.stdout(crate::closed_pipe::closed_pipe());
         }
         command.output().expect("run blast_formatter")
     };

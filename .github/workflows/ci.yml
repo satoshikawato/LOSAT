@@ -259,16 +259,47 @@ jobs:
       # request (changelog.d/README.md), so two pull requests never conflict in CHANGELOG.md.
       - name: Changelog fragments
         run: python3 scripts/changelog_fragments.py check
-      # No NCBI counterpart: maintainer bookkeeping. Pull requests take the next Product Decision
-      # version and exception number by hand; when two take the same one, Git stops the second with
-      # a conflict, and a conflict resolved by keeping both entries leaves one number twice (#1451
-      # and #1460 both wrote PD-LOSAT-NCBI-DEFECTS 1.68 = approved exception 20, 2026-11-21).
+      # No NCBI counterpart: maintainer bookkeeping. Pull requests took the next Product Decision
+      # version and exception number by hand; when two took the same one, Git stopped the second with
+      # a conflict, and a conflict resolved by keeping both entries left one number twice (#1451
+      # and #1460 both wrote PD-LOSAT-NCBI-DEFECTS 1.68 = approved exception 20, 2026-11-21). New
+      # entries are fragments named by their pull request's number (next step); this checks the
+      # version lists that the records' files keep.
       - name: Product Decision numbers
         run: python3 -I LOSAT/tests/check_pd_numbers.py --root .
       - name: Product Decision number check tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_pd_numbers.py'
+      # No NCBI counterpart: maintainer bookkeeping. A pull request writes what it adds to a decision
+      # record (a Product Decision, OWNER_DECISIONS.md, LINE_IDS.md, SWITCH_APPROVALS.md) into one file
+      # of its own next to the record, named by its number (docs/product_decisions/README.md,
+      # docs/decisions/README.md), so that two pull requests never write in one place or take one
+      # number. Every run checks the fragments' names and the first lines of the Product Decision
+      # fragments. A pull request into dev is compared, as in the owner-site ratchet, with the dev
+      # that GitHub merged it with (the first parent of the merge commit): the fragments it adds are
+      # named by its number, and the records' files take no new version entry, exception, section,
+      # list item or table row.
+      - name: Decision fragments
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            # The shallow checkout hides the parents, so they are read from the commit itself.
+            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+            if [[ ${#parents[@]} -eq 2 ]]; then
+              BASE_SHA="${parents[0]}"
+            fi
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$BASE_SHA" --pr "$PR_NUMBER"
+          else
+            python3 -I LOSAT/tests/check_decision_fragments.py --root .
+          fi
+      - name: Decision fragment check tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_decision_fragments.py'
       # No NCBI counterpart: maintainer bookkeeping. Line and stage IDs cited in CHANGELOG.md,
-      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md, as warnings only.
+      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md or LINE_IDS.d/, as
+      # warnings only.
       - name: Line IDs
         run: python3 scripts/line_ids.py check
       - run: cd LOSAT && cargo fmt --check

@@ -182,9 +182,9 @@ pub(crate) enum NameBlockers<'a> {
     /// lookups (`algorithm::common::database`, `report::db_subject`, `report::query_bioseq`,
     /// `blastinput::query_batch`) ask so.
     Unknown,
-    /// The handles' unpacked accessions at the lookup: a tree that holds one of the packed
-    /// prefix finds no name.
-    Known(&'a UnpackedAccessions),
+    /// The handles' unpacked accessions as they were at the moment of the lookup
+    /// (`UnpackedAccessions::now` then): a tree that held one of the packed prefix finds no name.
+    Known(&'a UnpackedAccessions, u32),
 }
 
 impl NameBlockers<'_> {
@@ -197,7 +197,7 @@ impl NameBlockers<'_> {
         };
         match self {
             NameBlockers::Unknown => None,
-            NameBlockers::Known(held) => Some(held.blocks(tree, prefix)),
+            NameBlockers::Known(held, moment) => Some(held.blocks_until(tree, prefix, moment)),
         }
     }
 }

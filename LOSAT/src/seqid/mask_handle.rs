@@ -611,18 +611,37 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1460
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442, 524
+///
+/// Each accession keeps the moment of its first note ([`add_ids`], counted by [`now`]), so that a
+/// lookup can see the handles as they were at an earlier moment ([`blocks_until`]).
+///
+/// [`add_ids`]: UnpackedAccessions::add_ids
+/// [`now`]: UnpackedAccessions::now
+/// [`blocks_until`]: UnpackedAccessions::blocks_until
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnpackedAccessions {
-    held: Vec<(u8, Box<[u8]>)>,
+    /// Tree, upper-case accession, moment of the first note; one entry per tree and accession.
+    held: Vec<(u8, Box<[u8]>, u32)>,
+    /// The notes so far (`add_ids`).
+    notes: u32,
 }
 
 impl UnpackedAccessions {
     /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
     pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
-        let mut held: Vec<(u8, Box<[u8]>)> = held.into_iter().collect();
-        held.sort_unstable();
-        held.dedup();
-        UnpackedAccessions { held }
+        let mut set = UnpackedAccessions {
+            held: held.into_iter().map(|(tree, acc)| (tree, acc, 0)).collect(),
+            notes: 0,
+        };
+        set.keep_first_notes();
+        set
+    }
+
+    /// Sorts `held` and keeps the first note of each tree and accession.
+    fn keep_first_notes(&mut self) {
+        self.held.sort_unstable();
+        self.held
+            .dedup_by(|later, earlier| later.0 == earlier.0 && later.1 == earlier.1);
     }
 
     /// The set of the unpacked accessions of the Seq-ids `ids`.
@@ -630,15 +649,25 @@ impl UnpackedAccessions {
         Self::of(ids.into_iter().filter_map(unpacked_accession))
     }
 
-    /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since).
+    /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since) at a new moment.
     pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
-        let before = self.held.len();
-        self.held
-            .extend(ids.into_iter().filter_map(unpacked_accession));
+        self.notes = self.notes.saturating_add(1);
+        let (before, moment) = (self.held.len(), self.notes);
+        self.held.extend(
+            ids.into_iter()
+                .filter_map(unpacked_accession)
+                .map(|(tree, acc)| (tree, acc, moment)),
+        );
         if self.held.len() > before {
-            self.held.sort_unstable();
-            self.held.dedup();
+            self.keep_first_notes();
         }
+    }
+
+    /// The moment now: a lookup at it sees every note so far ([`blocks_until`]).
+    ///
+    /// [`blocks_until`]: UnpackedAccessions::blocks_until
+    pub(crate) fn now(&self) -> u32 {
+        self.notes
     }
 
     /// Whether the tree `tree` holds an unpacked accession that starts with `prefix` in any
@@ -646,6 +675,16 @@ impl UnpackedAccessions {
     /// a map in `PNocase` order) is one (`GoodPrefix`). In a lexical order of the letters' one
     /// case those that start with `prefix` follow it at once, so the first one tells.
     pub(crate) fn blocks(&self, tree: u8, prefix: &[u8]) -> bool {
+        self.blocks_until(tree, prefix, u32::MAX)
+    }
+
+    /// [`blocks`] with the accessions noted by the moment `moment` ([`now`]): the tree's state
+    /// at a lookup then. Those that start with `prefix` follow one another, so any of them noted
+    /// by then is the first one at or after `prefix` of that state.
+    ///
+    /// [`blocks`]: UnpackedAccessions::blocks
+    /// [`now`]: UnpackedAccessions::now
+    pub(crate) fn blocks_until(&self, tree: u8, prefix: &[u8], moment: u32) -> bool {
         let upper;
         let prefix = if prefix.iter().any(u8::is_ascii_lowercase) {
             upper = prefix.to_ascii_uppercase();
@@ -655,10 +694,11 @@ impl UnpackedAccessions {
         };
         let at = self
             .held
-            .partition_point(|(t, a)| (*t, &a[..]) < (tree, prefix));
-        self.held
-            .get(at)
-            .is_some_and(|(t, a)| *t == tree && a.starts_with(prefix))
+            .partition_point(|(t, a, _)| (*t, &a[..]) < (tree, prefix));
+        self.held[at..]
+            .iter()
+            .take_while(|(t, a, _)| *t == tree && a.starts_with(prefix))
+            .any(|&(_, _, noted)| noted <= moment)
     }
 }
 

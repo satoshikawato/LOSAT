@@ -1121,10 +1121,24 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// What the lookups know now of the handles' unpacked accessions (`handles`).
     fn with_blockers<T>(&self, f: impl FnOnce(NameBlockers<'_>) -> T) -> T {
+        self.with_blockers_at(None, f)
+    }
+
+    /// `with_blockers` of a lookup at the moment `moment` (`handles_now` then; `None`: now).
+    fn with_blockers_at<T>(&self, moment: Option<u32>, f: impl FnOnce(NameBlockers<'_>) -> T) -> T {
         match self.handles.borrow().as_ref() {
-            Some(held) => f(NameBlockers::Known(held)),
+            Some(held) => f(NameBlockers::Known(
+                held,
+                moment.unwrap_or_else(|| held.now()),
+            )),
             None => f(NameBlockers::Unknown),
         }
+    }
+
+    /// The moment of the handles now (`UnpackedAccessions::now`; `None` where they are not kept):
+    /// a later lookup at it sees the handles as they are now (`display_holding`).
+    pub(super) fn handles_now(&self) -> Option<u32> {
+        self.handles.borrow().as_ref().map(UnpackedAccessions::now)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
@@ -1135,8 +1149,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// first added (`ScopeIndex::finds_first_added`, and where its keys find several,
     /// `AddedHandles::finds`); several where two handles are alike.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.with_blockers(
-            |blockers| match self.query_ids.finds_first_added(id, blockers) {
+        self.queries_holding_at(id, None)
+    }
+
+    /// `queries_holding` of a lookup that sees the handles as they were at the moment `moment`
+    /// (`handles_now` then; `None`: now).
+    fn queries_holding_at(&self, id: &ParsedSeqId, moment: Option<u32>) -> Option<Finds> {
+        self.with_blockers_at(moment, |blockers| {
+            match self.query_ids.finds_first_added(id, blockers) {
                 Some(Finds::Several) => self
                     .added_handles
                     .get_or_init(|| {
@@ -1144,8 +1164,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     })
                     .finds(id, blockers, |at| self.query_ids_of(at)),
                 found => found,
-            },
-        )
+            }
+        })
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1164,15 +1184,22 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)))
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498, 853, 1588
     /// The query Bioseq or Bioseqs of the request that NCBI's scope finds for the display id of
     /// the database sequence `subject`: the description table looks its title up again by that id
     /// (a second `GetBioseqHandle`), and the scope finds a query before the database's sequence.
     /// `None` where no query has it or the display id's handle is the Seq-align id's (that lookup
     /// is the first one's: `queries_holding`). The same find as `queries_holding`, which becomes
-    /// `Scope::find_display`.
-    pub(super) fn display_holding(&self, subject: &ParsedSubject) -> Option<Finds> {
-        self.queries_holding(subject.display_other_id()?)
+    /// `Scope::find_display`. NCBI looks the display id up right after the load of the sequence
+    /// for its description line (the loop over the lines loads each, then looks it up), so the lookup
+    /// sees the handles as they were at `moment`: those after the sequence's first lookup and load
+    /// (`Subjects::looked_at`), not those of later loads (probe D1L with `PRE_FETCH_SEQS_LIMIT=0`).
+    pub(super) fn display_holding(
+        &self,
+        subject: &ParsedSubject,
+        moment: Option<u32>,
+    ) -> Option<Finds> {
+        self.queries_holding_at(subject.display_other_id()?, moment)
     }
 
     /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
@@ -2285,6 +2312,10 @@ pub(super) struct Subjects<'db> {
     /// Whether each subject is a nucleotide sequence and its length (`GetSequenceType`,
     /// `GetBioseqLength`), by subject index.
     pub(super) facts: Vec<(bool, i64)>,
+    /// The moment of the handles (`ScopeBioseqs::handles_now`) right after the first `index_of`
+    /// of each subject, by subject index, where the handles are kept: what a later lookup of that
+    /// row's sequence sees (`looked_at`).
+    looked: Vec<Option<u32>>,
 }
 
 impl<'db> Subjects<'db> {
@@ -2315,25 +2346,43 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if let Some(index) = self.known(id) {
-            return Ok(index);
-        }
-        scope.note_handles([id]);
-        let source = self.source_of(inputs, scope, id)?;
-        if let (
-            SubjectSource::Database {
-                header: ReportedHeader::Parsed(subject),
-                ..
-            },
-            Some((_, db)),
-        ) = (&source, inputs.database)
-        {
-            let (_, _, walk) = self.readers(db)?;
-            if !matches!(walk.load(subject), HitLoad::Loaded) {
-                return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
+        let index = match self.known(id) {
+            Some(index) => index,
+            None => {
+                scope.note_handles([id]);
+                let source = self.source_of(inputs, scope, id)?;
+                if let (
+                    SubjectSource::Database {
+                        header: ReportedHeader::Parsed(subject),
+                        ..
+                    },
+                    Some((_, db)),
+                ) = (&source, inputs.database)
+                {
+                    let (_, _, walk) = self.readers(db)?;
+                    if !matches!(walk.load(subject), HitLoad::Loaded) {
+                        return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
+                    }
+                }
+                self.admit(inputs, scope, id, source)?
             }
+        };
+        if let Some(now) = scope.handles_now() {
+            if self.looked.len() <= index {
+                self.looked.resize(index + 1, None);
+            }
+            self.looked[index].get_or_insert(now);
         }
-        self.admit(inputs, scope, id, source)
+        Ok(index)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498, 853, 1588
+    /// The moment of the handles right after the first lookup and load of the subject `s_idx` by
+    /// a row (`index_of`; after the prefetch's loads where it runs), at which NCBI's description
+    /// line of that sequence looks its display id up (`ScopeBioseqs::display_holding`); `None`
+    /// where the handles are not kept or no row looked it up (a lookup then sees them now).
+    pub(super) fn looked_at(&self, s_idx: usize) -> Option<u32> {
+        self.looked.get(s_idx).copied().flatten()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1115
@@ -3756,9 +3805,9 @@ pub(super) fn located_queries<'r>(
             held.add_ids(ids().filter_map(|id| id.ok()));
             held
         });
-        let blockers = handles
-            .as_ref()
-            .map_or(NameBlockers::Unknown, NameBlockers::Known);
+        let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
+            NameBlockers::Known(held, held.now())
+        });
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;

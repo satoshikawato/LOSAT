@@ -991,7 +991,7 @@ fn a_packed_pir_or_prf_accession_finds_a_name_only_in_trees_without_an_accession
         let mut index = ScopeIndex::default();
         index.add(0, &id(held));
         let unpacked = unpacked(blockers);
-        index.finds_with(&id(sought), NameBlockers::Known(&unpacked))
+        index.finds_with(&id(sought), NameBlockers::Known(&unpacked, unpacked.now()))
     };
     let found = Some(Finds::One(0));
     // No blocker (A1L, B1L, G0L).
@@ -1032,7 +1032,8 @@ fn a_packed_pir_or_prf_accession_finds_a_name_only_in_trees_without_an_accession
 fn the_exact_weak_rule_takes_the_name_match_where_the_handles_leave_it_open() {
     let holds = |reported: &str, query: &str, blockers: &[&str]| {
         let unpacked = unpacked(blockers);
-        weak_match_holds_with(&id(reported), &id(query), NameBlockers::Known(&unpacked))
+        let blockers = NameBlockers::Known(&unpacked, unpacked.now());
+        weak_match_holds_with(&id(reported), &id(query), blockers)
     };
     assert!(holds("pir|AB12|", "gb||AB12", &[]));
     assert!(holds("pir|AB12|", "gb||AB12", &["pir|ABXY|"]));
@@ -1058,4 +1059,34 @@ fn unpacked_accessions_block_a_prefix_per_tree_in_any_letter_case() {
     assert!(held.blocks(6, b"Z"));
     assert!(held.blocks(7, b"P"));
     assert!(!held.blocks(13, b"P"));
+}
+
+/// `UnpackedAccessions::blocks_until`: a lookup sees the accessions noted by its moment, each at
+/// its first note (probe D1L with `PRE_FETCH_SEQS_LIMIT=0`: a later load's `gb|ABXY|NAMEY` does
+/// not block the description's earlier display-id lookup); the start set is at moment 0.
+#[test]
+fn unpacked_accessions_block_from_the_moment_of_their_first_note() {
+    let mut held = unpacked(&["pir|ZZ1|"]);
+    let start = held.now();
+    held.add_ids([&id("gb|AB000011|"), &id("gb||ABXY")]);
+    let first = held.now();
+    held.add_ids([&id("gi|6"), &id("gb|ABXY|NAMEY")]);
+    let second = held.now();
+    held.add_ids([&id("gb|abxy|"), &id("pir|ZZ2|")]);
+    assert!(start < first && first < second && second < held.now());
+    assert!(!held.blocks_until(4, b"AB", start));
+    assert!(!held.blocks_until(4, b"AB", first));
+    assert!(held.blocks_until(4, b"AB", second));
+    assert!(held.blocks_until(4, b"ab", held.now()));
+    assert!(held.blocks(4, b"AB"));
+    // The start set blocks at every moment; a later note of it keeps its first moment.
+    assert!(held.blocks_until(6, b"ZZ", start));
+    assert!(!held.blocks_until(6, b"ZZ2", second));
+    assert!(held.blocks_until(6, b"ZZ2", held.now()));
+    // A lookup at a moment sees the name found only before the blocker's note.
+    let mut index = ScopeIndex::default();
+    index.add(0, &id("gb||AB12"));
+    let finds = |moment| index.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, moment));
+    assert_eq!(finds(first), Some(Finds::One(0)));
+    assert_eq!(finds(second), None);
 }

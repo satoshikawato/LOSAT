@@ -838,10 +838,12 @@ pub(super) fn print_object(
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
-    for (at, source) in subjects.sources.iter_mut().enumerate() {
+    for at in 0..subjects.sources.len() {
+        let looked_at = subjects.looked_at(at);
         shown.push(source_shown(
-            source,
+            &mut subjects.sources[at],
             at,
+            looked_at,
             &mut records,
             &scope,
             db,
@@ -3102,6 +3104,7 @@ fn tblastx_row_masks(
 fn source_shown(
     source: &mut SubjectSource,
     at: usize,
+    looked_at: Option<u32>,
     records: &mut BioseqRecords,
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&crate::seqdb::SeqDb>,
@@ -3161,7 +3164,7 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
-                    described_by_query(subject, scope)?;
+                    described_by_query(subject, scope, looked_at)?;
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -3240,8 +3243,9 @@ fn source_shown(
 fn described_by_query(
     subject: &mut Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,
+    looked_at: Option<u32>,
 ) -> Result<()> {
-    match scope.display_holding(subject) {
+    match scope.display_holding(subject, looked_at) {
         None => Ok(()),
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];

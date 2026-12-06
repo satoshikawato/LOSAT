@@ -764,29 +764,28 @@ impl ScopeIndex {
         self.found(&weak)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468, 2642-2664
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1114, 1141-1153
-    /// `finds` in a data source of Bioseqs added one by one (`CScope::AddBioseq`: the request's
-    /// query Bioseqs), as far as the keys tell it. Each added Bioseq is a static TSE whose blob
-    /// version is below the one before (`AddStaticTSE`), so of the Bioseqs that hold an id's own
-    /// handle `x_FindBestTSE` keeps the first added (`GetBestTSEs`, `IsBetter`), with no conflict.
-    /// The own key of an id is its handle (`defline_set::scope_keys`) but for an id whose key
-    /// also holds the ids of other handles: a text id with an accession (the accession with its
-    /// version: with a name or without, another release, `gb|` and `emb|` of an accession that
-    /// does not pack), a local or general tag of a number (`id 123` and `str "123"`) and a patent
-    /// (its `number` and its `app-number`). There one Bioseq of the key, with no other that a text
-    /// id's weak keys find, is the one NCBI finds by the handle or weakly, but for a patent, a
-    /// general tag below 0 or a tag string of a number outside int, whose forms NCBI does not
-    /// link (`other_form`); `Several` there and where the keys hold more, which
-    /// [`AddedHandles::finds`] tells apart by the Bioseqs' ids (the one that holds the id's own
-    /// handle, or none).
+    /// [`ScopeIndex::finds_first_added_own`] with the own keys of `id` made here.
     #[cfg(test)]
     pub(crate) fn finds_first_added(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.finds_first_added_own(&OwnKeys::of(id), id)
     }
 
-    /// `finds_first_added` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of
-    /// `id`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468, 2642-2664
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1114, 1141-1153
+    /// `finds` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`), in a data
+    /// source of Bioseqs added one by one (`CScope::AddBioseq`: the request's query Bioseqs), as
+    /// far as the keys tell it. Each added Bioseq is a static TSE whose blob version is below the
+    /// one before (`AddStaticTSE`), so of the Bioseqs that hold an id's own handle `x_FindBestTSE`
+    /// keeps the first added (`GetBestTSEs`, `IsBetter`), with no conflict. The own key of an id is
+    /// its handle (`defline_set::scope_keys`) but for an id whose key also holds the ids of other
+    /// handles: a text id with an accession (the accession with its version: with a name or
+    /// without, another release, `gb|` and `emb|` of an accession that does not pack), a local or
+    /// general tag of a number (`id 123` and `str "123"`) and a patent (its `number` and its
+    /// `app-number`). There one Bioseq of the key, with no other that a text id's weak keys find,
+    /// is the one NCBI finds by the handle or weakly, but for a patent, a general tag below 0 or a
+    /// tag string of a number outside int, whose forms NCBI does not link (`other_form`); `Several`
+    /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
+    /// Bioseqs' ids (the one that holds the id's own handle, or none).
     pub(crate) fn finds_first_added_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
         // The id's own keys, looked up once: their first Bioseq (`first_holding`) and what they
         // find (`finds`).
@@ -921,7 +920,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
 /// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
-/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added`] finds
+/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `exact`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id

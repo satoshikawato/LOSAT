@@ -64,7 +64,9 @@ use crate::report::tabular_seqalign::{
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
-use crate::seqid::defline_set::{compare, compare_ordered, match_keys, tabular_id, Sic, TabularId};
+use crate::seqid::defline_set::{
+    compare, compare_ordered, match_keys_hashed, tabular_id, Sic, TabularId,
+};
 use crate::seqid::id_scope::{Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
@@ -438,23 +440,27 @@ fn refused(what: &str) -> anyhow::Error {
 /// a query Bioseq whose id an earlier one's matches, as gb `AB000011` and `AB000011.1`, shows the
 /// earlier; one whose first id is not its best id, the later query whose first id is; a query
 /// without a result id its own.
-/// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and
-/// NCBI BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the
-/// queries' match keys (`defline_set::match_keys`, which every pair that matches shares), sorted,
-/// so that each result compares the queries of its keys alone, the least first. A result whose
-/// Seq-id is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its
-/// query, the index's of the query: one walk over the index answers those, and only a result whose
-/// walk finds no query reads its keys again.
+/// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and NCBI
+/// BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the queries'
+/// match keys (`defline_set::match_keys_hashed`, which every pair that matches shares), sorted, so
+/// that each result compares the queries of its keys alone, the least first. A result whose Seq-id
+/// is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its query,
+/// the index's of the query: one walk over the index answers those, and only a result whose walk
+/// finds no query reads its keys again.
 pub(super) fn shown_of<'i>(
     ids: impl IntoIterator<Item = (Option<&'i ParsedSeqId>, Option<&'i ParsedSeqId>)>,
 ) -> Vec<Option<usize>> {
     let (query_ids, result_ids): (Vec<_>, Vec<_>) = ids.into_iter().unzip();
+    // The index's keys are compared with its own alone: the faster hasher (`match_keys_hashed`).
+    let keys_of = |id: &ParsedSeqId, keys: &mut Vec<u64>| {
+        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| keys.push(key));
+    };
     let mut keys = Vec::new();
-    let mut index: Vec<(u64, usize)> = Vec::new();
+    let mut index: Vec<(u64, usize)> = Vec::with_capacity(query_ids.len());
     for (s, id) in query_ids.iter().enumerate() {
         if let Some(id) = id {
             keys.clear();
-            match_keys(id, &mut keys);
+            keys_of(id, &mut keys);
             index.extend(keys.iter().map(|&key| (key, s)));
         }
     }
@@ -463,13 +469,15 @@ pub(super) fn shown_of<'i>(
     let matches = |s: usize, id: &ParsedSeqId| {
         query_ids[s].is_some_and(|other| compare(other, id) == Sic::Yes)
     };
-    // The first query of each key's queries that matches a result (the least of them).
+    // The first query of each key's queries that matches a result (the least of them). An id
+    // that has keys matches itself (`compare`: each alternative's `Match` is reflexive where the
+    // id has the values that its keys hash), so a query's own id is not compared.
     let first_match = |from: usize, key: u64, id: &ParsedSeqId| {
         index[from..]
             .iter()
             .take_while(|&&(each, _)| each == key)
             .map(|&(_, s)| s)
-            .find(|&s| matches(s, id))
+            .find(|&s| query_ids[s].is_some_and(|other| std::ptr::eq(other, id)) || matches(s, id))
     };
     let mut shown: Vec<Option<usize>> = vec![None; result_ids.len()];
     let mut group = 0;
@@ -490,7 +498,7 @@ pub(super) fn shown_of<'i>(
             return Some(q);
         };
         keys.clear();
-        match_keys(id, &mut keys);
+        keys_of(id, &mut keys);
         if keys.is_empty() {
             return (0..query_ids.len()).find(|&s| matches(s, id));
         }
@@ -1100,7 +1108,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     return [NO_BIOSEQ; 2];
                 }
                 let asked = [query.query_id(), query.result_id()];
-                std::array::from_fn(|which| {
+                let found = |which: usize| {
                     asked[which].map_or(NO_BIOSEQ, |id| {
                         let own = made[which].unwrap_or_else(|| OwnKeys::of(id));
                         match scope.queries_holding_keys(&own, id) {
@@ -1110,7 +1118,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                             _ => NO_BIOSEQ,
                         }
                     })
-                })
+                };
+                // A Bioseq whose first id is its best id asks the one id once.
+                let first = found(0);
+                match asked {
+                    [Some(query_id), Some(result_id)] if std::ptr::eq(query_id, result_id) => {
+                        [first; 2]
+                    }
+                    _ => [first, found(1)],
+                }
             })
             .collect();
         scope.bioseqs_found = bioseqs_found;

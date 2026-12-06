@@ -465,7 +465,8 @@ impl ScanRecord {
         let first = rows.saturating_sub(1) / unit;
         self.words
             .reserve((first * columns).saturating_sub(self.words.len()));
-        grow(&mut self.words, self.later_bests_at() + 3 * later_bests, 0);
+        let words = self.later_bests_at() + 3 * later_bests;
+        grow(&mut self.words, words, 0);
         let lists = checkpoints * strips;
         self.escapes
             .reserve(first.saturating_sub(self.escapes.len()));

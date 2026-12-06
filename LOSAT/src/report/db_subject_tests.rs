@@ -5739,7 +5739,8 @@ fn the_epilog_in_the_last_batchs_scope_finds_what_its_prefetch_resolved() {
     assert_eq!(holder(&kept[0]), Some(DbSequence::of_unrestricted(0)));
     assert_eq!(holder(&kept[1]), Some(DbSequence::of_unrestricted(1)));
     let own = made(false);
-    assert_eq!(own[1], HitLoad::Placed, "{own:?}");
+    assert_eq!(own[0], HitLoad::Placed, "{own:?}");
+    assert_eq!(holder(&own[1]), Some(DbSequence::of_unrestricted(1)));
 }
 
 #[test]

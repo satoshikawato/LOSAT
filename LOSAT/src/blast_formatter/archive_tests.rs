@@ -472,7 +472,9 @@ const DEEP_DESC: AnnotDesc<'static> = AnnotDesc {
 /// Seq-align nested 1,000 deep (some 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in
 /// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines (the two that the
 /// ASN.1 text encoder keeps and one step's), the encoder holding as little, with the bytes of the
-/// document written whole. Before, the Seq-align went in one piece of all its bytes.
+/// document written whole. Before, the writer handed bytes on only before an element of a list, so
+/// the end of the nest (its closing lines after the innermost element, O(depth^2) bytes) went in one
+/// piece.
 #[test]
 fn a_deep_seq_align_is_handed_on_while_it_is_written() {
     let value = deep_seq_align(1_000, "", "");

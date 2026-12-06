@@ -192,6 +192,41 @@ fn ncbistdaa_codes_from_28() {
     }
 }
 
+// `SeqDataTo1LtrSeq` of `gap` data (biodata_core.cpp:193-194, cited at `fill_sequence`): no
+// letters and no exception, so NCBI meets its later errors (the unassigned `inst.length`, a
+// `DefLine` that is not a string) first; LOSAT refuses the gap data after them.
+#[test]
+fn gap_data_is_refused_after_ncbis_errors() {
+    let query = |length: Option<u32>, defline_error| Query {
+        ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))],
+        mol: 3,
+        length,
+        seq_data: Some(("gap", Vec::new())),
+        defline_error,
+        ..Query::default()
+    };
+    let message = |result: Result<_, ProcessError>| match result {
+        Ok(_) => panic!("an error"),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => message,
+    };
+    let int = Some(DeflineError::NonString("int"));
+    assert_eq!(
+        message(fill_sequence(&mut query(None, int))),
+        "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length"
+    );
+    assert_eq!(
+        message(fill_sequence(&mut query(Some(79), int))),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+    );
+    assert_eq!(
+        message(fill_sequence(&mut query(Some(79), None))),
+        "a query whose Seq-data is gap is not supported by LOSAT's rpsbproc"
+    );
+}
+
 // `SeqDataTo1LtrSeq` of the nucleotide encodings (biodata_core.cpp:149-197 and the
 // `CSeqportUtil` tables, cited at `one_letter`): NCBI2na 4 bases per byte from the high
 // bits, NCBI4na 2 (code 0 is `N`), NCBI8na 1 (codes from 16 the byte 0xff), IUPACna as it
@@ -288,13 +323,6 @@ fn choice_selection_messages() {
         )),
         "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
     );
-    // `SPrintIdentifier`'s `.E` rule (the element type of a SET OF / SEQUENCE OF member).
-    assert_eq!(identifier("Seq-descr.E"), "Seq_descr::C_E");
-    assert_eq!(
-        identifier("Blast4-request.body.E"),
-        "Blast4_request::C_E_Body"
-    );
-    assert_eq!(identifier("e-value"), "E_value");
 }
 
 // serialobject.cpp:266-306 (cited at `unassigned_member`); NCBI's rpsbproc printed it for a

@@ -15,6 +15,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
+use crate::wording::serial_identifier;
 
 /// A failure while the queries of an archive are processed.
 #[derive(Debug)]
@@ -34,8 +35,7 @@ pub(crate) enum ProcessError {
 /// The `CInvalidChoiceSelection` message of `C<type>::Get<variant>()` on a CHOICE of
 /// `module::type` that holds `current`.
 // NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
-// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118 (`SPrintIdentifier`: `-` is
-// `_`, the first letter and each one after `.` upper-cased)
+// (`SPrintIdentifier` spells the class and the method: `wording::serial_identifier`.)
 // (NCBI's rpsbproc printed `CSeq_id::GetGeneral(): Invalid choice selection:
 // NCBI-Seqloc::Seq-id.local` for a profile database with `lcl|` ids, PS16a probe 2.)
 // (The exception is thrown by the generated `C<type>_Base::ThrowInvalidSelection`, whose place
@@ -50,50 +50,10 @@ pub(crate) fn choice_selection(
         ThrowSite::generated("CInvalidChoiceSelection::eFail"),
         format!(
             "C{}::Get{}(): Invalid choice selection: {module}::{type_name}.{current}",
-            identifier(type_name),
-            identifier(required)
+            serial_identifier(type_name),
+            serial_identifier(required)
         ),
     ))
-}
-
-/// `SPrintIdentifier`: the C++ name of a type or member name. `-` is read as `_`, the first
-/// letter and the one after each `.` are upper-cased, and each `.` is `::C_` (the class of a
-/// member's own type, as `User-field.data` is `User_field::C_Data`). A name that ends in `.E`
-/// after another `.` drops the `.E` and marks the last `.` before it `::C_E_`.
-// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118
-fn identifier(name: &str) -> String {
-    let bytes = name.as_bytes();
-    let e_pos = if bytes.len() > 2 && name.ends_with(".E") {
-        bytes[..=bytes.len() - 3].iter().rposition(|&c| c == b'.')
-    } else {
-        None
-    };
-    let size = if e_pos.is_some() {
-        bytes.len() - 2
-    } else {
-        bytes.len()
-    };
-    let mut out = String::new();
-    let mut capitalize = true;
-    for (i, &c) in bytes[..size].iter().enumerate() {
-        if c == b'.' {
-            out.push_str("::C_");
-            if e_pos == Some(i) {
-                out.push_str("E_");
-            }
-            capitalize = true;
-            continue;
-        }
-        let c = if c == b'-' { b'_' } else { c };
-        let c = if capitalize {
-            c.to_ascii_uppercase()
-        } else {
-            c
-        };
-        out.push(char::from(c));
-        capitalize = false;
-    }
-    out
 }
 
 /// The `CUnassignedMember` exception of `C<type>::Get<member>()` on a SEQUENCE of
@@ -105,8 +65,8 @@ pub(crate) fn unassigned_member(module: &str, type_name: &str, member: &str) -> 
         UNASSIGNED_MEMBER,
         format!(
             "C{}::Get{}(): Attempt to get unassigned member {module}::{type_name}.{member}",
-            identifier(type_name),
-            identifier(member)
+            serial_identifier(type_name),
+            serial_identifier(member)
         ),
     ))
 }
@@ -257,15 +217,13 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
     // `CSeqportUtil::Convert`, which LOSAT ports for every encoding but `gap` data (refused,
     // `one_letter`; NCBIpaa and NCBIpna throw NCBI's exception), for the `seq-data` and for each
     // literal of `ext delta` (`Get1LetterSeqData` converts each, in order). The conversion comes
-    // first: its exception comes before those of the length, the title and the `DefLine`.
-    let residues = one_letter_residues(query).map_err(|(what, name)| {
-        if name == UNCONVERTIBLE {
-            return ProcessError::Std(UNCONVERTIBLE.to_string());
-        }
-        ProcessError::Unsupported(format!(
-            "a query whose {what} is {name} is not supported by LOSAT's rpsbproc"
-        ))
-    })?;
+    // first: its exception comes before those of the length, the title and the `DefLine`. `gap`
+    // data has no conversion and throws nothing (no letters, type -1), so NCBI goes on: LOSAT's
+    // refusal of it comes after every error that NCBI meets here.
+    let residues = match one_letter_residues(query) {
+        Err((_, UNCONVERTIBLE)) => return Err(ProcessError::Std(UNCONVERTIBLE.to_string())),
+        residues => residues,
+    };
     if query.seq_data.is_none() && query.delta_null {
         return Err(ProcessError::Unsupported(
             "a query Bioseq without seq-data whose ext delta reaches a NULL Delta-seq (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
@@ -306,7 +264,11 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
             }
         }
     }
-    let mut residues = residues;
+    let mut residues = residues.map_err(|(what, name)| {
+        ProcessError::Unsupported(format!(
+            "a query whose {what} is {name} is not supported by LOSAT's rpsbproc"
+        ))
+    })?;
     // `Get1LetterSeqData` cuts the letters to `inst.length` (`GetLength`).
     residues.truncate(length as usize);
     Ok((query_accession(query), title, length, residues))

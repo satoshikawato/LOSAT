@@ -584,23 +584,75 @@ fn name_len(text: &[u8], c_plus_plus: bool) -> usize {
         .count()
 }
 
+/// `SPrintIdentifier`: NCBI's C++ spelling of an ASN.1 type or member name, which names the class
+/// and the method of a serial getter. `-` is `_`, the first letter and the one after each `.` are
+/// upper-cased, and each `.` is `::C_` (the class of a member's own type: `User-field.data` is
+/// `User_field::C_Data`). A name that ends in `.E` after another `.` drops the `.E` and marks the
+/// last `.` before it `::C_E_` (`Blast4-request.body.E` is `Blast4_request::C_E_Body`).
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118
+// (`toupper` of the C locale: ASCII letters only.)
+pub(crate) fn serial_identifier(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let e_pos = if bytes.len() > 2 && name.ends_with(".E") {
+        bytes[..=bytes.len() - 3].iter().rposition(|&c| c == b'.')
+    } else {
+        None
+    };
+    let size = if e_pos.is_some() {
+        bytes.len() - 2
+    } else {
+        bytes.len()
+    };
+    let mut out = String::new();
+    let mut capitalize = true;
+    for (i, &c) in bytes[..size].iter().enumerate() {
+        if c == b'.' {
+            out.push_str("::C_");
+            if e_pos == Some(i) {
+                out.push_str("E_");
+            }
+            capitalize = true;
+            continue;
+        }
+        let c = if c == b'-' { b'_' } else { c };
+        let c = if capitalize {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        };
+        out.push(char::from(c));
+        capitalize = false;
+    }
+    out
+}
+
 /// Rule S of the internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12): the message of
 /// one of NCBI's serial getters at the start of `text`, the length it takes and LOSAT's words for
 /// it. NCBI's getter `C<Type>::Get<Variant>()` of the ASN.1 type `<Module>::<Type>` (the class and
-/// the method are the type and the variant in NCBI's C++ spelling: `CBlast4_value::GetE_value`
-/// for `Blast4-value.e-value`) leaves its name out: `C<Type>::Get<Variant>(): Invalid choice
-/// selection: <Module>::<Type>.<current>` becomes `Invalid choice selection: <Module>::<Type>.
-/// <current> (expected <variant>)`, and `C<Type>::Get<Member>(): Attempt to get unassigned member
-/// <Module>::<Type>.<member>` becomes the text after `(): `. A getter whose class does not spell
-/// the type (or, for a member, whose method does not spell the member) is not NCBI's and stays,
-/// so LOSAT's text names NCBI's again one way only (`LOSAT/tests/losat_wording.py`
-/// `ncbi_hash_form`). NCBI's text of a choice names the current variant, not the one the getter
-/// expects, so the method of a choice's getter is not checked: it only gives `<variant>`.
+/// the method are the type and the variant in NCBI's C++ spelling, [`serial_identifier`]:
+/// `CBlast4_value::GetE_value` for `Blast4-value.e-value`) leaves its name out: `C<Type>::
+/// Get<Variant>(): Invalid choice selection: <Module>::<Type>.<current>` becomes `Invalid choice
+/// selection: <Module>::<Type>.<current> (expected <variant>)`, and `C<Type>::Get<Member>(): Attempt
+/// to get unassigned member <Module>::<Type>.<member>` becomes the text after `(): `. The type of a
+/// choice may be a member's own type, whose class is nested (`CUser_field::C_Data::GetStr():
+/// Invalid choice selection: NCBI-General::User-field.data.int`): its type is the shortest
+/// `<Type>(.<member>)*` whose C++ spelling is the class, and the current variant follows it. The
+/// type of an unassigned member is a name without `.`, as the member that follows it ends at no
+/// mark that LOSAT's text keeps. A getter whose class does not spell the type (or, for a member,
+/// whose method does not spell the member) is not NCBI's and stays, so LOSAT's text names NCBI's
+/// again one way only (`LOSAT/tests/losat_wording.py` `ncbi_hash_form`). NCBI's text of a choice
+/// names the current variant, not the one the getter expects, so the method of a choice's getter
+/// is not checked: it only gives `<variant>`.
 fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
     const CHOICE: &[u8] = b"Invalid choice selection: ";
     const UNASSIGNED: &[u8] = b"Attempt to get unassigned member ";
     let rest = text.strip_prefix(b"C")?;
-    let class = &rest[..name_len(rest, true)];
+    // The class, then `::C_<Name>` for each class nested in it.
+    let mut class_len = name_len(rest, true);
+    while let Some(nested) = rest[class_len..].strip_prefix(b"::C_") {
+        class_len += b"::C_".len() + name_len(nested, true);
+    }
+    let class = &rest[..class_len];
     let rest = rest[class.len()..].strip_prefix(b"::Get")?;
     let getter = &rest[..name_len(rest, true)];
     if !getter.first()?.is_ascii_uppercase() {
@@ -614,39 +666,41 @@ fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
     };
     let module = name_len(after, false);
     let after_module = after[module..].strip_prefix(b"::")?;
-    let type_name = &after_module[..name_len(after_module, false)];
-    let after_type = after_module[type_name.len()..].strip_prefix(b".")?;
-    // `C<Type>`: the type with `_` for `-`; `Get<Variant>`: the variant, its first letter in
-    // capitals, with `_` for `-`.
-    let spelled = |name: &[u8], ncbi: &[u8], upper: bool| {
-        name.len() == ncbi.len()
-            && name.iter().zip(ncbi).enumerate().all(|(k, (&a, &b))| {
-                let b = if upper && k == 0 {
-                    b.to_ascii_uppercase()
-                } else {
-                    b
-                };
-                a == if b == b'-' { b'_' } else { b }
-            })
-    };
-    if module == 0 || !spelled(class, type_name, false) {
+    if module == 0 {
         return None;
     }
-    if sentence == UNASSIGNED {
-        let member = after_type
-            .iter()
+    // Whether `cxx` is the C++ spelling of the ASN.1 name `name` (`[A-Za-z0-9.-]`, ASCII).
+    let spells = |cxx: &[u8], name: &[u8]| {
+        std::str::from_utf8(name).is_ok_and(|name| serial_identifier(name).as_bytes() == cxx)
+    };
+    let member_len = |text: &[u8]| {
+        text.iter()
             .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || **b == b'-')
-            .count();
-        return (member > 0 && spelled(getter, &after_type[..member], true))
-            .then(|| (prefix, Vec::new()));
+            .count()
+    };
+    if sentence == UNASSIGNED {
+        let type_len = name_len(after_module, false);
+        let after_type = after_module[type_len..].strip_prefix(b".")?;
+        let member = member_len(after_type);
+        return (member > 0
+            && spells(class, &after_module[..type_len])
+            && spells(getter, &after_type[..member]))
+        .then(|| (prefix, Vec::new()));
     }
+    // The choice's type: the shortest `<Type>(.<member>)*` that the class spells.
+    let mut type_len = 0;
+    let after_type = loop {
+        type_len += name_len(&after_module[type_len..], false);
+        let after_type = after_module[type_len..].strip_prefix(b".")?;
+        if spells(class, &after_module[..type_len]) {
+            break after_type;
+        }
+        type_len += 1;
+    };
     let current = if after_type.starts_with(b"not set") {
         b"not set".len()
     } else {
-        after_type
-            .iter()
-            .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || **b == b'-')
-            .count()
+        member_len(after_type)
     };
     let end = text.len() - after_type.len() + current;
     let mut losat = text[prefix..end].to_vec();

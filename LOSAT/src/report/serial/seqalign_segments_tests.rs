@@ -4,9 +4,10 @@
 use super::*;
 use crate::core::subject_pos::NARROW_ESCAPE;
 
-/// Starts at each edge of the 4-byte cells: 0, NCBI's -1 (a gap), a start below -1, 2^31, the
-/// greatest start a cell holds (2^32 - 3), 2^32 - 2 (`NARROW_ESCAPE`), 2^32 - 1 (`NARROW_NONE`),
-/// 2^32 + 15 and 2^33. Two a segment, query then subject.
+/// Starts at each edge of the 4-byte cells: 0, NCBI's -1 (a gap, the cell `NARROW_NONE`), a
+/// start below -1, 2^31, the greatest start a cell holds (2^32 - 3), 2^32 - 2 and 2^32 - 1 (the
+/// cell values `NARROW_ESCAPE` and `NARROW_NONE`, held in the side list), 2^32 + 15 and 2^33. Two
+/// a segment, query then subject.
 const EDGES: [SubjectPos; 10] = [
     0,
     -1,

@@ -281,6 +281,26 @@ fn hit_positions_past_int4_are_their_values() {
     }
 }
 
+// A held HSP (`OwnedHsp`, one per HSP of a held hit) keeps dev's 112 bytes with its 64-bit subject
+// range: its frames, -3 to 3, take a byte each.
+#[test]
+fn an_owned_hsp_keeps_dev_size_with_its_wide_range() {
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<OwnedHsp>(), 112);
+    }
+    let mut hsp = OwnedHsp::unaligned(HspScores {
+        score: 1,
+        bit_score: 2.0,
+        evalue: 0.5,
+        alignment_identities: 4,
+    });
+    (hsp.hit_from, hsp.hit_to) = ((1 << 33) + 1, (1 << 32) + 15);
+    (hsp.query_frame, hsp.hit_frame) = (-3, 3);
+    let xml = hsp.as_xml_hsp(&[]);
+    assert_eq!((xml.hit_from, xml.hit_to), ((1 << 33) + 1, (1 << 32) + 15));
+    assert_eq!((xml.query_frame, xml.hit_frame), (-3, 3));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
 /// A translated HSP's frames come from each nucleotide row's strand, positions and the length
@@ -344,7 +364,7 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
     assert_eq!(frames(&tn), (0, -2, [false, true]));
     assert_eq!(
-        frames(&tn).1,
+        i32::from(frames(&tn).1),
         translation_frame(false, long - 29, long - 1, long)
     );
     assert_eq!(hit_len(long), -2_147_483_638);

@@ -1804,7 +1804,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
     }
 }
 
-/// Owned row buffers + scalar fields of one `XmlHsp`.
+/// Owned row buffers + scalar fields of one `XmlHsp`. The frames (-3 to 3,
+/// `translation_frame`) are held in a byte each, so that an HSP keeps dev's 112 bytes with its
+/// 64-bit subject range (`hit_from`, `hit_to`).
 struct OwnedHsp {
     score: i32,
     bit_score: f64,
@@ -1813,8 +1815,8 @@ struct OwnedHsp {
     query_to: i32,
     hit_from: SubjectPos,
     hit_to: SubjectPos,
-    query_frame: i32,
-    hit_frame: i32,
+    query_frame: i8,
+    hit_frame: i8,
     framed: [bool; 2],
     qrow: Vec<u8>,
     srow: Vec<u8>,
@@ -1874,11 +1876,12 @@ impl OwnedHsp {
             (self.query_from.into(), self.query_to.into()),
             (self.hit_from, self.hit_to),
         ];
-        let frames: [i32; 2] = std::array::from_fn(|row| {
+        let frames: [i8; 2] = std::array::from_fn(|row| {
             let (from, to) = ends[row];
             if na[row] {
                 let length = AlignRow::of(row).signed_pos(lengths[row]);
-                translation_frame(strands[row] != Strand::Minus, from, to, length)
+                // -3 to 3.
+                translation_frame(strands[row] != Strand::Minus, from, to, length) as i8
             } else {
                 0
             }
@@ -1901,8 +1904,8 @@ impl OwnedHsp {
             query_to: self.query_to,
             hit_from: self.hit_from,
             hit_to: self.hit_to,
-            query_frame: self.query_frame,
-            hit_frame: self.hit_frame,
+            query_frame: self.query_frame.into(),
+            hit_frame: self.hit_frame.into(),
             framed: self.framed,
             qrow: &self.qrow,
             srow: &self.srow,

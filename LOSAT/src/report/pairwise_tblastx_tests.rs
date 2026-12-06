@@ -827,9 +827,10 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973: a
 // row from a Seq-align's `seq_` scores (blast_formatter) whose cover has more than 4 characters,
-// or whose shown identity `(int)(0.5 + percent_identity)` more than 9 or none defined (outside
-// `int`, NaN), pads its column with a negative `size_t`: refused before the header, as a last
-// total above 99999 bits, which comes first in the row (fix-d43/probe-r6a, line WQA D43 M1).
+// or whose shown identity (the identity plus one half cast to an `int`) more than 9 or none
+// defined (outside `int`, NaN), pads its column with a negative `size_t`: refused before the
+// header, as a last total above 99999 bits, which comes first in the row (fix-d43/probe-r6a,
+// line WQA D43 M1).
 #[test]
 fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     use crate::report::serial::seqalign_read::TableValues;

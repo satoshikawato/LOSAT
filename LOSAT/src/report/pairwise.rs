@@ -4996,9 +4996,9 @@ pub(crate) enum SortColumnRefusal {
     /// A given row's `seq_percent_coverage` of more than 4 characters, which with its `%` is
     /// wider than `kQueryCov_size` (5; showdefline.cpp:947-954).
     QueryCover(i64),
-    /// A given row's `seq_percent_identity` whose shown value, `(int)(0.5 + percent_identity)`,
-    /// has more than the 9 characters of `m_MaxPercentIdentityLen` ("Max ident"): at or below
-    /// -100000000, or outside `int`, where the C++ cast has no defined value (x86-64: `INT_MIN`,
+    /// A given row's `seq_percent_identity` whose shown value, the identity plus one half cast to
+    /// an `int`, has more than the 9 characters of `m_MaxPercentIdentityLen` ("Max ident"): at or
+    /// below -100000000, or outside `int`, where the C++ cast has no defined value (x86-64: `INT_MIN`,
     /// 11 characters), NaN too (showdefline.cpp:966-973).
     MaxIdent(f64),
 }
@@ -5101,8 +5101,8 @@ impl SortColumnValues {
     /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
     /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
     /// or the refusal of the first that is wider than its column (`SortColumnRefusal`; the cover
-    /// is written first). The shown identity, `(int)(0.5 + percent_identity)`, is 99 above 100;
-    /// it is wider than its 9 characters at or below -100000000, and outside `int` (from
+    /// is written first). The shown identity, the identity plus one half cast to an `int`, is 99
+    /// above 100; it is wider than its 9 characters at or below -100000000, and outside `int` (from
     /// 2147483648 on, NaN) the C++ cast has no defined value.
     fn given(
         values: &super::serial::seqalign_read::TableValues,

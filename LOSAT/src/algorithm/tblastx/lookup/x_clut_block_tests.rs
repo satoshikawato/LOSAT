@@ -931,15 +931,16 @@ fn waved_cut_counts_all_waves_where_wave0_records_fit() {
 // No NCBI counterpart: review R3 finding 1. A batch's words decide only whether a later batch fits
 // (batch 0 and a Case A batch are taken whatever their words, an empty batch with none), and
 // `x_finish_block_waves` takes the largest batch from the finished waves, so Pass 1 counts the
-// later waves only in the batches before the window's last non-empty one. Under a `k_most` that
-// holds every batch (one block, Case A throughout) the build gives the blocks and the largest
-// batch that a count of every batch gives (`expected_block_ranges`, `running_max_batch` on all
-// waves' words), at 1 and 3 threads, and its count on this thread (one part) is the later waves'
-// words of the batches before the last non-empty one: four batches, the same with an empty batch
-// after them, and batch 0 with an empty batch after it (no count). It fails where Pass 1 counts
-// the last non-empty batch too (the sum grows by its later words; batch 0 in the third window),
-// where Case A counts no batch (the sum loses batches 1 and 2), and where the largest batch is
-// Pass 1's alone (the last batch, the largest of all waves, then counts only its records).
+// words of all waves (`x_offset_words`) only in the batches before the window's last non-empty
+// one. Under a `k_most` that holds every batch (one block, Case A throughout) the build gives the
+// blocks and the largest batch that a count of every batch gives (`expected_block_ranges`,
+// `running_max_batch` on all waves' words), at 1 and 3 threads, and its count on this thread (one
+// part) is the words of all waves of the batches before the last non-empty one: four batches, the
+// same with an empty batch after them, and batch 0 with an empty batch after it (no count). It
+// fails where Pass 1 counts the last non-empty batch too (the sum grows by its words; batch 0 in
+// the third window), where Case A counts no batch (the sum loses batches 1 and 2), and where the
+// largest batch is Pass 1's alone (the last batch, the largest of all waves, then counts only its
+// records).
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -977,9 +978,9 @@ fn pass1_counts_later_waves_only_before_the_windows_last_batch() {
         let want = expected_block_ranges(&all, k_most);
         assert_eq!(want, vec![0..lens.len()], "{name}: one block");
         let want_most = running_max_batch(&all, &want);
-        let want_counted: usize = (0..last).map(later).sum();
+        let want_counted: usize = all[..last].iter().sum();
 
-        X_LATER_WAVES_COUNTED.with(|counted| counted.set(0));
+        X_OFFSET_WORDS_COUNTED.with(|counted| counted.set(0));
         let fill = XRecordFill {
             parts: 1,
             ..XRecordFill::default()
@@ -997,14 +998,14 @@ fn pass1_counts_later_waves_only_before_the_windows_last_batch() {
             None,
         )
         .expect("block build");
-        let counted = X_LATER_WAVES_COUNTED.with(std::cell::Cell::get);
+        let counted = X_OFFSET_WORDS_COUNTED.with(std::cell::Cell::get);
         assert!(
             matches!(built, XFlatBuild::Table(_)) && carry.is_none(),
             "{name}: one table, no carry"
         );
         assert_eq!(accepted, lens.len(), "{name}: every batch in the block");
         assert_eq!(vec![most], want_most, "{name}: largest batch of all waves");
-        assert_eq!(counted, want_counted, "{name}: later waves counted");
+        assert_eq!(counted, want_counted, "{name}: words of all waves counted");
 
         for threads in [1usize, 3] {
             let got = build_blocks(
@@ -1023,6 +1024,125 @@ fn pass1_counts_later_waves_only_before_the_windows_last_batch() {
             assert_eq!(most, want_most, "{name} t={threads}: largest batch");
         }
     }
+}
+
+// No NCBI counterpart: the count of an offset's words of all waves by halves (`x_offset_words`,
+// `XWords::words_from`) is the number of cells that the walk over every last letter gives
+// (`for_each_word_from` over all waves' letters, `XCountSink`), for every offset of random and
+// low-complexity queries at word sizes 5 to 7 and thresholds that make no neighbour (0: the word
+// alone), many and few, and nearly every word (1 at word size 5: a left half that needs less than
+// the right half's least sum), and words with both their own cell and neighbours: a letter whose
+// row has a score above its own compressed letter's (`row_max` above the diagonal) keeps a word
+// below a threshold that its neighbours reach (every matrix and word size, the letters that have
+// such a row, at thresholds just above the word's own score and at its rows' maxima). It fails
+// where the count drops the word's own cell, takes `low` one off, sums the right halves' counts
+// the wrong way, gets the sign of a left half's need wrong or indexes a need below `low` without
+// clamping it.
+#[test]
+fn offset_words_are_the_walks_cells_over_every_letter() {
+    // NCBIstdaa A, L, Q, P, S, W, C: the low-complexity queries' runs.
+    const FEW: [u8; 7] = [1, 11, 15, 14, 17, 20, 3];
+    let cases: [(usize, ScoringMatrix, &[i32], usize); 5] = [
+        (5, ScoringMatrix::Blosum62, &[0, 1, 1100, 1600, 2100], 30),
+        (6, ScoringMatrix::Blosum62, &[0, 1100, 1600, 2100], 60),
+        (6, ScoringMatrix::Blosum45, &[1300, 1600], 40),
+        (7, ScoringMatrix::Blosum62, &[1100, 1600, 2100], 40),
+        (7, ScoringMatrix::Pam30, &[1200, 2025], 40),
+    ];
+    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut scratch = XWordsScratch::default();
+    // Offsets with the word's own cell (below the threshold), without it (the word reaches the
+    // threshold), with more than 100 cells, and with their own cell and neighbours.
+    let mut seen = [0usize; 4];
+    for (word_size, matrix, thresholds, length) in cases {
+        let header = XHeader::new(word_size).expect("header");
+        let scores = matrix.score_matrix(header.alphabet).expect("matrix");
+        let info = CompressedNeighborInfo::new(&scores, header.alphabet);
+        let letters = 0..header.alphabet as u32;
+        let random: Vec<u8> = (0..length)
+            .map(|_| LETTERS[rng.below(LETTERS.len())])
+            .collect();
+        let mut low = Vec::with_capacity(length + 6);
+        while low.len() < length {
+            let letter = FEW[rng.below(FEW.len())];
+            low.extend(std::iter::repeat_n(letter, 1 + rng.below(6)));
+        }
+        for &threshold in thresholds {
+            let words = XWords::new(&header, threshold, &scores, &info);
+            for query in [&random, &low] {
+                for offset in 0..=query.len() - word_size {
+                    let word = &query[offset..offset + word_size];
+                    let start = words
+                        .word_start(word, offset as i32)
+                        .expect("letters inside the alphabet");
+                    let mut walk = XCountSink(0);
+                    words.for_each_word_from(&start, word, &letters, &mut walk);
+                    let got = x_offset_words(&words, &start, word, &mut scratch);
+                    assert_eq!(
+                        got, walk.0,
+                        "{matrix:?} word {word_size} threshold {threshold} word {word:?}"
+                    );
+                    seen[usize::from(start.own == XWordStart::NO_CELL)] += 1;
+                    seen[2] += usize::from(walk.0 > 100);
+                }
+            }
+        }
+    }
+    let mut above = Vec::new();
+    for matrix in ScoringMatrix::ALL {
+        for word_size in 5..=7 {
+            let header = XHeader::new(word_size).expect("header");
+            // IDENTITY has no compressed matrix.
+            let Some(scores) = matrix.score_matrix(header.alphabet) else {
+                continue;
+            };
+            let info = CompressedNeighborInfo::new(&scores, header.alphabet);
+            let own_score =
+                |r: u8| scores[usize::from(r)][usize::from(header.compress_table[usize::from(r)])];
+            let letters: Vec<u8> = (0..header.compress_table.len() as u8)
+                .filter(|&r| {
+                    usize::from(header.compress_table[usize::from(r)]) < header.alphabet
+                        && info.row_max[usize::from(r)] > own_score(r)
+                })
+                .collect();
+            if letters.is_empty() {
+                continue;
+            }
+            above.push((matrix, word_size, letters.clone()));
+            // Every other letter one whose row exceeds its own score.
+            let query: Vec<u8> = (0..24)
+                .map(|i| match i % 2 {
+                    0 => letters[rng.below(letters.len())],
+                    _ => LETTERS[rng.below(LETTERS.len())],
+                })
+                .collect();
+            for word in query.windows(word_size) {
+                let own: i32 = word.iter().map(|&r| own_score(r)).sum();
+                let most: i32 = word.iter().map(|&r| info.row_max[usize::from(r)]).sum();
+                for threshold in [own + 1, most] {
+                    if threshold <= 0 {
+                        continue;
+                    }
+                    let words = XWords::new(&header, threshold, &scores, &info);
+                    let start = words
+                        .word_start(word, 0)
+                        .expect("letters inside the alphabet");
+                    let mut walk = XCountSink(0);
+                    words.for_each_word_from(&start, word, &(0..header.alphabet as u32), &mut walk);
+                    let got = x_offset_words(&words, &start, word, &mut scratch);
+                    assert_eq!(
+                        got, walk.0,
+                        "{matrix:?} word {word_size} threshold {threshold} word {word:?}"
+                    );
+                    seen[3] += usize::from(start.own != XWordStart::NO_CELL && walk.0 > 1);
+                }
+            }
+        }
+    }
+    assert!(
+        seen.iter().all(|&n| n > 20),
+        "cases seen {seen:?}; letters above their own score {above:?}"
+    );
 }
 
 // No NCBI counterpart: review R3 finding 1, the `TooLarge` path. With `max_appends` at the

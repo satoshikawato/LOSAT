@@ -19,11 +19,12 @@ use std::sync::Arc;
 
 use super::held_report::{
     with_head_params, write_held_report, HeldForm, HeldOf, HeldRecord, HeldRecords, HeldRun,
-    HeldSearch, HeldSearchHit, KeptRecords, MadeHolders,
+    HeldSearch, HeldSearchHit, KeptHsps, KeptRecords, MadeRecord,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
+use crate::report::blast_xml::writer::HspSink;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
@@ -81,9 +82,9 @@ pub(crate) struct BlastpXml<'a> {
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
     /// `Hit`s' and those of the kept `Search`es of that database.
     pub held_of: HeldOf,
-    /// What makes the form of a kept `Hit` whose answer where the report is made gives another
-    /// record than the call that found it wrote (`held_report::MadeHolders`).
-    pub holders: &'a dyn MadeHolders,
+    /// The records that the call's walk gave the kept `Hit`s where it makes their report, other
+    /// than the ones that the calls that found them wrote (`held_report::MadeRecord`, by place).
+    pub made_records: &'a [MadeRecord],
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -654,12 +655,12 @@ impl<'c> MadeSearch<'c> {
 
 /// What a held report reads where a call makes it (`BlastpXml::made`): the call's subjects and
 /// the names that it made of them before the first byte for the call's `Hit`s; for those that a
-/// call before kept, what they keep (`held_report::KeptRecords`, with the forms that `holders`
-/// makes of another record).
+/// call before kept, what they keep (`held_report::KeptRecords`, with the records that the call's
+/// walk made of them, `made_records`).
 struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
-    holders: &'c dyn MadeHolders,
+    made_records: &'c [MadeRecord],
 }
 
 impl MadeRecords<'_> {
@@ -673,9 +674,10 @@ impl MadeRecords<'_> {
     }
 
     /// The call's `Search` `search` as a later call makes it (`HeldSearch`): its query's id,
-    /// title and length, the call's run `run`, and each `Hit` with the record, names, length and
-    /// rows that the call writes for it, its HSPs (copied: the call's hit lists and rows end with
-    /// it), and the text of its lookups that `text` makes of its names and `Hit` (the call's
+    /// title and length, the call's run `run`, and each `Hit` with the names and length that the
+    /// call writes for it, its HSPs as the report made later writes them (`KeptHsps`, by whether
+    /// the run's query is dropped there; copied: the call's hit lists and rows end with it), and
+    /// the text of its lookups that `text` makes of its names and `Hit` (the call's
     /// `TaxdbPrinter`, in the order of the call's reports).
     fn keep(
         &self,
@@ -683,6 +685,10 @@ impl MadeRecords<'_> {
         run: &Arc<HeldRun>,
         mut text: impl FnMut(&SubjectNames, &XmlHit<'_>) -> Result<Option<HeldHitText>>,
     ) -> Result<HeldSearch> {
+        let dropped = run
+            .params
+            .as_ref()
+            .is_some_and(|params| params.query_dropped);
         let hits = search
             .hits
             .iter()
@@ -690,10 +696,7 @@ impl MadeRecords<'_> {
                 let MadeHit::Call { s_idx, lists, rows } = *hit else {
                     bail!("LOSAT internal error: a kept Search of the held report is kept again");
                 };
-                let XmlSubjects::Database {
-                    ordinals, parsed, ..
-                } = self.subjects
-                else {
+                let XmlSubjects::Database { .. } = self.subjects else {
                     bail!(
                         "LOSAT internal error: a held report of -subject records is kept for later"
                     );
@@ -701,21 +704,17 @@ impl MadeRecords<'_> {
                 let names = self.names.made(s_idx)?;
                 let len = self.subjects.length(s_idx);
                 Ok(HeldSearchHit {
-                    subject: parsed.get(s_idx).cloned().flatten(),
-                    ordinal: ordinals[s_idx],
-                    record: self.record(hit, None, None)?,
                     text: match names {
                         HitNames::Names(names) => text(names, &XmlHit::of(names, len))?,
                         HitNames::Unread => None,
                     },
                     names: names.clone(),
                     len,
-                    rows: rows.to_vec(),
-                    hsps: lists
-                        .iter()
-                        .flat_map(|hsp_list| &hsp_list.hsps)
-                        .cloned()
-                        .collect(),
+                    hsps: KeptHsps::of(
+                        lists.iter().flat_map(|hsp_list| &hsp_list.hsps),
+                        rows,
+                        dropped,
+                    )?,
                 })
             })
             .collect::<Result<_>>()?;
@@ -761,7 +760,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     ) -> Result<HeldRecord> {
         let s_idx = match *hit {
             MadeHit::Call { s_idx, .. } => s_idx,
-            MadeHit::Kept(hit) => return KeptRecords(self.holders).record(hit, answer, key),
+            MadeHit::Kept(hit) => return KeptRecords(self.made_records).record(hit, answer, key),
         };
         let written = match self.subjects {
             XmlSubjects::Database { loads, .. } => loads.written_holder(s_idx),
@@ -789,7 +788,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         match (hit, search.kept) {
             (MadeHit::Call { .. }, _) => Ok(None),
             (MadeHit::Kept(hit), Some(kept)) => {
-                KeptRecords(self.holders).form(kept, hit, record, key)
+                KeptRecords(self.made_records).form(kept, hit, record, key)
             }
             (MadeHit::Kept(_), None) => {
                 bail!("LOSAT internal error: a kept Hit of the held report is the call's own")
@@ -797,27 +796,33 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         }
     }
 
-    fn hit<'s>(
-        &'s self,
-        hit: &'s MadeHit<'c>,
-        _: HeldRecord,
-    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
+    fn hit<'s>(&'s self, hit: &'s MadeHit<'c>, _: HeldRecord) -> Result<XmlHit<'s>> {
         match *hit {
-            MadeHit::Call { s_idx, rows, .. } => {
+            MadeHit::Call { s_idx, .. } => {
                 let names = self.names.made(s_idx)?.names()?;
-                Ok((XmlHit::of(names, self.subjects.length(s_idx)), rows))
+                Ok(XmlHit::of(names, self.subjects.length(s_idx)))
             }
-            MadeHit::Kept(hit) => Ok((XmlHit::of(hit.names.names()?, hit.len), &hit.rows)),
+            MadeHit::Kept(hit) => Ok(XmlHit::of(hit.names.names()?, hit.len)),
         }
     }
 
-    fn hsps(&self, hit: &MadeHit<'c>, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
+    fn write_hsps(
+        &self,
+        hit: &MadeHit<'c>,
+        record: HeldRecord,
+        sink: &mut HspSink<'_>,
+        flags: HspFlags,
+    ) -> Result<()> {
         match *hit {
-            MadeHit::Call { lists, .. } => lists
-                .iter()
-                .flat_map(|hsp_list| &hsp_list.hsps)
-                .try_for_each(each),
-            MadeHit::Kept(hit) => KeptRecords(self.holders).hsps(hit, each),
+            MadeHit::Call { lists, rows, .. } => write_hsps(
+                sink,
+                lists.iter().flat_map(|hsp_list| &hsp_list.hsps),
+                rows,
+                flags,
+            ),
+            MadeHit::Kept(hit) => {
+                KeptRecords(self.made_records).write_hsps(hit, record, sink, flags)
+            }
         }
     }
 }
@@ -923,7 +928,7 @@ fn make_kept<W: StructuredXml>(
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        holders: xml.holders,
+        made_records: xml.made_records,
     };
     // The head of the report: its first `Search`'s call's run (the making call's own where the
     // report starts in the call).
@@ -986,7 +991,7 @@ fn hand_on_kept<W: StructuredXml>(
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        holders: xml.holders,
+        made_records: xml.made_records,
     };
     for search in kept {
         let hit_list = hit_lists[search.q_idx].as_ref();
@@ -1012,17 +1017,15 @@ fn hand_on_kept<W: StructuredXml>(
     Ok(())
 }
 
-/// Writes the HSP `hsp` of a `Hit` with its rows `row` (`None` where the report's rows end
-/// before it) through `hsps`, for a query whose rows throw where it is of the molecule `other`
-/// (`query_other_coding`, `BlastpXml::query_other_coding`) and the program `program_type`
-/// (`BlastpXml::program_type`): the one HSP body of the documents, the rounds' reports and the
-/// held database report that NCBI makes later (`held_report::write_held_report`).
-pub(crate) fn write_hsp(
-    hsps: &mut crate::report::blast_xml::writer::HspSink<'_>,
-    hsp: &super::hsp::BlastpHsp,
-    row: Option<&PairwiseHit>,
-    (query_other_coding, program_type): (Option<i32>, Option<crate::report::record::ProgramType>),
-) -> Result<()> {
+/// The query's molecule (`BlastpXml::query_other_coding`, whose rows throw where it is `other`)
+/// and the program (`BlastpXml::program_type`) of the HSPs of a document ([`write_hsp`]).
+pub(crate) type HspFlags = (Option<i32>, Option<crate::report::record::ProgramType>);
+
+/// The words of a `Hit` whose HSPs have no rows left ([`write_hsp`]).
+pub(crate) const ROWS_END: &str = "BLASTP report rows do not cover the hit list";
+
+/// Fails a document's HSP where the query is of the molecule `other` (`query_other_coding`).
+fn check_query_rows(query_other_coding: Option<i32>) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
     // The rows read the query's letters, which throw for a query of the molecule `other`;
     // `s_BlastXMLAddIteration` catches it.
@@ -1032,16 +1035,101 @@ pub(crate) fn write_hsp(
         )
         .into());
     }
-    let row = row.context("BLASTP report rows do not cover the hit list")?;
-    let identities = read_num_ident(row.seqalign_num_ident, program_type);
-    if hsps.unaligned([XmlHsp::unaligned(
-        hsp.raw_score,
-        hsp.bit_score,
-        seqalign_evalue_read(hsp.e_value),
-        identities,
-    )])? {
+    Ok(())
+}
+
+/// What NCBI's `catch` writes of an HSP whose alignment the scope does not read
+/// (`XmlHsp::unaligned`): the Seq-align's scores and the engine's count of identities
+/// (`PairwiseHit::seqalign_num_ident`), all that a held report whose query is dropped keeps of
+/// it (`held_report::KeptHsps::Caught`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CaughtHsp {
+    raw_score: i32,
+    bit_score: f64,
+    e_value: f64,
+    num_ident: i64,
+}
+
+impl CaughtHsp {
+    /// What the `catch` writes of `hsp`, whose rows are `row`.
+    pub(crate) fn of(hsp: &BlastpHsp, row: &PairwiseHit) -> Self {
+        CaughtHsp {
+            raw_score: hsp.raw_score,
+            bit_score: hsp.bit_score,
+            e_value: hsp.e_value,
+            num_ident: row.seqalign_num_ident,
+        }
+    }
+
+    /// The count of identities that the document writes for the program `program_type`.
+    fn identities(self, program_type: Option<crate::report::record::ProgramType>) -> i32 {
+        read_num_ident(self.num_ident, program_type)
+    }
+
+    /// Writes the HSP through `hsps` where it writes HSPs without their alignment
+    /// (`HspSink::unaligned`); false, writing nothing, where it writes the alignment.
+    fn write(
+        self,
+        hsps: &mut HspSink<'_>,
+        program_type: Option<crate::report::record::ProgramType>,
+    ) -> Result<bool> {
+        hsps.unaligned([XmlHsp::unaligned(
+            self.raw_score,
+            self.bit_score,
+            seqalign_evalue_read(self.e_value),
+            self.identities(program_type),
+        )])
+    }
+
+    /// Writes the HSP of a held report whose query is dropped through `hsps` as [`write_hsp`]
+    /// writes it there, with `flags`.
+    pub(crate) fn write_kept(
+        self,
+        hsps: &mut HspSink<'_>,
+        (query_other_coding, program_type): HspFlags,
+    ) -> Result<()> {
+        check_query_rows(query_other_coding)?;
+        if !self.write(hsps, program_type)? {
+            bail!(
+                "LOSAT internal error: an HSP of a held report that was kept without its \
+                 alignment is written with it"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Writes the HSPs `hsps` of a `Hit` with their rows `rows` (in order) through `sink`
+/// ([`write_hsp`], with `flags`).
+pub(crate) fn write_hsps<'h>(
+    sink: &mut HspSink<'_>,
+    hsps: impl IntoIterator<Item = &'h BlastpHsp>,
+    rows: &[PairwiseHit],
+    flags: HspFlags,
+) -> Result<()> {
+    let mut rows = rows.iter();
+    hsps.into_iter()
+        .try_for_each(|hsp| write_hsp(sink, hsp, rows.next(), flags))
+}
+
+/// Writes the HSP `hsp` of a `Hit` with its rows `row` (`None` where the report's rows end
+/// before it) through `hsps`, for a query whose rows throw where it is of the molecule `other`
+/// (`query_other_coding`, `BlastpXml::query_other_coding`) and the program `program_type`
+/// (`BlastpXml::program_type`): the one HSP body of the documents, the rounds' reports and the
+/// held database report that NCBI makes later (`held_report::write_held_report`).
+pub(crate) fn write_hsp(
+    hsps: &mut HspSink<'_>,
+    hsp: &super::hsp::BlastpHsp,
+    row: Option<&PairwiseHit>,
+    (query_other_coding, program_type): HspFlags,
+) -> Result<()> {
+    check_query_rows(query_other_coding)?;
+    let row = row.context(ROWS_END)?;
+    let caught = CaughtHsp::of(hsp, row);
+    if caught.write(hsps, program_type)? {
         return Ok(());
     }
+    let identities = caught.identities(program_type);
     let (Some(qrow), Some(srow)) = (&row.query_seq, &row.subject_seq) else {
         bail!("unimplemented BLASTP report alignment for final HSP");
     };

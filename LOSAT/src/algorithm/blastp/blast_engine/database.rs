@@ -341,8 +341,12 @@ impl BlastpDatabase {
                         .find(|find| find.at == made.at && find.place == place)
                 });
                 if let Some(find) = found {
-                    let record = MadeRecord::of_found(place, find.query, subject.alignment_fasta())
-                        .map_err(|reason| refused(&reason))?;
+                    let record = MadeRecord::of_found(
+                        (place, hit.ordinal),
+                        find.query,
+                        subject.alignment_fasta(),
+                    )
+                    .map_err(|reason| refused(&reason))?;
                     if made.thrown.is_none() {
                         records.push(record);
                     }
@@ -446,6 +450,7 @@ impl BlastpDatabase {
         );
         Ok(crate::algorithm::blastp::held_report::MadeRecord {
             place,
+            ordinal,
             record: crate::algorithm::blastp::held_report::HeldRecord::Own,
             names,
             len: i32::try_from(self.db.protein_length(written.ordinal)?)?,

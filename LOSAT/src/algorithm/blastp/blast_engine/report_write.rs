@@ -795,7 +795,7 @@ fn write_xml_of<const PHI: bool>(
         // Every call makes its held reports where NCBI makes them, with its walk's answers.
         made: hit_loads.made(),
         held_of: reports.held_of(),
-        holders: &crate::algorithm::blastp::held_report::MadeForms(made_records),
+        made_records,
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -1225,10 +1225,7 @@ pub(super) fn write_xml2_round_end(
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),
-                (
-                    &held_report::KeptRecords(&held_report::MadeForms(made_records)),
-                    &kept,
-                ),
+                (&held_report::KeptRecords(made_records), &kept),
                 match made {
                     Some(made) => Some((held_report::HeldOf::Db, made)),
                     None if failure.is_some() => None,

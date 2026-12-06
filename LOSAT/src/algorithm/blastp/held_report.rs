@@ -16,17 +16,18 @@
 
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 
-use super::blast_xml::write_hsp;
+use super::blast_xml::{write_hsps, CaughtHsp, HspFlags, ROWS_END};
 use super::hsp::BlastpHsp;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
+use crate::report::blast_xml::writer::HspSink;
 use crate::report::blast_xml::{
     QueryMask, ResultSet, StructuredXml, XmlHit, XmlQuery, XmlRun, XmlStats,
 };
 use crate::report::blast_xml2::{HeldHitText, Xml2Run};
-use crate::report::db_subject::{HeldCarry, HeldKey, HeldMade, HitLoad, ParsedSubject};
+use crate::report::db_subject::{HeldCarry, HeldKey, HeldMade, HitLoad};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::ProgramType;
 use crate::seqdb::DbSequence;
@@ -154,22 +155,68 @@ pub(crate) fn with_head_params<W: StructuredXml, T>(
     written
 }
 
-/// A `Hit` of a [`HeldSearch`]: the subject that its load asks for (`report::db_subject::HeldHit`:
-/// `None` for one without parsed Seq-ids), its ordinal id in the database, and the `Hit` as the
-/// call that found it wrote it: its record (`record`, `HeldHit::written`), that record's names
-/// and length (`Hit_len`), the rows of its HSPs and its HSPs (the reported ones, in the order of
-/// the report; counted on the holder's letters for a holder's record, `HeldLetters::recounted`),
-/// and the text of its lookups that the call made for it (`text`, `StructuredXml::hold_hits`;
-/// `None` where the call posts nothing or the lookup throws).
+/// A `Hit` of a [`HeldSearch`] as the call that found it wrote it: that record's names and length
+/// (`Hit_len`), its HSPs as the report made later writes them ([`KeptHsps`]), and the text of its
+/// lookups that the call made for it (`text`, `StructuredXml::hold_hits`; `None` where the call
+/// posts nothing or the lookup throws). The record that the call wrote is held once, by the
+/// carried `Hit` (`report::db_subject::HeldHit::written`), which the walk where NCBI makes the
+/// report checks (`BlastpDatabase::check_held_in`): where that walk gives the `Hit` another record,
+/// it writes that record in the form that the walk made ([`MadeRecord`]).
 pub(crate) struct HeldSearchHit {
-    pub subject: Option<std::sync::Arc<ParsedSubject>>,
-    pub ordinal: u32,
-    pub record: HeldRecord,
     pub names: HitNames,
     pub len: i32,
-    pub rows: Vec<PairwiseHit>,
-    pub hsps: Vec<BlastpHsp>,
+    pub hsps: KeptHsps,
     pub text: Option<HeldHitText>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+/// The HSPs of a kept `Hit` (the reported ones, in the order of the report) as the report made
+/// later writes them. Where the report's query is dropped (`Xml2Run::query_dropped`: every held
+/// report of psiblast's and deltablast's FASTA queries against a database), NCBI's `catch` writes
+/// of each HSP the Seq-align's scores and the engine's count of identities alone, all that is kept
+/// of it (`Caught`, `blast_xml::CaughtHsp`); else (psiblast's `-in_pssm` and `-in_msa`, a run
+/// without rounds) each HSP with the rows of its alignment (`Aligned`).
+pub(crate) enum KeptHsps {
+    Aligned {
+        hsps: Vec<BlastpHsp>,
+        rows: Vec<PairwiseHit>,
+    },
+    Caught(Vec<CaughtHsp>),
+}
+
+impl KeptHsps {
+    /// The HSPs `hsps` of a `Hit` with their rows `rows` (in order) as a report whose query is
+    /// dropped (`dropped`) or not writes them later ([`KeptHsps`]).
+    pub(crate) fn of<'h>(
+        hsps: impl Iterator<Item = &'h BlastpHsp>,
+        rows: &[PairwiseHit],
+        dropped: bool,
+    ) -> Result<Self> {
+        if !dropped {
+            return Ok(KeptHsps::Aligned {
+                hsps: hsps.cloned().collect(),
+                rows: rows.to_vec(),
+            });
+        }
+        let mut rows = rows.iter();
+        let caught = hsps
+            .map(|hsp| {
+                let row = rows.next().context(ROWS_END)?;
+                Ok(CaughtHsp::of(hsp, row))
+            })
+            .collect::<Result<_>>()?;
+        Ok(KeptHsps::Caught(caught))
+    }
+
+    /// Writes the HSPs through `sink` as `blast_xml::write_hsp` writes them, with `flags`.
+    fn write(&self, sink: &mut HspSink<'_>, flags: HspFlags) -> Result<()> {
+        match self {
+            KeptHsps::Aligned { hsps, rows } => write_hsps(sink, hsps, rows, flags),
+            KeptHsps::Caught(caught) => caught
+                .iter()
+                .try_for_each(|hsp| hsp.write_kept(sink, flags)),
+        }
+    }
 }
 
 /// What a run whose reports are written by several calls (psiblast's and deltablast's rounds,
@@ -257,18 +304,7 @@ pub(crate) enum HeldRecord {
 }
 
 impl HeldRecord {
-    /// The record of a `Hit` of the subject `subject` (`None`: without parsed Seq-ids, which every
-    /// load finds as itself) whose load gave `answer` where the report is made: a holder whose
-    /// record LOSAT writes, else the subject's own, unless the load is refused as a report's own
-    /// `Hit`'s is (`ParsedSubject::fetched`, with the taxonomy texts that the `Hit` reads).
-    pub(crate) fn of(subject: Option<&ParsedSubject>, answer: HitLoad) -> Result<Self, String> {
-        match (Self::written(answer), subject) {
-            (Self::Own, Some(subject)) => subject.fetched(true, answer).map(|()| Self::Own),
-            (record, _) => Ok(record),
-        }
-    }
-
-    /// The record that `answer` gives a `Hit` without the checks of its load (`of`): a holder
+    /// The record that `answer` gives a `Hit` (the checks of its load are the walk's): a holder
     /// whose record LOSAT writes (`ShownInstead::written`), else the subject's own.
     pub(crate) fn written(answer: HitLoad) -> Self {
         match answer {
@@ -296,84 +332,26 @@ impl HeldSearch {
     }
 }
 
-impl HeldSearchHit {
-    /// [`HeldRecords::record`] of a `Hit` that an earlier call found: [`HeldRecord::of`] its
-    /// answer, the refusal of its load as `refusal` words it; a `Hit` without an answer is
-    /// LOSAT's error.
-    pub(crate) fn record(
-        &self,
-        answer: Option<HitLoad>,
-        refusal: impl FnOnce(String) -> anyhow::Error,
-    ) -> Result<HeldRecord> {
-        let Some(answer) = answer else {
-            bail!("a Hit of the held report has no answer where NCBI makes it");
-        };
-        HeldRecord::of(self.subject.as_deref(), answer).map_err(refusal)
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-/// The form in which a held report's `Hit` that an earlier call found writes a record other than
-/// the one that call wrote (`HeldSearchHit::record`), as NCBI writes it where it makes the report
-/// ([`MadeHolders::form`]): the record's names and length (`Hit_len`). Its HSPs and their rows
-/// stay as kept: where the report's query is dropped (`Xml2Run::query_dropped`, every held report
-/// of psiblast's and deltablast's FASTA queries against a database), NCBI's `catch` writes of each
-/// HSP the Seq-align's scores and engine count of identities alone (`write_caught_hsp`), which no
-/// record changes.
+/// The form in which a held report's `Hit` that an earlier call found writes the record that the
+/// walk where NCBI makes the report gives it, other than the one that call wrote ([`MadeRecord`]):
+/// the record's names and length (`Hit_len`). Its HSPs stay as kept: the report's query is
+/// dropped there (`KeptRecords` refuses another), where NCBI's `catch` writes of each HSP the
+/// Seq-align's scores and engine count of identities alone (`KeptHsps::Caught`), which no record
+/// changes.
 pub(crate) struct HeldForm {
     pub names: SubjectNames,
     pub len: i32,
 }
 
-/// What makes the form of a held report's `Hit` whose answer where NCBI makes the report gives
-/// another record than the call that found it wrote ([`HeldForm`]), built where the database is.
-pub(crate) trait MadeHolders {
-    /// Whether the scope where the report is made answers the `Hit` at `key` of the walk that
-    /// made it with a query (`HeldRecord::Found`).
-    fn answers_query(&self, key: HeldKey) -> bool;
-
-    /// The form of `hit` of the kept `Search` `search` with the record `record`, the `Hit` at
-    /// `key` of the walk that made the report (`HeldMade::hits`).
-    fn form(
-        &self,
-        search: &HeldSearch,
-        hit: &HeldSearchHit,
-        record: HeldRecord,
-        key: HeldKey,
-    ) -> Result<HeldForm>;
-}
-
-/// No form of another record: LOSAT's error (`BlastpDatabase::check_held_in` refuses such an
-/// answer before the report is made).
-pub(crate) struct NoForms;
-
-impl MadeHolders for NoForms {
-    fn answers_query(&self, _: HeldKey) -> bool {
-        false
-    }
-
-    fn form(
-        &self,
-        _: &HeldSearch,
-        hit: &HeldSearchHit,
-        _: HeldRecord,
-        _: HeldKey,
-    ) -> Result<HeldForm> {
-        bail!(
-            "LOSAT internal error: the held report's Hit of database sequence {} writes another \
-             record where NCBI makes the report",
-            hit.ordinal
-        )
-    }
-}
-
 /// The record that a `Hit` that the calls before handed on writes where the call made its report
-/// (`HeldKey::Carried(place)`), other than the one that the call that found it wrote: its
-/// record's names and length as NCBI's walk reads them there (`BlastpDatabase::check_held_in`,
-/// the one producer, which checks that record as a call's own).
+/// (`HeldKey::Carried(place)`; the database sequence `ordinal`), other than the one that the call
+/// that found it wrote: its record's names and length as NCBI's walk reads them there
+/// (`BlastpDatabase::check_held_in`, the one producer, which checks that record as a call's own).
 #[derive(Clone)]
 pub(crate) struct MadeRecord {
     pub place: usize,
+    pub ordinal: u32,
     pub record: HeldRecord,
     pub names: SubjectNames,
     pub len: i32,
@@ -382,14 +360,14 @@ pub(crate) struct MadeRecord {
 impl MadeRecord {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
-    /// The record of the `Hit` at place `place` of those that the calls before handed on, whose
-    /// Seq-align id (of FASTA form `alignment_fasta`) the scope where its report is made finds as
+    /// The record of the `Hit` at place `place` of those that the calls before handed on (the
+    /// database sequence `ordinal`), whose Seq-align id (of FASTA form `alignment_fasta`) the scope where its report is made finds as
     /// the query `query` (`None`: as several queries): that query's names
     /// (`SubjectNames::of_found_query`) and length. Where the scope finds several queries, NCBI
     /// takes the better weak match or throws its conflict of TSEs, which LOSAT does not tell
     /// apart: the `Err` is the end of LOSAT's refusal of the `Hit`'s database sequence.
     pub(crate) fn of_found(
-        place: usize,
+        (place, ordinal): (usize, u32),
         query: Option<crate::report::query_bioseq::QueryRecordRef<'_>>,
         alignment_fasta: Vec<u8>,
     ) -> Result<Self, String> {
@@ -412,6 +390,7 @@ impl MadeRecord {
             })?;
         Ok(MadeRecord {
             place,
+            ordinal,
             record: HeldRecord::Found,
             names,
             len: i32::try_from(query.length).map_err(|error| error.to_string())?,
@@ -419,65 +398,22 @@ impl MadeRecord {
     }
 }
 
-/// The [`MadeHolders`] of a call: the records that its walk gives the `Hit`s that the calls before
-/// handed on where it made their report (`MadeRecord`, by place).
-pub(crate) struct MadeForms<'r>(pub &'r [MadeRecord]);
+/// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]) where a call makes their report, with
+/// the records that its walk gave the `Hit`s that the calls before handed on, other than the ones
+/// that their calls wrote (`MadeRecord`, by place; `BlastpDatabase::check_held_in`, which refuses
+/// every other answer that gives another record): such a `Hit` writes that record in its form
+/// ([`HeldForm`]); every other `Hit` its kept names and HSPs.
+pub(crate) struct KeptRecords<'h>(pub &'h [MadeRecord]);
 
-impl MadeHolders for MadeForms<'_> {
-    fn answers_query(&self, key: HeldKey) -> bool {
-        let HeldKey::Carried(place) = key else {
-            return false;
+impl KeptRecords<'_> {
+    /// The record that the walk gave the `Hit` at `key` where it is not the kept one.
+    fn made(&self, key: Option<HeldKey>) -> Option<&MadeRecord> {
+        let Some(HeldKey::Carried(place)) = key else {
+            return None;
         };
-        self.0
-            .iter()
-            .any(|made| made.place == place && made.record == HeldRecord::Found)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
-    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
-    // identities and positives again on the record's letters: LOSAT does not write that form.
-    fn form(
-        &self,
-        search: &HeldSearch,
-        hit: &HeldSearchHit,
-        record: HeldRecord,
-        key: HeldKey,
-    ) -> Result<HeldForm> {
-        let made = match key {
-            HeldKey::Carried(place) => self
-                .0
-                .iter()
-                .find(|made| made.place == place && made.record == record),
-            HeldKey::Key(_) => None,
-        };
-        let Some(made) = made else {
-            return NoForms.form(search, hit, record, key);
-        };
-        if !search
-            .run
-            .params
-            .as_ref()
-            .is_some_and(|params| params.query_dropped)
-        {
-            bail!(
-                "a Hit of database sequence {} of a held report whose query stays in the scope \
-                 writes another record where NCBI BLAST+ makes the report, whose identities \
-                 NCBI BLAST+ 2.17.0 counts again on that record's letters: this is not \
-                 supported by LOSAT",
-                hit.ordinal
-            );
-        }
-        Ok(HeldForm {
-            names: made.names.clone(),
-            len: made.len,
-        })
+        self.0.iter().find(|made| made.place == place)
     }
 }
-
-/// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]): each `Hit` writes the record that its
-/// answer at the made point gives ([`HeldRecord::of`]), as the call that found it wrote it where
-/// that is its record, else in the form that the holders make (`MadeHolders::form`).
-pub(crate) struct KeptRecords<'h>(pub &'h dyn MadeHolders);
 
 impl HeldRecords for KeptRecords<'_> {
     type Search = HeldSearch;
@@ -491,56 +427,67 @@ impl HeldRecords for KeptRecords<'_> {
         search.of
     }
 
-    // A `Hit` without an answer writes the record of the call that found it: a run whose formats
-    // refuse a lookup that throws loads nothing (`HitLoads::held_unordered`), and a failed
-    // report's `Hit`s past the throw load nothing.
+    // The record that the walk made (`made`), else the answer's, which `check_held_in` checked is
+    // the kept one. A `Hit` without an answer writes as kept (a run whose formats refuse a lookup
+    // that throws loads nothing, `HitLoads::held_unordered`, and a failed report's `Hit`s load
+    // nothing), whatever record it reads here: no other method of these records reads it.
     fn record(
         &self,
-        hit: &HeldSearchHit,
+        _: &HeldSearchHit,
         answer: Option<HitLoad>,
         key: Option<HeldKey>,
     ) -> Result<HeldRecord> {
-        if key.is_some_and(|key| self.0.answers_query(key)) {
-            return Ok(HeldRecord::Found);
-        }
-        if answer.is_none() {
-            return Ok(hit.record);
-        }
-        hit.record(answer, |reason| {
-            anyhow::anyhow!(
-                "LOSAT internal error: the held report's Hit of database sequence {} is refused \
-                 where NCBI makes the report: {reason}",
-                hit.ordinal
-            )
+        Ok(match self.made(key) {
+            Some(made) => made.record,
+            None => answer.map_or(HeldRecord::Own, HeldRecord::written),
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
+    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
+    // identities and positives again on the record's letters: LOSAT does not write that form.
     fn form(
         &self,
         search: &HeldSearch,
-        hit: &HeldSearchHit,
-        record: HeldRecord,
+        _: &HeldSearchHit,
+        _: HeldRecord,
         key: Option<HeldKey>,
     ) -> Result<Option<HeldForm>> {
-        if record == hit.record {
+        let Some(made) = self.made(key) else {
             return Ok(None);
-        }
-        let Some(key) = key else {
-            bail!("LOSAT internal error: a kept Hit of the held report has no answer where NCBI makes it");
         };
-        self.0.form(search, hit, record, key).map(Some)
+        if !search
+            .run
+            .params
+            .as_ref()
+            .is_some_and(|params| params.query_dropped)
+        {
+            bail!(
+                "a Hit of database sequence {} of a held report whose query stays in the scope \
+                 writes another record where NCBI BLAST+ makes the report, whose identities \
+                 NCBI BLAST+ 2.17.0 counts again on that record's letters: this is not \
+                 supported by LOSAT",
+                made.ordinal
+            );
+        }
+        Ok(Some(HeldForm {
+            names: made.names.clone(),
+            len: made.len,
+        }))
     }
 
-    fn hit<'s>(
-        &'s self,
-        hit: &'s HeldSearchHit,
+    fn hit<'s>(&'s self, hit: &'s HeldSearchHit, _: HeldRecord) -> Result<XmlHit<'s>> {
+        Ok(XmlHit::of(hit.names.names()?, hit.len))
+    }
+
+    fn write_hsps(
+        &self,
+        hit: &HeldSearchHit,
         _: HeldRecord,
-    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
-        Ok((XmlHit::of(hit.names.names()?, hit.len), &hit.rows))
-    }
-
-    fn hsps(&self, hit: &HeldSearchHit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
-        hit.hsps.iter().try_for_each(each)
+        sink: &mut HspSink<'_>,
+        flags: HspFlags,
+    ) -> Result<()> {
+        hit.hsps.write(sink, flags)
     }
 }
 
@@ -564,9 +511,9 @@ pub(crate) trait HeldRecords {
 
     /// The record that `hit` writes where NCBI makes the report, the `Hit` at `key` of the walk
     /// that made it (`None`: no walk answered it there), whose load there gave `answer`
-    /// (`HeldMade::answers`; `None` past the answers): the found query's where the scope there
-    /// finds one for it (`MadeHolders::answers_query`), else [`HeldRecord::of`] for a `Hit` that an
-    /// earlier call found, or LOSAT's refusal (the words of `ParsedSubject::fetched`).
+    /// (`HeldMade::answers`; `None` past the answers): for a `Hit` that an earlier call found, the
+    /// record that the walk made where it is not the kept one (`MadeRecord`: the found query's
+    /// where the scope there finds one for it), else the answer's (`HeldRecord::written`).
     fn record(
         &self,
         hit: &Self::Hit,
@@ -575,7 +522,7 @@ pub(crate) trait HeldRecords {
     ) -> Result<HeldRecord>;
 
     /// The form of `hit` of `search` with the record `record` where it is not the one that `hit`
-    /// keeps ([`HeldForm`], `MadeHolders::form`), the `Hit` at `key` of the walk that made the
+    /// keeps ([`HeldForm`], `KeptRecords`), the `Hit` at `key` of the walk that made the
     /// report (`None`: no walk answered it there); `None`: `hit` writes its names as `hit` reads
     /// them.
     fn form(
@@ -588,17 +535,18 @@ pub(crate) trait HeldRecords {
         Ok(None)
     }
 
-    /// The `Hit` that `hit` writes with the record `record`, and the rows of its HSPs in order:
-    /// the holder's record, length and letters for a holder (`common::database::ShownHolders`,
-    /// `HeldLetters`).
-    fn hit<'s>(
-        &'s self,
-        hit: &'s Self::Hit,
-        record: HeldRecord,
-    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])>;
+    /// The `Hit` that `hit` writes with the record `record`.
+    fn hit<'s>(&'s self, hit: &'s Self::Hit, record: HeldRecord) -> Result<XmlHit<'s>>;
 
-    /// Hands the HSPs of `hit` to `each`, in the order of the report.
-    fn hsps(&self, hit: &Self::Hit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()>;
+    /// Writes the HSPs of `hit` with the record `record` through `sink`, in the order of the
+    /// report, as a round's document writes them (`blast_xml::write_hsp`, with `flags`).
+    fn write_hsps(
+        &self,
+        hit: &Self::Hit,
+        record: HeldRecord,
+        sink: &mut HspSink<'_>,
+        flags: HspFlags,
+    ) -> Result<()>;
 }
 
 /// The text that a `Hit` of a held report that an earlier call kept posts where NCBI makes the
@@ -642,7 +590,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
     (records, searches): (&R, &[R::Search]),
     made: Option<(HeldOf, &HeldMade)>,
-    flags: (Option<i32>, Option<crate::report::record::ProgramType>),
+    flags: HspFlags,
     out: &mut Vec<u8>,
     mut made_hit: impl FnMut(&R::Hit, &XmlHit<'_>, Option<&SubjectNames>) -> Result<()>,
 ) -> Result<()> {
@@ -685,14 +633,13 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
                 };
                 let record = records.record(hit, answer, key)?;
                 let form = records.form(search, hit, record, key)?;
-                let (kept, rows) = records.hit(hit, record)?;
+                let kept = records.hit(hit, record)?;
                 let written = form
                     .as_ref()
                     .map_or(kept, |form| XmlHit::of(&form.names, form.len));
                 made_hit(hit, &written, form.as_ref().map(|form| &form.names))?;
                 sink.hit(&written, |hsps| {
-                    let mut rows = rows.iter();
-                    records.hsps(hit, |hsp| write_hsp(hsps, hsp, rows.next(), flags))
+                    records.write_hsps(hit, record, hsps, flags)
                 })?;
             }
             Ok(())

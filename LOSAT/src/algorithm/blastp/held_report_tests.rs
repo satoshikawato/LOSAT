@@ -1,3 +1,4 @@
+use super::super::blast_xml::write_hsp;
 use super::*;
 use crate::common::Hit;
 use crate::report::blast_xml::matrix::FormattingMatrix;
@@ -48,7 +49,10 @@ fn writer_of(
 }
 
 /// The writer parameters of the test's run with composition-based statistics `cbs`.
-fn params_of(cbs: i32, program_type: Option<crate::report::record::ProgramType>) -> Xml2Run {
+pub(crate) fn params_of(
+    cbs: i32,
+    program_type: Option<crate::report::record::ProgramType>,
+) -> Xml2Run {
     Xml2Run {
         subject_names: None,
         target: Xml2Target::Database,
@@ -175,24 +179,18 @@ impl HeldRecords for Records {
 
     fn record(
         &self,
-        hit: &HeldSearchHit,
+        _: &HeldSearchHit,
         answer: Option<HitLoad>,
         _: Option<HeldKey>,
     ) -> Result<HeldRecord> {
-        hit.record(answer, |reason| {
-            anyhow::anyhow!("database sequence {} {reason}", hit.ordinal)
-        })
+        Ok(answer.map_or(HeldRecord::Own, HeldRecord::written))
     }
 
-    fn hit<'s>(
-        &'s self,
-        _: &'s HeldSearchHit,
-        record: HeldRecord,
-    ) -> Result<(XmlHit<'s>, &'s [PairwiseHit])> {
+    fn hit<'s>(&'s self, _: &'s HeldSearchHit, record: HeldRecord) -> Result<XmlHit<'s>> {
         Ok(match record {
-            HeldRecord::Own => (Self::own_hit(), &self.own[..]),
+            HeldRecord::Own => Self::own_hit(),
             HeldRecord::Holder(holder, 0) if holder == DbSequence::of_unrestricted(0) => {
-                (Self::holder_hit(), &self.holder[..])
+                Self::holder_hit()
             }
             HeldRecord::Holder(..) | HeldRecord::Found => {
                 bail!("no other holder in the test's database")
@@ -200,8 +198,41 @@ impl HeldRecords for Records {
         })
     }
 
-    fn hsps(&self, hit: &HeldSearchHit, each: impl FnMut(&BlastpHsp) -> Result<()>) -> Result<()> {
-        hit.hsps.iter().try_for_each(each)
+    fn write_hsps(
+        &self,
+        hit: &HeldSearchHit,
+        record: HeldRecord,
+        sink: &mut HspSink<'_>,
+        flags: HspFlags,
+    ) -> Result<()> {
+        let KeptHsps::Aligned { hsps, .. } = &hit.hsps else {
+            bail!("the test's Hits keep their rows");
+        };
+        let rows = match record {
+            HeldRecord::Own => &self.own,
+            _ => &self.holder,
+        };
+        write_hsps(sink, hsps, rows, flags)
+    }
+}
+
+/// The parameters of a run whose reports' query is dropped (`Xml2Run::query_dropped`).
+fn dropped_params() -> Xml2Run {
+    let mut params = params_of(2, None);
+    params.query_dropped = true;
+    params
+}
+
+/// `search(false)` kept by a run whose query is dropped where its report is made.
+fn dropped_search() -> HeldSearch {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    HeldSearch {
+        run: Arc::new(HeldRun::of(
+            &run(&matrix),
+            Some(dropped_params()),
+            (None, None),
+        )),
+        ..search(false)
     }
 }
 
@@ -210,13 +241,12 @@ impl HeldRecords for Records {
 fn search(joins: bool) -> HeldSearch {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let hit = || HeldSearchHit {
-        subject: None,
-        ordinal: 1,
-        record: HeldRecord::Own,
         names: HitNames::Names(Box::new(own_names())),
         len: 120,
-        rows: Records::new().own.to_vec(),
-        hsps: vec![hsp(1)],
+        hsps: KeptHsps::Aligned {
+            hsps: vec![hsp(1)],
+            rows: Records::new().own.to_vec(),
+        },
         text: None,
     };
     HeldSearch {
@@ -311,11 +341,20 @@ fn held_bytes_thrown<R: HeldRecords<Search = HeldSearch>>(
     kind: Xml2Kind,
     records: &R,
     search: &HeldSearch,
+    answers: (Vec<HitLoad>, Option<usize>),
+) -> Result<Vec<u8>> {
+    held_bytes_in(writer(kind), records, search, answers)
+}
+
+/// `held_bytes_thrown` through `document`.
+fn held_bytes_in<R: HeldRecords<Search = HeldSearch>>(
+    mut document: Xml2Writer,
+    records: &R,
+    search: &HeldSearch,
     (answers, thrown): (Vec<HitLoad>, Option<usize>),
 ) -> Result<Vec<u8>> {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(&matrix);
-    let mut document = writer(kind);
     let made = HeldMade {
         at: 1,
         hits: (0..search.hits.len()).map(HeldKey::Carried).collect(),
@@ -367,45 +406,11 @@ fn a_held_report_made_later_writes_the_bytes_of_a_rounds_report_for_equal_answer
     }
 }
 
-// The writer refuses what a round's checks refuse: another sequence that LOSAT does not write (no
-// line, or an order that it does not know), and a report whose answers do not cover its `Hit`s.
+// The writer refuses a report whose answers do not cover its `Hit`s (the checks of each answer's
+// record are the walk's, `BlastpDatabase::check_held_in`).
 #[test]
-fn a_held_report_refuses_a_hit_whose_record_it_does_not_write() {
-    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
-    let id = ParsedSeqId::Other(crate::seqid::model::TextseqId {
-        accession: Some(b"NP_100001".to_vec()),
-        version: Some(1),
-        ..Default::default()
-    });
-    let s = ParsedSubject::new(DeflineSet {
-        deflines: vec![BlastDefline {
-            ids: vec![id],
-            ..BlastDefline::default()
-        }],
-        utf8: false,
-    })
-    .unwrap();
-    let mut search = search(false);
-    for hit in &mut search.hits {
-        hit.subject = Some(std::sync::Arc::new(s.clone()));
-    }
-    // S's own load is written as itself.
-    assert_eq!(
-        HeldRecord::of(Some(&s), HitLoad::Loaded),
-        Ok(HeldRecord::Own)
-    );
-    let unnamed = HitLoad::Shown(ShownInstead::unlined(
-        Some(DbSequence::of_unrestricted(0)),
-        ShownBy::Holder,
-    ));
-    let error = held_bytes(Xml2Kind::Single16, &search, vec![HitLoad::Loaded, unnamed]);
-    assert!(error.is_err());
-    let ordered = HitLoad::Shown(ShownInstead::new(None, ShownBy::Order, 0));
-    assert_eq!(
-        HeldRecord::of(None, ordered),
-        Ok(HeldRecord::Own),
-        "a Hit without parsed Seq-ids is always itself"
-    );
+fn a_held_report_refuses_answers_that_do_not_cover_its_hits() {
+    let search = search(false);
     assert!(held_bytes(Xml2Kind::Single16, &search, vec![HitLoad::Loaded]).is_err());
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let made = HeldMade {
@@ -473,9 +478,7 @@ fn a_held_report_written_at_the_arrival_has_the_bytes_of_the_report_held_until_i
             held.query(&run, &query, &mut today, |sink| {
                 for hit in hits {
                     sink.hit(&Records::own_hit(), |hsps| {
-                        records.hsps(hit, |hsp| {
-                            write_hsp(hsps, hsp, records.own.first(), (None, None))
-                        })
+                        records.write_hsps(hit, HeldRecord::Own, hsps, (None, None))
                     })?;
                 }
                 Ok(())
@@ -507,12 +510,11 @@ fn a_held_report_written_at_the_arrival_has_the_bytes_of_the_report_held_until_i
 }
 
 // Line PS, PS15b-7 S3b1: a kept `Search` (`KeptRecords`, the form that a call hands on to the one
-// that makes its report) writes each `Hit` as the call that found it wrote it, where the answer at
-// the made point gives that record: the bytes of the round's report; another record is LOSAT's
-// error (the call that makes the report refuses such a load before, `check_held_in`). XML2 and
-// JSON alike.
+// that makes its report) writes each `Hit` as the call that found it wrote it where the walk there
+// made no other record (`MadeRecord`): the bytes of the round's report, whatever the answer (the
+// walk checks that it gives the kept record, `check_held_in`). XML2 and JSON alike.
 #[test]
-fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() {
+fn a_kept_search_writes_its_hits_as_found_where_the_walk_made_no_other_record() {
     let records = Records::new();
     let holder = HitLoad::Shown(ShownInstead::new(
         Some(DbSequence::of_unrestricted(0)),
@@ -522,26 +524,15 @@ fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() 
     let search = search(false);
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let own = || (Records::own_hit(), &records.own[..]);
-        assert_eq!(
-            held_bytes_of(
-                kind,
-                &KeptRecords(&NoForms),
-                &search,
-                vec![HitLoad::Loaded, HitLoad::Placed]
-            )
-            .unwrap(),
-            round_bytes(kind, [own(), own()])
-        );
-        let other = held_bytes_of(
-            kind,
-            &KeptRecords(&NoForms),
-            &search,
+        for answers in [
+            vec![HitLoad::Loaded, HitLoad::Placed],
             vec![HitLoad::Loaded, holder],
-        );
-        assert!(other
-            .unwrap_err()
-            .to_string()
-            .contains("writes another record"));
+        ] {
+            assert_eq!(
+                held_bytes_of(kind, &KeptRecords(&[]), &search, answers).unwrap(),
+                round_bytes(kind, [own(), own()])
+            );
+        }
     }
 }
 
@@ -555,45 +546,28 @@ fn holder_names() -> SubjectNames {
     }
 }
 
-/// The forms of the test's database (`MadeHolders`): H's record and length in S's place
-/// (`Records::holder_hit`), the HSPs and rows as kept.
-struct TestHolders;
-
-impl MadeHolders for TestHolders {
-    fn answers_query(&self, _: HeldKey) -> bool {
-        false
-    }
-
-    fn form(
-        &self,
-        _: &HeldSearch,
-        _: &HeldSearchHit,
-        record: HeldRecord,
-        _: HeldKey,
-    ) -> Result<HeldForm> {
-        if record != HeldRecord::Holder(DbSequence::of_unrestricted(0), 0) {
-            bail!("no other holder in the test's database");
-        }
-        Ok(HeldForm {
-            names: holder_names(),
-            len: Records::holder_hit().len,
-        })
+/// H's record and length that the walk gave S's `Hit` at place `place` where it made the report
+/// (`MadeRecord`).
+fn holder_made(place: usize) -> MadeRecord {
+    MadeRecord {
+        place,
+        ordinal: 1,
+        record: HeldRecord::Holder(DbSequence::of_unrestricted(0), 0),
+        names: holder_names(),
+        len: Records::holder_hit().len,
     }
 }
 
-// Line PS, PS15b-7 S3b3b (U6): a kept `Hit` whose answer where the report is made gives another
-// record than the call that found it wrote writes that record in the form that the holders make
-// (`MadeHolders::form`: H's names and length in S's place, the HSPs and rows as kept); the made
-// form's names go to the writer's take of the `Hit` (its lookups). XML2 and JSON alike.
+// Line PS, PS15b-7 S3b3b (U6): a kept `Hit` to which the walk where the report is made gives
+// another record than the call that found it wrote writes that record in its form (`MadeRecord`:
+// H's names and length in S's place, the HSPs and rows as kept), where the report's query is
+// dropped; the made form's names go to the writer's take of the `Hit` (its lookups). XML2 and
+// JSON alike.
 #[test]
-fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made() {
+fn a_kept_hit_writes_the_record_that_the_walk_made_where_the_report_is_made() {
     let records = Records::new();
-    let holder = HitLoad::Shown(ShownInstead::new(
-        Some(DbSequence::of_unrestricted(0)),
-        ShownBy::Holder,
-        0,
-    ));
-    let search = search(false);
+    let search = dropped_search();
+    let made_records = [holder_made(1)];
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let own = (Records::own_hit(), &records.own[..]);
         let held = (Records::holder_hit(), &records.own[..]);
@@ -603,7 +577,7 @@ fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made()
         let made = HeldMade {
             at: 1,
             hits: vec![HeldKey::Carried(0), HeldKey::Carried(1)],
-            answers: vec![HitLoad::Loaded, holder],
+            answers: vec![HitLoad::Loaded, HitLoad::Loaded],
             thrown: None,
             exception: None,
         };
@@ -611,7 +585,7 @@ fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made()
         let mut taken = Vec::new();
         write_held_report(
             (&mut document, &run),
-            (&KeptRecords(&TestHolders), std::slice::from_ref(&search)),
+            (&KeptRecords(&made_records), std::slice::from_ref(&search)),
             Some((HeldOf::Db, &made)),
             (None, None),
             &mut out,
@@ -634,56 +608,46 @@ fn a_kept_hit_writes_the_record_that_its_answer_gives_where_the_report_is_made()
     }
 }
 
-// Line PS, PS15b-7 S3b3b (U7): a call's forms (`MadeForms`) give a `Hit` that the calls before
-// handed on the names and length of the record that its walk gave it where the report is made
-// (`MadeRecord`, by place and record), where the report's query is dropped (NCBI's `catch` writes
-// the kept HSPs); a query that stays in the scope, another record or a call's own `Hit` is refused.
+// Line PS, PS15b-7 S3b3b (U7): kept records (`KeptRecords`) give a `Hit` that the calls before
+// handed on the names and length of the record that the call's walk gave it where the report is
+// made (`MadeRecord`, by place), where the report's query is dropped (NCBI's `catch` writes the
+// kept HSPs); a query that stays in the scope is refused; another place, a call's own `Hit` and a
+// `Hit` that no walk answered write as kept.
 #[test]
-fn a_call_s_forms_give_a_carried_hit_the_record_that_its_walk_made() {
-    let holder = HeldRecord::Holder(DbSequence::of_unrestricted(0), 0);
-    let made = [MadeRecord {
-        place: 1,
-        record: holder,
-        names: holder_names(),
-        len: 77,
-    }];
-    let forms = MadeForms(&made);
-    let mut dropped = search(false);
-    let mut params = params_of(1, None);
-    params.query_dropped = true;
-    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
-    dropped.run = Arc::new(HeldRun::of(&run(&matrix), Some(params), (None, None)));
+fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
+    let made = [holder_made(1)];
+    let records = KeptRecords(&made);
+    let dropped = dropped_search();
     let hit = &dropped.hits[1];
-    let form = forms
-        .form(&dropped, hit, holder, HeldKey::Carried(1))
-        .unwrap();
+    let form = |search: &HeldSearch, key| records.form(search, hit, HeldRecord::Own, key);
+    let made_form = form(&dropped, Some(HeldKey::Carried(1))).unwrap().unwrap();
     assert_eq!(
-        (form.names.id, form.len),
-        (Records::holder_hit().id.to_vec(), 77)
+        (made_form.names.id, made_form.len),
+        (Records::holder_hit().id.to_vec(), 110)
     );
-    let refused = |search: &HeldSearch, record, key| {
-        forms
-            .form(search, hit, record, key)
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default()
-    };
-    assert!(refused(&search(false), holder, HeldKey::Carried(1)).contains("stays in the scope"));
-    assert!(refused(&dropped, HeldRecord::Own, HeldKey::Carried(1)).contains("internal error"));
-    assert!(refused(&dropped, holder, HeldKey::Carried(0)).contains("internal error"));
-    assert!(refused(&dropped, holder, HeldKey::Key(1)).contains("internal error"));
+    let record = records.record(hit, Some(HitLoad::Loaded), Some(HeldKey::Carried(1)));
+    assert_eq!(record.unwrap(), made[0].record);
+    let kept = form(&search(false), Some(HeldKey::Carried(1)));
+    assert!(kept
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("stays in the scope"));
+    for key in [Some(HeldKey::Carried(0)), Some(HeldKey::Key(1)), None] {
+        assert!(form(&dropped, key).unwrap().is_none());
+    }
 }
 
 // Line PS, PS15b-7 (the arrival's scope finds a query): a carried `Hit` whose Seq-align id the
 // scope of the query whose report arrives where the report is made finds as a generated query
 // writes that query's record (`MadeRecord::of_found`: one `HitDescr` of the local id's content and
 // the query's title, without accession; the query's length); a find of several queries is LOSAT's
-// refusal. The call's forms answer the `Hit` at that place with the query
-// (`MadeHolders::answers_query`, `KeptRecords::record`) and give it the query's names and length
-// where the report's query is dropped; another place keeps its answer's record.
+// refusal. The kept records answer the `Hit` at that place with the query (`KeptRecords::record`)
+// and give it the query's names and length where the report's query is dropped; another place
+// keeps its answer's record.
 #[test]
 fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record() {
-    let several = MadeRecord::of_found(1, None, b"lcl|Query_1".to_vec())
+    let several = MadeRecord::of_found((1, 1), None, b"lcl|Query_1".to_vec())
         .err()
         .unwrap_or_default();
     assert!(several.contains("several queries"));
@@ -694,7 +658,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         length: 5,
         letters: b"MKVLA",
     };
-    let found = MadeRecord::of_found(1, Some(query), b"lcl|Query_1".to_vec()).unwrap();
+    let found = MadeRecord::of_found((1, 1), Some(query), b"lcl|Query_1".to_vec()).unwrap();
     assert_eq!(
         (found.place, found.record, found.len),
         (1, HeldRecord::Found, 5)
@@ -711,16 +675,8 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
     );
     assert!(found.names.accession.is_empty() && !found.names.defline_thrown);
     let made = [found];
-    let forms = MadeForms(&made);
-    assert!(forms.answers_query(HeldKey::Carried(1)));
-    assert!(!forms.answers_query(HeldKey::Carried(0)));
-    assert!(!forms.answers_query(HeldKey::Key(1)));
-    let mut dropped = search(false);
-    let mut params = params_of(1, None);
-    params.query_dropped = true;
-    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
-    dropped.run = Arc::new(HeldRun::of(&run(&matrix), Some(params), (None, None)));
-    let records = KeptRecords(&forms);
+    let dropped = dropped_search();
+    let records = KeptRecords(&made);
     let key = Some(HeldKey::Carried(1));
     let hit = &dropped.hits[1];
     let record = records.record(hit, Some(HitLoad::Unread), key).unwrap();
@@ -807,7 +763,7 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
             with_head_params(&mut document, head, |document| {
                 write_held_report(
                     (document, &run),
-                    (&KeptRecords(&NoForms), std::slice::from_ref(&search)),
+                    (&KeptRecords(&[]), std::slice::from_ref(&search)),
                     Some((HeldOf::Db, &made)),
                     (None, None),
                     &mut out,
@@ -836,25 +792,53 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
     }
 }
 
+// Line PS, PS15b-7 review r1-A S1: a kept `Hit` of a report whose query is dropped where NCBI
+// makes it keeps of each HSP only what NCBI's `catch` writes there (`KeptHsps::Caught`: the scores
+// and the count of identities, not the HSP and its rows): the made report has the bytes of the
+// one made from the HSPs with their rows; a report that would write the alignment of such a `Hit`
+// is LOSAT's error. XML2 and JSON alike.
+#[test]
+fn a_kept_hit_of_a_dropped_query_keeps_only_what_the_made_report_writes() {
+    let records = Records::new();
+    let aligned = search(false);
+    let mut caught = search(false);
+    for hit in &mut caught.hits {
+        hit.hsps = KeptHsps::of([hsp(1)].iter(), &records.own, true).unwrap();
+    }
+    let answers = || (vec![HitLoad::Loaded; 2], None);
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let dropped = |search: &HeldSearch| {
+            let document = Xml2Writer::new(kind, dropped_params());
+            held_bytes_in(document, &KeptRecords(&[]), search, answers()).unwrap()
+        };
+        assert_eq!(dropped(&caught), dropped(&aligned));
+        assert!(!dropped(&caught).is_empty());
+        let rows = held_bytes_thrown(kind, &KeptRecords(&[]), &caught, answers());
+        assert!(rows.unwrap_err().to_string().contains("internal error"));
+    }
+    assert!(KeptHsps::of([hsp(1), hsp(1)].iter(), &records.own, true).is_err());
+}
+
 // Line PS, PS15b-7 review r1 B1: a held report whose load of a later `Hit` throws where NCBI
 // makes it fails there (`HeldMade::thrown`) and writes no `Hit`, so no `Hit` before the throw
-// asks for the record of its answer: one kept as a holder's record whose answer places its own,
-// and one kept with its own record whose answer gives a holder, write the records that their
-// calls kept (before, both were LOSAT's internal error mid-output: no form of another record).
+// asks for the record of its answer: a `Hit` to which the walk gave another record (`MadeRecord`)
+// writes the one that its call kept, where the same report without the throw writes the made one
+// (before, such a `Hit` was LOSAT's internal error mid-output: no form of another record).
 #[test]
 fn a_held_report_that_fails_where_it_is_made_asks_no_record_of_its_hits() {
-    let holder = DbSequence::of_unrestricted(0);
-    let shown = HitLoad::Shown(ShownInstead::new(Some(holder), ShownBy::Holder, 0));
-    let mut kept_holder = search(false);
-    kept_holder.hits[0].record = HeldRecord::Holder(holder, 0);
-    let cases = [(&kept_holder, HitLoad::Placed), (&search(false), shown)];
-    for (search, answer) in cases {
-        for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
-            let records = KeptRecords(&MadeForms(&[]));
-            let answers = vec![answer, HitLoad::Throws];
-            assert!(held_bytes_thrown(kind, &records, search, (answers.clone(), Some(1))).is_ok());
-            assert!(held_bytes_of(kind, &records, search, answers).is_err());
-        }
+    let records = Records::new();
+    let made_records = [holder_made(0)];
+    let made = KeptRecords(&made_records);
+    let search = dropped_search();
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let own = || (Records::own_hit(), &records.own[..]);
+        let held = (Records::holder_hit(), &records.own[..]);
+        let answers = vec![HitLoad::Loaded, HitLoad::Throws];
+        let failed = held_bytes_thrown(kind, &made, &search, (answers.clone(), Some(1)));
+        assert_eq!(failed.unwrap(), round_bytes(kind, [own(), own()]));
+        let answers = vec![HitLoad::Loaded, HitLoad::Loaded];
+        let made_bytes = held_bytes_of(kind, &made, &search, answers).unwrap();
+        assert_eq!(made_bytes, round_bytes(kind, [held, own()]));
     }
 }
 

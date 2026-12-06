@@ -1,7 +1,6 @@
 //! Unit tests of BLASTP's BLAST XML adapter: PHI-BLAST's results (`XmlResult`).
 
 use super::*;
-use crate::algorithm::blastp::held_report::NoForms;
 
 // Line PS, PS15b-4: the results of one query's pattern occurrences join the held report of the
 // first (a `-subject` search writes them as one report, NCBI BLAST+ 2.17.0 `PS/ps15b4/ncbi_phi`
@@ -37,12 +36,14 @@ fn a_phi_result_joins_the_held_report_of_its_query() {
 }
 
 // Line PS, PS15b-7 S3b1: a call's `Search` of a held database report kept for a later call
-// (`MadeRecords::keep`: the record, names, length, rows and HSPs that the call writes for each
-// `Hit`) writes, where that call makes the report, the bytes of the report that the call makes
-// itself from its hit list; a kept `Search` is not kept again. XML2 and JSON alike.
+// (`MadeRecords::keep`: the names, length, HSPs and rows that the call writes for each `Hit`)
+// writes, where that call makes the report, the bytes of the report that the call makes itself
+// from its hit list; a kept `Search` is not kept again. Where the run's query is dropped when the
+// report is made, a kept `Hit` keeps of each HSP only what NCBI's `catch` writes
+// (`KeptHsps::Caught`). XML2 and JSON alike.
 #[test]
 fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
-    use super::super::held_report::tests::{held_writer, hsp, row, run};
+    use super::super::held_report::tests::{held_writer, hsp, params_of, row, run};
     use crate::report::blast_xml::matrix::FormattingMatrix;
     use crate::report::blast_xml::{ResultSet, XmlTitles};
     use crate::report::blast_xml2::Xml2Kind;
@@ -96,7 +97,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let records = MadeRecords {
         subjects: &subjects,
         names: &names,
-        holders: &NoForms,
+        made_records: &[],
     };
     let call = MadeSearch {
         query: XmlQuery {
@@ -121,7 +122,15 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let run = run(&matrix);
     let held_run = Arc::new(HeldRun::of(&run, None, (None, None)));
     let kept = records.keep(&call, &held_run, |_, _| Ok(None)).unwrap();
-    assert_eq!((kept.hits[0].ordinal, kept.hits[0].hsps.len()), (7, 2));
+    assert!(matches!(
+        &kept.hits[0].hsps,
+        KeptHsps::Aligned { hsps, rows } if hsps.len() == 2 && rows.len() == 2
+    ));
+    let mut dropped = params_of(2, None);
+    dropped.query_dropped = true;
+    let dropped_run = Arc::new(HeldRun::of(&run, Some(dropped), (None, None)));
+    let caught = records.keep(&call, &dropped_run, |_, _| Ok(None)).unwrap();
+    assert!(matches!(&caught.hits[0].hsps, KeptHsps::Caught(hsps) if hsps.len() == 2));
     let made = HeldMade {
         at: 1,
         hits: vec![HeldKey::Key(0)],

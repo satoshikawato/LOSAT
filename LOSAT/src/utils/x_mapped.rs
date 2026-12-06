@@ -87,6 +87,22 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
     }
 }
 
+/// No NCBI counterpart (LOSAT_X_WIDEPOOL, the cells and counts of the joint builder of 4-letter
+/// lookup tables): the capacity, in elements of `size` bytes, of a new buffer of `elements` that
+/// goes to an `XPool` whatever its size: at least `X_MAPPED_FROM` bytes (the least `XPool::give`
+/// keeps), and from there `x_mapped_capacity`'s, above glibc's ceiling; `elements` elsewhere. A
+/// buffer below `X_MAPPED_FROM` bytes thus takes 1 MiB of address space, not the 32 MiB of
+/// `x_unthresholded_capacity`; glibc maps it or puts it in the arena of the thread that makes it,
+/// and either way the pool keeps it until its bound frees it (into that arena if it is there).
+pub(crate) fn x_pooled_capacity(elements: usize, size: usize) -> usize {
+    let size = size.max(1);
+    if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) < X_MAPPED_FROM {
+        X_MAPPED_FROM.div_ceil(size)
+    } else {
+        x_mapped_capacity(elements, size)
+    }
+}
+
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of
 /// `x_mapped_capacity` once the buffer reaches `X_MAPPED_FROM` bytes.
 pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {
@@ -361,6 +377,27 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
+
+    /// The idle buffers: (address, capacity, touched bytes), ascending.
+    #[cfg(test)]
+    pub(crate) fn x_idle(&self) -> Vec<(usize, usize, usize)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle: Vec<(usize, usize, usize)> = st
+            .idle
+            .iter()
+            .map(|(v, touched)| (v.as_ptr() as usize, v.capacity(), *touched))
+            .collect();
+        idle.sort_unstable();
+        idle
+    }
+
+    /// The buffers lent out whose address the pool still holds (`take` lends; `give` and
+    /// `x_disown` forget): 0 once every buffer a user took went back or was forgotten.
+    #[cfg(test)]
+    pub(crate) fn x_lent_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lent.len()
     }
 }
 

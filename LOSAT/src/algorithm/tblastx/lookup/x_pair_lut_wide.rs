@@ -79,7 +79,9 @@
 //! done with them (`X_WIDE_LISTS`, `X_WIDE_CELLS`; `LOSAT_X_WIDEPOOL`).
 
 use super::*;
-use crate::utils::x_mapped::{x_pool_idle_bytes, x_unthresholded_capacity, XPool};
+use crate::utils::x_mapped::{
+    x_pool_idle_bytes, x_pooled_capacity, x_unthresholded_capacity, XPool,
+};
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
 /// constant.
@@ -767,9 +769,15 @@ static X_WIDE_CELLS: XPool<u16> = XPool::new(x_pool_idle_bytes);
 /// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pools of `targets`, of the
 /// counts (both `X_WIDE_LISTS` in a search; the unit tests tell them apart) and of the cells, and
 /// the room a new `targets` buffer is made with, which its pool is asked for (`take`: the idle
-/// buffer that touched the most). A new buffer has a capacity glibc maps whatever its size
-/// (`x_unthresholded_capacity`), so that a part of 0.25 MiB and one of 8 MiB take the same path;
-/// elsewhere, and on wasm, it is `Vec`'s and the pools keep nothing.
+/// buffer that touched the most). A range does not know the length of its lists before it makes
+/// them, so the room is above glibc's largest mmap threshold (`x_unthresholded_capacity`: 32 MiB
+/// of address space, resident only as far as the lists reach), one buffer a thread at a time, as
+/// BLASTX's bucket-fill arenas (`x_clut_direct.rs` `X_BX_ARENAS`). The build knows the length of
+/// the cells and of the counts, so a new one has the least capacity its pool keeps
+/// (`x_pooled_capacity`: 1 MiB below that, mapped from there): a part of 0.25 MiB and one of
+/// 8 MiB take the same path, and a build on T threads reserves about T x 32 + 4T x 1 + 32 MiB (the
+/// counts) of address space, which the pools keep between builds, not (5T + 1) x 32 MiB. Elsewhere,
+/// and on wasm, the capacities are `Vec`'s and the pools keep nothing.
 #[derive(Clone, Copy)]
 struct XWideBuffers<'p> {
     targets: &'p XPool<u32>,
@@ -787,6 +795,39 @@ fn x_wide_buffers() -> Option<XWideBuffers<'static>> {
         cells: &X_WIDE_CELLS,
         room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
     })
+}
+
+// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
+/// The joint builds whose lists and counts took the pools' buffers (`[0]`, `LOSAT_X_WIDEPOOL` on),
+/// those that made `Vec`s of their own (`[1]`), and the buffers the pools lent (`[2]`).
+static X_WIDE_POOL_STATS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Counts one pooled build (`which` 0), one build of its own (1) or one buffer lent by a pool (2)
+/// for the `[X_STATS] WIDEPOOL` line (`LOSAT_X_STATS` set).
+fn x_count_wide_pool(which: usize) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some()) {
+        X_WIDE_POOL_STATS[which].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The `[X_STATS] WIDEPOOL pooled= own= lent=` line (printed by `main` at exit) with
+/// `LOSAT_X_STATS`, when the joint builder built any table (the counters count only with
+/// `LOSAT_X_STATS`; the test here is the one `utils/xexit.rs` asks of every report).
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(crate) fn x_wide_pool_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let [pooled, own, lent] = X_WIDE_POOL_STATS
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if pooled + own > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] WIDEPOOL pooled={pooled} own={own} lent={lent}"
+        );
+    }
 }
 
 /// No NCBI counterpart (the form of step 2): the lists of the sources `range` (each T(s)
@@ -809,6 +850,7 @@ fn x_wide_list_part(
     let mut targets: Vec<u32> = match buffers {
         Some(b) => match b.targets.take(b.room) {
             Some(v) => {
+                x_count_wide_pool(2);
                 lent = Some(b.targets);
                 v
             }
@@ -872,9 +914,13 @@ fn x_wide_list_part(
     let mut cells: Vec<u16> = match buffers {
         Some(b) => {
             let len = targets.len();
-            let mut cells = b.cells.take(len).unwrap_or_else(|| {
-                Vec::with_capacity(x_unthresholded_capacity(len, std::mem::size_of::<u16>()))
-            });
+            let mut cells = b
+                .cells
+                .take(len)
+                .inspect(|_| x_count_wide_pool(2))
+                .unwrap_or_else(|| {
+                    Vec::with_capacity(x_pooled_capacity(len, std::mem::size_of::<u16>()))
+                });
             cells.resize(len, 0);
             cells
         }
@@ -1082,6 +1128,7 @@ impl XPairLutQuery {
         let query = &self.prepared.concat_query;
         let threads = x_wide_threads(on);
         let groups = tables.len();
+        x_count_wide_pool(usize::from(buffers.is_none()));
 
         // 1. The sources.
         let sources = XWideSources::new(query, tables, word_length);
@@ -1142,12 +1189,13 @@ impl XPairLutQuery {
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
         let mut counts: Vec<u32> = match buffers {
-            Some(b) => b.counts.take(counted_len).unwrap_or_else(|| {
-                Vec::with_capacity(x_unthresholded_capacity(
-                    counted_len,
-                    std::mem::size_of::<u32>(),
-                ))
-            }),
+            Some(b) => b
+                .counts
+                .take(counted_len)
+                .inspect(|_| x_count_wide_pool(2))
+                .unwrap_or_else(|| {
+                    Vec::with_capacity(x_pooled_capacity(counted_len, std::mem::size_of::<u32>()))
+                }),
             None => Vec::with_capacity(counted_len),
         };
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =

@@ -520,22 +520,18 @@ fn x_test_idle() -> usize {
     1 << 30
 }
 
-/// No NCBI counterpart: the addresses and capacities of `pool`'s idle buffers, ascending (each
-/// taken and given back, with the bytes it touched).
-fn idle_of<T: Copy>(pool: &XPool<T>) -> Vec<(usize, usize)> {
-    let mut taken = Vec::new();
-    while let Some(v) = pool.take(0) {
-        taken.push(v);
-    }
-    let mut seen: Vec<(usize, usize)> = taken
-        .iter()
-        .map(|v| (v.as_ptr() as usize, v.capacity()))
-        .collect();
-    for mut v in taken {
-        pool.give(&mut v);
-    }
-    seen.sort_unstable();
-    seen
+/// No NCBI counterpart: every buffer the pools of `pools` lent a build went back to its pool or
+/// was forgotten (`XPool::x_disown`, a `targets` buffer that moved as it grew).
+fn assert_none_lent(at: &str, pools: XWideBuffers<'_>) {
+    assert_eq!(
+        (
+            pools.targets.x_lent_count(),
+            pools.counts.x_lent_count(),
+            pools.cells.x_lent_count()
+        ),
+        (0, 0, 0),
+        "{at}: buffers lent (targets, counts, cells) and neither given back nor forgotten"
+    );
 }
 
 /// No NCBI counterpart: `built` equals `reference` table by table, every field.
@@ -620,14 +616,12 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
                             let own = build(None);
                             let pooled = build(Some(pools));
                             builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            assert_same_tables(
-                                &format!(
-                                    "word {word} {name} {} tables, {parts} parts, stripes {bits:?}",
-                                    tables.len()
-                                ),
-                                &pooled,
-                                &own,
+                            let at = format!(
+                                "word {word} {name} {} tables, {parts} parts, stripes {bits:?}",
+                                tables.len()
                             );
+                            assert_same_tables(&at, &pooled, &own);
+                            assert_none_lent(&at, pools);
                         }
                     }
                 }
@@ -676,15 +670,19 @@ fn a_range_past_its_lent_room_gives_the_same_table() {
     let own = build(None);
     assert_eq!(x_wide_threads(XWideOn::Here(1)), 1);
     for round in 0..2 {
-        assert_same_tables(&format!("round {round}"), &build(Some(pools)), &own);
+        let at = format!("round {round}");
+        assert_same_tables(&at, &build(Some(pools)), &own);
+        assert_none_lent(&at, pools);
     }
 }
 
 // No NCBI counterpart: LOSAT_X_WIDEPOOL's pools (64-bit Linux with glibc; elsewhere they keep
 // nothing). A build on one thread (4 ranges, one after another) leaves in the pools one `targets`
-// buffer (each range takes the one the range before gave back), the counts' buffer and the 4
-// ranges' cells, each made with a capacity glibc maps whatever its size; the next build, of the
-// same table, takes them all again (the same buffers, none more) and its table is the first one.
+// buffer (each range takes the one the range before gave back), made with the room glibc maps
+// whatever its size, the counts' buffer and the 4 ranges' cells, each made with the least
+// capacity its pool keeps for its length (`x_pooled_capacity`); the next build, of the same table,
+// takes them all again (the same buffers, none more, each touching as many bytes as before) and
+// its table is the first one. Every buffer lent went back.
 #[test]
 fn the_pools_lend_a_build_s_buffers_to_the_next() {
     static TARGETS: XPool<u32> = XPool::new(x_test_idle);
@@ -710,23 +708,31 @@ fn the_pools_lend_a_build_s_buffers_to_the_next() {
     let own = build(None);
     let first = build(Some(pools));
     assert_same_tables("first build", &first, &own);
-    let kept = (idle_of(&TARGETS), idle_of(&COUNTS), idle_of(&CELLS));
+    assert_none_lent("first build", pools);
+    let kept = (TARGETS.x_idle(), COUNTS.x_idle(), CELLS.x_idle());
     if X_MAPPED_ALLOCATOR {
         assert_eq!((kept.0.len(), kept.1.len(), kept.2.len()), (1, 1, 4));
-        for &(_, capacity) in kept.0.iter().chain(&kept.1) {
+        for &(_, capacity, _) in &kept.0 {
             assert!(capacity * std::mem::size_of::<u32>() >= X_MAPPED_BYTES);
         }
-        for &(_, capacity) in &kept.2 {
-            assert!(capacity * std::mem::size_of::<u16>() >= X_MAPPED_BYTES);
+        // A new buffer of counts or cells holds its length on creation, and touches it once.
+        for &(_, capacity, touched) in &kept.1 {
+            let size = std::mem::size_of::<u32>();
+            assert_eq!(capacity, x_pooled_capacity(touched / size, size));
         }
-        assert!(kept.2.iter().all(|&(addr, _)| CELLS.contains_idle(addr)));
+        for &(_, capacity, touched) in &kept.2 {
+            let size = std::mem::size_of::<u16>();
+            assert_eq!(capacity, x_pooled_capacity(touched / size, size));
+        }
+        assert!(kept.2.iter().all(|&(addr, ..)| CELLS.contains_idle(addr)));
     } else {
         assert_eq!((kept.0.len(), kept.1.len(), kept.2.len()), (0, 0, 0));
     }
     let second = build(Some(pools));
     assert_same_tables("second build", &second, &own);
+    assert_none_lent("second build", pools);
     assert_eq!(
-        (idle_of(&TARGETS), idle_of(&COUNTS), idle_of(&CELLS)),
+        (TARGETS.x_idle(), COUNTS.x_idle(), CELLS.x_idle()),
         kept,
         "the second build takes the first one's buffers, and no other"
     );

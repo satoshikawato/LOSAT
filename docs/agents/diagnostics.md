@@ -6017,8 +6017,8 @@ Scheduling (each value computed by one thread with the original function; order 
   (one strip, segments of u rows, u = `ceil(rows / (7 + ceil(16384 / columns)))`) and the tilings of k strips of
   nearly equal width (the last narrower by the rounding), k from `ceil(columns / max(16384, 12 * rows))` to
   `ceil(columns / 16384)`, each with segments of `min(rows, u * k)` rows (at least as many tiles as the first
-  form's segments, each about as large), the one whose words take the fewest bytes; a window of at most 16,384
-  columns or of 1 row is the first form, and no window takes more bytes than the first form; for each tile its
+  form's segments, each about as large), the one whose words and tile bests take the fewest bytes; a window of at
+  most 16,384 columns or of 1 row is the first form, and no window takes more bytes than the first form; for each tile its
   best cell, for each segment but the last the columns after it (a checkpoint), each column coded exactly in 4 bytes from the start of
   its strip (S minus the S before it, S minus C; a column whose values do not fit is kept whole), and for each
   boundary between strips a cut, what every row carries across it (the gap along the row, the score without it and
@@ -6039,26 +6039,40 @@ Scheduling (each value computed by one thread with the original function; order 
   `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among them),
   `the_tile_law_bounds_the_record` (the tiles and bytes of every window up to 2,000 rows, titin's length, 1.2 M
   columns, against the first form's bytes), `a_thread_keeps_no_more_than_the_first_form_over_its_windows` (one
-  record through sequences of windows, against the first form's buffers each at its largest) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the
+  record through sequences of windows, against the first form's buffers each at its largest),
+  `a_thread_of_one_strip_windows_keeps_the_first_forms_buffers` (threads of windows of one strip, a tblastn's and a
+  blastp's among them: the first form's buffers, lengths and capacities, after every window) and
+  `a_coded_checkpoint_round_trips_and_compares_exactly` (the
   4-byte coding, in strips too, and the comparison with the recorded columns, values at and past the coding's
   reach, `i32`'s wrap);
   `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a
   blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N cells=C full_cells=F` line shows
   fewer cells computed by default and every cell with `=0`). Memory per thread, kept for its next windows (the
-  buffers only grow): the coded columns, the cuts and the tile bests share one buffer of 4-byte words, so the
-  thread keeps the words of its largest window, never more than the first form's, whose coded columns stay below
-  `28 * C + 65,536` bytes (C columns; up to 28 bytes per subject letter) and whose segment bests take 12 bytes each
-  (at most 196,692 bytes, for 1-column windows; under 7 KB for 30 columns or more); list headers of 24 bytes, one
-  per strip of a checkpoint, never more than the first form's one per checkpoint (at most 393,360 bytes; under 14
-  KB for 30 columns or more). So a thread keeps no more than the first form kept for the same windows, besides one
-  byte per strip of its widest window (`tops`) and 8 bytes per column kept whole, whose capacity the thread keeps
-  from earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap costs are far beyond
-  NCBI's accepted ones). A query of at most 1,364 letters against a subject of more than 114,688 keeps under 1
-  byte per subject letter (one segment, no checkpoint). Titin x titin (34,350 x 34,350): 4 segments by 2 strips,
-  824,640 bytes (first form 962,064); a 400-letter query against a 1,201,040-letter subject: one segment by 74
-  strips, 351,288 bytes (the first form kept 7 checkpoints of every column there, 33.6 MB, 28 bytes per subject
-  letter); one thread through a titin-length query against subjects of 25,000 and 26,000 letters: 724,464 bytes
-  (first form 728,264; with the coded columns, cuts and tile bests in buffers of their own, 1,112,464), 2026-12-05.
+  buffers only grow): the tile bests have a buffer of their own, as the first form's segment bests had; the coded
+  columns, the cuts and a word per cut for the top edge of the strip after it (the scan's state, strip 0's outside
+  the buffers) share one buffer of 4-byte words, so the thread keeps the words of its largest window, never more
+  than the first form's coded columns (a tiling has at least as many tiles as the first form's segments), which
+  stay below `28 * C + 65,536` bytes (C columns; up to 28 bytes per subject letter); tile bests of 12 bytes, at
+  most `strips - 1` more than the first form's segment bests (at most 196,692 bytes, for 1-column windows; under 7
+  KB for 30 columns or more); list headers of 24 bytes, one per strip of a checkpoint, never more than the first
+  form's one per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more). A window of one strip
+  (every window of at most 16,384 columns or of 1 row, and others where `tile_shape` takes the first form) sizes
+  exactly the first form's buffers in the first form's order, so a thread of such windows makes the first form's
+  allocations. So a thread keeps no more than the first form kept for the same windows, besides 12 bytes per strip
+  past the first of its widest window (where its most tile bests come from a window of several strips and its
+  largest words from another, e.g. 34,350 x 25,000 then 2 x 175,000: 36 bytes) and 8 bytes per column kept whole,
+  whose capacity the thread keeps from earlier windows where columns did not fit (columns fit in 4 bytes unless
+  scores and gap costs are far beyond NCBI's accepted ones, or, at a strip's first column, coded from 0, where its
+  score passes 32,767: an alignment of about 6,500 near-identical residues or more, at most 6 columns a window).
+  A query of at most 1,364 letters against a subject of more than 114,688 keeps under 1 byte per subject letter
+  (one segment, no checkpoint). With their list headers: titin x titin (34,350 x 34,350), 4 segments by 2 strips,
+  824,644 bytes (first form 962,064); a 400-letter query against a 1,201,040-letter subject, one segment by 74
+  strips, 351,580 bytes (the first form kept 7 checkpoints of every column there, 33.6 MB, 28 bytes per subject
+  letter); one thread through a titin-length query against subjects of 25,000 and 26,000 letters, 724,468 bytes
+  (first form 728,264; with the coded columns, cuts and tile bests in buffers of their own, 1,112,464; with the
+  tile bests among the words, 724,464 and a byte per strip), 2026-12-06. The tile bests in the words had made a
+  tblastn window of 190 x 380 grow that buffer to 143,656 bytes where the first form grew its coded columns to
+  142,504 beside 576 bytes of segment bests (one more heap page kept per thread on that run).
   The first form (rows only, 961,896 bytes for titin x titin) against the dev before it (ws node 1, 16 cores, 8
   rounds per cell,
   every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127

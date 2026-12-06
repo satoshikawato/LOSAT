@@ -258,11 +258,17 @@ fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// on the standard input, against the frozen NCBI BLAST+ 2.17.0 row `row` of
 /// tests/blast_formatter/cases.tsv: its exit status, standard output and standard error. The rows
 /// run in tests/blast_formatter, so the archive's database `db` (and every byte that names it) is
-/// made absolute here.
+/// made absolute here (an archive of a `-subject` search names none: `db` is empty).
 fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
     let absolute = format!("{dir}{db}");
-    let swap = |bytes: Vec<u8>| swapped(&bytes, db.as_bytes(), absolute.as_bytes());
+    let swap = |bytes: Vec<u8>| {
+        if db.is_empty() {
+            bytes
+        } else {
+            swapped(&bytes, db.as_bytes(), absolute.as_bytes())
+        }
+    };
     let read = |path: String| std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let input = swap(read(format!("{dir}in/{archive}.asn")));
     let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
@@ -321,5 +327,21 @@ fn xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts
             format,
             &format!("of{format}_mix_bx_tn"),
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// XML2 and JSON hold the report of a `-subject` or iterative search until NCBI makes it
+/// (`flush_held_iters`; each held iteration owns its query's names, as the query's object is gone
+/// by then), while any other report is written at once on names borrowed from the object's query
+/// (`write_held`; the database rows of
+/// `xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts`): a held
+/// report gives NCBI's bytes too (rows `of15_ps`, `of16_ps`: psiblast iterations of one query;
+/// `of15_bp_subject`, `of16_bp_subject`: a `-subject` search).
+#[test]
+fn xml2_and_json_reports_held_for_later_iterations_give_ncbis_bytes() {
+    for format in ["15", "16"] {
+        assert_database_row("ps", "../db_search/paja", format, &format!("of{format}_ps"));
+        assert_database_row("bp_subject", "", format, &format!("of{format}_bp_subject"));
     }
 }

@@ -288,10 +288,12 @@ impl HitData {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct HeldIter<'n> {
-    seq_id: Option<ParsedSeqId>,
-    id: Vec<u8>,
-    title: Vec<u8>,
-    fasta_id: Vec<u8>,
+    /// The query's ids and title: owned by an iteration held for a later flush (`held_iters`),
+    /// borrowed from the object's query (`stale_queries`) by one written at once.
+    seq_id: Option<Cow<'n, ParsedSeqId>>,
+    id: Cow<'n, [u8]>,
+    title: Cow<'n, [u8]>,
+    fasta_id: Cow<'n, [u8]>,
     len: i32,
     stats: XmlStats,
     masks: Vec<QueryMask>,
@@ -970,7 +972,7 @@ impl Document {
                 if holds_back {
                     if !self.held_iters.is_empty()
                         && !same_opt_seq_id(
-                            self.held_iters[0].seq_id.as_ref(),
+                            self.held_iters[0].seq_id.as_deref(),
                             q_stale.seq_id.as_ref(),
                         )
                     {
@@ -995,10 +997,10 @@ impl Document {
                         &mut data,
                     )?;
                     self.held_iters.push(HeldIter {
-                        seq_id: q_stale.seq_id.clone(),
-                        id: q_stale.id.clone(),
-                        title: q_stale.title.clone(),
-                        fasta_id: q_stale.fasta_id.clone(),
+                        seq_id: q_stale.seq_id.clone().map(Cow::Owned),
+                        id: Cow::Owned(q_stale.id.clone()),
+                        title: Cow::Owned(q_stale.title.clone()),
+                        fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
                         len: q_stale.len,
                         stats: obj_stats,
                         masks: q_masks,
@@ -1021,10 +1023,10 @@ impl Document {
                     &mut data,
                 )?;
                 let iter = HeldIter {
-                    seq_id: q_stale.seq_id.clone(),
-                    id: q_stale.id.clone(),
-                    title: q_stale.title.clone(),
-                    fasta_id: q_stale.fasta_id.clone(),
+                    seq_id: q_stale.seq_id.as_ref().map(Cow::Borrowed),
+                    id: Cow::Borrowed(&q_stale.id),
+                    title: Cow::Borrowed(&q_stale.title),
+                    fasta_id: Cow::Borrowed(&q_stale.fasta_id),
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: q_masks,
@@ -1153,7 +1155,7 @@ impl Document {
             if holds_back {
                 let seq_id = self.stale_queries[q_idx].seq_id.clone();
                 if !self.held_iters.is_empty()
-                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_ref(), seq_id.as_ref())
+                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_deref(), seq_id.as_ref())
                 {
                     flush_held_iters(
                         &mut self.held_iters,
@@ -1167,10 +1169,10 @@ impl Document {
                 }
                 let q_stale = &self.stale_queries[q_idx];
                 self.held_iters.push(HeldIter {
-                    seq_id,
-                    id: q_stale.id.clone(),
-                    title: q_stale.title.clone(),
-                    fasta_id: q_stale.fasta_id.clone(),
+                    seq_id: seq_id.map(Cow::Owned),
+                    id: Cow::Owned(q_stale.id.clone()),
+                    title: Cow::Owned(q_stale.title.clone()),
+                    fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: Vec::new(),
@@ -1381,7 +1383,7 @@ fn flush_held_iters(
         return Ok(());
     }
     head.report_data()?;
-    let conflicted = query_scope.conflicted(iters[0].seq_id.as_ref());
+    let conflicted = query_scope.conflicted(iters[0].seq_id.as_deref());
     let run = head.xml_run();
     for (idx, iter) in iters.into_iter().enumerate() {
         let place = HeldPlace {

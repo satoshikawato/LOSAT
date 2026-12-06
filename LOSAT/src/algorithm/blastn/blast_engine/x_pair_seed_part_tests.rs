@@ -208,7 +208,7 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
 // takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
 // threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
 // a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
-// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,705.
+// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,704.
 #[test]
 fn the_merge_grows_its_list_as_vec_does() {
     let strips = 4;

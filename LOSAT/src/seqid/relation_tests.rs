@@ -813,6 +813,87 @@ fn a_pdb_id_without_a_chain_finds_no_bioseq_of_another_chain() {
     assert!(scope_finds(&id("pdb|1ABC|AB"), &id("pdb|1ABC|AB")));
 }
 
+/// `loaded_find` of the Bioseq of the FASTA ids `bioseq`, of a sequence whose definition lines
+/// also hold `others`, for the FASTA id `asked`.
+fn loaded(bioseq: &[&str], others: &[&str], asked: &str) -> LoadedFind {
+    let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|&text| id(text)).collect();
+    let others: Vec<ParsedSeqId> = others.iter().map(|&text| id(text)).collect();
+    loaded_find(&bioseq, || bioseq.iter().chain(&others), &id(asked))
+}
+
+// The Bioseq of a loaded sequence (the definition line that `GetBioseq` builds it from, here the
+// local form's) is found by its handle or a weak match that surely holds, and not by an id that
+// only compares equal (line RG-KB item 12i-c).
+#[test]
+fn a_loaded_bioseq_is_found_by_its_handle_or_a_sure_weak_match() {
+    use LoadedFind::{Found, NotFound};
+    // Its own handle, in any letter case of the accession.
+    assert_eq!(loaded(&["gb|AB000001.1|"], &[], "gb|ab000001.1|"), Found);
+    // An accession without a version finds every version of it, across the GenBank kinds.
+    assert_eq!(
+        loaded(&["lcl|AB1", "emb|KCW91010.1|"], &[], "gb|KCW91010|"),
+        Found
+    );
+    // A name alone finds an id of that name with an accession.
+    assert_eq!(loaded(&["gb|AAQ00001.1|NAMEQ"], &[], "gb||NAMEQ"), Found);
+    // A local form's line that holds no id the scope takes: `gi|888` of `lcl|888 ^A gi|888`,
+    // and a PDB id without a chain of another chain's line.
+    assert_eq!(loaded(&["lcl|888"], &["gi|888"], "gi|888"), NotFound);
+    assert_eq!(loaded(&["pdb|1ABC|AB"], &[], "pdb|1ABC|"), NotFound);
+    // A version does not find the id without one.
+    assert_eq!(loaded(&["gb|KCW91010|"], &[], "gb|KCW91010.1|"), NotFound);
+}
+
+// NCBI 2.17.0's scope finds a name alone (`gb||AB12`) for a `pir` or `prf` accession alone
+// (`eOnlyName`), but where that accession packs (`pir|AB12|`) the tree of the name skips that
+// match when it holds an unpacked accession of the same prefix (`gb|AB34|NAMEX`), any letter
+// case: the sequence's own lines hold their handles (`RegisterIds`), so one there decides
+// `NotFound`; else the rest of the run's handles decide, which LOSAT does not know (probes of
+// line RG-KB item 12i-c: `-db` `pir|AB12` alone finds `lcl|AB12|gb||AB12 ^A pir|AB12`, not where
+// `gb|AB34|NAMEX` or a `-parse_deflines` query `gb|AB56|NAMEQ` is in the run).
+#[test]
+fn a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides() {
+    use LoadedFind::{Found, NotFound, Unsure};
+    let line = ["lcl|AB12", "gb||AB12"];
+    assert_eq!(loaded(&line, &["pir|AB12|"], "pir|AB12|"), Unsure);
+    assert_eq!(loaded(&line, &["prf|AB12|"], "prf|AB12|"), Unsure);
+    for blocker in ["gb|AB34|NAMEX", "emb|AB34|NAMEX", "dbj|ab34|NAMEX"] {
+        assert_eq!(
+            loaded(&line, &["pir|AB12|", blocker], "pir|AB12|"),
+            NotFound,
+            "{blocker}"
+        );
+    }
+    // Accessions that pack (with a version too), another prefix or another tree do not block.
+    for other in [
+        "gb|AB34|",
+        "gb|AB34.1|",
+        "gb|AC34|NAMEX",
+        "pir|AB34|NAMEX",
+        "ref|AB34|NAMEX",
+    ] {
+        assert_eq!(
+            loaded(&line, &["pir|AB12|", other], "pir|AB12|"),
+            Unsure,
+            "{other}"
+        );
+    }
+    // A name alone in the `pir` tree is blocked by that tree's accessions.
+    assert_eq!(
+        loaded(&["lcl|AB12", "pir||AB12"], &["pir|AB34|NAMEX"], "pir|AB12|"),
+        NotFound
+    );
+    // Another id of the line that the scope surely takes decides first.
+    assert_eq!(loaded(&["pir|AB12|", "gb||AB12"], &[], "pir|AB12|"), Found);
+    // An accession that does not pack never skips the match; a GenBank accession alone never
+    // takes a name alone.
+    assert_eq!(
+        loaded(&["lcl|PIRW1", "gb||PIRW1"], &[], "pir|PIRW1|"),
+        Found
+    );
+    assert_eq!(loaded(&["gb||AB12"], &[], "gb|AB12|"), NotFound);
+}
+
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
 // a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
 #[test]

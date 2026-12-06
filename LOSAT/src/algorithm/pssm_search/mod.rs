@@ -188,6 +188,11 @@ pub struct PsiSearch {
 #[derive(Debug, Clone)]
 pub(crate) struct PssmQueryRequest {
     pub(crate) pssm: std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>,
+    /// NCBI's ASN.1 text stream throws in the PSSM (`report::serial::pssm::WrittenPssm::thrown`:
+    /// an element stated as `NULL`, a delay buffer of another format whose read fails): NCBI's
+    /// run ends with that exception where `SaveSearchStrategy` writes the request, before the
+    /// search (`PsiSearch::searches`; the writer: `strategy::StrategyExport::write_with`).
+    pub(crate) throws: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:279-304
@@ -413,10 +418,15 @@ impl PsiSearch {
         self.annot.abort.is_none()
     }
 
-    /// Whether the run searches the PSSM: its query joins the scope (`joins_scope`) and NCBI does
-    /// not stop before the search (`stop_before_search`, `strategy` and `database` as there).
+    /// Whether the run searches the PSSM: its query joins the scope (`joins_scope`), NCBI does
+    /// not stop before the search (`stop_before_search`, `strategy` and `database` as there), and
+    /// NCBI's stream does not throw in the search strategy's request (`PssmQueryRequest::throws`),
+    /// whose exception ends NCBI's run before the search, so that LOSAT's limits of the search
+    /// and of its reports do not apply to it.
     pub(crate) fn searches(&self, strategy: bool, database: bool) -> bool {
-        self.joins_scope() && self.stop_before_search(strategy, database).is_none()
+        self.joins_scope()
+            && self.stop_before_search(strategy, database).is_none()
+            && !self.request.as_ref().is_some_and(|request| request.throws)
     }
 
     /// The query that NCBI's scope holds for the PSSM of `-in_pssm`: the PSSM's Bioseq, which

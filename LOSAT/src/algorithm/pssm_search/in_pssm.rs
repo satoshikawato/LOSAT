@@ -1068,6 +1068,8 @@ pub(crate) fn psi_search_and_object_of(
         && validation_error.is_none())
     .then(|| PssmQueryRequest {
         pssm: std::sync::Arc::new(pssm.clone()),
+        throws: crate::report::serial::pssm::asn_text_written(&pssm, None)
+            .is_ok_and(|written| written.thrown.is_some()),
     });
     // NCBI reference (598d8ae6): c++/src/serial/delaybuf.cpp:63-84
     // That ASN.1 text write reads each delay buffer of another format (`CDelayBuffer::Update`):

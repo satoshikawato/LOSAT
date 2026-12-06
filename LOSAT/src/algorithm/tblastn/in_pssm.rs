@@ -131,12 +131,11 @@ pub(super) fn check_limits(
     // NCBI stops before the search (`PsiSearch::stop_before_search`: the search strategy's "Remote
     // PSI-BL2SEQ" with `-subject`, NCBI's check of the PSSM, the PSSM engine's scores) writes the
     // prolog of its format and NCBI's error, with outfmt 11 the error archive (NCBI 2.17.0, line
-    // RG F1b-2 fix 1: `t.sub.f*`, `t.scaled.db.f11`, `t.ratios45.f11`; review 4 R5-6): these
-    // refusals of the search's reports do not apply to it.
-    let searched = !index_stops
-        && psi
-            .stop_before_search(args.strategy.is_some(), args.db.is_some())
-            .is_none();
+    // RG F1b-2 fix 1: `t.sub.f*`, `t.scaled.db.f11`, `t.ratios45.f11`; review 4 R5-6), and so does
+    // a run whose search strategy's request NCBI's stream throws in (`PssmQueryRequest::throws`;
+    // line WQA item D48 probe row t.full11): these refusals of the search's reports do not apply
+    // to it (`PsiSearch::searches`).
+    let searched = psi.searches(args.strategy.is_some(), args.db.is_some());
     // The query-anchored formats 1 to 4 are outfmt 0's report with another alignment section
     // (line RG T3b: NCBI 2.17.0's `-in_pssm` sections, probes `tn.t3b.pssm.*`, are those of the
     // PSSM's query).

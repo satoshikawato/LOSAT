@@ -140,6 +140,102 @@ impl BufferPiece {
     }
 }
 
+/// What NCBI's `Close` writes again of an object whose write failed (`ostream::ObjectPieces`),
+/// taken from its pieces and its bytes as they come, in order (`piece`, then `Write` of the bytes
+/// up to the end of the pieces given): the bytes of the first piece for which `fails` holds and
+/// those that its write left in the buffer (`BufferPiece::leave`), or every byte of the object
+/// (`whole`). It keeps no other byte and no piece, so that a second encoding of an object of any
+/// size passes through it with little memory.
+pub struct FailedWindow<'f> {
+    /// Given each piece's size, in order, until it holds; `None` for `whole`.
+    fails: Option<&'f mut dyn FnMut(usize) -> bool>,
+    /// The bytes of the object before the next piece.
+    next: u64,
+    /// The bytes kept, from the object's start: `(from, to, end)`, `end` the end of the piece that
+    /// failed.
+    kept: Option<(u64, u64, u64)>,
+    /// The object's bytes written so far.
+    written: u64,
+    bytes: Vec<u8>,
+}
+
+impl<'f> FailedWindow<'f> {
+    /// The window of the first piece for which `fails` holds.
+    pub fn new(fails: &'f mut dyn FnMut(usize) -> bool) -> Self {
+        Self {
+            fails: Some(fails),
+            next: 0,
+            kept: None,
+            written: 0,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The window of every byte of the object.
+    pub fn whole() -> Self {
+        Self {
+            fails: None,
+            next: 0,
+            kept: Some((0, u64::MAX, 0)),
+            written: 0,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The object's next piece, before its bytes.
+    pub fn piece(&mut self, piece: &BufferPiece) {
+        if self.kept.is_some() {
+            return;
+        }
+        let from = self.next;
+        self.next += piece.size as u64;
+        if self.fails.as_mut().is_some_and(|fails| fails(piece.size)) {
+            self.kept = Some((from, self.next + piece.leave as u64, self.next));
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// The object ends at `at` (where NCBI's JSON stream threw at a NaN or an infinity: its bytes
+    /// are those before the value): a piece that ends after it was not written, and no byte after
+    /// it is kept.
+    pub fn cut(&mut self, at: u64) {
+        match self.kept {
+            Some((_, _, end)) if end > at => {
+                self.kept = None;
+                self.bytes.clear();
+            }
+            Some((from, to, end)) => {
+                self.kept = Some((from, to.min(at), end));
+                self.bytes.truncate(to.min(at).saturating_sub(from) as usize);
+            }
+            None => {}
+        }
+    }
+
+    /// The bytes kept, or `None` where `fails` held for no piece.
+    pub fn into_bytes(self) -> Option<Vec<u8>> {
+        self.kept.map(|_| self.bytes)
+    }
+}
+
+impl std::io::Write for FailedWindow<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let start = self.written;
+        self.written += buf.len() as u64;
+        if let Some((from, to, _)) = self.kept {
+            let first = from.max(start).min(self.written);
+            let last = to.min(self.written).max(first);
+            self.bytes
+                .extend_from_slice(&buf[(first - start) as usize..(last - start) as usize]);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// NCBI's buffer of one document (each document has a stream of its own,
 /// `serialobject.cpp` `WriteObject`).
 #[derive(Clone, Debug)]

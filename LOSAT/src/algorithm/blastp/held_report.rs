@@ -394,19 +394,22 @@ impl MadeRecord {
         alignment_fasta: Vec<u8>,
     ) -> Result<Self, String> {
         let Some(query) = query else {
-            return Err("has a Seq-align id that the scope of the query whose report arrives \
+            return Err(
+                "has a Seq-align id that the scope of the query whose report arrives \
                         where NCBI BLAST+ makes the held XML2 or JSON report (outfmt 13 to 16) \
                         finds as several queries of its batch: NCBI BLAST+ 2.17.0 then writes \
                         the record of one of them or stops, which LOSAT does not tell apart"
-                .to_string());
+                    .to_string(),
+            );
         };
-        let names = SubjectNames::of_found_query(query, true, alignment_fasta).map_err(|refusal| {
-            format!(
-                "is found as a query whose title has {} where NCBI BLAST+ makes the held XML2 \
+        let names =
+            SubjectNames::of_found_query(query, true, alignment_fasta).map_err(|refusal| {
+                format!(
+                    "is found as a query whose title has {} where NCBI BLAST+ makes the held XML2 \
                  or JSON report (outfmt 13 to 16)",
-                refusal.describe()
-            )
-        })?;
+                    refusal.describe()
+                )
+            })?;
         Ok(MadeRecord {
             place,
             record: HeldRecord::Found,

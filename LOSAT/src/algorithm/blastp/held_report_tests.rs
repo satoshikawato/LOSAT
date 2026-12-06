@@ -550,6 +550,10 @@ fn holder_names() -> SubjectNames {
 struct TestHolders;
 
 impl MadeHolders for TestHolders {
+    fn found(&self, _: HeldKey) -> bool {
+        false
+    }
+
     fn form(
         &self,
         _: &HeldSearch,

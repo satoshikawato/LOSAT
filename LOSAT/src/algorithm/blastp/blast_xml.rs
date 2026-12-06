@@ -703,7 +703,7 @@ impl MadeRecords<'_> {
                 Ok(HeldSearchHit {
                     subject: parsed.get(s_idx).cloned().flatten(),
                     ordinal: ordinals[s_idx],
-                    record: self.record(hit, None)?,
+                    record: self.record(hit, None, None)?,
                     text: match names {
                         HitNames::Names(names) => text(names, &XmlHit::of(names, len))?,
                         HitNames::Unread => None,

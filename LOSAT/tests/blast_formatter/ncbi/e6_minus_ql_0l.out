@@ -1,0 +1,75 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/e6rc.fa
+           4 sequences; 1,400 total letters
+
+
+
+Query= AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000099.1 s1 reverse complement                                      518     4e-151
+
+
+>AB000099.1 s1 reverse complement
+Length=400
+
+ Score = 518 bits (280),  Expect = 4e-151
+ Identities = 280/280 (100%), Gaps = 0/280 (0%)
+ Strand=Plus/Minus
+
+Query  21   AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAA  70
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  380  AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAA  331
+
+Query  71   AGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  330  AGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGA  281
+
+Query  121  GCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGT  170
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  280  GCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGT  231
+
+Query  171  TATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  230  TATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  181
+
+Query  221  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCA  270
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  180  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCA  131
+
+Query  271  CCCAATTGGCGTTGTTCACTCCCTAAACGC  300
+            ||||||||||||||||||||||||||||||
+Sbjct  130  CCCAATTGGCGTTGTTCACTCCCTAAACGC  101
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 362336
+
+
+  Database: in/e6rc.fa
+    Posted date:  Nov 30, 2026  8:40 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

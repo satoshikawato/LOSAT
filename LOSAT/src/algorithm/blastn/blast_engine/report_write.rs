@@ -191,6 +191,7 @@ pub(super) fn refuse_anchored_reports(
                         group,
                         (report.database_parsed, None),
                         is_query,
+                        |_| crate::report::query_anchored::SeqKey::Query,
                     )
                 },
             )?;

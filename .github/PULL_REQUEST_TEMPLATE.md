@@ -36,6 +36,11 @@ If it does, the NCBI C/C++ reference (file path and line numbers) and the fixtur
 - [ ] `changelog.d/<branch name, with / written as ->.md` is added and `python3 scripts/changelog_fragments.py check` passes.
 - [ ] No fragment, because: <!-- reason -->
 
+## Decision records
+
+- [ ] New Product Decision entries and new rows of `docs/decisions/` are in `<record>.d/<this pull request's number>.md` (`docs/product_decisions/README.md`, `docs/decisions/README.md`) and `python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <this pull request's number>` passes (without `--base` it checks only the fragments' names and form).
+- [ ] No new decision entry or row.
+
 ## Owner-delegated decisions
 
 <!-- Decisions made without asking the repository owner, under the owner's standing instruction (give its date). Write "None" if there are none. -->

@@ -1,5 +1,7 @@
 # Approvals of the conditional switches added after the stop rule
 
+New rows go into `SWITCH_APPROVALS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none, and its counts cover its own rows.
+
 The stop rule for conditional switches ([`AGENTS.md`](../../AGENTS.md), "Speed-up switches", Owner,
 2026-10-27) lets a rule-limited path land "only as a deadline fallback that its body names as such
 and the Owner approves". Twenty switches entered `STRICT_SET` after the rule reached `dev` with PR

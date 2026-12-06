@@ -504,6 +504,42 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
     });
 }
 
+// No NCBI counterpart (placement only): the full table of 4-letter words (BLASTX, BLASTP's
+// `x_build_full_wide_on`, TBLASTN, TBLASTX's reference frame loop), built in 1 and 4 parts and on
+// the pool, on pools of 1, 4 and 8 threads, has its backbone (above `X_GROUP_MAPPED_FROM`) at the
+// capacity that glibc maps whatever its size (`x_build_full_wide_with`, `mapped`), so that its
+// free leaves glibc's mmap threshold as it is; it is the reference builder's table.
+#[test]
+fn the_full_table_s_backbone_is_mapped_whatever_its_size() {
+    let mut seed = 0x3b17_5eed_0000_000du64;
+    let query = vec![frames(&mut seed, 6, 120)];
+    let matrix = ScoringMatrix::Blosum62;
+    let params = crate::stats::lookup_protein_params_ungapped(matrix);
+    let (full, _) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
+        &query, 11, &params, true, matrix, 4,
+    );
+    let prepared = XPairLutQuery::x_prepare_for(&query, 11, true, matrix, 4)
+        .expect("the joint builder covers 4 letters")
+        .prepared;
+    let q = XPairLutQuery::x_from_prepared(prepared, 11, matrix, 4);
+    on_pools(|pool| {
+        for (at, table) in [
+            ("1 part", pool.install(|| q.x_build_full_wide(1))),
+            ("4 parts", pool.install(|| q.x_build_full_wide(4))),
+            ("on the pool", q.x_build_full_wide_on(pool)),
+        ] {
+            x_assert_same_table_as(&format!("{at}:"), &table, &full);
+            let bytes = table.backbone.capacity() * std::mem::size_of::<BackboneCell>();
+            if X_MAPPED_ALLOCATOR {
+                assert!(
+                    bytes >= X_MAPPED_BYTES,
+                    "{at}: a backbone of {bytes} bytes of capacity"
+                );
+            }
+        }
+    });
+}
+
 // No NCBI counterpart: the word lengths each builder takes.
 #[test]
 fn the_builders_cover_words_of_two_to_four_letters() {
@@ -520,17 +556,18 @@ fn x_test_idle() -> usize {
     1 << 30
 }
 
-/// No NCBI counterpart: every buffer the pools of `pools` lent a build went back to its pool or
-/// was forgotten (`XPool::x_disown`, a `targets` buffer that moved as it grew).
-fn assert_none_lent(at: &str, pools: XWideBuffers<'_>) {
+/// No NCBI counterpart: every buffer the pool of `pools` lent a build went back to it or was
+/// forgotten (`XPool::x_disown`, a `targets` buffer that moved as it grew), and the build freed
+/// every idle buffer of the pool when its lists were made.
+fn assert_none_lent_none_idle(at: &str, pools: XWideBuffers<'_>) {
     assert_eq!(
-        (
-            pools.targets.x_lent_count(),
-            pools.counts.x_lent_count(),
-            pools.cells.x_lent_count()
-        ),
-        (0, 0, 0),
-        "{at}: buffers lent (targets, counts, cells) and neither given back nor forgotten"
+        pools.targets.x_lent_count(),
+        0,
+        "{at}: buffers lent and neither given back nor forgotten"
+    );
+    assert!(
+        pools.targets.x_idle().is_empty(),
+        "{at}: idle buffers left in the pool after the build"
     );
 }
 
@@ -547,22 +584,19 @@ fn assert_same_tables(at: &str, built: &[XPairLutGroup], reference: &[XPairLutGr
     }
 }
 
-// No NCBI counterpart: LOSAT_X_WIDEPOOL (placement only). The tables built in buffers of pools
+// No NCBI counterpart: LOSAT_X_WIDEPOOL (placement only). The tables built in buffers of a pool
 // (the test's own, so that the builds of other tests do not take them) equal those built in
 // `Vec`s of their own (`=0`), every field: words of 3 and 4 letters, one table of all the
 // locations and a table per context (masked contexts give empty ones), queries with SEG-like
 // masks, of three queries, masked from end to end and without any word, the build in 1, 4 and 16
-// parts on pools of 1, 4 and 8 threads, stripes of 32 cells and of the built-in size. Every pooled
-// build after the first takes buffers that an earlier build, of another query, wrote.
+// parts on pools of 1, 4 and 8 threads, stripes of 32 cells and of the built-in size. A range
+// takes the lists' buffer an earlier range of its build wrote, and each build leaves the pool
+// empty.
 #[test]
 fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
     static TARGETS: XPool<u32> = XPool::new(x_test_idle);
-    static COUNTS: XPool<u32> = XPool::new(x_test_idle);
-    static CELLS: XPool<u16> = XPool::new(x_test_idle);
     let pools = XWideBuffers {
         targets: &TARGETS,
-        counts: &COUNTS,
-        cells: &CELLS,
         room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
     };
     let mut seed = 0x3b17_5eed_0000_000au64;
@@ -621,7 +655,7 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
                                 tables.len()
                             );
                             assert_same_tables(&at, &pooled, &own);
-                            assert_none_lent(&at, pools);
+                            assert_none_lent_none_idle(&at, pools);
                         }
                     }
                 }
@@ -633,23 +667,19 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
 
 // No NCBI counterpart: LOSAT_X_WIDEPOOL. A range whose lists pass the room of the buffer its pool
 // lent it (the pool forgets the buffer, which then grows as a `Vec` does) gives the table of
-// `Vec`s of their own, also when the grown buffer is lent again: every 3-letter word a
-// neighbour of every query word (threshold INT_MIN: 28^3 cells a source), its sources in 4 ranges
-// on one thread, a room of `X_MAPPED_FROM` bytes, and in the pool a buffer of that room whose
-// every element was written.
+// `Vec`s of their own, also when the grown buffer is lent again to the next range: every
+// 3-letter word a neighbour of every query word (threshold INT_MIN: 28^3 cells a source), its
+// sources in 4 ranges on one thread, a room of `X_MAPPED_FROM` bytes, and in the pool before the
+// first build a buffer of that room whose every element was written.
 #[test]
 fn a_range_past_its_lent_room_gives_the_same_table() {
     static TARGETS: XPool<u32> = XPool::new(x_test_idle);
-    static COUNTS: XPool<u32> = XPool::new(x_test_idle);
-    static CELLS: XPool<u16> = XPool::new(x_test_idle);
     let room = X_MAPPED_FROM / std::mem::size_of::<u32>();
     let mut written = vec![u32::MAX; room];
     assert_eq!(written.capacity(), room);
     TARGETS.give(&mut written);
     let pools = XWideBuffers {
         targets: &TARGETS,
-        counts: &COUNTS,
-        cells: &CELLS,
         room,
     };
     let mut seed = 0x3b17_5eed_0000_000bu64;
@@ -672,28 +702,27 @@ fn a_range_past_its_lent_room_gives_the_same_table() {
     for round in 0..2 {
         let at = format!("round {round}");
         assert_same_tables(&at, &build(Some(pools)), &own);
-        assert_none_lent(&at, pools);
+        assert_none_lent_none_idle(&at, pools);
     }
 }
 
-// No NCBI counterpart: LOSAT_X_WIDEPOOL's pools (64-bit Linux with glibc; elsewhere they keep
-// nothing). A build on one thread (4 ranges, one after another) leaves in the pools one `targets`
-// buffer (each range takes the one the range before gave back), made with the room glibc maps
-// whatever its size, the counts' buffer and the 4 ranges' cells, each made with the least
-// capacity its pool keeps for its length (`x_pooled_capacity`); the next build, of the same table,
-// takes them all again (the same buffers, none more, each touching as many bytes as before) and
-// its table is the first one. Every buffer lent went back.
+// No NCBI counterpart: LOSAT_X_WIDEPOOL's pool (64-bit Linux with glibc; elsewhere it keeps
+// nothing). A build on one thread (4 ranges, one after another, each taking the `targets` buffer
+// the range before gave back) frees the pool's idle buffers when its lists are made: the buffer
+// the pool held before it (made with the room glibc maps whatever its size, as a range makes one)
+// and those its ranges gave back. No buffer is lent after it, the next build, of the same table,
+// finds the pool empty, and both give the table of `Vec`s of their own.
 #[test]
-fn the_pools_lend_a_build_s_buffers_to_the_next() {
+fn a_build_leaves_no_buffer_to_the_next() {
     static TARGETS: XPool<u32> = XPool::new(x_test_idle);
-    static COUNTS: XPool<u32> = XPool::new(x_test_idle);
-    static CELLS: XPool<u16> = XPool::new(x_test_idle);
+    let room = x_unthresholded_capacity(0, std::mem::size_of::<u32>());
     let pools = XWideBuffers {
         targets: &TARGETS,
-        counts: &COUNTS,
-        cells: &CELLS,
-        room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
+        room,
     };
+    let mut idle: Vec<u32> = Vec::with_capacity(room);
+    TARGETS.give(&mut idle);
+    assert_eq!(TARGETS.x_idle().len(), usize::from(X_MAPPED_ALLOCATOR));
     let mut seed = 0x3b17_5eed_0000_000cu64;
     let query = vec![frames(&mut seed, 6, 120)];
     let q = XPairLutQuery::x_prepare_for(&query, 11, true, ScoringMatrix::Blosum62, 4)
@@ -706,34 +735,10 @@ fn the_pools_lend_a_build_s_buffers_to_the_next() {
         })
     };
     let own = build(None);
-    let first = build(Some(pools));
-    assert_same_tables("first build", &first, &own);
-    assert_none_lent("first build", pools);
-    let kept = (TARGETS.x_idle(), COUNTS.x_idle(), CELLS.x_idle());
-    if X_MAPPED_ALLOCATOR {
-        assert_eq!((kept.0.len(), kept.1.len(), kept.2.len()), (1, 1, 4));
-        for &(_, capacity, _) in &kept.0 {
-            assert!(capacity * std::mem::size_of::<u32>() >= X_MAPPED_BYTES);
-        }
-        // A new buffer of counts or cells holds its length on creation, and touches it once.
-        for &(_, capacity, touched) in &kept.1 {
-            let size = std::mem::size_of::<u32>();
-            assert_eq!(capacity, x_pooled_capacity(touched / size, size));
-        }
-        for &(_, capacity, touched) in &kept.2 {
-            let size = std::mem::size_of::<u16>();
-            assert_eq!(capacity, x_pooled_capacity(touched / size, size));
-        }
-        assert!(kept.2.iter().all(|&(addr, ..)| CELLS.contains_idle(addr)));
-    } else {
-        assert_eq!((kept.0.len(), kept.1.len(), kept.2.len()), (0, 0, 0));
+    assert_eq!(x_wide_threads(XWideOn::Here(1)), 1);
+    for at in ["first build", "second build"] {
+        assert_same_tables(at, &build(Some(pools)), &own);
+        // The pool lent nothing and holds no idle buffer.
+        assert_none_lent_none_idle(at, pools);
     }
-    let second = build(Some(pools));
-    assert_same_tables("second build", &second, &own);
-    assert_none_lent("second build", pools);
-    assert_eq!(
-        (TARGETS.x_idle(), COUNTS.x_idle(), CELLS.x_idle()),
-        kept,
-        "the second build takes the first one's buffers, and no other"
-    );
 }

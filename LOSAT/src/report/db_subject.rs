@@ -102,8 +102,9 @@ pub struct ParsedSubject {
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
     /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
-    /// of one Bioseq: `None` elsewhere.
-    hit: Option<u32>,
+    /// of one Bioseq, as the hit's index plus 1: `None` elsewhere. A `NonZeroU32` so that the
+    /// field fits the struct's padding (the size of a subject without it).
+    hit: Option<std::num::NonZeroU32>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4875,7 +4876,7 @@ impl ParsedSubject {
     /// [`joins_in_hit`] of two such subjects is whether their hits are one.
     pub fn in_hit(&self, hit: u32) -> Self {
         Self {
-            hit: Some(hit),
+            hit: Some(std::num::NonZeroU32::MIN.saturating_add(hit)),
             ..self.clone()
         }
     }

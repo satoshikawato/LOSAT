@@ -946,9 +946,10 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
         assert!(
             refusal.starts_with(&format!(
                 "the query {text} has the Seq-id of the database sequence {other}, which holds \
-                 the id or one that differs from it in letter case alone, in a run of 2 query \
-                 batches (NCBI BLAST+ can take that sequence for the id once another batch's \
-                 search has found it)"
+                 the id or one that the search takes as the same id, such as one that differs \
+                 from it in letter case alone or the same accession under GenBank, EMBL or DDBJ, \
+                 in a run of 2 query batches (NCBI BLAST+ can take that sequence for the id once \
+                 another batch's search has found it)"
             )),
             "{refusal}"
         );
@@ -1002,8 +1003,8 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
     assert_eq!(row(b"", 0), "");
 }
 
-/// A run's dropped queries by local id (`DroppedQueries`): none before they are set, and the
-/// first set stays, with its `one_batch`.
+/// A run's dropped queries by their number among the run's searched queries (`DroppedQueries`):
+/// none before they are set, and the first set stays, with its `one_batch`.
 #[test]
 fn a_runs_dropped_finds_are_set_once() {
     let query = |title: &[u8]| {
@@ -1018,16 +1019,107 @@ fn a_runs_dropped_finds_are_set_once() {
         )
     };
     let finds = DroppedQueries::default();
-    assert!(finds.find("Query_1").is_none());
+    assert!(finds.find(0).is_none());
     assert!(!finds.one_batch());
-    finds.set(vec![("Query_1".to_owned(), query(b"first"))], true);
-    finds.set(vec![("Query_2".to_owned(), query(b"second"))], false);
+    finds.set(vec![(0, query(b"first"))], true);
+    finds.set(vec![(1, query(b"second"))], false);
     assert_eq!(
-        finds.find("Query_1").map(|find| &find.title[..]),
+        finds.find(0).map(|find| &find.title[..]),
         Some(&b"first"[..])
     );
-    assert!(finds.find("Query_2").is_none());
+    assert!(finds.find(1).is_none());
     assert!(finds.one_batch());
+}
+
+// Review 38 of line RG item X7-2c, B1 (cells `R38b_work/cells/p1_ps_gb_f15` and others): two
+// queries whose ids `-parse_deflines` reads share their local id (`gb|AB000001.1|` and
+// `lcl|AB000001.1`, both `AB000001.1`), and each keeps its own dropped query and find, in either
+// order, as do two queries of generated ids: `DroppedQueries` keys each by its number among the
+// run's searched queries, whatever its ids.
+#[test]
+fn queries_that_share_a_local_id_keep_their_own_dropped_query() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
+    let generated = |fasta: &[u8]| {
+        let config = ReaderConfig::query("BLASTP", true, false);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // The query's Seq-loc id, as the run checks it (`blast_engine::held_query_id`).
+    let own = |record: &FastaRecord| match record.seq_loc_believed() {
+        Some(ids) => ids.best.clone(),
+        None => crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
+            record.local_id.as_bytes().to_vec(),
+        )),
+    };
+    let gb_first = b">gb|AB000001.1| one\nMKLV\n>lcl|AB000001.1 two\nMKLVW\n";
+    let lcl_first = b">lcl|AB000001.1 one\nMKLV\n>gb|AB000001.1| two\nMKLVW\n";
+    for (records, shared) in [
+        (parsed_queries(gb_first), true),
+        (parsed_queries(lcl_first), true),
+        (generated(gb_first), false),
+    ] {
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].local_id == records[1].local_id, shared);
+        assert_ne!(own(&records[0]), own(&records[1]));
+        let finds = DroppedQueries::default();
+        // In the reverse order of the run's checks: `set` orders them.
+        let entries = records.iter().enumerate().rev().map(|(query, record)| {
+            let find = DroppedFind {
+                id: Vec::new(),
+                title: record.title.clone(),
+                letters: record.seq().to_vec(),
+            };
+            (
+                query,
+                DroppedQuery::new(&own(record), Some(find), Some(None)),
+            )
+        });
+        finds.set(entries.collect(), true);
+        for (query, record) in records.iter().enumerate() {
+            let dropped = finds.of(query).expect("the query's own entry");
+            assert_eq!(dropped.id, own(record));
+            let find = finds.find(query).expect("the query's own find");
+            assert_eq!(find.title, record.title);
+            assert_eq!(find.letters, record.seq());
+        }
+        assert!(finds.of(records.len()).is_none());
+    }
+}
+
+// Review 38 of line RG item X7-2c, A2 (cell `R38a_work/cells/emb.dl.f15`: the holder
+// `emb|AB000001.1|` of the query `gb|AB000001.1|`): the four refusals of a sequence that the
+// scope can take for a dropped query's id say what it holds in one set of words (`HOLDS_THE_ID`),
+// true of every id of the handle that `ScopeDatabase::handle_holder` tests.
+#[test]
+fn the_refusals_of_a_holder_say_it_holds_an_id_that_the_search_takes_as_the_same() {
+    let shared = open_protein_db("ids/pshare_v5");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: None,
+        indexed: None,
+        other_database: None,
+    };
+    for unsure in [
+        Unsure::OtherBatch(1),
+        Unsure::Loaded(1),
+        Unsure::DomainLoaded(1),
+        Unsure::DomainReports(1),
+    ] {
+        let refusal = database
+            .unsure_refusal("gb|AB000001.1|", unsure, 2, "deltablast")
+            .to_string();
+        assert!(
+            refusal.starts_with(
+                "the query gb|AB000001.1| has the Seq-id of the database sequence 1, which holds \
+                 the id or one that the search takes as the same id, such as one that differs \
+                 from it in letter case alone or the same accession under GenBank, EMBL or DDBJ"
+            ),
+            "{refusal}"
+        );
+        assert_eq!(refusal.matches(HOLDS_THE_ID).count(), 1, "{refusal}");
+        assert_eq!(refusal.matches("letter case").count(), 1, "{refusal}");
+    }
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).
@@ -3343,7 +3435,9 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
 #[test]
 fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batches() {
     let refusal_words = [
-        ", which holds the id or one that differs from it in letter case alone",
+        ", which holds the id or one that the search takes as the same id, such as one that \
+         differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ, \
+         in a run of",
         "query batches",
     ];
     let shared = open_protein_db("ids/pshare_v5");
@@ -3600,9 +3694,10 @@ fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
     assert_eq!(
         refusal,
         "the query lcl|555 has the Seq-id of the database sequence 1, which holds the id or one \
-         that differs from it in letter case alone and which the query's batch loads for its \
-         reports (NCBI BLAST+'s data loader gives a sequence that it has loaded for each id that \
-         it holds, before its lookup): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to \
+         that the search takes as the same id, such as one that differs from it in letter case \
+         alone or the same accession under GenBank, EMBL or DDBJ, and which the query's batch \
+         loads for its reports (NCBI BLAST+'s data loader gives a sequence that it has loaded \
+         for each id that it holds, before its lookup): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to \
          16) of psiblast's and deltablast's FASTA queries against a database after it drops the \
          query from its scope, and can show that database sequence for the query; this is not \
          supported by LOSAT's psiblast"
@@ -3666,8 +3761,9 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
     assert_eq!(
         refusal,
         "the query lcl|555 has the Seq-id of the domain database (-rpsdb) sequence 1, which holds \
-         the id or one that differs from it in letter case alone (NCBI BLAST+'s scope asks the \
-         domain database's data loader first, which gives a sequence that the run's domain \
+         the id or one that the search takes as the same id, such as one that differs from it in \
+         letter case alone or the same accession under GenBank, EMBL or DDBJ (NCBI BLAST+'s \
+         scope asks the domain database's data loader first, which gives a sequence that the run's domain \
          reports have loaded for each id that it holds, before its lookup): NCBI BLAST+ makes \
          the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA \
          queries against a database after it drops the query from its scope, and can show that \
@@ -3710,8 +3806,9 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
         .unwrap_err()
         .to_string(),
         "the query lcl|555 has the Seq-id of the database sequence 1, which holds the id or one \
-         that differs from it in letter case alone (NCBI BLAST+'s data loader gives a sequence \
-         that it has loaded for each id that it holds, before its lookup, and the run's domain \
+         that the search takes as the same id, such as one that differs from it in letter case \
+         alone or the same accession under GenBank, EMBL or DDBJ (NCBI BLAST+'s data loader \
+         gives a sequence that it has loaded for each id that it holds, before its lookup, and the run's domain \
          reports load one for each of their Seq-align ids that the domain database's data \
          loader does not give): NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) \
          of psiblast's and deltablast's FASTA queries against a database after it drops the \

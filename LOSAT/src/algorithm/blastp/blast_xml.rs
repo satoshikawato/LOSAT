@@ -87,8 +87,12 @@ pub(crate) struct BlastpXml<'a> {
     pub results: Option<&'a [XmlResult]>,
     /// What NCBI's scope gives the run's queries that it dropped
     /// (`ResolvedBlastpArgs::dropped_queries`), read where the document drops the queries
-    /// (`StructuredXml::drops_queries`).
+    /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
+    /// (`searched_base` plus the call's query, or `XmlShow::before`).
     pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
+    /// The number among the run's searched queries of the call's first query
+    /// (`BlastpRanges::searched_base`).
+    pub searched_base: usize,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
@@ -206,15 +210,14 @@ fn write_documents<W: StructuredXml>(
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
     // title generated (`StructuredXml::drops_queries`), or as the database sequence that the
-    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show.
-    let found_of = |record: &crate::blastinput::fasta_reader::FastaRecord| {
-        drops
-            .then(|| xml.dropped_queries.find(&record.local_id))
-            .flatten()
-    };
-    let dropped_text = |record, warnings: &[String], has_hits| {
+    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show; the run's
+    // searched query `searched` (`DroppedQueries`) of the call's query `query` is
+    // `searched_of(query)`.
+    let searched_of = |query: usize| xml.searched_base + query;
+    let found_of = |searched: usize| drops.then(|| xml.dropped_queries.find(searched)).flatten();
+    let dropped_text = |searched, record, warnings: &[String], has_hits| {
         let mut text = names::dropped_query_text(record, warnings, has_hits);
-        if let Some(found) = found_of(record) {
+        if let Some(found) = found_of(searched) {
             text.title.clone_from(&found.title);
             text.id = Some(found.id.clone());
         }
@@ -224,7 +227,14 @@ fn write_documents<W: StructuredXml>(
         xml.queries.records[..reports]
             .iter()
             .enumerate()
-            .map(|(q_idx, record)| dropped_text(record, &xml.messages[q_idx], has_hits(q_idx)))
+            .map(|(q_idx, record)| {
+                dropped_text(
+                    searched_of(query_of(q_idx)),
+                    record,
+                    &xml.messages[q_idx],
+                    has_hits(q_idx),
+                )
+            })
             .collect()
     } else {
         names::query_texts_with_warning_title(
@@ -273,7 +283,7 @@ fn write_documents<W: StructuredXml>(
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
         let text = if drops {
-            dropped_text(record, &[], true)
+            dropped_text(before, record, &[], true)
         } else {
             names::query_text(
                 program,
@@ -396,13 +406,13 @@ fn write_documents<W: StructuredXml>(
                 )
             }
         };
-        let found = found_of(&xml.queries.records[q_idx]);
+        let found = found_of(searched_of(query_of(q_idx)));
         // The query's record as the run checked it where NCBI's formatter dropped it
         // (`DroppedReport::hit` of each `Hit`); the call's prefetch asked with the whole scope
         // of the report (`blast_engine::refuse_dropped_hits`).
         let dropped = crate::report::query_bioseq::DroppedReport {
             query: drops
-                .then(|| xml.dropped_queries.of(&xml.queries.records[q_idx].local_id))
+                .then(|| xml.dropped_queries.of(searched_of(query_of(q_idx))))
                 .flatten(),
             ..Default::default()
         };

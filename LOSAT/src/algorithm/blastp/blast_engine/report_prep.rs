@@ -1682,7 +1682,7 @@ pub(super) fn prefetch_reported_subjects(
     // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1).
     let dropped_loads = dropped_loads(
         (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
-        &query_records[..query_records.len().min(hit_lists.len())],
+        ranges.searched_base..ranges.searched_base + query_records.len().min(hit_lists.len()),
         batch_ranges,
         || {
             loaded(hit_lists.len())
@@ -1709,25 +1709,28 @@ pub(super) fn prefetch_reported_subjects(
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
 /// The loads of each dropped query's batch, whose ids `-db`'s loader answers for the query's
 /// Seq-id before its lookup when the report asks for the query (review 37 of line RG item X7-2c,
-/// F1; `ReportedPrefetch::dropped_loads`): of the call's queries `query_records` (those with hit
-/// lists), those of the run's dropped queries `dropped` (`None` where the call is a domain
-/// section's or has no `-db`) whose record holds `-db`'s answer
-/// (`query_bioseq::DroppedQuery::asks_database`), each with the ranks that its batch (of
-/// `batch_ranges`) loads, of `batch_loads` (`(batch start, rank)` pairs; made only where such a
-/// query is).
+/// F1; `ReportedPrefetch::dropped_loads`): of the call's queries (those with hit lists, by their
+/// numbers among the run's searched queries, `searched`: from `BlastpRanges::searched_base`),
+/// those of the run's dropped queries `dropped` (`None` where the call is a domain section's or
+/// has no `-db`; keyed by those numbers, `query_bioseq::DroppedQueries`) whose record holds
+/// `-db`'s answer (`query_bioseq::DroppedQuery::asks_database`), each by its call's number with
+/// the ranks that its batch (of `batch_ranges`) loads, of `batch_loads` (`(batch start, rank)`
+/// pairs; made only where such a query is).
 fn dropped_loads(
     dropped: Option<&crate::report::query_bioseq::DroppedQueries>,
-    query_records: &[FastaRecord],
+    searched: Range<usize>,
     batch_ranges: &[Range<usize>],
     batch_loads: impl FnOnce() -> Vec<(usize, usize)>,
 ) -> Vec<(usize, Vec<usize>)> {
     let dropped_queries: Vec<usize> = dropped.map_or_else(Vec::new, |dropped| {
-        (0..query_records.len())
+        searched
+            .clone()
             .filter(|&query| {
                 dropped
-                    .of(&query_records[query].local_id)
+                    .of(query)
                     .is_some_and(crate::report::query_bioseq::DroppedQuery::asks_database)
             })
+            .map(|query| query - searched.start)
             .collect()
     });
     if dropped_queries.is_empty() {

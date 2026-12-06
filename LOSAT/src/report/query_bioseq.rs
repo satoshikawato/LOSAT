@@ -2285,32 +2285,42 @@ impl DroppedReport<'_> {
 }
 
 /// The run's dropped queries (`DroppedQuery`) whose reports can differ from a query's that no
-/// lookup finds, by the query's generated local id (`FastaRecord::local_id`, unique in a run): the
-/// queries with a find, and in a run of one searched batch the queries that it checked (at most
-/// two; in a run of several, `found_dropped_query` refuses a query that a reported sequence would
-/// tie to it, `DroppedReport::hit`). Set once where the run checks its queries before its search
+/// lookup finds: the queries with a find, and in a run of one searched batch the queries that it
+/// checked (at most two; in a run of several, `found_dropped_query` refuses a query that a reported
+/// sequence would tie to it, `DroppedReport::hit`). Each is keyed by the query's number among the
+/// run's searched queries (the batches' numbers), one entry per query whatever its ids: two
+/// queries can share their ids and so their local id (`FastaRecord::local_id`, `gb|AB000001.1|`
+/// and `lcl|AB000001.1` both `AB000001.1` with `-parse_deflines`; review 38 of line RG item X7-2c,
+/// B1). Set once where the run checks its queries before its search
 /// (`blast_engine::refuse_held_xml2_reports`) and read by its XML2 and JSON reports
-/// (`blastp::blast_xml`); a run of the resolved options shares them with its rounds. With them,
-/// whether the run searches one query batch alone (`one_batch`).
+/// (`blastp::blast_xml`, by `BlastpXml::searched_base` and the call's query) and its calls'
+/// checks (`blast_engine::refuse_dropped_hits`, by `BlastpRanges::searched_base` and the call's
+/// query); a run of the resolved options shares them with its rounds. With them, whether the run
+/// searches one query batch alone (`one_batch`).
 #[derive(Debug, Default)]
-pub(crate) struct DroppedQueries(std::sync::OnceLock<(Vec<(String, DroppedQuery)>, bool)>);
+pub(crate) struct DroppedQueries(std::sync::OnceLock<(Vec<(usize, DroppedQuery)>, bool)>);
 
 impl DroppedQueries {
-    /// Sets the run's dropped queries, and whether the run searches one query batch alone
-    /// (`one_batch`); the searches of one call (`api::run`'s, of one query set) set the same
-    /// ones, and the first stays.
-    pub(crate) fn set(&self, queries: Vec<(String, DroppedQuery)>, one_batch: bool) {
+    /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
+    /// queries), and whether the run searches one query batch alone (`one_batch`); the searches of
+    /// one call (`api::run`'s, of one query set) set the same ones, and the first stays.
+    pub(crate) fn set(&self, mut queries: Vec<(usize, DroppedQuery)>, one_batch: bool) {
+        queries.sort_unstable_by_key(|&(query, _)| query);
+        debug_assert!(
+            queries.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            "one entry per searched query"
+        );
         let _ = self.0.set((queries, one_batch));
     }
 
-    /// The dropped query with the local id `local_id`, if the run checked it.
-    pub(crate) fn of(&self, local_id: &str) -> Option<&DroppedQuery> {
-        self.0
-            .get()?
-            .0
-            .iter()
-            .find(|(id, _)| id == local_id)
-            .map(|(_, query)| query)
+    /// The dropped query whose number among the run's searched queries is `query`, if the run
+    /// checked it.
+    pub(crate) fn of(&self, query: usize) -> Option<&DroppedQuery> {
+        let queries = &self.0.get()?.0;
+        let index = queries
+            .binary_search_by_key(&query, |&(number, _)| number)
+            .ok()?;
+        Some(&queries[index].1)
     }
 
     /// Whether the run searches one query batch alone (`false` before the queries are set): there
@@ -2321,11 +2331,21 @@ impl DroppedQueries {
         self.0.get().is_some_and(|&(_, one_batch)| one_batch)
     }
 
-    /// The find of the query with the local id `local_id`, if any.
-    pub(crate) fn find(&self, local_id: &str) -> Option<&DroppedFind> {
-        self.of(local_id)?.find.as_ref()
+    /// The find of the query whose number among the run's searched queries is `query`, if any.
+    pub(crate) fn find(&self, query: usize) -> Option<&DroppedFind> {
+        self.of(query)?.find.as_ref()
     }
 }
+
+/// How LOSAT's refusals of a dropped query (`ScopeDatabase::unsure_refusal`: `Unsure::OtherBatch`,
+/// `Loaded`, `DomainLoaded` and `DomainReports`) say what the database sequence holds of the
+/// query's Seq-id: the id, or one of its handle (`ScopeDatabase::handle_holder`, the test of all
+/// four), such as one that differs from it in letter case alone or the same accession under
+/// GenBank, EMBL or DDBJ (`emb|AB000001.1|` for the query `gb|AB000001.1|`, cell
+/// `R38a_work/cells/emb.dl.f15` of review 38 of line RG item X7-2c, A2).
+const HOLDS_THE_ID: &str = "which holds the id or one that the search takes as the same id, such \
+                            as one that differs from it in letter case alone or the same accession \
+                            under GenBank, EMBL or DDBJ";
 
 /// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
 /// ([`found_dropped_query`], and after the search [`DroppedQuery::refuse_loaded`], which reads
@@ -2558,8 +2578,9 @@ impl ScopeDatabase<'_, '_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
     /// The first sequence other than `served` (the one the loader gives for `id`, if any) that
     /// holds an id of the handle of `id` (`common::database::header_holds_handle`: the id itself,
-    /// or one that differs from it in letter case alone where the handle takes the two for one,
-    /// `seqid::mask_handle::mask_handle_key`), of those that `lookup` gives for `id` and for its
+    /// or one that the handle takes for it, such as one that differs from it in letter case alone
+    /// or the same accession under GenBank, EMBL or DDBJ, `seqid::mask_handle::mask_handle_key`;
+    /// the refusals' words, `HOLDS_THE_ID`), of those that `lookup` gives for `id` and for its
     /// keys in another letter case (`case_holders`). A load of that sequence registers the id for
     /// it (`RegisterIds`), which `x_GetOid` answers before its lookup, and NCBI's scope can take
     /// it for `id` once another batch's search has loaded it (probes `qc_then_other.f15` and
@@ -2686,31 +2707,29 @@ impl ScopeDatabase<'_, '_> {
                 crate::seqid::relation::UNSURE_FIND
             ),
             Unsure::OtherBatch(oid) => format!(
-                "the {sequence} {oid}, which holds the id or one that differs from it in letter \
-                 case alone, in a run of {batches} query batches (NCBI BLAST+ can take that \
-                 sequence for the id once another batch's search has found it)"
+                "the {sequence} {oid}, {HOLDS_THE_ID}, in a run of {batches} query batches (NCBI \
+                 BLAST+ can take that sequence for the id once another batch's search has found \
+                 it)"
             ),
             Unsure::Unindexed(oid) => format!(
                 "the {sequence} {oid} (NCBI BLAST+'s lookup of the id fails on a database without \
                  the accession table, but gives that sequence once the run has loaded it)"
             ),
             Unsure::Loaded(oid) => format!(
-                "the {sequence} {oid}, which holds the id or one that differs from it in letter \
-                 case alone and which the query's batch loads for its reports (NCBI BLAST+'s data \
-                 loader gives a sequence that it has loaded for each id that it holds, before its \
-                 lookup)"
+                "the {sequence} {oid}, {HOLDS_THE_ID}, and which the query's batch loads for its \
+                 reports (NCBI BLAST+'s data loader gives a sequence that it has loaded for each \
+                 id that it holds, before its lookup)"
             ),
             Unsure::DomainLoaded(oid) => format!(
-                "the {sequence} {oid}, which holds the id or one that differs from it in letter \
-                 case alone (NCBI BLAST+'s scope asks the domain database's data loader first, \
-                 which gives a sequence that the run's domain reports have loaded for each id that \
-                 it holds, before its lookup)"
+                "the {sequence} {oid}, {HOLDS_THE_ID} (NCBI BLAST+'s scope asks the domain \
+                 database's data loader first, which gives a sequence that the run's domain \
+                 reports have loaded for each id that it holds, before its lookup)"
             ),
             Unsure::DomainReports(oid) => format!(
-                "the {sequence} {oid}, which holds the id or one that differs from it in letter \
-                 case alone (NCBI BLAST+'s data loader gives a sequence that it has loaded for each \
-                 id that it holds, before its lookup, and the run's domain reports load one for \
-                 each of their Seq-align ids that the domain database's data loader does not give)"
+                "the {sequence} {oid}, {HOLDS_THE_ID} (NCBI BLAST+'s data loader gives a sequence \
+                 that it has loaded for each id that it holds, before its lookup, and the run's \
+                 domain reports load one for each of their Seq-align ids that the domain \
+                 database's data loader does not give)"
             ),
         };
         anyhow::anyhow!(

@@ -6892,7 +6892,8 @@ fn blastp_xml_failing_query(
 /// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
 ///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id a later
 ///   batch's query has, or the database holds in a sequence that the report cannot show, or in a
-///   run of several searched batches holds in another letter case alone
+///   run of several searched batches holds in another sequence as an id of its handle (another
+///   letter case, or the same accession under GenBank, EMBL or DDBJ)
 ///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
 ///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
 ///   sequence that holds it in another case, `DroppedReport::hit`); the reports before it in the
@@ -7044,10 +7045,11 @@ fn refuse_held_xml2_reports(
                 None => Some(None),
             };
             // A query that no lookup finds keeps the default report, but where a run of one
-            // batch reports a sequence that its id ties to it (`DroppedReport::hit`).
+            // batch reports a sequence that its id ties to it (`DroppedReport::hit`). Keyed by
+            // its number among the run's searched queries (`DroppedQueries`).
             if find.is_some() || searched_batches == 1 {
                 dropped.push((
-                    searched[query].local_id.clone(),
+                    query,
                     crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer),
                 ));
             }
@@ -7175,7 +7177,7 @@ fn refuse_dropped_hits(
             |query| {
                 query_records
                     .get(query)
-                    .and_then(|record| args.dropped_queries.of(&record.local_id))
+                    .and_then(|_| args.dropped_queries.of(first + query))
             },
         )?;
     }
@@ -7220,7 +7222,7 @@ fn refuse_dropped_hits(
                     })
                 });
         DroppedReport {
-            query: record.and_then(|record| args.dropped_queries.of(&record.local_id)),
+            query: record.and_then(|_| args.dropped_queries.of(first + query)),
             maker,
             domain: domain.as_ref(),
         }

@@ -2737,7 +2737,94 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     repeat.set_up_view(&mut view, &first, false);
     assert_eq!(view.seq(), b"mkVLamk");
     let source = view.source.as_deref().unwrap();
-    assert!(source.uncut.is_none() && source.own_runs().is_none());
+    assert!(source.uncut_letters().is_none() && source.own_runs().is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+/// A repeat's view (`RepeatQuery::set_up_view`) shows the earlier record's ids (`believed`, the
+/// Bioseq that the scope finds) and keeps the best of its own record's as the id of its Seq-loc
+/// (`FastaRecord::seq_loc_believed`, `RecordNames::seq_id`; line RG-XT item X7-2c, R7a defect A),
+/// whether the reader keeps the deflines or not, and once cut (`cut`, `cut_in_place`, as for
+/// `-query_loc`) or split (`RecordSource::without_uncut`). A record that repeats none has its
+/// `believed` there and holds nothing more.
+#[test]
+fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
+    use super::RepeatQuery;
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
+    let label = |ids: Option<&BelievedIds>| {
+        let mut label = Vec::new();
+        crate::seqid::label::fasta(&ids.expect("ids").best, &mut label);
+        String::from_utf8(label).unwrap()
+    };
+    let seq_id = |record: &FastaRecord| match record.names().seq_id() {
+        crate::report::seqid::SeqId::Db(id) => {
+            let mut label = Vec::new();
+            crate::seqid::label::fasta(id, &mut label);
+            String::from_utf8(label).unwrap()
+        }
+        crate::report::seqid::SeqId::Local(id) => format!("lcl|{id}"),
+        _ => unreachable!("a FASTA record's Seq-id"),
+    };
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 6,
+    };
+    for keep_defline in [true, false] {
+        let config = ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true)
+            .with_defline(keep_defline);
+        let fasta: &[u8] = b">gb|A1.1|ref|NP_1.1| a\nMKVLAW\n>ref|NP_1.1| b\nMKVLAW\n";
+        let mut records = read_all(
+            &mut FastaInputSource::from_bytes(fasta, config),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        // A record that repeats none: its `believed`, and no cold source.
+        assert_eq!(label(first.seq_loc_believed()), "gb|A1.1|");
+        assert!(std::ptr::eq(
+            first.seq_loc_believed().unwrap(),
+            first.believed().unwrap()
+        ));
+        assert!(first.source.as_deref().unwrap().uncut.is_none());
+        assert_eq!(label(view.seq_loc_believed()), "ref|NP_1.1|");
+        repeat.set_up_view(&mut view, &first, false);
+        assert_eq!(label(view.believed()), "gb|A1.1|");
+        assert_eq!(label(view.seq_loc_believed()), "ref|NP_1.1|");
+        assert_eq!(seq_id(&view), "ref|NP_1.1|");
+        assert_eq!(seq_id(&first), "gb|A1.1|");
+        let source = view.source.as_deref().unwrap();
+        assert_eq!(source.uncut_letters().is_some(), keep_defline);
+        // Cut to an interval (`-query_loc`), in place, or split into chunks.
+        let cut = view.cut(1, 4);
+        assert_eq!(label(cut.believed()), "gb|A1.1|");
+        assert_eq!(label(cut.seq_loc_believed()), "ref|NP_1.1|");
+        assert_eq!(
+            cut.source.as_deref().unwrap().uncut_letters(),
+            Some(&b"MKVLAW"[..])
+        );
+        let mut in_place = view.clone();
+        in_place.cut_in_place(2, 5);
+        assert_eq!(label(in_place.seq_loc_believed()), "ref|NP_1.1|");
+        assert_eq!(
+            in_place.source.as_deref().unwrap().uncut_letters(),
+            Some(&b"MKVLAW"[..])
+        );
+        let mut chunk = view.clone();
+        chunk.source = Some(source.without_uncut());
+        assert_eq!(label(chunk.seq_loc_believed()), "ref|NP_1.1|");
+        assert!(chunk.source.as_deref().unwrap().uncut_letters().is_none());
+        // A view whose own record has no ids (its Seq-loc takes its local id).
+        let mut bare = FastaRecord::new("Query_3", b"c", b"MKVLAW");
+        bare.source = Some(Box::default());
+        repeat.set_up_view(&mut bare, &first, false);
+        assert_eq!(label(bare.believed()), "gb|A1.1|");
+        assert!(bare.seq_loc_believed().is_none());
+        assert_eq!(seq_id(&bare), "lcl|Query_3");
+    }
 }
 
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not

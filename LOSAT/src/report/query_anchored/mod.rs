@@ -898,13 +898,14 @@ pub(crate) fn subject_is_query_record(
 
 /// The refusal of a run whose query `record` (one record as a query and as a subject under
 /// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`ncbi_aborts`,
-/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`).
+/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`;
+/// `FastaRecord::seq_loc_believed`).
 pub(crate) fn aborted_section(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     program: &str,
 ) -> anyhow::Error {
     let mut fasta = Vec::new();
-    if let Some(ids) = record.believed() {
+    if let Some(ids) = record.seq_loc_believed() {
         crate::seqid::label::fasta(&ids.best, &mut fasta);
     }
     anyhow::anyhow!(

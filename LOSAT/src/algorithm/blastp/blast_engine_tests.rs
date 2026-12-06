@@ -3830,3 +3830,49 @@ fn the_holders_letters_reach_the_end_of_every_position_read() {
     // An HSP of length 0 (no column): its start.
     assert_eq!(end((11, 10), Some(Vec::new())), 11);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// A repeat's view (line RG-XT item X7-2c, R7a defect A) holds its report under the id of its own
+/// record's Seq-loc (`held_query_id`, `FastaRecord::seq_loc_believed`), not the earlier record's
+/// that it shows: of the batches [`gb|X1.1|ref|NP_2.1|`, `ref|NP_2.1|` (a view of the first)] and
+/// [`gb|X1.1|`], the second batch's query has another Seq-id than the view's and makes its report.
+#[test]
+fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryBatches, RepeatQuery};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let fasta: &[u8] =
+        b">gb|X1.1|ref|NP_2.1| a\nMKVLAW\n>ref|NP_2.1| b\nMKVLAW\n>gb|X1.1| c\nMKVLAW\n";
+    let mut searched = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let (first, rest) = searched.split_at_mut(1);
+    RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 6,
+    }
+    .set_up_view(&mut rest[0], &first[0], false);
+    let batches = QueryBatches {
+        warnings: vec![Vec::new(); 3],
+        input_done: 3,
+        searched_done: 3,
+        starts: vec![(0, 0), (2, 2)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let own = held_query_id(&searched[1]);
+    let mut label = Vec::new();
+    crate::seqid::label::fasta(&own, &mut label);
+    assert_eq!(label, b"ref|NP_2.1|");
+    assert_eq!(held_report_maker(&batches, &searched, &own, 1), Some(2));
+    // The id the view shows (the earlier record's best) is the next query's: it would join.
+    let shown = searched[1].believed().unwrap().best.clone();
+    assert_eq!(held_report_maker(&batches, &searched, &shown, 1), None);
+}

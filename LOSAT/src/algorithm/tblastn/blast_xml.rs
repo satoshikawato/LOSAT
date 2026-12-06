@@ -216,6 +216,7 @@ fn query_text_of(
         query.local_id.as_bytes(),
         query.warning_id(),
         query.believed(),
+        query.seq_loc_believed(),
         query.title(),
         true,
         messages,

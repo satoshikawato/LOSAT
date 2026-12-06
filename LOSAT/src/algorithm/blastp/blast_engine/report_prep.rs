@@ -1138,6 +1138,7 @@ pub(super) fn prefetch_reported_subjects(
                 record.local_id.as_bytes(),
                 record.warning_id(),
                 record.believed(),
+                record.seq_loc_believed(),
                 &record.title,
                 true,
             )

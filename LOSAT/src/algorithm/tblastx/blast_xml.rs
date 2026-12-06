@@ -292,6 +292,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 query.local_id.as_bytes(),
                 query.warning_id(),
                 query.believed(),
+                query.seq_loc_believed(),
                 query.title(),
                 false,
                 &messages,

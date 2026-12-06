@@ -10088,6 +10088,7 @@ fn run_in_pool(
                             record.local_id.as_bytes(),
                             record.warning_id(),
                             record.believed(),
+                            record.seq_loc_believed(),
                             &record.title,
                             false,
                         )

@@ -7057,10 +7057,12 @@ fn scope_lookups(
     (lookup, indexed)
 }
 
-/// The Seq-id of a searched query (`record`) as NCBI's formatter meets it: the best of the ids
-/// that `-parse_deflines` read, else its generated local id.
+/// The Seq-id of a searched query (`record`) as NCBI's formatter meets it, the id of its Seq-loc:
+/// the best of the ids that `-parse_deflines` read of its own record (a repeated query's, not the
+/// earlier record's that its view shows: `FastaRecord::seq_loc_believed`), else its generated
+/// local id.
 fn held_query_id(record: &FastaRecord) -> crate::seqid::ParsedSeqId {
-    match record.believed() {
+    match record.seq_loc_believed() {
         Some(ids) => ids.best.clone(),
         None => crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
             record.local_id.as_bytes().to_vec(),

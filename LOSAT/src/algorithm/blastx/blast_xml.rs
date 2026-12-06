@@ -1159,6 +1159,7 @@ fn query_text_with_messages(
         query.internal_id.as_bytes(),
         query.warning_id(),
         query.believed(),
+        query.seq_loc_believed(),
         &query.title,
         false,
         messages,

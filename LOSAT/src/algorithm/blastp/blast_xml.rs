@@ -280,6 +280,7 @@ fn write_documents<W: StructuredXml>(
                 record.local_id.as_bytes(),
                 record.warning_id(),
                 record.believed(),
+                record.seq_loc_believed(),
                 &record.title,
                 true,
                 &[],

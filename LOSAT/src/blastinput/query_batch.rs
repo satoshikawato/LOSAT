@@ -1306,7 +1306,9 @@ impl RepeatQuery {
 
     /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
     /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
-    /// are read (a record with a defline).
+    /// are read (a record with a defline). The query keeps the Seq-ids of its own record
+    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc
+    /// whatever the scope holds (`FastaRecord::seq_loc_believed`).
     #[cold]
     #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(
@@ -1322,7 +1324,8 @@ impl RepeatQuery {
             return;
         };
         defline.clone_into(&mut source.defline);
-        source.believed = believed.cloned();
+        let own_ids = std::mem::replace(&mut source.believed, believed.cloned());
+        source.set_own_ids(own_ids);
         if !defline.is_empty() {
             source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }

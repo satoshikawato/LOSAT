@@ -1525,14 +1525,15 @@ pub(crate) fn subject_remap_exception() -> NcbiException {
 /// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
 /// `-parse_deflines`, whose `CSeq_loc_Mapper_Base::CollectSynonyms` `subject_remap_stop` asks
 /// (`seqid::relation::mapper_synonyms`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
-/// first id). `None` without the option (a generated id): the batch goes on.
+/// first id; a repeated query's own record's, `RecordNames::seq_loc`). `None` without the option
+/// (a generated id): the batch goes on.
 fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
     records: &[R],
     index: usize,
 ) -> Option<&crate::seqid::model::ParsedSeqId> {
     records
         .get(index)
-        .and_then(|record| record.names().believed)
+        .and_then(|record| record.names().seq_loc)
         .map(|ids| &ids.best)
 }
 

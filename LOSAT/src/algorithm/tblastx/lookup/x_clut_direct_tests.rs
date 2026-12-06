@@ -1645,13 +1645,15 @@ fn x_first_appends(at: &[usize], run: &[usize]) -> usize {
         .unwrap_or(0)
 }
 
-// No NCBI counterpart: the appends that the runs of a bucket fill in parts (`x_buckets_with`,
-// `x_bx_buckets_with`) have made where it stops at `bound`, the runs taken one after another
-// (`x_in_order`) and each reporting to `appended` after each query offset with appends (`CHUNK` 1):
-// the appends of the query offsets in order up to the first at which they pass `bound` (its run
-// stops there: its own appends or `appended` pass the bound), then each later run's first appends
-// (its first report passes the bound, or finds a run's stop). `None`: the appends do not pass it.
-// `at`: each query offset's appends; `runs`: each run's query offsets (`x_run_offsets`).
+// No NCBI counterpart: the appends that the runs of the record fill in parts (`x_buckets_with`) have
+// made where it stops at `bound`, the runs taken one after another (`x_in_order`) and each reporting
+// to `appended` after each query offset with appends (`CHUNK` 1): the appends of the query offsets
+// in order up to the first at which they pass `bound` (its run stops there: its own appends or
+// `appended` pass the bound), then each later run's first appends (its first report passes the
+// bound, or finds a run's stop). `None`: the appends do not pass it. `at`: each query offset's
+// appends; `runs`: each run's query offsets (`x_run_offsets`). Of one run: the serial fill's appends
+// at its stop, also those of BLASTX's fill in parts taken in order (`x_bx_buckets_with`: a part
+// whose chunks passed the bound makes no more appends).
 fn x_appends_made_in_order(at: &[usize], runs: &[Vec<usize>], bound: usize) -> Option<usize> {
     let mut made = 0;
     for (index, run) in runs.iter().enumerate() {
@@ -2149,27 +2151,31 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
 
 // No NCBI counterpart: the bound on the appends of BLASTX's bucket fill in parts
 // (`x_bx_buckets_with`, `x_max_bx_bucket_appends`; line RG item Q-BANK=B, review 1; line RG item
-// X-bxmem-r, review 2), BLOSUM62's (`u16`) and BLOSUM45's (`i32`), in 1, 2, 3 and 64 parts:
-// `TooLarge` exactly when the appends pass the bound, else the one-part table, and where the runs
-// stop. The bounds: none; 0, where each run stops at its first query offset with appends (its own
-// appends pass the bound); one below a run's most appends (that run stops); a run's most, which no
-// run passes alone; one below, at and one above the appends (the runs' sum at their end). Then, in
-// 2, 3 and 64 parts, the runs one after another (`x_in_order`) with a report to `appended` after
-// each query offset with appends: exactly `x_appends_made_in_order`'s appends at 0, one below a
-// run's most, a run's most (where `appended` alone stops the runs, before the build has made its
-// appends) and the bound at which a run stops on another's stop alone
-// (`x_bound_stopped_by_another_run`), as the record fill's.
+// X-bxmem-r, review 2; line RG-X item X-cell, PR review), BLOSUM62's (`u16`) and BLOSUM45's
+// (`i32`), in 1, 2, 3 and 64 parts (`x_bucket_pieces` pieces): `TooLarge` exactly when the appends
+// pass the bound, else the one-part table, and where the parts stop. The bounds: none; 0; one below
+// a piece's most appends (that piece passes it alone); a piece's most, which no piece passes alone;
+// one below, at and one above the appends. At one part the appends made at `TooLarge` are the serial
+// fill's at its stop (`x_appends_made_in_order` of the one run). In more, each part's chunks hold at
+// most the bound and one query offset's appends, whichever pieces it takes (at
+// `x_max_bx_bucket_appends` that keeps their `u32` indices:
+// `the_appends_bounds_keep_the_records_doubling_inside_isize`); at 0 each part stops at the first
+// query offset with appends of its first piece with any, and makes none in its later pieces. Then,
+// in 2, 3 and 64 parts, the pieces taken one after another by one part (`x_in_order`), with a report
+// to `appended` after each query offset with appends (`CHUNK` 1) and with none before
+// `X_COUNT_CHUNK` appends (its chunks alone stop it): exactly the serial fill's appends at its stop,
+// at 0, one below a piece's most and a piece's most. (A part tested on each piece's appends alone
+// passes this last bound with all the build's appends.)
 #[test]
 fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
-    // The number of `parts` with a bound at which a run stops on another's stop alone
-    // (`x_bound_stopped_by_another_run`). `build`'s `true`: a report after each query offset with
-    // appends (`CHUNK` 1), else every `X_COUNT_CHUNK` appends.
+    // `build`'s `true`: a report after each query offset with appends (`CHUNK` 1), else every
+    // `X_COUNT_CHUNK` appends.
     fn check<H: XQueryOffset + Send>(
         build: impl Fn(usize, bool, Option<usize>) -> XBucketBuild<H> + Sync,
         letters: usize,
         segments: &[(i32, i32)],
         what: &str,
-    ) -> usize {
+    ) {
         let XBucketBuild::Built(Some(XFlatBuild::Table(want))) = build(1, false, None) else {
             panic!("{what}: BLASTX's bucket fill builds this table");
         };
@@ -2180,7 +2186,9 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
         for &hit in &want.hits {
             at[hit.offset() as usize] += 1;
         }
-        let mut stopped_seen = 0;
+        // The most appends of one query offset; the query offsets in order (the one-part run).
+        let offset_most = at.iter().copied().max().unwrap_or(0);
+        let serial = x_run_offsets(5, segments, 1);
         for parts in [1, 2, 3, 64] {
             let runs = x_run_offsets(5, segments, x_bucket_pieces(parts));
             let most = runs
@@ -2200,8 +2208,23 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
                 match x_and_appends_at_too_large(|| build(parts, false, Some(bound))) {
                     (XBucketBuild::Built(Some(XFlatBuild::TooLarge)), made) => {
                         assert!(total > bound, "{what}: TooLarge");
-                        if bound == 0 {
-                            assert_eq!(made, firsts, "{what}: the runs' first appends");
+                        assert!(
+                            made <= parts * (bound + offset_most),
+                            "{what}: {made} appends made; each part's chunks hold at most the \
+                             bound and one query offset's ({offset_most})"
+                        );
+                        if parts == 1 {
+                            assert_eq!(
+                                Some(made),
+                                x_appends_made_in_order(&at, &serial, bound),
+                                "{what}: the serial fill's appends at its stop"
+                            );
+                        } else if bound == 0 {
+                            assert!(
+                                made > 0 && made <= firsts,
+                                "{what}: {made} appends made, at most a first query offset's \
+                                 per part (the runs' firsts {firsts})"
+                            );
                         }
                     }
                     (XBucketBuild::Built(Some(XFlatBuild::Table(got))), _) => {
@@ -2222,35 +2245,36 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
                 most < total,
                 "{what}, {parts} parts: one run makes the appends"
             );
-            let stopped = x_bound_stopped_by_another_run(&at, &runs);
-            stopped_seen += usize::from(stopped.is_some());
-            for bound in [0, most.saturating_sub(1), most].into_iter().chain(stopped) {
-                let what = format!(
-                    "{what}, {parts} parts in order, bound {bound}, {total} appends, a run's most \
-                     {most}"
-                );
-                let (built, made) = x_in_order(|| build(parts, true, Some(bound)));
-                assert!(
-                    matches!(built, XBucketBuild::Built(Some(XFlatBuild::TooLarge))),
-                    "{what}: TooLarge"
-                );
-                assert_eq!(
-                    Some(made),
-                    x_appends_made_in_order(&at, &runs, bound),
-                    "{what}: the appends made"
-                );
+            for one in [true, false] {
+                for bound in [0, most.saturating_sub(1), most] {
+                    let what = format!(
+                        "{what}, {parts} parts in order (report every {} appends), bound {bound}, \
+                         {total} appends, a run's most {most}",
+                        if one { 1 } else { X_COUNT_CHUNK }
+                    );
+                    let (built, made) = x_in_order(|| build(parts, one, Some(bound)));
+                    assert!(
+                        matches!(built, XBucketBuild::Built(Some(XFlatBuild::TooLarge))),
+                        "{what}: TooLarge"
+                    );
+                    assert_eq!(
+                        Some(made),
+                        x_appends_made_in_order(&at, &serial, bound),
+                        "{what}: the serial fill's appends at its stop"
+                    );
+                }
             }
             assert!(
-                x_appends_made_in_order(&at, &runs, most).is_some_and(|made| made < total),
-                "{what}, {parts} parts in order: the runs make the appends at a run's most"
+                x_appends_made_in_order(&at, &serial, most).is_some_and(|made| made < total),
+                "{what}, {parts} parts in order: the part stops before the build's appends at a \
+                 run's most"
             );
         }
-        stopped_seen
     }
     let mut rng = XorShift(0x5be0_cd19_137e_2179);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(0, 799), (803, 1_599)];
-    let narrow = check(
+    check(
         |parts, one, bound| {
             if one {
                 x_bx_buckets_with::<_, u16, [u8; 5], 1>(
@@ -2282,7 +2306,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
         &segments,
         "BLOSUM62",
     );
-    let wide = check(
+    check(
         |parts, one, bound| {
             if one {
                 x_bx_buckets_with::<_, i32, [u8], 1>(
@@ -2313,10 +2337,6 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
         query.len(),
         &segments,
         "BLOSUM45",
-    );
-    assert!(
-        narrow > 0 && wide > 0,
-        "a run stops on another's stop alone in {narrow} + {wide} part counts"
     );
 }
 

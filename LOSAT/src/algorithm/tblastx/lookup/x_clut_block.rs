@@ -1293,6 +1293,7 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
             buckets,
             XSlotsOut(hits.spare_capacity_mut().as_mut_ptr().cast::<i32>()),
             keep_first_max,
+            parts,
             passes,
             &empty_record_pool,
         );
@@ -1554,6 +1555,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                     } else {
                         0
                     },
+                    parts,
                     passes,
                     &record_pool,
                 )
@@ -1564,6 +1566,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                     wave.buckets,
                     out,
                     0,
+                    parts,
                     passes,
                     &record_pool,
                 )

@@ -2944,11 +2944,151 @@ impl XSlotsOut {
     }
 }
 
+// No NCBI counterpart: scheduling only (line RG item X 3a, R5 F5).
+/// The cursor prefix of `x_cursor_prefix` in ranges of whole buckets, one task each. Range i writes
+/// every run's cursors of its buckets `bounds[i]..bounds[i + 1]` and `bucket_starts` inside them;
+/// the one value past its buckets that it reads, each run's cursor at `bounds[i + 1]` (the next
+/// range's first bucket, which that range writes), is in `columns`. `new` copies every boundary
+/// column and writes every boundary start (`bucket_starts[bounds[i]]`, the sum of the column there,
+/// `bucket_starts[buckets]` included) before any range runs.
+struct XCursorPrefix<'a> {
+    /// Each run's cursors (more than `buckets` entries), in slot order.
+    runs: Vec<*mut u32>,
+    /// `bucket_starts` (`buckets + 1` entries).
+    starts: *mut u32,
+    /// The ranges' first buckets, then `buckets`.
+    bounds: Vec<usize>,
+    /// Per range i, each run's cursor at `bounds[i + 1]` as `new` found it (ranges x runs).
+    columns: Vec<u32>,
+    _borrows: std::marker::PhantomData<&'a mut [u32]>,
+}
+
+// SAFETY: the ranges write disjoint entries (range i only buckets `bounds[i]..bounds[i + 1]` of the
+// runs' cursors and `bucket_starts[bounds[i] + 1..bounds[i + 1]]`; `new` wrote the boundary starts)
+// and read no entry another range writes (the one read past its buckets is in `columns`). The
+// pass's end (`XBucketPasses::run` returns after every range) orders the writes before the
+// partition reads them, and the borrows `'a` keep the runs and `bucket_starts` alive and unaliased.
+unsafe impl Sync for XCursorPrefix<'_> {}
+
+impl<'a> XCursorPrefix<'a> {
+    /// The ranges (`ranges` of nearly equal bucket counts, at most one per bucket, one at least),
+    /// with their boundary columns and starts.
+    fn new(
+        runs: impl IntoIterator<Item = &'a mut [u32]>,
+        bucket_starts: &'a mut [u32],
+        ranges: usize,
+    ) -> Self {
+        let buckets = bucket_starts.len() - 1;
+        let runs: Vec<*mut u32> = runs
+            .into_iter()
+            .map(|cursors| {
+                assert!(cursors.len() > buckets);
+                cursors.as_mut_ptr()
+            })
+            .collect();
+        let ranges = ranges.min(buckets).max(1);
+        let bounds: Vec<usize> = (0..=ranges).map(|i| i * buckets / ranges).collect();
+        let mut columns = Vec::with_capacity(ranges * runs.len());
+        for (i, &bound) in bounds.iter().enumerate() {
+            let mut start = 0u32;
+            for &cursors in &runs {
+                // SAFETY: `bound <= buckets`, below every run's length (asserted above).
+                let cursor = unsafe { *cursors.add(bound) };
+                start += cursor;
+                if i > 0 {
+                    columns.push(cursor);
+                }
+            }
+            bucket_starts[bound] = start;
+        }
+        Self {
+            runs,
+            starts: bucket_starts.as_mut_ptr(),
+            bounds,
+            columns,
+            _borrows: std::marker::PhantomData,
+        }
+    }
+
+    fn ranges(&self) -> usize {
+        self.bounds.len() - 1
+    }
+
+    /// Range `range`: each bucket's start follows the bucket before (its end), each run's cursor
+    /// there becomes the end of its slots after the runs before it, in slot order. Returns the
+    /// range's largest bucket (entries).
+    ///
+    /// # Safety
+    /// No other call with the same `range` runs at the same time.
+    unsafe fn range(&self, range: usize) -> usize {
+        let (first, end) = (self.bounds[range], self.bounds[range + 1]);
+        let column = &self.columns[range * self.runs.len()..][..self.runs.len()];
+        // SAFETY (each access below): `first..=end` lie within `bucket_starts` and below every
+        // run's length (`new`); this range alone writes `first..end` (and starts inside them),
+        // the caller runs it once at a time, and `bucket_starts[first]`, `[end]` were written by
+        // `new` before the pass.
+        let mut start = unsafe { *self.starts.add(first) };
+        let mut largest = 0usize;
+        for bucket in first..end {
+            let last = bucket + 1 == end;
+            let mut slots_end = start;
+            for (run, &cursors) in self.runs.iter().enumerate() {
+                // The next range writes `end`: its value before any write is in `column`.
+                let next = if last {
+                    column[run]
+                } else {
+                    unsafe { *cursors.add(bucket + 1) }
+                };
+                let cursor = unsafe { &mut *cursors.add(bucket) };
+                slots_end += next - *cursor;
+                *cursor = slots_end;
+            }
+            largest = largest.max((slots_end - start) as usize);
+            if !last {
+                unsafe { *self.starts.add(bucket + 1) = slots_end };
+            }
+            start = slots_end;
+        }
+        debug_assert_eq!(
+            start,
+            unsafe { *self.starts.add(end) },
+            "a range's buckets end at the next range's start"
+        );
+        largest
+    }
+}
+
+// No NCBI counterpart: Pass 2's cursor prefix (`x_buckets_partition_wave`), in `ranges` bucket
+// ranges on `passes` (line RG item X 3a, R5 F5: the serial loop over all buckets and runs held the
+// gang idle on short blocks).
+/// `bucket_starts[b]` becomes the entries of all runs in the buckets below b
+/// (`bucket_starts[buckets]` all of them), and each run's cursors (`XClaimedRun::cursors`, its own
+/// prefix) the end of its slots of `hits` in each bucket, the runs (`runs`) in slot order. Returns
+/// the largest bucket.
+fn x_cursor_prefix<'a>(
+    runs: impl IntoIterator<Item = &'a mut [u32]>,
+    bucket_starts: &'a mut [u32],
+    ranges: usize,
+    passes: XBucketPasses<'_>,
+) -> usize {
+    let prefix = XCursorPrefix::new(runs, bucket_starts, ranges);
+    let largest = passes.run(
+        prefix.ranges(),
+        false,
+        || (),
+        |(), range| {
+            // SAFETY: `passes.run` runs each range once.
+            unsafe { prefix.range(range) }
+        },
+    );
+    largest.into_iter().max().unwrap_or(0)
+}
+
 // No NCBI counterpart: Pass 2 of one wave (counting sort from per-worker `XRecord`s into `hits`).
 // Computes `bucket_starts` and each run's `cursors` in strict `0..run_count` run order so every
-// bucket's entries lie in serial order; each worker then partitions its own claimed runs in reverse
-// order, popping from its `XRecord` (`KEEP = true` keeps blocks for later waves; `KEEP = false`
-// frees them as they empty).
+// bucket's entries lie in serial order (`x_cursor_prefix`, in `parts` bucket ranges); each worker
+// then partitions its own claimed runs in reverse order, popping from its `XRecord` (`KEEP = true`
+// keeps blocks for later waves; `KEEP = false` frees them as they empty).
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
@@ -2957,6 +3097,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     wave_buckets: usize,
     out: XSlotsOut,
     keep_first_max: usize,
+    parts: usize,
     passes: XBucketPasses<'_>,
     record_pool: &XRecordPool<BLOCK>,
 ) -> (Vec<u32>, usize, Mutex<Vec<Vec<u32>>>) {
@@ -2970,37 +3111,24 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     }
     // The runs that exist, in slot order: each run is counted once, and a slot with no run cannot be
     // read (it would add nothing). Every slot `0..run_count` has exactly one run.
-    let mut run_loc: Vec<(usize, usize, usize)> = Vec::with_capacity(run_count);
-    for (w, worker) in workers.iter().enumerate() {
-        for (j, run) in worker.runs.iter().enumerate() {
-            run_loc.push((run.part, w, j));
+    let mut run_loc: Vec<(usize, &mut [u32])> = Vec::with_capacity(run_count);
+    for worker in &mut workers {
+        for run in &mut worker.runs {
+            run_loc.push((run.part, &mut run.cursors[..]));
         }
     }
-    run_loc.sort_unstable();
+    run_loc.sort_unstable_by_key(|&(part, _)| part);
     debug_assert!(
-        run_loc.len() == run_count && run_loc.iter().enumerate().all(|(i, &(p, ..))| p == i),
+        run_loc.len() == run_count && run_loc.iter().enumerate().all(|(i, &(p, _))| p == i),
         "every run slot holds exactly one run"
     );
     let mut bucket_starts = vec![0u32; wave_buckets + 1];
-    for &(_, w, j) in &run_loc {
-        for (start, &first) in bucket_starts.iter_mut().zip(&workers[w].runs[j].cursors) {
-            *start += first;
-        }
-    }
-    let largest = bucket_starts
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]) as usize)
-        .max()
-        .unwrap_or(0);
-    for b in 0..wave_buckets {
-        let mut end = bucket_starts[b];
-        for &(_, w, j) in &run_loc {
-            let cursors = &mut workers[w].runs[j].cursors;
-            end += cursors[b + 1] - cursors[b];
-            cursors[b] = end;
-        }
-    }
-    drop(run_loc);
+    let largest = x_cursor_prefix(
+        run_loc.into_iter().map(|(_, cursors)| cursors),
+        &mut bucket_starts,
+        parts,
+        passes,
+    );
     let worker_count = workers.len();
     let workers: Vec<Mutex<Option<XWorkerRecord<BLOCK>>>> =
         workers.into_iter().map(|w| Mutex::new(Some(w))).collect();
@@ -3493,6 +3621,7 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         buckets,
         XSlotsOut(hits.as_mut_ptr()),
         keep_first_max,
+        parts,
         passes,
         &record_pool,
     );
@@ -3718,6 +3847,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     } else {
                         0
                     },
+                    parts,
                     passes,
                     &record_pool,
                 )
@@ -3728,6 +3858,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     wave.buckets,
                     out,
                     0,
+                    parts,
                     passes,
                     &record_pool,
                 )

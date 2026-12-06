@@ -2555,6 +2555,96 @@ fn the_flat_pool_keeps_only_sets_it_lent() {
     assert_eq!((pool.kept.len(), pool.lent), (1, 1));
 }
 
+// No NCBI counterpart: the oracle of `x_cursor_prefix`, the serial loop it replaced (line RG item X
+// 3a, R5 F5): the bucket starts summed over the runs, then each bucket's cursors run by run.
+fn serial_cursor_prefix(runs: &mut [Vec<u32>], buckets: usize) -> (Vec<u32>, usize) {
+    let mut bucket_starts = vec![0u32; buckets + 1];
+    for cursors in runs.iter() {
+        for (start, &first) in bucket_starts.iter_mut().zip(cursors) {
+            *start += first;
+        }
+    }
+    let largest = bucket_starts
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]) as usize)
+        .max()
+        .unwrap_or(0);
+    for b in 0..buckets {
+        let mut end = bucket_starts[b];
+        for cursors in runs.iter_mut() {
+            end += cursors[b + 1] - cursors[b];
+            cursors[b] = end;
+        }
+    }
+    (bucket_starts, largest)
+}
+
+// No NCBI counterpart: T6 of line RG item X 3a R5 (F5). The cursor prefix by bucket ranges gives
+// the serial loop's integers (cursors, `bucket_starts`, the largest bucket) for 1-40 runs, 1-3000
+// buckets and 1-17 ranges (more ranges than buckets included): in order on one thread, on a gang
+// of 4, and range by range in reverse order on one thread, where a range that read the next
+// range's first bucket after that range wrote it (not the copied column) would differ.
+#[test]
+fn the_cursor_prefix_by_bucket_ranges_is_the_serial_prefix() {
+    let mut rng = XorShift(0x5eed_f5f5_2026_1207);
+    // (runs, buckets, ranges)
+    let mut cases = vec![
+        (1, 1, 1),
+        (3, 1, 17),
+        (2, 5, 17),
+        (40, 16, 17),
+        (7, 17, 17),
+        (5, 3000, 1),
+    ];
+    for _ in 0..40 {
+        let buckets = if rng.below(4) == 0 {
+            1 + rng.below(20)
+        } else {
+            1 + rng.below(3000)
+        };
+        cases.push((1 + rng.below(40), buckets, 1 + rng.below(17)));
+    }
+    for (runs, buckets, ranges) in cases {
+        let made: Vec<Vec<u32>> = (0..runs)
+            .map(|_| {
+                let mut cursors = vec![0u32; buckets + 1];
+                for b in 0..buckets {
+                    let count = if rng.below(3) == 0 { 0 } else { rng.below(50) };
+                    cursors[b + 1] = cursors[b] + count as u32;
+                }
+                cursors
+            })
+            .collect();
+        let mut want_runs = made.clone();
+        let (want_starts, want_largest) = serial_cursor_prefix(&mut want_runs, buckets);
+        let label = format!("runs {runs}, buckets {buckets}, ranges {ranges}");
+        for gang in [1, 4] {
+            let mut got_runs = made.clone();
+            let mut got_starts = vec![0u32; buckets + 1];
+            let got_largest = XBucketPasses::with_gang(gang, |passes| {
+                let runs = got_runs.iter_mut().map(|cursors| &mut cursors[..]);
+                x_cursor_prefix(runs, &mut got_starts, ranges, passes)
+            });
+            assert_eq!(got_starts, want_starts, "starts, gang {gang}, {label}");
+            assert_eq!(got_runs, want_runs, "cursors, gang {gang}, {label}");
+            assert_eq!(got_largest, want_largest, "largest, gang {gang}, {label}");
+        }
+        let mut got_runs = made.clone();
+        let mut got_starts = vec![0u32; buckets + 1];
+        let runs = got_runs.iter_mut().map(|cursors| &mut cursors[..]);
+        let prefix = XCursorPrefix::new(runs, &mut got_starts, ranges);
+        let mut got_largest = 0;
+        for range in (0..prefix.ranges()).rev() {
+            // SAFETY: each range once, one at a time.
+            got_largest = got_largest.max(unsafe { prefix.range(range) });
+        }
+        drop(prefix);
+        assert_eq!(got_starts, want_starts, "starts, reverse, {label}");
+        assert_eq!(got_runs, want_runs, "cursors, reverse, {label}");
+        assert_eq!(got_largest, want_largest, "largest, reverse, {label}");
+    }
+}
+
 // No NCBI counterpart: pins that `x_buckets_waves` empties `record_pool` before the last wave's
 // partition starts (so no idle task's unclaimed `XRecord` and `kept_blocks` remain resident beside
 // `hits` at peak), including when a collector returns an unclaimed record on drop.

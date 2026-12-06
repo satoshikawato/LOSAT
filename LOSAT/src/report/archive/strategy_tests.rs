@@ -116,7 +116,7 @@ fn each_batch_is_a_request_with_the_search_space_of_the_batch_before() {
             .unwrap());
         export.note_searched(at..at + 1, searched).unwrap();
     }
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(
         sink.text(),
         [
@@ -156,7 +156,7 @@ fn searchsp_keeps_its_place_and_an_empty_database_gives_zero() {
     export.note_searched(1..2, searched(77)).unwrap();
     export.write_request(2..3, &request(&queries, &[])).unwrap();
     export.note_searched(2..3, None).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     let docs: Vec<&str> = all.split("Blast4-request ::= ").skip(1).collect();
     assert_eq!(docs.len(), 3);
@@ -198,7 +198,7 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
         OptionsHandle::default(),
     );
     assert!(dbsize.write_request(0..1, &request(&queries, &[])).unwrap());
-    end_run(Some(&dbsize), Ok(())).unwrap();
+    end_run(Some(&dbsize), &mut std::io::sink(), None, Ok(())).unwrap();
     let text = sink.text();
     assert!(text.contains(digits), "{text}");
     let (rps, sink) = export(None);
@@ -215,7 +215,7 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
             .unwrap());
         rps.note_searched(at..at + 1, searched(5)).unwrap();
     }
-    end_run(Some(&rps), Ok(())).unwrap();
+    end_run(Some(&rps), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     let docs: Vec<&str> = all.split("Blast4-request ::= ").skip(1).collect();
     assert_eq!(docs.len(), 2);
@@ -240,7 +240,7 @@ fn a_request_written_once_is_not_written_again() {
     export.write_posts(&mut std::io::sink(), None).unwrap();
     assert_eq!(sink.text(), FIRST);
     assert!(export.write_request(2..3, &request(&queries, &[])).unwrap());
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
 }
 
@@ -255,7 +255,7 @@ fn no_request_follows_the_stop() {
     assert!(!export.takes(1..2));
     assert!(!export.write_request(1..2, &request(&queries, &[])).unwrap());
     export.note_searched(1..2, searched(6)).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(sink.text(), FIRST);
 }
 
@@ -314,7 +314,7 @@ fn one_options_handle_serves_the_archive_and_the_strategy() {
     export.write_request(0..1, &request(&queries, &[])).unwrap();
     export.note_searched(0..1, searched(5)).unwrap();
     export.write_request(1..2, &request(&queries, &[])).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     assert_eq!(all.matches("name \"TaxidList\"").count(), 2, "{all}");
     assert!(all.contains("value big-integer 0\n"), "{all}");
@@ -349,7 +349,7 @@ fn a_post_left_at_the_end_of_a_run_is_an_internal_error() {
     };
     for result in [Ok(()), native()] {
         let export = written();
-        let error = end_run(Some(&export), result).unwrap_err();
+        let error = end_run(Some(&export), &mut std::io::sink(), None, result).unwrap_err();
         assert!(
             error.to_string().starts_with("LOSAT internal error"),
             "{error}"
@@ -358,16 +358,22 @@ fn a_post_left_at_the_end_of_a_run_is_an_internal_error() {
     }
     let export = written();
     assert!(!export.take_all_posts().is_empty());
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let export = written();
-    let refusal = end_run(Some(&export), Err(anyhow::anyhow!("not supported"))).unwrap_err();
+    let refusal = end_run(
+        Some(&export),
+        &mut std::io::sink(),
+        None,
+        Err(anyhow::anyhow!("not supported")),
+    )
+    .unwrap_err();
     assert_eq!(refusal.to_string(), "not supported");
     assert!(export.take_all_posts().is_empty());
     let export = written();
     export.take_all_posts();
-    let error = end_run(Some(&export), native()).unwrap_err();
+    let error = end_run(Some(&export), &mut std::io::sink(), None, native()).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>());
-    end_run(None, Ok(())).unwrap();
+    end_run(None, &mut std::io::sink(), None, Ok(())).unwrap();
 }
 
 /// A request reaches the sink where NCBI writes it (`Posts::request` released at each batch's
@@ -401,7 +407,7 @@ fn requests_after_the_last_batch_start_reached_are_dropped_at_ncbis_error() {
     marks[0].1.write(&mut std::io::sink(), None).unwrap();
     assert_eq!(sink.text(), FIRST);
     marks[1].1.write(&mut std::io::sink(), None).unwrap();
-    let error = end_run(Some(&strategy), native()).unwrap_err();
+    let error = end_run(Some(&strategy), &mut std::io::sink(), None, native()).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>());
     assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
     // The report stream's failure while the second batch's reports are written ends NCBI's run
@@ -418,6 +424,8 @@ fn requests_after_the_last_batch_start_reached_are_dropped_at_ncbis_error() {
     marks[1].1.write(&mut std::io::sink(), None).unwrap();
     let error = end_run(
         Some(&strategy),
+        &mut std::io::sink(),
+        None,
         anyhow::Context::context(failed(), "the report"),
     )
     .unwrap_err();
@@ -429,7 +437,7 @@ fn requests_after_the_last_batch_start_reached_are_dropped_at_ncbis_error() {
     for result in [Ok(()), Err(anyhow::anyhow!("not supported"))] {
         let (strategy, sink) = export(None);
         three(&strategy);
-        let _ = end_run(Some(&strategy), result);
+        let _ = end_run(Some(&strategy), &mut std::io::sink(), None, result);
         assert_eq!(sink.text(), all);
     }
 }
@@ -477,7 +485,7 @@ fn a_pssm_query_is_the_pssm_as_read() {
             lcase_masks: &[],
         };
         assert!(export.write_request(0..1, &request).unwrap());
-        end_run(Some(&export), Ok(())).unwrap();
+        end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
         assert_eq!(
             sink.text(),
             String::from_utf8(fixture(&format!("fixtures/strategy/{frozen}"))).unwrap(),
@@ -574,7 +582,7 @@ fn an_exception_of_ncbis_from_a_writer_ends_the_run_as_ncbis_error() {
             &OptionsHandle::default(),
         );
         let message = error.to_string();
-        let ended = end_run(Some(&export), Err(error)).unwrap_err();
+        let ended = end_run(Some(&export), &mut std::io::sink(), None, Err(error)).unwrap_err();
         assert_eq!(ended.to_string(), message);
     }
 }
@@ -633,7 +641,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     // The run's end closes the file, while a clone of the export is still held; the receiver gets
     // it once, when the run's files end.
     let kept = made.clone();
-    end_run(Some(&made), Ok(())).unwrap();
+    end_run(Some(&made), &mut std::io::sink(), None, Ok(())).unwrap();
     assert!(
         received.files().is_empty(),
         "nothing before the run's files end"
@@ -656,7 +664,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     let cut = export(open(&files, "s.asn").unwrap());
     assert!(cut.write_request(0..1, &request(&queries, &[])).unwrap());
     let native = crate::cli::inaccessible("query", Path::new("q"));
-    assert!(end_run(Some(&cut), Err(native)).is_err());
+    assert!(end_run(Some(&cut), &mut std::io::sink(), None, Err(native)).is_err());
     drop(cut);
     files.end().unwrap();
     assert_eq!(received.files(), [(b"s.asn".to_vec(), Vec::new())]);
@@ -666,7 +674,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     let early = export(open(&files, "s.asn").unwrap());
     assert!(early.write_request(0..1, &request(&queries, &[])).unwrap());
     let refusal = anyhow::anyhow!("a refusal of LOSAT's");
-    assert!(end_run(Some(&early), Err(refusal)).is_err());
+    assert!(end_run(Some(&early), &mut std::io::sink(), None, Err(refusal)).is_err());
     drop(early);
     files.end().unwrap();
     assert_eq!(
@@ -683,7 +691,13 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     }
     let closed = RunFiles::receiver(Arc::new(Closed));
     let file = create_strategy_file_in(&closed, Path::new("s.asn"), "BLASTP", &[]);
-    end_run(Some(&export(file.unwrap())), Ok(())).unwrap();
+    end_run(
+        Some(&export(file.unwrap())),
+        &mut std::io::sink(),
+        None,
+        Ok(()),
+    )
+    .unwrap();
     assert_eq!(
         closed.end().unwrap_err().to_string(),
         "the archive was closed"
@@ -778,7 +792,7 @@ fn a_panic_writes_the_requests_held() {
         .unwrap();
     assert_eq!(sink.text(), all);
     // The run's end after it writes the request made since, and nothing twice.
-    let _ = end_run(Some(&strategy), Ok(()));
+    let _ = end_run(Some(&strategy), &mut std::io::sink(), None, Ok(()));
     let all = [all, with_space(5)].concat();
     assert_eq!(sink.text(), all);
     // Every lock that the hook takes was given back (`hook_lock`): a panic after it waits for none

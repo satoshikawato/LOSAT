@@ -2932,8 +2932,14 @@ pub fn run(
     if let (Err(_), Some(held)) = (&result, held.take()) {
         held.end_with_error();
     }
-    // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`).
-    let result = crate::report::archive::strategy::end_run(strategy.as_ref(), result);
+    // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`). The
+    // run's diagnostics (`run_inner`'s) are the process's standard error and the archive's handle.
+    let result = crate::report::archive::strategy::end_run(
+        strategy.as_ref(),
+        &mut crate::cli::CliStderr::process(),
+        archive.as_ref(),
+        result,
+    );
     // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.
     let result = match output.as_ref().and_then(|output| output.report_handle()) {
         Some(report) => report.finish(result),

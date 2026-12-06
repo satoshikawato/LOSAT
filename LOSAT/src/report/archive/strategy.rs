@@ -318,6 +318,10 @@ struct State {
     /// The request mark of each batch encoded (`write_with`), by the run's first query of the
     /// batch, until the run takes it (`take_posts`) to release the request where the batch starts.
     pending: Vec<PendingBatch>,
+    /// NCBI's posts of the write of the request that NCBI's stream threw in (`write_with`: the
+    /// request's `803.7` posts, an unwound request's `Close` failure), which NCBI made before the
+    /// stream's exception ended the run: the run's end writes them before that error (`end_run`).
+    thrown_posts: Posts,
 }
 
 struct Shared {
@@ -722,6 +726,7 @@ impl StrategyExport {
                 noted_through: 0,
                 stop: usize::MAX,
                 pending: Vec::new(),
+                thrown_posts: Posts::new(),
             }),
             held: Mutex::new(HeldSink { sink, requests }),
         }));
@@ -864,12 +869,13 @@ impl StrategyExport {
                 // PSSM query, `encoder::NullElement`; or a delay buffer's read that failed): NCBI's
                 // error ends the run there, after the bytes its stream wrote, so those go to the
                 // sink now, and the posts of the write (the request's `803.7` posts; an unwound
-                // request's `Close` failure, `ostream::DocumentEnd::Unwound`) go with the run's
-                // error. A write of the stream's that fails (`StrategyWriteFault`, which NCBI's
-                // `CATCH_ALL` swallows: exit status 0) ends the run as a failed write instead,
-                // after the posts made up to it and its write fault
-                // (`cli::NativeError::write_failure_after`, exit status 6; Owner decision RGCUT-1,
-                // 2026-12-04, Q-RGCUT=A); none of the posts waits then.
+                // request's `Close` failure, `ostream::DocumentEnd::Unwound`) wait for the run's
+                // end, which writes them before the error (`State::thrown_posts`, `end_run`)
+                // wherever the run's error returns from. A write of the stream's that fails
+                // (`StrategyWriteFault`, which NCBI's `CATCH_ALL` swallows: exit status 0) ends
+                // the run as a failed write instead, after the posts made up to it and its write
+                // fault (`cli::NativeError::write_failure_after`, exit status 6; Owner decision
+                // RGCUT-1, 2026-12-04, Q-RGCUT=A); none of the posts waits then.
                 if let Some(thrown) = encoded.thrown.take() {
                     shared.write_held(|at| at < queries.start, &mut std::io::sink(), None)?;
                     hook_lock(&shared.held)
@@ -879,7 +885,7 @@ impl StrategyExport {
                     return match shared.write_held(|at| at <= queries.start, &mut written, None) {
                         Ok(()) => {
                             for text in written.0 {
-                                posts.post(ERROR, text);
+                                state.thrown_posts.post(ERROR, text);
                             }
                             Err(thrown.into())
                         }
@@ -1131,9 +1137,25 @@ fn write_held_of(open: &[std::sync::Weak<Shared>]) {
 /// write output", exit status 6 (`cli::NativeError::write_failure`), where NCBI's exit status is
 /// 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero); a
 /// run that failed otherwise ends with its own error.
-pub fn end_run(strategy: Option<&StrategyExport>, result: Result<()>) -> Result<()> {
+///
+/// NCBI's posts of the write of a request that NCBI's stream threw in (`State::thrown_posts`),
+/// which NCBI made before its exception ended the run, go first, to the run's diagnostics
+/// `diagnostics` (each a message of the run's archive `archive`): the run's error follows them
+/// wherever it returned from, on the command line, in the library and on LOSAT Web alike.
+pub fn end_run(
+    strategy: Option<&StrategyExport>,
+    diagnostics: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
+    result: Result<()>,
+) -> Result<()> {
     let Some(strategy) = strategy else {
         return result;
+    };
+    let thrown_posts = strategy.with_state(|state| std::mem::take(&mut state.thrown_posts));
+    // A run whose stream threw ends with that exception even where its posts fail to show.
+    let result = match thrown_posts.write(diagnostics, archive) {
+        Ok(()) => result,
+        Err(error) => result.and(Err(error.into())),
     };
     let ended = end_export(strategy, result);
     let waiting = strategy.with_state(|state| std::mem::take(&mut state.pending));

@@ -70,8 +70,6 @@ pub struct FoundQuery {
     /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
     /// one per found query cost every later allocation of a found-heavy run).
     letters: Box<[u8]>,
-    /// Whether the Bioseq is a protein ([`FoundBioseq::protein`]).
-    protein: bool,
 }
 
 impl FoundBioseq {
@@ -84,7 +82,7 @@ impl FoundBioseq {
     /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
-        let subject = ParsedSubject::of_record(believed, record.title);
+        let subject = ParsedSubject::of_record(believed, record.title).with_molecule(protein);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -97,7 +95,6 @@ impl FoundBioseq {
             all_ids: ids,
             length: record.length,
             letters: bioseq_letters(record.letters),
-            protein,
         };
         Some(ShownBioseq {
             record: Arc::new(subject),
@@ -143,10 +140,9 @@ impl FoundBioseq {
                 protein,
             )],
             letters: bioseq_letters(record.letters),
-            protein,
         };
         ShownBioseq {
-            record: Arc::new(ParsedSubject::of_record(&ids, record.title)),
+            record: Arc::new(ParsedSubject::of_record(&ids, record.title).with_molecule(protein)),
             source,
         }
     }
@@ -195,9 +191,12 @@ impl FoundBioseq {
     /// (`CCustomizedFastaReader::AssignMolType`, its length threshold the largest) sets after the
     /// letters are read, whatever molecule an accession of the record's ids names
     /// (`BelievedIds::named_molecule` only chooses the alphabet that reads the letters: a TBLASTN
-    /// query with an `NM_` accession is a protein Bioseq of its nucleotide letters).
+    /// query with an `NM_` accession is a protein Bioseq of its nucleotide letters). The record
+    /// holds it ([`ParsedSubject::with_molecule`], set by both makers), the one store that its
+    /// title, the description and heading checks and the rows read
+    /// ([`ParsedSubject::bioseq_protein`]); the database's molecule given here is never read.
     pub fn protein(&self) -> bool {
-        self.source.protein
+        self.record.bioseq_protein(false)
     }
 }
 

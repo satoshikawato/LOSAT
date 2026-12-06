@@ -199,6 +199,27 @@ fn widths_follow_the_found_query_molecule() {
 }
 
 #[test]
+fn a_row_of_another_query_keeps_the_program_molecule() {
+    // Line RG-KB item X7-3 PR-D fix round 1 (review D1b NIT-2): the molecule of the Bioseq that
+    // NCBI's scope finds for the section's query is its query row's only (`Hsps::set_found`); a
+    // row of another query (`SeqKey::Row`) reads the program's query molecule, as
+    // `OfQuery::is_protein` does, and a PSSM query of the molecule `other`
+    // (`Hsps::set_query_protein`) replaces the found one.
+    let mut hsps = Hsps::of_translated_subjects();
+    for query in [SeqKey::Query, SeqKey::Row(1)] {
+        hsps.push_dense_seg(query, 0, &[0, 0], &[1], 0, 0, HspStrands::default());
+    }
+    hsps.set_found(FoundMolecules {
+        query: Some(false),
+        subjects: None,
+    });
+    let molecules = |hsps: &Hsps| [hsps.hsp(0).query_protein, hsps.hsp(1).query_protein];
+    assert_eq!(molecules(&hsps), [false, true]);
+    hsps.set_query_protein(false);
+    assert_eq!(molecules(&hsps), [false, false]);
+}
+
+#[test]
 fn empty_hsps_write_a_line_feed() {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2095
     // When every aligned subject in a non-empty alignment set has no Bioseq handle,

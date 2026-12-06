@@ -17,3 +17,6 @@
   description table or later (`Infinite loop detected`), `tblastn` for a protein query whose id is a
   RefSeq nucleotide accession (`Start iterator already exists for seq2`), and `blastx` for an
   alignment on a minus frame of the query found in its own report (the same message).
+  `blast_formatter` now refuses the query-anchored formats (`-outfmt 1` to `4`) of a `blastx`,
+  `tblastn` or `tblastx` archive whose alignment names as its query another sequence than the
+  query of its results (only an edited archive has one; LOSAT wrote it unlike NCBI BLAST+).

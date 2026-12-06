@@ -2294,7 +2294,6 @@ impl ListedTitles<'_> {
         Some(crate::report::pairwise::described_record(
             self.parsed.get(rank)?.as_deref()?,
             bioseq,
-            true,
         ))
     }
 

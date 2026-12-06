@@ -2160,7 +2160,6 @@ fn found_records(
         database.reported_finds().records(
             hits.iter().map(|hsp| (hsp.hit.q_idx, hsp.hit.s_idx)),
             show_gis,
-            false,
         )
     })
 }

@@ -250,7 +250,6 @@ pub(super) fn found_records(
             .filter_map(|hsp_list| hsp_list.hsps.first())
             .map(|hsp| (hsp.q_idx, hsp.s_idx)),
         report.show_gis,
-        false,
     )
 }
 

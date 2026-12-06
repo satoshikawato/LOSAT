@@ -668,9 +668,9 @@ pub(super) fn render(
     } else {
         None
     };
-    // The found queries' records by (query, rank), ascending (`ReportedFinds::records`, of a
-    // protein query's), which outfmt 0 to 4 write; empty where the scope finds and describes none,
-    // which costs one test.
+    // The found queries' records by (query, rank), ascending (`ReportedFinds::records`, each by
+    // its query Bioseq's molecule), which outfmt 0 to 4 write; empty where the scope finds and
+    // describes none, which costs one test.
     let found_list = finds.records(
         hitlists.iter().enumerate().flat_map(|(q_idx, hitlist)| {
             hitlist
@@ -682,7 +682,6 @@ pub(super) fn render(
                 })
         }),
         show_gis,
-        true,
     );
     let found = crate::report::pairwise::FoundRecords::new(&found_list);
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
@@ -806,14 +805,16 @@ pub(super) fn render(
                     }
                     // The reports write the found query's record or title in a subject's place
                     // (`found`, line RG item X7-3), checked here as a shown title
-                    // (`check_shown_parsed_subject`, as BLASTX's and BLASTP's; the records are
-                    // a protein query's); a sequence whose record is a holder's stays refused
+                    // (`check_shown_parsed_subject`, as BLASTX's and BLASTP's, with the
+                    // database's molecule: a found record reads its own, a protein query's, and a
+                    // described subject's heading stays the nucleotide sequence's, line RG-KB
+                    // X7-3 PR-D review D2b); a sequence whose record is a holder's stays refused
                     // (`ReportedFinds::holds_other`, line DBID hr2dl D-6, as every program's).
                     crate::algorithm::common::database::pairwise_unshown_ranks(
                         ranks,
                         |rank| finds.holds_other(rank as usize),
                         |rank| found.record(q_idx, rank).map(|record| &**record),
-                        (true, false),
+                        (false, false),
                         oid_of,
                         program,
                     )

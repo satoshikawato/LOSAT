@@ -5001,6 +5001,45 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     assert!(subject.description_protein(true));
 }
 
+// Line RG-KB item X7-3 PR-D fix round 1 (review D2b MEDIUM-1; NCBI's `GenerateDefline` cleans a
+// title by the rules of its own Bioseq's molecule, create_defline.cpp:730, 4095): a query found in
+// a subject's place keeps its molecule (`with_molecule`) whatever the database's that the callers
+// pass, so its description and heading titles take the query's rules, and the shown-title check
+// refuses a protein query's title of punctuation (TBLASTN) but lets a nucleotide query's stop at
+// its end (BLASTX; approved exception 2 of PD-LOSAT-NCBI-DEFECTS).
+#[test]
+fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
+    use crate::algorithm::common::database::check_shown_parsed_subject;
+    let (_, ids) = kcd8_display_subject();
+    let found =
+        |title: &[u8], protein: bool| ParsedSubject::of_record(&ids, title).with_molecule(protein);
+    let description = |title: &[u8], protein: bool, db_protein: bool| {
+        found(title, protein).description_line(db_protein).1.text
+    };
+    assert_eq!(description(b"q, [y]", true, false), b"q [y]");
+    assert_eq!(description(b"", true, false), b"unnamed protein product");
+    assert_eq!(description(b"q. [y]", false, true), b"q. [y]");
+    assert_eq!(description(b"", false, true), b"");
+    assert_eq!(
+        found(b"", true).bioseq_title(false, false).unwrap().text,
+        b"unnamed protein product"
+    );
+    assert!(found(b"", true).bioseq_protein(false));
+    assert!(!found(b"", false).bioseq_protein(true));
+    assert!(ParsedSubject::of_record(&ids, b"").bioseq_protein(true));
+    let check = |subject: &ParsedSubject, db_protein: bool, program: &str| {
+        check_shown_parsed_subject(
+            subject,
+            db_protein,
+            false,
+            || crate::seqdb::Oid::of_unrestricted(0),
+            program,
+        )
+    };
+    assert!(check(&found(b", ,", true), false, "TBLASTN").is_err());
+    assert!(check(&found(b", ,", false), true, "BLASTX").is_ok());
+}
+
 // Line DBID hr2dl (probe `R/ad51/hr2dl/probe`, `-db "dlpA dlpB dlpC"`): the holder that the
 // Seq-align id's own lookup gives (`FoundInstead::Sequence`, sequence 0) is no hit of the call.
 // The description line of a pairwise report looks its title up again by the display id of the

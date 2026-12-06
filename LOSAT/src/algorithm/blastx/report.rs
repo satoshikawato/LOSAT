@@ -1285,8 +1285,8 @@ fn write_pairwise(
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported database
 /// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (query, subject
 /// index), ascending: those of the one owner, `report::pairwise::ReportedFinds::records`, of the
-/// pairs of `hits` (a nucleotide query's). Empty for a subject set and where the scope finds and
-/// describes none, which costs one test.
+/// pairs of `hits` (each by its query Bioseq's molecule). Empty for a subject set and where the
+/// scope finds and describes none, which costs one test.
 fn found_records(
     shown: &ShownSubjects<'_>,
     hits: &[crate::report::pairwise::PairwiseHit],
@@ -1298,7 +1298,6 @@ fn found_records(
     reported.reported_finds().records(
         hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)),
         show_gis,
-        false,
     )
 }
 

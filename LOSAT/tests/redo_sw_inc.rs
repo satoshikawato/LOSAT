@@ -1,15 +1,16 @@
-//! The Smith-Waterman round loop's recording scans of the changed rows only (`LOSAT_X_SWINC`,
+//! The Smith-Waterman round loop's recording scans of the changed tiles only (`LOSAT_X_SWINC`,
 //! `src/core/composition_adjustment/smith_waterman.rs` `recorded_scan`) on whole `-use_sw_tback`
 //! searches of blastp, blastx and rpsblast.
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`, with no rule on
 //! sizes, threads or options. In a window that can scan again (more than one HSP) a scan after the
-//! first computes only the rows from the checkpoint before the first row a new forbidden range
-//! holds, until a checkpoint after the last such row whose columns equal the recorded ones; `=0`
-//! runs the scan of every row at every round. The unit tests of `smith_waterman.rs` compare the two
-//! round by round on random windows. Here: each case's report is NCBI's frozen bytes with the
-//! switch on and with `=0`, and with the `xstats` feature (`cargo test --all-features`) the
-//! `[X_STATS] SWINC` line shows that `=0` computes every row and the default fewer. Cases (rows of
+//! first computes only the tiles (segments of rows by strips of subject positions) that a new
+//! forbidden range or a changed edge of a tile before them can change, from the segment of the
+//! first row and the strip of the first column that the ranges pushed since the last scan hold;
+//! `=0` runs the scan of every row at every round. The unit tests of `smith_waterman.rs` compare
+//! the two round by round on random windows. Here: each case's report is NCBI's frozen bytes with
+//! the switch on and with `=0`, and with the `xstats` feature (`cargo test --all-features`) the
+//! `[X_STATS] SWINC` line shows that `=0` computes every cell and the default fewer. Cases (rows of
 //! `tests/db_search_manifest`), each a query of 190 or 380 letters against one sequence or a small
 //! profile database, so that a run takes well under a second in the test profile (the SicyWSV x
 //! paja rows take seconds, `tests/blastp_sw_tback.rs`), and each with a window of three alignments,
@@ -166,7 +167,7 @@ fn frozen_stdout(row: &Row) -> Vec<u8> {
     losat::wording::losat_output_bytes(&ncbi).into_owned()
 }
 
-/// The counts of the `[X_STATS] SWINC scans=N rows=R full_rows=F` line.
+/// The counts of the `[X_STATS] SWINC scans=N cells=C full_cells=F` line.
 fn swinc_counts(stderr: &str) -> Option<(u64, u64, u64)> {
     let line = stderr
         .lines()
@@ -182,7 +183,7 @@ fn swinc_counts(stderr: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// The row's report with the switch on and off is NCBI's frozen one; with the `xstats` feature,
-/// `=0` computes every row and the default fewer.
+/// `=0` computes every cell and the default fewer.
 fn check(manifest: &str, row_id: &str) {
     let row = manifest_row(manifest, row_id);
     let dir = TempDir::new(row_id);
@@ -197,15 +198,18 @@ fn check(manifest: &str, row_id: &str) {
         );
     }
     if cfg!(feature = "xstats") {
-        let (scans_on, rows_on, full_on) = swinc_counts(&on.2).expect("the default's SWINC line");
-        let (scans_off, rows_off, full_off) = swinc_counts(&off.2).expect("=0's SWINC line");
+        let (scans_on, cells_on, full_on) = swinc_counts(&on.2).expect("the default's SWINC line");
+        let (scans_off, cells_off, full_off) = swinc_counts(&off.2).expect("=0's SWINC line");
         assert_eq!(
             (scans_on, full_on),
             (scans_off, full_off),
             "{row_id}: the same scans"
         );
-        assert_eq!(rows_off, full_off, "{row_id}: =0 computes every row");
-        assert!(rows_on < full_on, "{row_id}: {rows_on} rows of {full_on}");
+        assert_eq!(cells_off, full_off, "{row_id}: =0 computes every cell");
+        assert!(
+            cells_on < full_on,
+            "{row_id}: {cells_on} cells of {full_on}"
+        );
     }
 }
 

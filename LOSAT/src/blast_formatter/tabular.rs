@@ -2442,9 +2442,9 @@ struct SubjectEntry<'d> {
 
 /// The subjects that are Bioseqs of the request (a `-subject` Bioseq, or a query's) as the search
 /// programs' records (`TabularSubjects::Records`), by subject index (a database subject's entry
-/// is empty): a Bioseq of one local id has the id of `tabular_subject_id` of its text and title,
-/// one of other ids its parsed subject (of its own ids: the pairwise formats', and the tabular
-/// rows' where it has no local id).
+/// is empty): a Bioseq of one local id has the id of `listed_subject_id` of its text and its
+/// generated title (`bioseq_titles`), one of other ids its parsed subject (of its own ids: the
+/// pairwise formats', and the tabular rows' where it has no local id).
 pub(super) struct BioseqRecords {
     ids: Vec<SubjectId>,
     pub(super) lengths: Vec<usize>,

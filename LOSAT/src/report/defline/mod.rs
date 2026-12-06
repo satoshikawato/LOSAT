@@ -62,7 +62,7 @@ pub struct Defline {
 
 /// `CDeflineGenerator::GenerateDefline` of a whole Bioseq of a request (an archive's `-subject`
 /// or query Bioseq: its Seq-ids, its own descriptors and its `inst`;
-/// `writedb::asn_defline::generate_lone_bioseq_title`), for the alignment heading (flags 0) and
+/// `writedb::asn_defline::generate_lone_bioseq_titles`), for the alignment heading (flags 0) and
 /// for the description table (`fLeavePrefixSuffix`). A record from FASTA is such a Bioseq with a
 /// title descriptor alone, whose titles `generate_defline` makes.
 ///

@@ -756,8 +756,24 @@ fn x_one_latch_pass<S, R: Send + Sync>(
     item: impl Fn(&mut S, usize) -> R + Sync,
     extra: impl Fn(usize) + Sync,
 ) -> Vec<R> {
-    let total = items + extras;
     let results: Vec<OnceLock<R>> = (0..items).map(|_| OnceLock::new()).collect();
+    x_one_latch_pass_into(threads, &results, extras, init, item, extra);
+    x_pass_results(results)
+}
+
+// No NCBI counterpart: scheduling only (`x_one_latch_pass`).
+/// `x_one_latch_pass` with the result of item i stored in `results[i]` (one slot per item, the
+/// caller's room: `x_try_pass_room` where the items are the query's chunks).
+fn x_one_latch_pass_into<S, R: Send + Sync>(
+    threads: usize,
+    results: &[OnceLock<R>],
+    extras: usize,
+    init: impl Fn() -> S + Sync,
+    item: impl Fn(&mut S, usize) -> R + Sync,
+    extra: impl Fn(usize) + Sync,
+) {
+    let items = results.len();
+    let total = items + extras;
     if total > 0 {
         let next = AtomicUsize::new(0);
         let ended = XPassEnd {
@@ -801,10 +817,25 @@ fn x_one_latch_pass<S, R: Send + Sync>(
             ended.wait();
         });
     }
+}
+
+// No NCBI counterpart: scheduling only (`x_one_latch_pass`).
+/// The results of a pass in item order (every slot set by the pass).
+fn x_pass_results<R>(results: Vec<OnceLock<R>>) -> Vec<R> {
     results
         .into_iter()
         .map(|result| result.into_inner().expect("every item taken"))
         .collect()
+}
+
+// No NCBI counterpart: the room of the appends pass's results (item X-wasmcell of line RG-X); it
+// changes no value NCBI computes.
+/// One empty slot per item of a pass (`x_one_latch_pass_into`, `XGang::pass_into`), or `XRefused`
+/// where the allocator refuses their room (one check per pass).
+fn x_try_pass_room<R>(items: usize) -> Result<Vec<OnceLock<R>>, XRefused> {
+    let mut room = x_try_with_capacity(items)?;
+    room.resize_with(items, OnceLock::new);
+    Ok(room)
 }
 
 // No NCBI counterpart: scheduling only (item SC9i of line NP, `x_one_latch_pass`).
@@ -1024,6 +1055,20 @@ impl XGang {
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) -> Vec<R> {
         let results: Vec<OnceLock<R>> = (0..items).map(|_| OnceLock::new()).collect();
+        self.pass_into(&results, last, init, item);
+        x_pass_results(results)
+    }
+
+    /// `pass` with the result of item i stored in `results[i]` (one slot per item, the caller's
+    /// room: `x_try_pass_room` where the items are the query's chunks).
+    fn pass_into<S, R: Send + Sync>(
+        &self,
+        results: &[OnceLock<R>],
+        last: bool,
+        init: impl Fn() -> S + Sync,
+        item: impl Fn(&mut S, usize) -> R + Sync,
+    ) {
+        let items = results.len();
         if items > 0 {
             let next = AtomicUsize::new(0);
             let take_items = || {
@@ -1057,10 +1102,6 @@ impl XGang {
             self.posted.notify_all();
             take_items();
         }
-        results
-            .into_iter()
-            .map(|result| result.into_inner().expect("every item taken"))
-            .collect()
     }
 }
 
@@ -2045,18 +2086,20 @@ fn x_wave_appends(
             scratch,
         )
     };
-    let chunk_list: Vec<(Vec<XChunkAppends>, Vec<XWordStart>)> = match passes {
-        XPasses::Rayon => (0..chunks.len())
-            .into_par_iter()
-            .map_init(
-                || XAppendsScratch::new(&registry, appends_segment, segments),
-                chunk_appends,
-            )
-            .collect(),
+    // One slot per chunk (as many as the query has chunks): the room is taken before the pass.
+    let chunk_list = x_try_pass_room::<(Vec<XChunkAppends>, Vec<XWordStart>)>(chunks.len())?;
+    match passes {
+        XPasses::Rayon => chunk_list.par_iter().enumerate().for_each_init(
+            || XAppendsScratch::new(&registry, appends_segment, segments),
+            |scratch, (index, slot)| {
+                let stored = slot.set(chunk_appends(scratch, index)).is_ok();
+                assert!(stored, "chunk {index} taken twice");
+            },
+        ),
         // LOSAT_X_BPLKPFLAT: the extra tasks after the chunks (module header).
-        XPasses::OneLatch(extra) => x_one_latch_pass(
+        XPasses::OneLatch(extra) => x_one_latch_pass_into(
             threads,
-            chunks.len(),
+            &chunk_list,
             extra.map_or(0, |extra| extra.count()),
             || XAppendsScratch::new(&registry, appends_segment, segments),
             chunk_appends,
@@ -2066,13 +2109,13 @@ fn x_wave_appends(
                 }
             },
         ),
-        XPasses::Gang(gang) => gang.pass(
-            chunks.len(),
+        XPasses::Gang(gang) => gang.pass_into(
+            &chunk_list,
             false,
             || XAppendsScratch::new(&registry, appends_segment, segments),
             chunk_appends,
         ),
-    };
+    }
     if too_large.load(Ordering::Relaxed) {
         return Err(if refused.load(Ordering::Relaxed) {
             XFlatStop::OutOfMemory
@@ -2085,7 +2128,8 @@ fn x_wave_appends(
     // Every task has ended: its segments are in their slots.
     let mut starts_kept = x_try_with_capacity(if keep { chunks.len() } else { 0 })?;
     let mut pieces = Vec::new();
-    for (index, (chunk_pieces, chunk_starts)) in chunk_list.into_iter().enumerate() {
+    for (index, chunk) in chunk_list.into_iter().enumerate() {
+        let (chunk_pieces, chunk_starts) = chunk.into_inner().expect("every chunk taken");
         // The room `extend` would make (the same growth).
         x_try_reserve(&mut pieces, chunk_pieces.len())?;
         pieces.extend(chunk_pieces.into_iter().map(|mut piece| {

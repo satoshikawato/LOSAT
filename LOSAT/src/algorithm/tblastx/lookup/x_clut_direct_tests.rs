@@ -1378,14 +1378,14 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
         for (i, letter) in query.iter_mut().take(repeat).enumerate() {
             *letter = [1, 5, 9, 1, 5][i % 5];
         }
-        let serial = offsets(5, &x_offset_parts(5, &segments, 1));
+        let serial = offsets(5, &x_offset_parts(5, &segments, 1).expect("the runs' room"));
         let every: Vec<i32> = segments
             .iter()
             .flat_map(|&(left, right)| left..=right - 4)
             .collect();
         assert_eq!(serial, every, "round {round}: one run");
         for parts in [2, 3, 7, 64] {
-            let runs = x_offset_parts(5, &segments, parts);
+            let runs = x_offset_parts(5, &segments, parts).expect("the runs' room");
             assert!(runs.len() <= parts, "round {round}: at most {parts} runs");
             assert_eq!(offsets(5, &runs), serial, "round {round}: {parts} runs");
         }
@@ -1615,7 +1615,10 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
             );
             for parts in [2, 3, 7, 64] {
                 assert!(
-                    x_offset_parts(word, &segments, parts).len() > 1,
+                    x_offset_parts(word, &segments, parts)
+                        .expect("the runs' room")
+                        .len()
+                        > 1,
                     "{what}: {parts} parts in one run"
                 );
                 let what = format!("{what} in {parts} parts");
@@ -1635,6 +1638,7 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
 // (`x_offset_parts`), in order.
 fn x_run_offsets(word: usize, segments: &[(i32, i32)], parts: usize) -> Vec<Vec<usize>> {
     x_offset_parts(word, segments, parts)
+        .expect("the runs' room")
         .iter()
         .map(|cuts| {
             cuts.iter()
@@ -2616,6 +2620,31 @@ fn bp_buckets_in_pool_declines_when_segment_pool_is_shared() {
     .expect("test pool");
 }
 
+/// `build` on a pool of `threads` threads, each of which refuses the flat builders' allocations of
+/// at least `limit` bytes (`X_TEST_REFUSED_BYTES`) and, where `unmapped`, builds as with an
+/// allocator other than 64-bit glibc's (`X_TEST_UNMAPPED`): the pool's start handler sets the
+/// seams on each of its threads (the test's own thread never has them).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_refusing<R: Send>(
+    limit: usize,
+    unmapped: bool,
+    threads: usize,
+    build: impl FnOnce() -> R + Send,
+) -> R {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .start_handler(move |_| {
+            X_TEST_REFUSED_BYTES.set(limit);
+            X_TEST_UNMAPPED.set(unmapped);
+        })
+        .build()
+        .expect("test pool")
+        .install(build)
+}
+
 // Item X-wasmcell of line RG-X: where the allocator refuses a vector of the serial builders
 // (count and fill, `x_flat_of`), of the record fill (one wave at word size 5, waves at 6; its
 // record's blocks, its offsets' appends, its starts, hits, PV and scratch) or of BLASTX's bucket
@@ -2631,16 +2660,6 @@ fn bp_buckets_in_pool_declines_when_segment_pool_is_shared() {
 ))]
 #[test]
 fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
-    // `build` on a pool of `threads` threads, each of which refuses the flat builders' allocations
-    // of at least `limit` bytes (the pool's start handler sets the seam; this thread never has it).
-    fn refusing<R: Send>(limit: usize, threads: usize, build: impl FnOnce() -> R + Send) -> R {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .start_handler(move |_| X_TEST_REFUSED_BYTES.set(limit))
-            .build()
-            .expect("test pool")
-            .install(build)
-    }
     let mut rng = XorShift(0x6a09_e667_f3bc_c908);
     let query = random_subject(&mut rng, 600, 0);
     let segments = [(0, 299), (303, 599)];
@@ -2730,7 +2749,7 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
                         usize::MAX => Some(false),
                         _ => None,
                     };
-                    match refusing(limit, parts, build).expect("word sizes 5 and 6") {
+                    match x_refusing(limit, false, parts, build).expect("word sizes 5 and 6") {
                         XFlatBuild::Table(built) => {
                             assert_ne!(refused, Some(true), "{what}: a table");
                             x_assert_same_flat_tables_as(&what, &built, &want);
@@ -2747,4 +2766,157 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
         }
     }
     assert!(refused_seen > 0 && built_seen > 0);
+}
+
+// Item X-wasmcell of line RG-X: with an allocator that maps no first room (WebAssembly's,
+// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBucketChunks::open`) grow from their first chunk, and a
+// build in waves grows its hits by each later wave's (`x_buckets_waves`); where the allocator
+// refuses that growth, the build ends `OutOfMemory`. The limit is the growth's own size: one byte
+// above it the same build is the count-and-fill table, so that the refused allocation is of exactly
+// that many bytes, and every other vector of the build is smaller (the asserts of each test), so
+// the refusal is that growth's (were it infallible, the build would be the table).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_refused_at(
+    what: &str,
+    limit: usize,
+    want: &XFlatCompressedLookup,
+    build: &(dyn Fn() -> Option<XFlatBuild> + Sync),
+) {
+    for (limit, refused) in [(limit, true), (limit + 1, false)] {
+        let what = format!("{what}, limit {limit}");
+        match (
+            x_refusing(limit, true, 1, build).expect("word size"),
+            refused,
+        ) {
+            (XFlatBuild::OutOfMemory, true) => {}
+            (XFlatBuild::Table(built), false) => {
+                x_assert_same_flat_tables_as(&what, &built, want);
+            }
+            _ => panic!("{what}: the outcome"),
+        }
+    }
+}
+
+/// The query and segments of the growth tests (`x_refused_at`), as the refusal sweep's.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_growth_query() -> (Vec<u8>, [(i32, i32); 2]) {
+    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    (random_subject(&mut rng, 600, 0), [(0, 299), (303, 599)])
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_growth_of_blastxs_chunks_ends_the_build_out_of_memory() {
+    let (query, segments) = x_growth_query();
+    // BLASTX's bucket fill in one part (word size 5): its arena doubles from its first chunk to
+    // the room of every bucket's chunks; the limit is the last growth (the links, 4 bytes a
+    // chunk, are smaller still).
+    let want = flat_table(x_try_build_flat_in_chunks(
+        5,
+        1100,
+        &query,
+        &segments,
+        X_COUNT_CHUNK,
+        0,
+    ));
+    let backbone = want.starts.len() - 1;
+    let chunks: usize = (0..backbone.div_ceil(1 << X_BUCKET_SHIFT))
+        .map(|bucket| {
+            let first = bucket << X_BUCKET_SHIFT;
+            let end = ((bucket + 1) << X_BUCKET_SHIFT).min(backbone);
+            ((want.starts[end] - want.starts[first]) as usize).div_ceil(X_BX_CHUNK as usize)
+        })
+        .sum();
+    let arena = 4 * X_BX_CHUNK as usize * chunks.next_power_of_two();
+    for (vector, size) in [
+        ("starts", std::mem::size_of_val(want.starts.as_slice())),
+        ("hits", std::mem::size_of_val(want.hits.as_slice())),
+        ("PV", std::mem::size_of_val(want.pv.as_slice())),
+    ] {
+        assert!(
+            size < arena,
+            "BLASTX: {vector} {size} bytes, the arena {arena}"
+        );
+    }
+    x_refused_at(
+        "BLASTX's chunks",
+        arena,
+        &want,
+        &|| match x_bx_buckets_with::<_, i32, [u8], X_COUNT_CHUNK>(
+            Blosum62Compressed,
+            5,
+            1100,
+            &query,
+            &segments,
+            false,
+            1,
+            None,
+            |letters| letters,
+        ) {
+            XBucketBuild::Built(built) => built,
+            XBucketBuild::Declined => panic!("BLASTX's fill declines this query"),
+        },
+    );
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_growth_of_a_later_waves_hits_ends_the_build_out_of_memory() {
+    let (query, segments) = x_growth_query();
+    // The record fill at word size 6 (waves) in blocks of 64 entries, its starts from a spare:
+    // the hits take wave 0's room, then each later wave's (`reserve_exact`); the limit is the
+    // last wave's growth, to every hit.
+    let want = flat_table(x_try_build_flat_in_chunks(
+        6,
+        2100,
+        &query,
+        &segments,
+        X_COUNT_CHUNK,
+        0,
+    ));
+    let header = XHeader::new(6).expect("word size 6");
+    let wave0 = x_bucket_wave(0, x_wave_letters(&header, X_WAVE_CELLS), &header);
+    let wave0_hits = want.starts[wave0.cells.end] as usize;
+    let hits = std::mem::size_of_val(want.hits.as_slice());
+    assert!(wave0_hits < want.hits.len(), "hits past wave 0");
+    assert!(
+        std::mem::size_of_val(want.pv.as_slice()) < hits,
+        "PV {} bytes, the hits {hits}",
+        std::mem::size_of_val(want.pv.as_slice())
+    );
+    x_refused_at("the record fill's later waves", hits, &want, &|| {
+        let spare = XFlatSpare(
+            Mutex::new((Vec::with_capacity(header.backbone_size + 1), Vec::new())),
+            Mutex::new(Vec::new()),
+        );
+        let fill = XRecordFill {
+            parts: 1,
+            spare: Some(&spare),
+            ..XRecordFill::default()
+        };
+        match x_buckets_with::<_, 64, X_COUNT_CHUNK>(
+            Blosum62Compressed,
+            6,
+            2100,
+            &query,
+            &segments,
+            fill,
+            None,
+        ) {
+            XBucketBuild::Built(built) => built,
+            XBucketBuild::Declined => panic!("the record fill declines this query"),
+        }
+    });
 }

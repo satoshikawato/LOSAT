@@ -1723,9 +1723,11 @@ fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
     ));
     // Appends, so that the tasks take segments; fewer than a spare's room for hits (`give_room`)
     // and than a stripe of 2^16 cells has (each segment's range and each stripe's hits below the
-    // counts' 256 KiB).
+    // counts' 256 KiB), and at most 2^15, so that a chunk's record of its appends (`XFlatTargets`,
+    // doubling from 4 entries) stays below 256 KiB too: at that limit the stripes pass's counts
+    // are the one allocation refused.
     let appends = serial.hits.len();
-    assert!((1..1 << 16).contains(&appends), "{appends} appends");
+    assert!((1..=1 << 15).contains(&appends), "{appends} appends");
     let (mut refused_seen, mut built_seen) = (0usize, 0usize);
     for threads in [1, 3] {
         for form in FORMS {

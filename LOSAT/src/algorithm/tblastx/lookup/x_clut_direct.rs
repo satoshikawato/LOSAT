@@ -677,6 +677,16 @@ thread_local! {
         const { std::cell::Cell::new(usize::MAX) };
 }
 
+// No NCBI counterpart: where set, a test's builds on this thread run as with an allocator other
+// than 64-bit glibc's (WebAssembly's): no mapped first room (`x_mapped_entries` 0), so that a
+// record's first block, the hits of a build in waves and BLASTX's arena grow from their first
+// appends and a test meets the refusal of that growth (`X_TEST_REFUSED_BYTES`).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static X_TEST_UNMAPPED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// `XRefused` where a test refuses an allocation of `bytes` (`X_TEST_REFUSED_BYTES`).
 #[cfg(test)]
 fn x_test_refuses(bytes: usize) -> Result<(), XRefused> {
@@ -2256,6 +2266,11 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.refused = x_try_reserve_exact(&mut self.last, grown - len).is_err();
             return !self.refused;
         }
+        // The room of the last block's entry in `full` (one per block: it grows with the hits).
+        if x_try_reserve(&mut self.full, 1).is_err() {
+            self.refused = true;
+            return false;
+        }
         let need = BLOCK.max(n);
         let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
@@ -2270,7 +2285,6 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 }
             },
         };
-        // One entry per block of `BLOCK` entries (`X_RECORD_BLOCK`: 32 MiB): not grown fallibly.
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
@@ -2301,7 +2315,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.before -= block.len();
             let old = std::mem::replace(&mut self.last, block);
             if KEEP {
-                self.kept_blocks.push(old);
+                // One entry per block (it grows with the hits): a block the allocator refuses the
+                // room to keep is freed, and a later wave takes a new one (`more`).
+                let _ = x_try_push(&mut self.kept_blocks, old);
             } else {
                 drop(old);
                 #[cfg(test)]
@@ -2520,13 +2536,17 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
 /// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
 /// not, and of BLASTX's arena of the chunks of its appends.
-const fn x_mapped_record_entries() -> usize {
+fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
 
 /// The fewest entries of type `T` that glibc maps whatever its dynamic mmap threshold (above), 0
-/// with another allocator.
-const fn x_mapped_entries<T>() -> usize {
+/// with another allocator (and in a test that builds as with one, `X_TEST_UNMAPPED`).
+fn x_mapped_entries<T>() -> usize {
+    #[cfg(test)]
+    if X_TEST_UNMAPPED.with(std::cell::Cell::get) {
+        return 0;
+    }
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
         X_MAPPED_BYTES / std::mem::size_of::<T>()
     } else {
@@ -3274,7 +3294,10 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
         x_buckets_give_back(pooled, Vec::new(), kept.hits, kept.pv);
         return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
     };
-    let cuts = XBucketCuts::new(word_size, locations, fill.parts);
+    let Ok(cuts) = XBucketCuts::new(word_size, locations, fill.parts) else {
+        x_buckets_give_back(pooled, starts, kept.hits, kept.pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
     let parts = fill.parts.min(cuts.len());
     let tasks = if fill.extra.is_some() {
         fill.parts.max(parts)
@@ -3326,12 +3349,17 @@ enum XBucketCuts<'a> {
 }
 
 impl<'a> XBucketCuts<'a> {
-    fn new(word_size: usize, locations: &'a [(i32, i32)], parts: usize) -> Self {
-        if parts > 1 {
-            Self::Parts(x_offset_parts(word_size, locations, x_bucket_pieces(parts)))
+    /// `XRefused` where the allocator refuses the room of the runs (`x_offset_parts`).
+    fn new(word_size: usize, locations: &'a [(i32, i32)], parts: usize) -> Result<Self, XRefused> {
+        Ok(if parts > 1 {
+            Self::Parts(x_offset_parts(
+                word_size,
+                locations,
+                x_bucket_pieces(parts),
+            )?)
         } else {
             Self::Single(locations)
-        }
+        })
     }
 
     fn len(&self) -> usize {
@@ -4011,11 +4039,18 @@ static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
 impl XBucketChunks {
     /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
-    /// whichever thread fills it (`x_mapped_record_entries`).
+    /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
+    /// lends none, an empty one).
     fn new(buckets: usize) -> Self {
-        let arena = match X_BX_ARENAS.take(x_mapped_record_entries()) {
+        let first = x_mapped_record_entries();
+        let idle = if first == 0 {
+            None
+        } else {
+            X_BX_ARENAS.take(first)
+        };
+        let arena = match idle {
             Some(arena) => Ok(arena),
-            None => x_try_with_capacity(x_mapped_record_entries()),
+            None => x_try_with_capacity(first),
         };
         let refused = arena.is_err();
         Self {
@@ -4202,12 +4237,14 @@ fn x_bx_buckets_on<const WORD: usize>(
 // changes no value NCBI computes.
 /// The query offsets of `locations` cut into `parts` runs of about as many offsets each (fewer runs
 /// where there are fewer offsets; one empty run where there are none), in order: each run's
-/// segments. One run is the offsets of `locations` in the serial builders' order.
+/// segments. One run is the offsets of `locations` in the serial builders' order. `XRefused` where
+/// the allocator refuses the room of the runs or of their segments (one check per run or segment,
+/// `x_try_push`; as `x_chunks` of the count-and-fill builder in parts).
 fn x_offset_parts(
     word_size: usize,
     locations: &[(i32, i32)],
     parts: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Result<Vec<Vec<(i32, i32)>>, XRefused> {
     let word = word_size as i64;
     let offsets = |&(left, right): &(i32, i32)| {
         usize::try_from(i64::from(right) - word + 2 - i64::from(left)).unwrap_or(0)
@@ -4216,7 +4253,8 @@ fn x_offset_parts(
     let parts = parts.clamp(1, total.max(1));
     // The first offset (in order) of run `part`.
     let bound = |part: usize| (part * total).div_ceil(parts);
-    let mut runs: Vec<Vec<(i32, i32)>> = vec![Vec::new(); parts];
+    let mut runs: Vec<Vec<(i32, i32)>> = x_try_with_capacity(parts)?;
+    runs.resize_with(parts, Vec::new);
     let (mut part, mut placed) = (0usize, 0usize);
     for &(left, right) in locations {
         let to = i64::from(right) - word + 1;
@@ -4227,12 +4265,17 @@ fn x_offset_parts(
             }
             let take = ((bound(part + 1) - placed) as i64).min(to - from + 1);
             // Offsets from..=from + take - 1: the segment's right end less what follows them.
-            runs[part].push((from as i32, (from + take - 1 + word - 1) as i32));
+            if !x_try_push(
+                &mut runs[part],
+                (from as i32, (from + take - 1 + word - 1) as i32),
+            ) {
+                return Err(XRefused);
+            }
             placed += take as usize;
             from += take;
         }
     }
-    runs
+    Ok(runs)
 }
 
 // No NCBI counterpart: one piece of the query offsets of a bucket fill in parts (`x_bx_buckets_with`).
@@ -4448,7 +4491,7 @@ where
     // pieces in order, or `XFlatStop::TooLarge` where the build's appends pass `max_appends`,
     // `XFlatStop::OutOfMemory` where the allocator refused a part's chunks.
     let fill = |parts: usize| -> Result<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>), XFlatStop> {
-        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts));
+        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts))?;
         let parts = parts.min(cuts.len());
         let multi_piece = cuts.len() > 1;
         let appended = std::sync::atomic::AtomicUsize::new(0);

@@ -1,8 +1,9 @@
 - blast_formatter `-archive` writes an alignment nested to any depth with little memory in `-outfmt` 8, 11 and
   12 (in the browser too): one alignment nested 5,000 levels deep took 108 MiB and now takes 12 MiB (NCBI BLAST+
   2.17.0's Linux release: 36 MiB); one of 20,000 levels took 1,553 MiB (3,462 MiB in `-outfmt` 12) and now takes
-  26 MiB (NCBI's: 72 MiB); one of 100,000 levels took 4,708 to 7,268 MiB and now takes 101 MiB (NCBI's, with no
-  stack limit: 311 MiB). The output does not change. The request values of an `-outfmt` 11 archive (query and
+  26 MiB (NCBI's: 72 MiB); one of 100,000 levels took 38,254 MiB (`-outfmt` 8) and now takes 101 MiB (NCBI's,
+  with no stack limit: 311 MiB). From 5,000 levels on, the output is written in about a quarter less time. The
+  output does not change. The request values of an `-outfmt` 11 archive (query and
   subject Bioseqs, Seq-locs, a PSSM), a list of numbers or texts and a member read late are written as they are
   encoded, in the search programs too, so a large one is not held whole; a real that NCBI cannot write in JSON
   ends the output where NCBI's stream throws, as before, without holding every byte up to it.

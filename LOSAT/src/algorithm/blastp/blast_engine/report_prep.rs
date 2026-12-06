@@ -1812,7 +1812,7 @@ pub(super) fn epilog_finds<'p>(
 /// makes their report, where they differ from the ones that the calls of their reports wrote, and
 /// those of the queries that the scope there finds for them (`arrival`, `arrival_finds`)
 /// (`BlastpDatabase::check_held_in`, which refuses what LOSAT does not write as NCBI does), for
-/// the writer (`held_report::MadeForms`); none where the call has no such `Hit`s.
+/// the writer (`held_report::KeptRecords`); none where the call has no such `Hit`s.
 fn held_made_records(
     prep: &ReportPrep<'_, '_>,
     (call_reads, hit_loads, arrival): (
@@ -1824,7 +1824,6 @@ fn held_made_records(
 ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
     let ReportPrep {
         args,
-        reports,
         database,
         listed_titles,
         format_plans,

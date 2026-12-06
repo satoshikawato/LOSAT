@@ -1184,8 +1184,8 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   `FillUnalignedRegions` replaces the last reference to a segment that `x_CreateDenseg` then
 ///   reads (`aln_mix::MixError::NcbiFreesSegment`: the rows of the widths 3 and 1 can leave a
 ///   fill's start on a start of the row), or with a segment length below zero where a match's walk
-///   finds the next start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then
-///   runs forever or goes on with lengths near 2^32). Those four are NCBI failures without a
+///   finds the next start before its own position by a distance that is not a whole number of
+///   the row's letters (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever). Those four are NCBI failures without a
 ///   checkable valid result (AGENTS.md rule 3), so LOSAT refuses there (`UnreadableMergeRefusal`),
 ///   after the bytes of the report before the section, which NCBI writes before its failure.
 ///
@@ -1240,8 +1240,8 @@ pub(crate) enum MergeFailure {
     /// A read of memory that NCBI has freed (`aln_mix::MixError::NcbiFreesSegment`), whose result
     /// is undefined.
     Freed,
-    /// A segment length below zero (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs
-    /// forever or goes on with lengths near 2^32.
+    /// A segment length below zero that is not a whole number of the row's letters
+    /// (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs forever.
     Wraps,
 }
 

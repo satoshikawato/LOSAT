@@ -48,7 +48,10 @@
 //! where one of them throws, that exception is NCBI's end; `Build` comes after `x_Merge`, and where
 //! a segment's start on a row lies behind that row's walk at its end, NCBI reads past the end of
 //! the row's starts (`MixError::NcbiReadsPastEnd`); a match whose walk on its query row finds the
-//! next start before its own position takes a length below zero (`MixError::NcbiWrapsLength`).
+//! next start before its own position takes a length below zero, which wraps as NCBI's unsigned
+//! `TSeqPos` (the walk goes on with lengths near 2^32, as NCBI's, line RG item X7-3 PR-D d-4b),
+//! unless the wrapped distance is not a whole number of the row's letters, where NCBI's walk never
+//! moves again (`MixError::NcbiWrapsLength`).
 //! `super::write_unreadable_section` reproduces `NcbiThrows` (`NcbiException::into_io_error`, exit
 //! 255) and refuses the undefined-behavior, crash, freed, and length-wrap ends.
 //!
@@ -230,13 +233,14 @@ pub(crate) enum MixError {
     /// NCBI computes a segment's length below zero: the walk of a match over the starts of its
     /// first row (`Mix::place`, a new segment before `start_i`) finds `start_i` before its own
     /// position, and the new segment's length, the unsigned distance from the walk's position to
-    /// `start_i`'s start in letters of the row, wraps to near 2^32 / width1. With the widths 3 and 1, NCBI then goes on from 0, 1 or 2 positions before
-    /// `start_i` by the wrap's remainder: where that is not `start_i`'s own start, each later turn
-    /// of the walk stores a segment of length 0 there and never moves (NCBI runs forever), else it
-    /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
-    /// (found by the random HSP sets of `super::tests_ps15b2`; no search of the corpora met it).
-    /// Only a query read at the width 3 whose letters are a protein's gets there (module doc);
-    /// `super::write_unreadable_section` refuses the report there.
+    /// `start_i`'s start in letters of the row, wraps to near 2^32 / width1. NCBI then goes on
+    /// from 0, 1 or 2 positions before `start_i` by the wrap's remainder: where that is
+    /// `start_i`'s own start, it goes on with lengths near 2^32, which the merge follows
+    /// (`Mix::place`; TBLASTX's sections of a query whose own Bioseq the scope finds for a
+    /// database sequence end in `BUILD_INFINITE_LOOP` there, line RG item X7-3 PR-D d-4b); else
+    /// each later turn of the walk stores a segment of length 0 there and never moves (NCBI runs
+    /// forever), which is no checkable result, so it is an NCBI failure (found by the random HSP
+    /// sets of `super::tests_ps15b2`). `super::write_unreadable_section` refuses the report there.
     NcbiWrapsLength,
 }
 
@@ -796,9 +800,9 @@ impl Mix {
             if start_i != lo_start_i {
                 let lo_key = lo_start_i.expect("a start before the match's");
                 let prev_seg = self.seqs[seq1].starts[&lo_key];
-                if lo_key + self.segs[prev_seg].len * width1 > start1 {
+                if lo_key.wrapping_add(self.segs[prev_seg].len.wrapping_mul(width1)) > start1 {
                     let len1 = (start1 - lo_key) / width1;
-                    let len2 = self.segs[prev_seg].len - len1;
+                    let len2 = self.segs[prev_seg].len.wrapping_sub(len1);
                     let seg = self.merge_segment(len2);
                     self.seqs[seq1].starts.insert(start1, seg);
                     self.split_rows(seq1, prev_seg, seg, len1, len2);
@@ -836,14 +840,14 @@ impl Mix {
                     if prev_len > curr_len {
                         let len1 = prev_len - curr_len;
                         let seg = self.merge_segment(len1);
-                        start += curr_len * width1;
+                        start = start.wrapping_add(curr_len.wrapping_mul(width1));
                         self.segs[prev_seg].len = curr_len;
                         self.split_rows(seq1, prev_seg, seg, curr_len, len1);
                         hi_start_i = start_i;
                     } else if curr_len == prev_len {
                         hi_start_i = start_i;
                     } else {
-                        start += prev_len * width1;
+                        start = start.wrapping_add(prev_len.wrapping_mul(width1));
                         curr_len -= prev_len;
                         start_i = next(&self.seqs[seq1].starts, start_i);
                     }
@@ -859,9 +863,20 @@ impl Mix {
                     let tmp_key = tmp_start_i.expect("the new start");
                     let seg_len = match start_i {
                         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:665-678
-                        // (`start_i` before `start`: `MixError::NcbiWrapsLength`.)
-                        Some(key) if key < start => return Err(MixError::NcbiWrapsLength),
-                        Some(key) if start + curr_len * width1 > key => (key - start) / width1,
+                        // `start_i` before `start`: NCBI's unsigned distance (`TSeqPos`) wraps.
+                        // Where it is a whole number of the row's letters, the walk goes on from
+                        // `start_i`'s own start with lengths near 2^32, as NCBI's (`wrapping_*`);
+                        // else it would stay before `start_i` for ever (`MixError::NcbiWrapsLength`).
+                        Some(key) if key < start => {
+                            let distance = key.wrapping_sub(start);
+                            if distance % width1 != 0 {
+                                return Err(MixError::NcbiWrapsLength);
+                            }
+                            distance / width1
+                        }
+                        Some(key) if start.wrapping_add(curr_len.wrapping_mul(width1)) > key => {
+                            (key - start) / width1
+                        }
                         _ => {
                             // `hi_start_i` takes `start_i` and steps back by one unless it is
                             // the first start: the new start, which is before `start_i`.
@@ -871,8 +886,8 @@ impl Mix {
                     };
                     self.set_start_iterator(seg, seq1, tmp_key);
                     self.segs[seg].len = seg_len;
-                    start += seg_len * width1;
-                    curr_len -= seg_len;
+                    start = start.wrapping_add(seg_len.wrapping_mul(width1));
+                    curr_len = curr_len.wrapping_sub(seg_len);
                     let starts = &self.seqs[seq1].starts;
                     if lo_start_i == start_i && lo_start_i != begin(starts) {
                         lo_start_i = prev(starts, lo_start_i);
@@ -894,12 +909,12 @@ impl Mix {
         for (seq, tmp_start) in rows {
             let width = self.seqs[seq].width;
             if self.seqs[seq].positive_strand == plus1 {
-                let at = tmp_start + len1 * width;
+                let at = tmp_start.wrapping_add(len1.wrapping_mul(width));
                 self.seqs[seq].starts.insert(at, seg);
                 let after = next(&self.seqs[seq].starts, Some(tmp_start)).expect("the new start");
                 self.set_start_iterator(seg, seq, after);
             } else {
-                let at = tmp_start + len2 * width;
+                let at = tmp_start.wrapping_add(len2.wrapping_mul(width));
                 self.seqs[seq].starts.insert(at, prev_seg);
                 self.seqs[seq].starts.insert(tmp_start, seg);
                 self.set_start_iterator(seg, seq, tmp_start);
@@ -1241,7 +1256,7 @@ impl Mix {
                 }
                 self.set_start_iterator(seg, row, start);
             }
-            start += self.segs[seg].len * width2;
+            start = start.wrapping_add(self.segs[seg].len.wrapping_mul(width2));
             start2_i = next(&self.seqs[row].starts, start2_i);
             let starts = &self.seqs[seq1].starts;
             if matched.strands_differ {
@@ -1528,8 +1543,9 @@ impl Mix {
                 };
                 let (prev_start, prev_len) = (starts[rowidx], lens[rowidx]);
                 let (plus, width) = (self.seqs[row].positive_strand, self.seqs[row].width);
-                let prev_start_plus_len = (prev_start as u32).wrapping_add(prev_len * width);
-                let start_plus_len = start + len * width;
+                let prev_start_plus_len =
+                    (prev_start as u32).wrapping_add(prev_len.wrapping_mul(width));
+                let start_plus_len = start.wrapping_add(len.wrapping_mul(width));
                 if prev_start >= 0
                     && (plus && prev_start_plus_len < start
                         || !plus && start_plus_len < prev_start as u32)

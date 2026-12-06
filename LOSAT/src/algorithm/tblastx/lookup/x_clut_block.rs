@@ -1329,7 +1329,7 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
                 .filter(|s| s.capacity() == exact_cap),
         );
         if let Some(pool) = fill.segments {
-            pool.keep_records(unused_segments, parts);
+            pool.keep_records(unused_segments);
         }
     } else {
         drop(firsts);
@@ -1573,7 +1573,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
             };
             if keep_last_segments {
                 if let Some(pool) = fill.segments {
-                    pool.keep_records(x_into_inner(firsts), parts);
+                    pool.keep_records(x_into_inner(firsts));
                 }
             } else {
                 drop(firsts);

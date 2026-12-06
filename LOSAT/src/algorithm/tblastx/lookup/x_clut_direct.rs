@@ -336,20 +336,27 @@ impl XSegmentPool {
     }
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
-    /// Keeps at most `at_most` non-zero-capacity empty record buffers. The partition's last read of
-    /// a worker's record returned the pages of its first block (`pop_back_with::<false>`:
-    /// `release_read(0)`), so a kept buffer holds no resident page: the next block saves the
-    /// `mmap`/`munmap` of the buffer, and its pages fault in as the record is written.
-    fn keep_records(&self, segments: Vec<Vec<u32>>, at_most: usize) {
-        let new: Vec<Vec<u32>> = segments
+    /// Keeps every non-zero-capacity record buffer of `segments`, emptied, in place of what the
+    /// pool holds; `x_new_worker_record` takes them in the order given (the caller gives first
+    /// those whose pages a fill or an earlier block wrote, so the next records write those pages
+    /// before they fault fresh ones). The partition's last read of a worker's record returned the
+    /// pages of its first block but the first page (`pop_back_with::<false>`:
+    /// `release_read(0)`), so a buffer kept beyond those holds one resident page: the next block
+    /// takes it instead of mapping a new one, and this block does not unmap it (each map or unmap
+    /// of a 32 MiB block takes the process's `mmap_lock` for writing, and an unmap stops every
+    /// thread for its TLB). What the pool holds is at most the buffers of one block's records,
+    /// which the next block takes again.
+    fn keep_records(&self, segments: Vec<Vec<u32>>) {
+        let mut new: Vec<Vec<u32>> = segments
             .into_iter()
             .filter(|segment| segment.capacity() != 0)
-            .take(at_most)
             .map(|mut segment| {
                 segment.clear();
                 segment
             })
             .collect();
+        // `x_new_worker_record` pops from the back.
+        new.reverse();
         self.replace(new);
     }
 }
@@ -3628,7 +3635,7 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
     let fill_firsts = if keep_segments {
         unused_segments.extend(x_into_inner(firsts));
         if let Some(pool) = fill.segments {
-            pool.keep_records(unused_segments, parts);
+            pool.keep_records(unused_segments);
         }
         Mutex::new(Vec::new())
     } else {
@@ -3865,7 +3872,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
             };
             if keep_last_segments {
                 if let Some(pool) = fill.segments {
-                    pool.keep_records(x_into_inner(firsts), parts);
+                    pool.keep_records(x_into_inner(firsts));
                 }
             } else {
                 drop(firsts);

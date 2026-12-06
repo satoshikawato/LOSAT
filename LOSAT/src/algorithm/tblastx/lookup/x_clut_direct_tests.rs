@@ -2759,8 +2759,8 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         };
         let kept_after_first = kept();
         assert!(
-            !kept_after_first.is_empty() && kept_after_first.len() <= 2,
-            "small block should retain <= parts record buffers: {kept_after_first:?}"
+            !kept_after_first.is_empty(),
+            "the block should keep its record buffers: {kept_after_first:?}"
         );
         let first_starts = first.starts.as_ptr() as usize;
         let first_hits = first.hits.as_ptr() as usize;
@@ -2790,4 +2790,36 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         Ok(())
     })
     .expect("test pool");
+}
+
+// No NCBI counterpart: pins `XSegmentPool::keep_records` (3a R5, keep bound): every record buffer a
+// block returns is kept, emptied (none is unmapped while the next block maps as many), and the next
+// block's records (`x_new_worker_record`, which pops from the back) take them in the order given.
+#[test]
+fn keep_records_keeps_every_buffer_and_gives_them_back_in_order() {
+    let pool = XSegmentPool::default();
+    let mut given: Vec<Vec<u32>> = (0..5u32)
+        .map(|i| {
+            let mut buffer = Vec::with_capacity(16 + i as usize);
+            buffer.extend([i; 3]);
+            buffer
+        })
+        .collect();
+    let at: Vec<usize> = given
+        .iter()
+        .map(|buffer| buffer.as_ptr() as usize)
+        .collect();
+    given.insert(2, Vec::new());
+    pool.keep_records(given);
+    let mut kept = pool.take_all();
+    let taken: Vec<usize> = std::iter::from_fn(|| kept.pop())
+        .map(|buffer| {
+            assert!(buffer.is_empty(), "a kept buffer is emptied");
+            buffer.as_ptr() as usize
+        })
+        .collect();
+    assert_eq!(
+        taken, at,
+        "every buffer kept and taken back in the order given"
+    );
 }

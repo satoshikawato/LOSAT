@@ -422,6 +422,12 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         !self.unloaded
     }
 
+    fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
+        self.hsps += 1;
+        crate::report::blast_xml::writer::write_caught_hsp(&mut *self.enc, self.hsps, hsp, true);
+        Ok(())
+    }
+
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.hsps += 1;
         if self.unloaded {

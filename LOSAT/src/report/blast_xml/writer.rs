@@ -521,6 +521,10 @@ pub trait HitWrite {
 pub trait HspWrite {
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()>;
 
+    /// Writes `hsp` as the `catch`'s `Hsp` (`write_caught_hsp`, numbered as the others)
+    /// (`HspSink::caught_hsp`).
+    fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()>;
+
     /// Whether the writer reads the coordinates, frames and rows of the HSPs of the `Hit` being
     /// written (`HspSink::reads_alignment`).
     fn reads_alignment(&self) -> bool {
@@ -792,6 +796,17 @@ impl<'a> HspSink<'a> {
     /// Writes one `Hsp` (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339).
     pub fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.hsp(hsp)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:114-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:130-153
+    /// Writes one `Hsp` of a Seq-align whose query NCBI's scope does not get (a query location
+    /// that no place holds): the `try` that reads the query's and the subject's Bioseq handles
+    /// throws at the query's, so its `catch` writes the Seq-align scores alone
+    /// (`write_caught_hsp`; `hsp` an `XmlHsp::unaligned`), under a `Hit` that is written as
+    /// usual (its subject's reads are not in that `try`).
+    pub fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
+        self.inner.caught_hsp(hsp)
     }
 
     /// Whether the writer reads the alignment of each HSP of the `Hit` being written (its
@@ -1098,6 +1113,12 @@ fn end_gaps_as_spaces(written: &mut [u8], ops: &[GapEditOp], row: AlignRow) {
 impl HspWrite for Xml5Hsps<'_, '_> {
     fn reads_alignment(&self) -> bool {
         !self.thrown
+    }
+
+    fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
+        self.hsps += 1;
+        write_caught_hsp(&mut *self.hit, self.hsps, hsp, false);
+        Ok(())
     }
 
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {

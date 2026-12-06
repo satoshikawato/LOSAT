@@ -414,7 +414,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
                 &local,
                 &ok_inputs,
                 (&ok_name, &ok_db),
-                &mut ok_subjects
+                &mut ok_subjects,
+                Lookup::Handle,
             )
             .unwrap(),
         0
@@ -429,6 +430,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
             &err_inputs,
             (&err_name, &err_db),
             &mut err_subjects,
+            Lookup::Handle,
         )
         .unwrap_err();
     assert!(
@@ -540,8 +542,10 @@ fn current_object_loads_count_toward_map_handles_before_next_object() {
 /// Probe 2 of line DBID item U1d (2026-12-01, NCBI BLAST+ 2.17.0 blast_formatter of the outfmt 11
 /// archives of rpsblast, rpstblastn and deltablast, `-outfmt 0` and `6`, rc 0): a query record
 /// repeated exactly is a second query Bioseq equal to the first, for whose ids the scope finds
-/// the first (its names and letters are the repeat's own); a Bioseq of the same id with other
-/// letters stays several.
+/// the first (its names and letters are the repeat's own). Of a Bioseq of the same id with other
+/// letters the scope finds the first added too (item L2Q of line RG-F3, 2026-12-05: edge archive
+/// `l2q_sevn`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 1, 5, 6, 15, 17 and 18, query 1 for every
+/// row and block: `x_FindBestTSE` keeps the static TSE of the lowest blob order).
 #[test]
 fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -581,13 +585,231 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
     assert_eq!(
-        [0, 2, 4].map(|q| scope.query_found(q)),
-        [0, 0, 0],
+        [0, 2, 4].map(|q| scope.query_bioseq_of(id(q))),
+        [Some(0); 3],
         "the repeats find the first"
     );
-    // The fourth has the second's id with other letters: several, each its own.
-    assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
-    assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
+    // The fourth has the second's id with other letters: the first added of the two.
+    assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
+    assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
+}
+
+/// What `ScopeBioseqs::new` records for each query Bioseq (`bioseq_found`, asked once with the
+/// keys that the adds made) is what the scope finds for its Seq-id in NCBI's query vector and for
+/// its result's (`query_bioseq_of` of `query_id` and `result_id`), for text and numeric local ids,
+/// an accession with and without its version, a Bioseq whose best id is not its first, and repeats.
+#[test]
+fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |ids: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("local str \"a\"", "MKVL"),
+        seq("local id 9", "MKV"),
+        seq("local str \"9\"", "MKW"),
+        seq("genbank { accession \"X12345\", version 1 }", "MKVA"),
+        seq("genbank { accession \"X12345\" }", "MKVC"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVL"),
+        seq("genbank { accession \"Y00001\", version 2 }", "MKVE"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVQ"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries: Vec<QueryEntry<'_>> = (0..seqs.len())
+        .map(|n| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[]);
+    for (q, query) in queries.iter().enumerate() {
+        assert_eq!(
+            scope.bioseq_found(q, 0),
+            query.query_id().and_then(|id| scope.query_bioseq_of(id)),
+            "query id of {q}"
+        );
+        assert_eq!(
+            scope.bioseq_found(q, 1),
+            query.result_id().and_then(|id| scope.query_bioseq_of(id)),
+            "result id of {q}"
+        );
+        assert_eq!(scope.shown_bioseq(q), scope.bioseq_found(q, 0).unwrap_or(q));
+    }
+    // The repeats and the later Bioseq of the first's id find the first; the multi-id Bioseq's first id is its own, its best id the
+    // Bioseq that adds it first (itself), which the later Bioseq of that id alone finds too.
+    assert_eq!([0, 6, 9].map(|q| scope.bioseq_found(q, 0)), [Some(0); 3]);
+    assert_eq!([5, 8].map(|q| scope.bioseq_found(q, 0)), [Some(5); 2]);
+    assert_eq!([5, 7, 8].map(|q| scope.bioseq_found(q, 1)), [Some(5); 3]);
+}
+
+// Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b M-2, M-3; NCBI BLAST+ 2.17.0
+// blast_formatter, probes `p1`, `p5` and `p6`, two runs equal): the query that the XML, XML2 and
+// JSON reports show for a result is the first of the WHOLE query vector whose first id matches the
+// result's best id (blast_format.cpp:710-719): an earlier query, the query itself, or a later one;
+// none where no query's first id matches (`p6`: NCBI exits 139 at -outfmt 5, 15 and 16).
+#[test]
+fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let shown = |pairs: &[(&str, &str)]| {
+        let ids: Vec<(ParsedSeqId, ParsedSeqId)> = pairs
+            .iter()
+            .map(|&(first, best)| (id(first), id(best)))
+            .collect();
+        shown_of(ids.iter().map(|(first, best)| (Some(first), Some(best))))
+    };
+    // An earlier query whose first id matches (gb `AB000011` matches `AB000011.1`).
+    assert_eq!(
+        shown(&[
+            ("gb|AB000011|", "gb|AB000011|"),
+            ("gb|AB000011.1|", "gb|AB000011.1|")
+        ]),
+        [Some(0), Some(0)]
+    );
+    // A best id that is not the first id: the later query whose first id it is (`p5`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "dbj|AB000033.1|"),
+            ("dbj|AB000033.1|", "dbj|AB000033.1|")
+        ]),
+        [Some(1), Some(1)]
+    );
+    // No query's first id matches the first query's best id (`p6`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "gb|AB000011.1|"),
+            ("gb|AB000022.1|", "gb|AB000022.1|")
+        ]),
+        [None, Some(1)]
+    );
+    // A query without a result id (an earlier object's location resolved it) shows its own, and
+    // the others do not take it.
+    let local = id("lcl|q");
+    assert_eq!(
+        shown_of([(None, None), (Some(&local), Some(&local))]),
+        [Some(0), Some(1)]
+    );
+    // Many distinct ids: each its own (the index, not a scan per result).
+    let many: Vec<ParsedSeqId> = (0..2000).map(|n| id(&format!("lcl|q{n}"))).collect();
+    let all = shown_of(many.iter().map(|each| (Some(each), Some(each))));
+    assert!(all.iter().enumerate().all(|(q, &s)| s == Some(q)));
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): the prefetch reads each Seq-align's subject
+// id once (`prefetch_reads`) and keeps the held ones in one pass (`keep_held`). Against the two
+// passes it replaces (every flipped range of an unheld id first, then the held ids), over every
+// form of four Seq-aligns: the same ids, the same end at the first flipped unheld id, the same
+// first error, and `flipped` asked of the same Seq-aligns up to there.
+#[test]
+fn the_held_ids_are_those_of_the_two_passes() {
+    // 0 held, 1 unheld, 2 unheld and flipped, 3 unheld whose strands do not read.
+    let flipped_of = |kind: u8| -> Result<bool> {
+        match kind {
+            3 => Err(anyhow::anyhow!("unread strands")),
+            kind => Ok(kind == 2),
+        }
+    };
+    let outcome = |result: Result<bool>, ids: Vec<u32>| match result {
+        Ok(true) => Ok(ids),
+        Ok(false) => Err("ends".to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    for form in 0..4u32.pow(4) {
+        let kinds: Vec<u8> = (0..4).map(|n| (form / 4u32.pow(n) % 4) as u8).collect();
+        let all: Vec<u32> = (10..14).collect();
+        let unheld = |id: u32| kinds[(id - 10) as usize] != 0;
+        // The two passes.
+        let mut asked_two = Vec::new();
+        let two = (|| -> Result<bool> {
+            for (at, &kind) in kinds.iter().enumerate() {
+                if unheld(all[at]) {
+                    asked_two.push(at);
+                    if flipped_of(kind)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        })();
+        let two_ids: Vec<u32> = all.iter().copied().filter(|&id| !unheld(id)).collect();
+        let two = outcome(two, two_ids);
+        // One pass.
+        let mut ids = all.clone();
+        let mut asked_one = Vec::new();
+        let one = keep_held(&mut ids, 0..4usize, unheld, |&at| {
+            asked_one.push(at);
+            flipped_of(kinds[at])
+        });
+        let one = outcome(one, ids);
+        assert_eq!(one, two, "form {kinds:?}");
+        assert_eq!(asked_one, asked_two, "form {kinds:?}");
+    }
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): a result whose Seq-id is its query's own
+// (the same reference) is answered by one walk over the index; its answer is the one of the same
+// bytes in another place (the keys read again). Over every form of six queries (two sharing an id,
+// two of ids that match, gb `AB000011` and `AB000011.1`, and others), each result its query's own
+// id, a copy of it, another query's id, or none.
+#[test]
+fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let queries: Vec<ParsedSeqId> = [
+        "lcl|a",
+        "lcl|a",
+        "gb|AB000011|",
+        "gb|AB000011.1|",
+        "lcl|b",
+        "dbj|AB000033.1|",
+    ]
+    .iter()
+    .map(|text| id(text))
+    .collect();
+    let copies = queries.clone();
+    let n = queries.len();
+    for form in 0..4usize.pow(n as u32) {
+        let kinds: Vec<usize> = (0..n).map(|q| form / 4usize.pow(q as u32) % 4).collect();
+        // The result of query `q`; its own id is the query's (`copy`: a copy of it).
+        let result = |q: usize, copy: bool| match kinds[q] {
+            0 if copy => Some(&copies[q]),
+            0 => Some(&queries[q]),
+            1 => Some(&copies[q]),
+            2 => Some(&queries[(q + 2) % n]),
+            _ => None,
+        };
+        let own = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, false))));
+        let copied = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, true))));
+        assert_eq!(own, copied, "form {kinds:?}");
+    }
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by

@@ -10,14 +10,15 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, prefetch_object, prefetches, read_bioseq, refused_in, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, LetterEnd,
+    LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource,
+    Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::forced_accession;
+use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord};
 use crate::report::sam::{
     SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
@@ -91,23 +92,16 @@ pub(super) fn print_object(
     command_line: Option<Vec<u8>>,
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
-    if matches!(request.queries, Queries::SeqLocList(_)) {
-        return Err(refused(
-            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
-        ));
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:430, 455
     // The prefetch, after `PrintProlog` (which writes nothing for SAM), converts
     // `PRE_FETCH_SEQS_LIMIT` first: a value that is no integer ends the run there.
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
 
-    let queries: Vec<QueryEntry<'_>> = request
-        .queries
-        .bioseqs()
-        .into_iter()
-        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
-        .collect();
+    // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
+    // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
+    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, SAM_FORMAT)?;
+    let located = matches!(request.queries, Queries::SeqLocList(_));
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
@@ -131,17 +125,33 @@ pub(super) fn print_object(
     let mut local_slots: Vec<usize> = Vec::new();
     // The error of NCBI's formatter in a query (its exception), after the queries before it.
     let mut ended: Option<anyhow::Error> = None;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+    // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
+    // (`QueryLookups::block_query`, after the loads before it), as in the other formats.
+    let scope_inputs = ScopeInputs {
+        format: SAM_FORMAT,
+        ..inputs.scope()
+    };
+    let mut lookups = QueryLookups::new();
     for (q, set) in sets.iter().enumerate() {
         let set = &alignments[set.clone()];
         if set.is_empty() {
             continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+        // A location of a local or SRA Seq-id that no place holds: NCBI's formatter reads the
+        // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
+        // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
+        let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
+        if !lookups.entry(&queries, block).found() {
+            return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
         }
         records.clear();
         let all = read_set(set, false);
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
-        let mut query_id: Option<&ParsedSeqId> = None;
+        let mut query_id: Option<(&ParsedSeqId, usize)> = None;
         for align in &all {
             match align.variant() {
                 "dendiag" if dendiag => {}
@@ -161,15 +171,23 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             match query_id {
                 None => {
-                    if !scope.query_matches_bioseq(id, q) {
+                    // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
+                    // location's block's (the split of the results); for a query Bioseq's result
+                    // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
+                    // RG-F3 item L2Q: `@SQ` and the records are that one's).
+                    let row = scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
+                    let block_sequence = lookups
+                        .entry(&queries, row)
+                        .is_sequence_of(lookups.entry(&queries, block));
+                    if located && !block_sequence {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
                         ));
                     }
-                    query_id = Some(id);
+                    query_id = Some((id, if block_sequence { block } else { row }));
                 }
-                Some(first) if first != id => {
+                Some((first, _)) if first != id => {
                     return Err(refused(
                         "Seq-aligns of one query under different query ids, which NCBI \
                          BLAST+'s SAM formatter lists once in @SQ",
@@ -189,21 +207,32 @@ pub(super) fn print_object(
                 sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
             });
         }
-        let query_id = query_id.expect("a result set with alignments");
-        let entry = &queries[q];
-        let bioseq = entry.bioseq().expect("no queries given as locations");
+        let (query_id, row) = query_id.expect("a result set with alignments");
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185, 208-226
+        // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168
+        // The reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
+        // with a version is itself, the row's sequence (`row`); another id names the sequence whose
+        // accession the scope gives for it (`ScopeBioseqs::accver_query`). That accession's
+        // handle is the query row's one sequence: `@SQ` gives its whole length
+        // (`GetBioseqLength`, also of a location), the records its letters and hard clips.
+        let named = if is_acc_ver(query_id) {
+            row
+        } else {
+            scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
+        };
+        let entry = lookups.entry(&queries, named);
         let length = reference_length(entry.length)?;
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
-                id: SeqId::Db(forced_accession(query_id, bioseq.ids())),
+                id: SeqId::Db(forced_accession(query_id, entry.scope_ids())),
                 // The search's range, which only the search's Dense-segs read (the archive's
                 // are made; the records take `SamSequence::length`): a length past the `i32`
                 // range keeps `i32::MAX`, never a negative value.
                 searched_length: i32::try_from(length).unwrap_or(i32::MAX),
                 offset: 0,
             }),
-            key: SamKey::Own(q as u64),
-            index: q,
+            key: SamKey::Own(named as u64),
+            index: named,
             length,
         };
         local_of.resize(slots.names.len(), usize::MAX);
@@ -242,6 +271,7 @@ pub(super) fn print_object(
             .collect();
         let mut letters = ArchiveLetters {
             scope: &scope,
+            lookups: &lookups,
             sources: &subjects.sources,
             db,
             store: &mut store,
@@ -347,7 +377,7 @@ impl<'a> Slots<'a> {
             SubjectSource::Query(at) => {
                 let bioseq = scope.queries[*at]
                     .bioseq()
-                    .expect("no queries given as locations");
+                    .expect("a subject that is a query is a Bioseq of the request");
                 forced_accession(id, bioseq.ids()).clone()
             }
         };
@@ -372,11 +402,14 @@ struct LetterStore {
     ambiguity: Option<(u32, NucleotideAmbiguity)>,
 }
 
-/// `SamLetters` of the archive: a query's Bioseq (`SamRow::Query`, by query index) or a
+/// `SamLetters` of the archive: a query's sequence (`SamRow::Query`, by its index of
+/// `QueryLookups::entry`: a Bioseq of the request, or a location's database sequence) or a
 /// subject's (`SamRow::Subject`, by subject index): a Bioseq of the request through its sequence
 /// map (`tabular::read_bioseq`), a database sequence's range (`nucleotide_iupac_range_with`).
 struct ArchiveLetters<'s, 'b, 'r> {
     scope: &'s ScopeBioseqs<'b, 'r>,
+    /// The queries that the result sets found (`QueryLookups::entry`; `SamRow::Query`'s index).
+    lookups: &'s QueryLookups<'r>,
     sources: &'s [SubjectSource],
     db: Option<&'s SeqDb>,
     store: &'s mut LetterStore,
@@ -419,6 +452,30 @@ impl ArchiveLetters<'_, '_, '_> {
         out.extend_from_slice(range);
         Ok(())
     }
+
+    /// The letters `[from, to)` of the database nucleotide `ordinal` (its ambiguity runs kept).
+    fn database_letters(
+        &mut self,
+        ordinal: u32,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let db = self.db.expect("a database sequence");
+        let held = matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
+        if !held {
+            let ambiguity = db
+                .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+                .map_err(|error| database_error(error, PROGRAM))?;
+            self.store.ambiguity = Some((ordinal, ambiguity));
+        }
+        let (_, ambiguity) = self.store.ambiguity.as_ref().expect("read above");
+        out.extend_from_slice(
+            &db.nucleotide_iupac_range_with(ordinal, from, to, ambiguity)
+                .map_err(|error| database_error(error, PROGRAM))?,
+        );
+        Ok(())
+    }
 }
 
 impl SamLetters for ArchiveLetters<'_, '_, '_> {
@@ -430,36 +487,28 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
         to: usize,
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        let scope = self.scope;
-        let query_bioseq = |at: usize| {
-            scope.queries[at]
-                .bioseq()
-                .expect("no queries given as locations")
-        };
+        let (scope, lookups) = (self.scope, self.lookups);
         match row {
-            SamRow::Query => self.bioseq_letters(query_bioseq(index), true, index, from, to, out),
+            SamRow::Query => {
+                let entry = lookups.entry(scope.queries, index);
+                match (entry.bioseq(), entry.database_sequence()) {
+                    (Some(bioseq), _) => self.bioseq_letters(bioseq, true, index, from, to, out),
+                    (None, Some((ordinal, _))) => self.database_letters(ordinal, from, to, out),
+                    (None, None) => unreachable!("a query that NCBI's scope gives (`found`)"),
+                }
+            }
             SamRow::Subject => match self.sources[index] {
                 SubjectSource::Query(at) => {
-                    self.bioseq_letters(query_bioseq(at), true, at, from, to, out)
+                    let bioseq = scope.queries[at]
+                        .bioseq()
+                        .expect("a subject that is a query is a Bioseq of the request");
+                    self.bioseq_letters(bioseq, true, at, from, to, out)
                 }
                 SubjectSource::Bioseq(at) => {
                     self.bioseq_letters(scope.subjects[at], false, at, from, to, out)
                 }
                 SubjectSource::Database { ordinal, .. } => {
-                    let db = self.db.expect("a database subject");
-                    let held = matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
-                    if !held {
-                        let ambiguity = db
-                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
-                            .map_err(|error| database_error(error, PROGRAM))?;
-                        self.store.ambiguity = Some((ordinal, ambiguity));
-                    }
-                    let (_, ambiguity) = self.store.ambiguity.as_ref().expect("read above");
-                    out.extend_from_slice(
-                        &db.nucleotide_iupac_range_with(ordinal, from, to, ambiguity)
-                            .map_err(|error| database_error(error, PROGRAM))?,
-                    );
-                    Ok(())
+                    self.database_letters(ordinal, from, to, out)
                 }
             },
         }

@@ -411,9 +411,13 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 }
 
 // Where two query Bioseqs of the request share the handle of a database sequence's display id
-// (for example `lcl|kcd8` and `lcl|KCD8`), `described_by_query` refuses the ambiguity explicitly.
+// (for example `lcl|kcd8` and `lcl|KCD8`), the scope finds the first added (`x_FindBestTSE`
+// keeps the static TSE of the lowest blob order; item L2Q of line RG-F3, 2026-12-05: NCBI BLAST+
+// 2.17.0 shows query 1 for two query Bioseqs of one id), whose title describes the subject. NCBI's
+// bytes: the rows `l2q_disp_b_pd_0` and `l2q_disp_b_0` of tests/blast_formatter/cases.tsv
+// (`lcl|KCD8` added first describes the subject `kcd8`).
 #[test]
-fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
+fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
     let (value, count) = parse_query_bioseqs(&[
         query_seq("kcd8", "first", true),
         query_seq("KCD8", "second", true),
@@ -421,10 +425,8 @@ fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
     let queries = query_entries_of(&value, count);
     let scope = ScopeBioseqs::new(&queries, &[]);
     let mut subject = kcd8_gi_subject();
-    let err = described_by_query(&mut subject, &scope).unwrap_err();
-    let message = format!("{err:#}");
-    assert!(
-        message.contains("a display id that names several query Bioseqs of the request"),
-        "{message}"
-    );
+    described_by_query(&mut subject, &scope).unwrap();
+    assert!(subject.described_by_other());
+    let (_, title, _) = subject.description_line(true);
+    assert_eq!(title.text, b"first");
 }

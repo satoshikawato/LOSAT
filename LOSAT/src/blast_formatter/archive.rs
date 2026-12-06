@@ -1444,25 +1444,40 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 /// not match the one before; a `disc` Seq-align counts as one more and is kept without the
 /// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
 pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Result<Vec<A>, Stop> {
-    let mut kept = Vec::with_capacity(set.len());
+    let kept = prune_seqalign_len(set, number, |_, _| {})?;
+    Ok(set[..kept].to_vec())
+}
+
+/// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which
+/// it hands to `kept` with its subject id (`None` for a `disc` one) and whether that id starts a
+/// new subject (it does not match the subject id of the Seq-align before; a `disc` one is not
+/// compared and starts one).
+pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
+    set: &[A],
+    number: u32,
+    mut kept: impl FnMut(Option<&'a ParsedSeqId>, bool),
+) -> Result<usize, Stop> {
     let mut previous: Option<&ParsedSeqId> = None;
     let mut count: u32 = 0;
-    for &align in set {
+    for (at, &align) in set.iter().enumerate() {
         if align.disc() {
             count = count.wrapping_add(1);
+            kept(None, true);
         } else {
             let subject = align.subject_id()?;
-            if previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes) {
+            let new_subject =
+                previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes);
+            if new_subject {
                 count = count.wrapping_add(1);
             }
             if count > number {
-                break;
+                return Ok(at);
             }
             previous = Some(subject);
+            kept(Some(subject), new_subject);
         }
-        kept.push(align);
     }
-    Ok(kept)
+    Ok(set.len())
 }
 
 /// A Seq-align as `PruneSeqalign` reads it: an archive's node (formats 8, 9 and 12) or one that

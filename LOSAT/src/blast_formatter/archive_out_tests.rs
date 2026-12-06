@@ -215,7 +215,10 @@ fn seq_loc_query_that_no_place_holds_is_refused_in_outfmt_11() {
         &["-outfmt", "11"],
     );
     assert_eq!((status, out.as_slice()), (1, &b""[..]));
-    assert!(err.contains("a query location of a local id"), "{err}");
+    assert!(
+        err.contains("a query location of a local or SRA Seq-id"),
+        "{err}"
+    );
 }
 
 #[test]

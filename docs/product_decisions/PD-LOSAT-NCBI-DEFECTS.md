@@ -1,7 +1,9 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
+New entries go into `PD-LOSAT-NCBI-DEFECTS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.157
+- Version: 1.156
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1353,15 +1355,10 @@
   weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title
   (also with `-query_loc`; psiblast's and deltablast's rounds that make a PSSM keep the refusal of that title);
   RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
-  as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
-  TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155);
-  1.157 2026-12-01 (exception 15 widened to every ASN.1 input that LOSAT reads with the same reader:
-  `blast_formatter -archive`, each search program's `-import_search_strategy`, the archive of `losat rpsbproc`
-  and makeblastdb's `-input_type asn1_txt` and `asn1_bin`, read to any depth, rule 1;
-  approved by the Owner's answer 「Q-D42=A」 of 2026-12-01 to question Q-D42; line WQA item D42;
-  numbered 1.157 on 2026-12-05 at the merge of dev 87a4172fe1, after dev's 1.156 (line RG item
-  X7-3 PR-B); first 1.143)
+  as 1.153 writes BLASTP's; line RG item X7-3 PR-C (same day) writes the query-anchored formats (outfmt 1 to 4) of the same calls
+  (BLASTP, BLASTN, RPSBLAST, psiblast without `-phi_pattern`, deltablast) for such a sequence found by the query's own, weak or display id
+  as NCBI writes it; BLAST XML, XML2 and JSON, and BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, and the generated id `lcl|Query_N`, keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -2130,7 +2127,7 @@ masked). Line NP item M4a-2c.
     and `hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list`
     (`LOSAT/src/algorithm/blastn/blast_engine/run.rs`).
 
-## Approved exception (psiblast and tblastn `-in_pssm`, values nested deeper than NCBI's stack holds, version 1.45; its writer 1.49; every ASN.1 input of the same reader 1.157)
+## Approved exception (psiblast and tblastn `-in_pssm`, values nested deeper than NCBI's stack holds, version 1.45; its writer 1.49)
 
 Version 1.45, line RG item D3-1. The Owner decided on 2026-11-17 (line RG `DECISIONS.md` OQ-1117,
 words 「B 深さに関係なく読む (推奨)」) question Q-DEPTH of D3-1 (PR #1262): option B, reading every depth and
@@ -2139,21 +2136,7 @@ NCBI may crash, from NCBI's stack bytes per nested value computed for the run (D
 those bytes differ with the path of each recursion and with the types open together, so such a rule
 refuses depths that NCBI reads at every start and reads depths at which NCBI crashes at every start.
 
-Version 1.157, line WQA item D42. The Owner answered on 2026-12-01 (11:44 JST, through the session
-board, record f12e4b5d-c3bb-48f4-9fa6-73cd07d700cb) 「Q-D42=A」. The question Q-D42 was
-「入れ子が NCBI のスタックより深い BLAST アーカイブなどの ASN.1 入力を、どこまで「深さに関係なく読む」扱いにするか」
-(how far should LOSAT read at any depth the ASN.1 inputs, such as BLAST archives, that nest deeper
-than NCBI's stack holds?), and its option A read 「例外 15 の形を、同じ共通リーダーで読む ASN.1 入力すべてに広げる」
-(widen the form of exception 15 to every ASN.1 input read by the same shared reader), naming
-`blast_formatter -archive`, each search program's `-import_search_strategy`, rpsbproc's archive and
-makeblastdb's ASN.1 input (`-in_pssm` and makeblastdb `-mask_data`, exception 28, approved before).
-Not taken: option B, the archive only, which leaves the other inputs of the same code without a
-record; option C, refusing archives deeper than a limit, for the reason of Q-DEPTH and Q-MDEPTH:
-NCBI's crash depth moves with the stack limit, the environment and the kind of file, so any limit
-refuses inputs that NCBI reads or reads inputs on which NCBI crashes.
-
-15. **A PSSM, or another ASN.1 input of the same reader, whose values nest deeper than NCBI's stack
-    holds.** NCBI's reader of the `-in_pssm`
+15. **A PSSM whose values nest deeper than NCBI's stack holds.** NCBI's reader of the `-in_pssm`
     ASN.1 text (`CObjectIStreamAsn`) reads a value whose type holds values of its own type by
     recursion: `ReadObject` and `SkipObject` of each value (`include/serial/impl/objistr.inl:93-96`,
     `:99`), entered from each member and variant (`src/serial/member.cpp:710`,
@@ -2183,34 +2166,6 @@ refuses inputs that NCBI reads or reads inputs on which NCBI crashes.
     through `int-delta` (exit status 139, no file, no output); LOSAT writes it from a list on the heap (line RG item D3-2,
     `asn_types::write`), as NCBI writes it with a stack large enough. No PSSM that psiblast writes
     from a FASTA query nests this way.
-    Version 1.157 applies this to every ASN.1 input that LOSAT reads with the same reader
-    (`report::serial::asn_types`): the archive of `blast_formatter -archive` (text and binary), the
-    search strategy of `-import_search_strategy` (BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX; LOSAT
-    refuses the import in the other programs), the archive that `losat rpsbproc` reads and
-    makeblastdb's `-input_type asn1_txt` and `asn1_bin`. NCBI reads each of them with the same
-    recursion (a list's elements: `src/serial/objistrasn.cpp:1246-1274` in text,
-    `src/serial/objistrasnb.cpp:956-1000` in binary) and with 8 MiB crashes from some thousands of
-    levels (exit status 139, no output). In a minimal environment, one run at each depth, bisected to
-    within 50 levels, NCBI's Linux x86-64 release (blast_formatter, which it does not ship: the
-    bioconda build; rpsbproc 0.5.1) read the last depth and crashed at the second: an archive's
-    Seq-align nested through `segs disc` 5,565 and 5,603 levels in text (5,451 and 5,489 in binary); a
-    strategy's query Bioseq-set nested through `seq-set` 5,070 and 5,108; makeblastdb's Bioseq-sets
-    5,070 and 5,108 in text (5,031 and 5,070 in binary) and its feature locations nested through `mix`
-    6,859 and 6,897 (6,783 and 6,821); rpsbproc's Seq-align 5,603 and 5,641, a query descriptor's
-    User-object nested through `data objects` 2,898 and 2,937 and a query feature's location 6,669 and
-    6,707. Every run crashed at 7,000 levels (the archive) and 20,000 (the other inputs). With no
-    stack limit NCBI read every one of them, to 100,000 levels, and wrote its normal output (rpsbproc,
-    for a query Bioseq-set at any depth, its `CSeq_entry::GetSeq()` exception, exit status 3); LOSAT
-    writes that output with 8 MiB, its messages in LOSAT's words (exception 12 of
-    `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`), except for rpsbproc's Seq-align, whose `disc` segments
-    LOSAT's rpsbproc refuses at any depth (`docs/manual/src/refusals-edge-cases.md`). Until this
-    version `losat rpsbproc` read a query's nested User-objects and Bioseq-sets with a grammar of its
-    own that recursed and overflowed its stack from about 9,500 levels; it now reads every level below
-    the first with the shared reader.
-    `blast_formatter -archive` hands the bytes of a deep Seq-align on while it writes it (`-outfmt` 8,
-    11 and 12), so its memory grows with the depth, not with the output's bytes (2 bytes of
-    indentation a level on each line): 11 MB at 5,000 levels, where NCBI takes 85 MB, and 90 MB at
-    100,000 levels, where NCBI with no stack limit takes 368 MB.
     Evidence: `docs/evidence/pssm_nest_depth/` (for each kind of nest, NCBI's run with 8 MiB, a
     crash, and with no stack limit, the same bytes as LOSAT's; the generator of the inputs). Fixture
     rows `db.ps.inpssm.d3.om.r6.nest_*`, `db.ps.inpssm.d3.om.r7.nest_*`, `db.tbn.inpssm.d3.om.r6.nest_*`
@@ -2220,13 +2175,7 @@ refuses inputs that NCBI reads or reads inputs on which NCBI crashes.
     `a_nest_of_any_depth_is_read_without_recursion` (`LOSAT/src/report/serial/asn_types/read_tests.rs`),
     `a_nest_of_any_depth_is_written_without_recursion` (`write_tests.rs`),
     `nests_of_any_depth_are_walked_without_recursion` and `nested_multi_data_are_read_without_recursion`
-    (`LOSAT/src/objmgr/annot_index/tests.rs`, `table_tests.rs`). For the inputs of version 1.157:
-    `docs/evidence/asn1_nest_depth/` (for each input and kind of nest, NCBI's runs with 8 MiB and
-    with no stack limit, LOSAT's runs, the generator of the inputs and its seeds); unit tests
-    `a_deep_seq_align_is_handed_on_while_it_is_written` (`LOSAT/src/blast_formatter/archive_tests.rs`),
-    `the_writer_s_hook_hands_bytes_on_inside_a_value` (`write_tests.rs`),
-    `user_values_nest_to_any_depth` and `query_sets_nest_to_any_depth`
-    (`LOSAT/src/rpsbproc/archive_tests.rs`).
+    (`LOSAT/src/objmgr/annot_index/tests.rs`, `table_tests.rs`).
 
 ## Approved exception 28 (makeblastdb `-mask_data`, Seq-locs nested deeper than NCBI's stack holds, version 1.107)
 
@@ -3847,7 +3796,10 @@ file would differ, and NCBI's programs still could not open the database).
 - BLASTP and BLASTN `-outfmt 1` to `4` (the query-anchored views; version 1.23, 2026-11-14, line RG
   item T3a, Owner-delegated; BLASTN version 1.28, 2026-11-15, line RG item T3b, probes
   `bn.t3b.bself*`): a query read with `-parse_deflines` that is also a subject (one record, the
-  same definition line and letters) is the query's own Bioseq for NCBI's `CAlnMix`, whose `Add`
+  same definition line and letters; or, in a database search, a database sequence that NCBI's
+  scope finds as the query's own Bioseq by its Seq-align id, line RG item X7-3 PR-C, 2026-12-05,
+  rows `db.x73.bp.own_self.*` and `db.x73.bn.own_self.*`) is the query's own Bioseq for NCBI's
+  `CAlnMix`, whose `Add`
   presets that subject's row to the HSP added first (`alnseq.cpp:165-186`). The first match that
   `x_Merge` places on the query (the longest aligned segment) sets that row to its own HSP
   (`alnmerger.cpp:499-501`) and goes to an extra row; when that HSP has no other segment, the
@@ -6626,8 +6578,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
   such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
   (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored
-  formats (outfmt 1 to 4), BLAST XML, XML2 and JSON, and the pairwise reports of BLASTX, TBLASTN and TBLASTX
-  keep the refusal.
+  formats (outfmt 1 to 4) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write
+  the tables write such a sequence the same way (line RG item X7-3 PR-C: the sequence's ids, length and letters in the rows
+  NCBI stacks under the query); BLAST XML, XML2 and JSON, the reports of BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, psiblast's
+  `-phi_pattern` and the generated id keep the refusal.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

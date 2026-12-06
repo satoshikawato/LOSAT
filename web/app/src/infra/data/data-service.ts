@@ -69,8 +69,9 @@ export interface SessionStorage {
 export interface DataServiceDeps {
   /**
    * The session's storage, or its start while the browser opens it (the Data worker's). The sources and their record
-   * tables need none of it and are served at once; the runs, the tool runs, the session files and the storage status use
-   * it, and are called only once it has opened (`opened`; DATA_WORKER_NEEDS in the Data worker's methods.ts).
+   * tables need none of it and are served before it has opened (the Data worker waits only for the session's lock); the
+   * runs, the tool runs, the session files and the storage status use it, and are called only once it has opened
+   * (`opened`; DATA_WORKER_NEEDS in the Data worker's methods.ts).
    */
   readonly session: SessionStorage | Promise<SessionStorage>;
   readonly scanner: RecordScanner;

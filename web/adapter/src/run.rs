@@ -1567,9 +1567,10 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
 /// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
-/// separate, the archive after a format that cuts after the round's PSSM sharing its search), the group of the tabular formats first. One group is one `run_local` call, and every
-/// format of it is written from that search, as the CLI writes it alone: the CLI's search depends
-/// on the hit list size, which `-num_descriptions` and `-num_alignments` (without
+/// separate, the archive after a format that cuts after the round's PSSM sharing its search,
+/// LOSAT_X_PSIARCH), the group of the tabular formats first. One group is one `run_local` call,
+/// and every format of it is written from that search, as the CLI writes it alone: the CLI's
+/// search depends on the hit list size, which `-num_descriptions` and `-num_alignments` (without
 /// `-max_target_seqs`) can make differ between the pairwise format 0 and the tabular formats.
 /// Without those options (and with the same `ListCut` for `psiblast`) the keys are equal and the
 /// run is one search of every format. The output of the argv's `-outfmt` has the hit list size of
@@ -1589,28 +1590,44 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
     let [_, descriptions, alignments] = count_options(command);
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
-    // `psiblast`'s cuts, of the formats in the order in which the searches write them (the argv's
-    // own first, below), so that the archive joins a search only after a format of it that cuts
-    // the lists after the round's PSSM.
+    let sizes: Vec<usize> = ordered
+        .iter()
+        .map(|format| match descriptions.is_none() && alignments.is_none() {
+            true => 0,
+            false => hit_list_size(command, format.number),
+        })
+        .collect();
+    // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
+    // searches write them (the argv's own first, below), so that the archive joins a search only
+    // after a format of that search that cuts the lists after the round's PSSM (the engine
+    // checks the cuts of a search's formats in that order).
     let mut cuts: Vec<Option<losat::web_adapter::ListCut>> = vec![None; ordered.len()];
-    if let Commands::Psiblast(args) = command {
+    if matches!(command, Commands::Psiblast(_)) {
         let mut written: Vec<usize> = (0..ordered.len()).collect();
         written.sort_by_key(|&position| !ordered[position].requested);
-        let numbers: Vec<i32> = written
-            .iter()
-            .map(|&position| ordered[position].number as i32)
-            .collect();
-        let searched = losat::web_adapter::psiblast_search_cuts(&numbers, args.phi_pattern.is_some());
-        for (position, cut) in written.into_iter().zip(searched) {
-            cuts[position] = Some(cut);
+        let mut seen: Vec<usize> = Vec::new();
+        for &size in &sizes {
+            if seen.contains(&size) {
+                continue;
+            }
+            seen.push(size);
+            let searched: Vec<usize> = written
+                .iter()
+                .copied()
+                .filter(|&position| sizes[position] == size)
+                .collect();
+            let numbers: Vec<i32> = searched
+                .iter()
+                .map(|&position| ordered[position].number as i32)
+                .collect();
+            let searched_cuts = losat::web_adapter::psiblast_search_cuts(&numbers);
+            for (position, cut) in searched.into_iter().zip(searched_cuts) {
+                cuts[position] = Some(cut);
+            }
         }
     }
     let mut groups: Vec<(GroupKey, Vec<Output>)> = Vec::new();
-    for (format, cut) in ordered.into_iter().zip(cuts) {
-        let size = match descriptions.is_none() && alignments.is_none() {
-            true => 0,
-            false => hit_list_size(command, format.number),
-        };
+    for ((format, cut), size) in ordered.into_iter().zip(cuts).zip(sizes) {
         let key = (size, cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(format),

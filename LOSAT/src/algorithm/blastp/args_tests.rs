@@ -648,3 +648,48 @@ fn the_apps_masks_and_cuts() {
         }
     }
 }
+
+// LOSAT_X_PSIARCH: the archive (11) joins the search of the formats that cut a copy of the lists
+// after the round's PSSM where one of them comes before it and no organism report (18) is asked
+// (`BlastpApp::search_cuts_with`); `=0` (`joins` false) gives each format's `list_cut`, as every
+// call without such a format does.
+#[test]
+fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
+    use ListCut::{AfterPssm as After, BeforePssm as Before, Uncut};
+    let psiblast = BlastpApp::Psiblast;
+    let cases: &[(&[i32], &[ListCut])] = &[
+        (&[6, 11], &[After, After]),
+        (&[0, 6, 7, 11], &[After, After, After, After]),
+        (&[0, 11, 6, 7], &[After, After, After, After]),
+        // The archive first: its own search, as the formats after it.
+        (&[11, 6], &[Uncut, After]),
+        (&[11, 0, 6, 7], &[Uncut, After, After, After]),
+        // Formats that cut before the PSSM: the archive does not join them.
+        (&[5, 11], &[Before, Uncut]),
+        (&[5, 11, 6], &[Before, Uncut, After]),
+        (&[5, 6, 11], &[Before, After, After]),
+        // The organism report keeps the lists as the archive does: the two stay one search.
+        (&[6, 11, 18], &[After, Uncut, Uncut]),
+        (&[6, 18, 11], &[After, Uncut, Uncut]),
+        (&[11, 18], &[Uncut, Uncut]),
+        (&[11], &[Uncut]),
+        (&[6], &[After]),
+        (&[], &[]),
+    ];
+    for &(numbers, joined) in cases {
+        assert_eq!(psiblast.search_cuts_with(numbers, true), joined, "{numbers:?}");
+        let own: Vec<ListCut> = numbers.iter().map(|&n| psiblast.list_cut(n)).collect();
+        assert_eq!(psiblast.search_cuts_with(numbers, false), own, "{numbers:?} =0");
+    }
+    // The rule is the cuts': rpsblast's formats cut after the merge of its volumes as psiblast's
+    // cut after the PSSM; BLASTP's lists are never cut, so its archive is one search with the
+    // others anyway.
+    assert_eq!(
+        BlastpApp::Rpsblast.search_cuts_with(&[6, 11], true),
+        [After, After]
+    );
+    assert_eq!(
+        BlastpApp::Blastp.search_cuts_with(&[11, 6, 5], true),
+        [Uncut, Uncut, Uncut]
+    );
+}

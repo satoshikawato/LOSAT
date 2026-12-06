@@ -55,7 +55,9 @@ fn groups_follow_the_hit_list_sizes() {
 
 // Review of PS15b-1, S1: psiblast's XML cuts each round's results before the round's PSSM, and
 // psiblast's archive keeps the uncut lists (`BlastpApp::list_cut`), so these formats take a
-// search of their own, the first requested format's first.
+// search of their own, the first requested format's first; but the archive after a format that
+// cuts a copy of the lists after the PSSM shares its search, which keeps the uncut lists for it
+// (LOSAT_X_PSIARCH, `BlastpApp::search_cuts`).
 #[test]
 fn groups_follow_the_cuts_of_the_hit_lists() {
     let inputs = Inputs::new(&[], &[]);
@@ -66,18 +68,25 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
             .unwrap()
     };
     let psiblast = command(Program::Psiblast, &[]);
-    assert_eq!(search_groups(&psiblast, &[6, 11]), vec![vec![0], vec![1]]);
+    assert_eq!(search_groups(&psiblast, &[6, 11]), vec![vec![0, 1]]);
+    assert_eq!(search_groups(&psiblast, &[0, 6, 7, 11]), vec![vec![0, 1, 2, 3]]);
     assert_eq!(search_groups(&psiblast, &[11, 6]), vec![vec![0], vec![1]]);
+    assert_eq!(search_groups(&psiblast, &[6, 11, 18]), vec![vec![0], vec![1, 2]]);
     assert_eq!(search_groups(&psiblast, &[8, 5]), vec![vec![0], vec![1]]);
     assert_eq!(
         search_groups(&psiblast, &[6, 5, 7, 11, 8, 9, 10]),
-        vec![vec![0, 2, 4, 5, 6], vec![1], vec![3]]
+        vec![vec![0, 2, 3, 4, 5, 6], vec![1]]
     );
-    // With the hit list sizes: the tabular formats first, then by cut.
+    // With the hit list sizes: the tabular formats first, then by cut; the archive joins the
+    // tabular format before it.
     let split = command(Program::Psiblast, &["-num_alignments", "1"]);
     assert_eq!(
         search_groups(&split, &[0, 5, 6, 11]),
-        vec![vec![1], vec![2], vec![3], vec![0]]
+        vec![vec![1], vec![2, 3], vec![0]]
+    );
+    assert_eq!(
+        search_groups(&split, &[0, 11, 5]),
+        vec![vec![1], vec![2], vec![0]]
     );
     // BLASTP's lists are not cut: one search.
     let blastp = command(Program::Blastp, &[]);
@@ -129,6 +138,88 @@ fn psiblast_formats_of_other_cuts_are_each_the_command_lines() {
                 "{formats:?}: -outfmt {outfmt}"
             );
         }
+    }
+}
+
+/// A query of the case of `psiblast_formats_of_other_cuts_are_each_the_command_lines` whose
+/// sequence has a hyphen and a digit: the reader's posts (`FastaRecord::warnings`) that the
+/// first format of a search writes once and the archive keeps of its queries.
+fn query_with_posts(path: &str) -> Vec<u8> {
+    let text = std::fs::read(path).unwrap();
+    let line = text.iter().position(|&b| b == b'\n').unwrap() + 1;
+    let mut posted = text[..line].to_vec();
+    posted.extend_from_slice(b"M-1");
+    posted.extend_from_slice(&text[line..]);
+    posted
+}
+
+// LOSAT_X_PSIARCH: psiblast's archive after a format that cuts a copy of the lists after the
+// round's PSSM shares that format's search, which keeps the lists before the cut for it. Each
+// report of such a call is the one of its format alone (its own search), the archive included,
+// at one round and at three, where the cut drops subjects (`-max_target_seqs 2`), and with a
+// query whose reader posts the first format writes.
+#[test]
+fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() {
+    let query_name = "tests/fasta/psiblast/ps5_pk.faa";
+    for (query, posts) in [
+        (std::fs::read(query_name).unwrap(), false),
+        (query_with_posts(query_name), true),
+    ] {
+        for iterations in ["1", "3"] {
+            let options = [
+                "-num_iterations",
+                iterations,
+                "-inclusion_ethresh",
+                "5",
+                "-max_target_seqs",
+                "2",
+            ];
+            let search = validate(Program::Psiblast, &options).unwrap();
+            let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+            assert_eq!(!records[0].warnings.is_empty(), posts, "the reader's posts");
+            let inputs =
+                Inputs::database(&records, "tests/db_search/paja").named(query_name, "ignored");
+            let alone = |outfmt: &str| {
+                run_collect(&search, inputs, &[outfmt])
+                    .unwrap()
+                    .reports
+                    .remove(0)
+                    .bytes
+            };
+            for formats in [&["6", "11"][..], &["0", "6", "7", "11"], &["7", "11", "0"]] {
+                let outcome = run_collect(&search, inputs, formats).unwrap();
+                for (report, outfmt) in outcome.reports.iter().zip(formats) {
+                    assert!(
+                        report.bytes == alone(outfmt),
+                        "-num_iterations {iterations}, posts {posts}, {formats:?}: -outfmt {outfmt}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// The archive of a BLASTP search with other formats (one search: BLASTP cuts no list) saves the
+// messages of its queries that the archive of a search of its own saves: the reader's posts that
+// the first format writes to the diagnostics with the archive muted (`ArchiveHandle::set_muted`),
+// and a query without a valid context.
+#[test]
+fn blastp_archive_beside_other_formats_keeps_its_queries_messages() {
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let mut query = b">q1 hyphen\nMKTAYIAKQ-RQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n".to_vec();
+    query.extend_from_slice(b">q2 digit\nMKTAYIAKQRQIS1FVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKAL\n");
+    query.extend_from_slice(b">q3 x\nXXXXXXXXXXXXXXXXXXXX\n");
+    let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    assert!(queries[0].warnings.len() + queries[1].warnings.len() > 0, "the reader's posts");
+    let (_, subjects) = one_protein();
+    let inputs = Inputs::new(&queries, &subjects);
+    let alone = run_collect(&search, inputs, &["11"]).unwrap().reports.remove(0).bytes;
+    for formats in [&["0", "6", "7", "11"][..], &["6", "11"]] {
+        let outcome = run_collect(&search, inputs, formats).unwrap();
+        assert!(
+            outcome.reports.last().unwrap().bytes == alone,
+            "{formats:?}: the archive"
+        );
     }
 }
 

@@ -1530,8 +1530,8 @@ fn the_pssm_files_are_the_command_lines() {
         );
     }
     // A call whose formats take two searches (`-num_descriptions` with a report and a table, or
-    // psiblast's outfmt 5 or 11 with another format: their hit lists are cut apart) would write the
-    // files of two searches: refused before any search.
+    // psiblast's outfmt 5, or 11 before another format: their hit lists are cut apart) would write
+    // the files of two searches: refused before any search.
     let search = validate(
         Program::Psiblast,
         &[
@@ -1560,8 +1560,11 @@ fn the_pssm_files_are_the_command_lines() {
         assert!(refused(&error), "{formats:?}: {error}");
         assert!(take_files(&directory).is_empty(), "{formats:?}");
     }
-    // One format, or formats of one hit list size, search once.
+    // One format, or formats of one hit list size, search once; so does the archive after a format
+    // that cuts a copy of the lists after the round's PSSM (LOSAT_X_PSIARCH).
     run_collect(&search, inputs, &["6", "7"]).unwrap();
+    assert!(!take_files(&directory).is_empty());
+    run_collect(&other_cuts, inputs, &["6", "11"]).unwrap();
     assert!(!take_files(&directory).is_empty());
     // A query title that the ASN.1 PSSM cannot write as it is (here the third query's `é`, two
     // bytes outside the visible ASCII range): NCBI writes each such byte as `#` and posts error

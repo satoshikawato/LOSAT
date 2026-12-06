@@ -593,10 +593,8 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
 fn search_cuts(command: &Commands, numbers: &[i32]) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(args) => {
-            BlastpApp::Psiblast.search_cuts(numbers, args.phi_pattern.is_some())
-        }
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, false),
+        Commands::Psiblast(_) => BlastpApp::Psiblast.search_cuts(numbers),
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers),
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
@@ -611,9 +609,9 @@ fn search_cuts(command: &Commands, numbers: &[i32]) -> Vec<crate::algorithm::bla
 /// results before its PSSM (so its rounds can differ from the other formats'), and psiblast's and
 /// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
 /// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
-/// uncut lists for it (LOSAT_X_PSIARCH). Without the count options the sizes are equal, and formats of
-/// one cut are one group in the requested order (the first group's first format is the first
-/// requested one). With them the tabular groups go first because the warnings that the formats
+/// uncut lists for it (LOSAT_X_PSIARCH). Without the count options the sizes are equal, and
+/// formats of one cut are one group in the requested order (the first group's first format is the
+/// first requested one). With them the tabular groups go first because the warnings that the formats
 /// share belong to the first search's diagnostics, and the command line writes the tabular
 /// formats' (`ReportCounts::warnings`).
 ///
@@ -626,6 +624,9 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
     if sizes_differ {
         ordered.sort_by_key(|&position| numbers[position] <= 4);
     }
+    // The cuts of the formats in that order: a format that the archive follows into a search is
+    // one of the tabular formats as the archive is (the pairwise ones go last where the sizes
+    // differ), so it is in the archive's group, before it, as the engine checks them.
     let cuts = search_cuts(
         command,
         &ordered
@@ -949,7 +950,7 @@ fn searches(
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
-                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 or 11 with other formats): the PSSM files are one search's; search those formats in calls of their own"
+                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's formats that cut the hit lists differently, such as outfmt 5 with outfmt 6, or outfmt 11 before outfmt 6): the PSSM files are one search's; search those formats in calls of their own"
             ).into()));
         }
     }

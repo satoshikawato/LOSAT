@@ -880,10 +880,10 @@ pub fn refuse_psiblast_phi_pattern(
 }
 
 /// The cuts by which `psiblast`'s output formats `numbers` (in the order in which the run's
-/// searches write them) are searched with others (`BlastpApp::search_cuts`; `phi`: the run's
-/// `-phi_pattern`), used by `web/adapter` to group formats into searches.
-pub fn psiblast_search_cuts(numbers: &[i32], phi: bool) -> Vec<ListCut> {
-    crate::algorithm::blastp::args::BlastpApp::Psiblast.search_cuts(numbers, phi)
+/// searches write them) are searched with others (`BlastpApp::search_cuts`), used by
+/// `web/adapter` to group formats into searches.
+pub fn psiblast_search_cuts(numbers: &[i32]) -> Vec<ListCut> {
+    crate::algorithm::blastp::args::BlastpApp::Psiblast.search_cuts(numbers)
 }
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`

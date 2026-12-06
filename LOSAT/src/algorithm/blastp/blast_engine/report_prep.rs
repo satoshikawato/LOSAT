@@ -3395,7 +3395,7 @@ pub(super) fn report_values<'a>(
     // The lists before the cut, for the formats that read them (the archive beside formats
     // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
     // the formatters' (`PruneSeqalign` of a copy).
-    let mut uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
+    let uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
@@ -3410,7 +3410,7 @@ pub(super) fn report_values<'a>(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    let mut recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
+    let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
         recounted_call_counts(
             setup.phi.is_some(),
             hit_lists,
@@ -3423,7 +3423,7 @@ pub(super) fn report_values<'a>(
         )
     };
     let engine_counts = recounted(hit_lists);
-    let uncut = uncut_lists.take().map(|mut hit_lists| {
+    let uncut = uncut_lists.map(|mut hit_lists| {
         let engine_counts = recounted(&mut hit_lists);
         UncutLists {
             hit_lists,

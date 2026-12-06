@@ -7507,8 +7507,10 @@ pub fn refuse_weak_batches(
 /// (`deltablast_app.cpp:490-497`), so the loads before it are checked at the last result's call,
 /// with `records` the run's and `earlier` holding the loads of the batch's earlier results, and
 /// only that call's archive fixes the run's listing (`RecordHits::archived`; line DBID s7dl
-/// review 5, B1). An earlier result's call checks only its PSSM's reads, which come after the
-/// batch's archive (`deltablast_app.cpp:518-533`).
+/// review 5, B1). An earlier result's call checks no load and fixes no listing: it refuses where
+/// `archive_listed` of its own records (the first result's, the run's) is not sure of NCBI's
+/// choice, and its PSSM's reads, which come after the batch's archive
+/// (`deltablast_app.cpp:518-533`), against that listing (line DBID s7dl review 6, N2).
 pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,

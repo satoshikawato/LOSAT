@@ -314,11 +314,11 @@ fn window_size_below_zero_is_kept_signed() {
 }
 
 // No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST) keeps for the BLAST archive the DUST masks
-// that the search made (`query_masks`'s `archive_dust`, `DustApart`), where `=0` makes them again
+// that the search made (`query_masks`'s `dust_apart`, `DustApart`), where `=0` makes them again
 // (`apply_dust_masking`, run.rs `write_reports_untimed`). For every query, the archive's read of
 // the kept masks (`archive::DustMasks::of`) is the DUST masks made again, with and without
 // `-lcase_masking`, on each strand, with `-dust no` and other DUST parameters, on 1 and 2
-// threads; and the search's masks do not depend on `archive_dust`. The queries: random letters,
+// threads; and the search's masks do not depend on `dust_apart`. The queries: random letters,
 // low-complexity runs (which DUST masks), lower-case runs inside, across and outside them,
 // ambiguity codes, an empty query and a query of one letter.
 #[test]
@@ -392,13 +392,15 @@ fn the_kept_dust_masks_are_the_dust_masks_made_again() {
         assert_eq!(args.dust.params(), expected, "{words:?}");
         for threads in [1, 2] {
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                let (masks, hits, apart) = query_masks(&args, &letters[..], &mut [], pool, true)
-                    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-                let (search, _, none) = query_masks(&args, &letters[..], &mut [], pool, false)
+                let mut apart = DustApart::new();
+                let (masks, hits) =
+                    query_masks(&args, &letters[..], &mut [], pool, Some(&mut apart))
+                        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                let (search, _) = query_masks(&args, &letters[..], &mut [], pool, None)
                     .map_err(|error| anyhow::anyhow!("{error:?}"))?;
                 let dust = apply_dust_masking(&args, &letters[..], pool);
                 assert_eq!(masks, search, "{words:?}");
-                assert!(none.is_empty() && hits.is_empty(), "{words:?}");
+                assert!(hits.is_empty(), "{words:?}");
                 assert!(
                     apart.windows(2).all(|pair| pair[0].0 < pair[1].0),
                     "{words:?}"
@@ -425,5 +427,93 @@ fn the_kept_dust_masks_are_the_dust_masks_made_again() {
             })
             .unwrap();
         }
+    }
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST) with `-filtering_db` and `-lcase_masking`,
+// the repeat hits of a query (`RepeatFilter::add_masks`) keep its DUST masks after those of the
+// later queries whose masks the lower case joined, so `add_masks` sorts `DustApart` again by
+// query: the archive's read of the kept masks (`archive::DustMasks::of`) searches it by query.
+// The queries of one batch: the repeat of `-filtering_db`'s `rep` (the first 150 letters of
+// `fdb_q.fna`, `blastdbcheck_fixtures.rs`) in upper case first, then lower case, the repeat with
+// lower case (which the lower case kept), a low-complexity run, and the repeat again last.
+#[test]
+fn the_kept_dust_masks_stay_sorted_after_the_repeat_hits() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blastdbcheck/nonasc_xprog");
+    let fdb_query = std::fs::read(fixtures.join("fdb_q.fna")).expect("read fdb_q.fna");
+    let in_repeat: Vec<u8> = fdb_query
+        .split(|&byte| byte == b'\n')
+        .skip(1)
+        .flatten()
+        .copied()
+        .take(150)
+        .collect();
+    assert_eq!(in_repeat.len(), 150);
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = |length: usize| -> Vec<u8> {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                b"ACGT"[(state % 4) as usize]
+            })
+            .collect()
+    };
+    let lower = |mut letters: Vec<u8>, ranges: &[std::ops::Range<usize>]| {
+        for range in ranges {
+            letters[range.clone()].make_ascii_lowercase();
+        }
+        letters
+    };
+    let queries: Vec<Vec<u8>> = vec![
+        [random(30), in_repeat.clone(), random(40)].concat(),
+        lower(random(200), &[10..40]),
+        lower(
+            [random(20), in_repeat.clone(), random(50)].concat(),
+            &[0..10, 150..190],
+        ),
+        [random(50), b"CA".repeat(40), random(50)].concat(),
+        lower(
+            [random(60), b"A".repeat(70), random(60)].concat(),
+            &[50..80],
+        ),
+        [random(10), in_repeat.clone(), random(10)].concat(),
+    ];
+    let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
+    let repeats = fixtures.join("fdb/rep");
+    let repeats = repeats.to_str().expect("UTF-8 path");
+    let mut args = blastn_args(&["-filtering_db", repeats, "-lcase_masking"]);
+    args.resolve_dust().unwrap();
+    args.resolve_repeat_filter(
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+    );
+    for threads in [1, 2] {
+        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            let mut apart = DustApart::new();
+            let (masks, hits) = query_masks(&args, &letters[..], &mut [], pool, Some(&mut apart))
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            let (search, search_hits) = query_masks(&args, &letters[..], &mut [], pool, None)
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            assert_eq!(masks, search, "{threads}");
+            assert_eq!(hits, search_hits, "{threads}");
+            // The repeat hits reach the first query and the queries with the repeat; the lower
+            // case kept queries after the first.
+            let hit: Vec<usize> = (0..hits.len()).filter(|&i| !hits[i].is_empty()).collect();
+            assert_eq!(hit, [0, 2, 5], "{threads}");
+            let kept: Vec<usize> = apart.iter().map(|(query, _)| *query).collect();
+            assert_eq!(kept, [0, 1, 2, 4, 5], "{threads}");
+            let dust = apply_dust_masking(&args, &letters[..], pool);
+            let read = crate::algorithm::blastn::archive::DustMasks {
+                masks: &masks,
+                apart: &apart,
+            };
+            for (index, dust) in dust.iter().enumerate() {
+                assert_eq!(read.of(index), &dust[..], "{threads} {index}");
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 }

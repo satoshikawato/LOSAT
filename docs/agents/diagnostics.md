@@ -3348,9 +3348,11 @@ Rebuilding less:
   With `LOSAT_TIMING=1` each search of a query
   set prints `[TIMING] x_bppcompact: expanded_lists=<n>`.
 - `LOSAT_X_ARCHDUST=1` (the BLAST archive, outfmt 11, of BLASTN; speed; in the strict set from the pull request
-  that added it, 2026-12-05; `=0` runs the previous path: DUST made again for every query when the reports are
-  written, WindowMasker with `-window_masker_db`, as on dev before it; always on, no rule on sizes, threads or
-  options; `algorithm/blastn/coordination.rs` `query_masks` (`archive_dust`, `DustApart`),
+  that added it (feature/wux3a-archive-dust, evidence at the end of this entry); `=0` runs the previous path: DUST
+  made again for every query when the reports are written, WindowMasker with `-window_masker_db`, and the previous
+  merge of the lower case, as on dev before it; always on, no rule on sizes, threads or options; read only where
+  the archive is written: without it the batches keep and pass nothing new; `algorithm/blastn/coordination.rs`
+  `query_masks` (`dust_apart`, `DustApart`),
   `algorithm/blastn/repeat_filter.rs` `add_masks`, `algorithm/blastn/archive.rs` `DustMasks`): each query's
   `LCaseMask` in the archive holds its DUST masks (with `-window_masker_db` its WindowMasker masks), which
   `write_reports_untimed` made again for every query after the
@@ -3364,20 +3366,25 @@ Rebuilding less:
   hits change them, and copies none (the old list moves there, the joined one takes its place). The same bytes
   for every input (unit test `the_kept_dust_masks_are_the_dust_masks_made_again`: random and low-complexity
   queries, lower case inside, across and outside DUST's runs, an empty query and one of one letter, with and
-  without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads;
+  without `-lcase_masking`, both strands, `-dust no` and other DUST parameters, 1 and 2 threads; unit test
+  `the_kept_dust_masks_stay_sorted_after_the_repeat_hits`: with `-filtering_db` a repeat query before the queries
+  that the lower case kept, whose kept masks `add_masks` sorts again by query, 1 and 2 threads;
   `tests/archive_dust.rs` compares the archives with `=0`'s: `-query_loc`, several batches, a batch with no valid
   context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
   With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N apart=M` at exit: the queries whose
   archive masks the search made, and the DUST masks kept apart among them; no line with `=0`.
-  Evidence (release builds of dev 87a4172fe1 and of the change, 1 thread, line WUX-3a; BLASTN `-subject` 10,000
-  queries x 100 letters vs 203 subjects): callgrind Ir, outfmt 11 1,984.4 M -> 1,868.6 M (x0.942; the archive's
+  Evidence (to be measured again on the merged dev: release builds of dev 87a4172fe1 and of the change before
+  its merge with dev, 1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects):
+  callgrind Ir, outfmt 11 1,984.4 M -> 1,868.6 M (x0.942; the archive's
   part 478.5 M -> 362.5 M), with `-lcase_masking` 2,165.5 M -> 2,050.5 M (x0.947), with `-filtering_db` 3,547.4 M
   -> 3,422.6 M (x0.965); outfmt 6 (no archive) 1,505.9 M -> 1,506.1 M (x1.0001); `=0` within 0.06 % of dev. Wall
   time on ws (one pinned CPU, median of 11): 0.275 -> 0.266 s (x0.967), 0.314 -> 0.308 s (x0.980), 0.515 ->
   0.507 s (x0.985); outfmt 6 0.221 -> 0.220 s. Max RSS (local, max of 3): 88,024 -> 89,348, 89,272 -> 88,556,
   94,092 -> 94,424 KiB; the live heap at the peak (valgrind DHAT, `-filtering_db`) grows by the masks kept apart,
-  34 KB; the steps of 1 to 4 MB in some ws runs are glibc's placement (dev's runs show them too, and none come
-  with `MALLOC_MMAP_THRESHOLD_` pinned).
+  34 KB. Max RSS on ws, median: in the timed run of the wall times 86,892 -> 86,880, 88,064 -> 89,088, 93,244 ->
+  96,900 KiB (`-filtering_db` +3.9 %, `=0` 96,004 KiB, +3.0 %); in a second ws run of the `-filtering_db` row
+  96,016 -> 95,996 KiB (`=0` 96,008), and with `MALLOC_MMAP_THRESHOLD_=131072` 91,088 -> 91,100 KiB (`=0`
+  91,100).
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

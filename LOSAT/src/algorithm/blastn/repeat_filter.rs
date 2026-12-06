@@ -218,10 +218,10 @@ impl RepeatFilter {
     /// search then takes the masks' part in the interval. The letters before the interval that
     /// a query's combination joins are added to its `outside` (`MasksOutside::before`).
     ///
-    /// EXPERIMENT (LOSAT_X_ARCHDUST): with `apart` (the BLAST archive's DUST masks that other
-    /// masks joined, `coordination::DustApart`, sorted by query), a query that the hits change
-    /// and that `apart` does not hold yet leaves there its masks before the hits, its DUST masks
-    /// (`coordination::query_masks`); `apart` stays sorted by query.
+    /// EXPERIMENT (LOSAT_X_ARCHDUST): with `apart` (the BLAST archive's DUST masks that the lower
+    /// case joined, `coordination::DustApart`, sorted by query), a query that the hits change and
+    /// that `apart` does not hold yet leaves there its masks before the hits, its DUST masks
+    /// (`coordination::query_masks`); `apart` stays sorted by query. `None` runs the previous code.
     pub(crate) fn add_masks<L: QueryLetters + ?Sized>(
         &self,
         strand: &str,
@@ -229,12 +229,25 @@ impl RepeatFilter {
         masks: &mut [Vec<MaskedInterval>],
         outside: &mut [MasksOutside],
         pool: &SearchPool<'_>,
-        mut apart: Option<&mut DustApart>,
+        apart: Option<&mut DustApart>,
     ) -> Result<Vec<Vec<(usize, usize)>>, RepeatError> {
         let found = self.hits(strand, queries, pool)?;
+        let Some(apart) = apart else {
+            for (index, (query_masks, hits)) in masks.iter_mut().zip(&found).enumerate() {
+                if !hits.is_empty() {
+                    *query_masks = join(
+                        hits,
+                        query_masks,
+                        queries.length(index),
+                        outside.get_mut(index),
+                    );
+                }
+            }
+            return Ok(found);
+        };
         // The queries that `apart` held before the hits (those whose lower case joined their
         // DUST masks), sorted by query.
-        let held = apart.as_deref().map_or(0, Vec::len);
+        let held = apart.len();
         for (index, (query_masks, hits)) in masks.iter_mut().zip(&found).enumerate() {
             if !hits.is_empty() {
                 let joined = join(
@@ -243,20 +256,19 @@ impl RepeatFilter {
                     queries.length(index),
                     outside.get_mut(index),
                 );
-                match apart.as_deref_mut() {
-                    Some(apart)
-                        if joined != *query_masks
-                            && apart[..held]
-                                .binary_search_by_key(&index, |(query, _)| *query)
-                                .is_err() =>
-                    {
-                        apart.push((index, std::mem::replace(query_masks, joined)));
-                    }
-                    _ => *query_masks = joined,
+                if joined != *query_masks
+                    && apart[..held]
+                        .binary_search_by_key(&index, |(query, _)| *query)
+                        .is_err()
+                {
+                    apart.push((index, std::mem::replace(query_masks, joined)));
+                } else {
+                    *query_masks = joined;
                 }
             }
         }
-        if let Some(apart) = apart.filter(|apart| apart.len() > held) {
+        // A query that the hits added before one that the lower case kept (lower index).
+        if apart.len() > held {
             apart.sort_unstable_by_key(|(query, _)| *query);
         }
         Ok(found)

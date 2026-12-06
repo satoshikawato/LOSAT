@@ -2320,6 +2320,7 @@ fn validate_object_hits<'r>(
         check_query_record_rows(
             planned,
             queries,
+            lookups,
             sources,
             shown,
             scope,
@@ -2456,6 +2457,7 @@ fn pairwise_reads(
 fn check_query_record_rows<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
+    lookups: &QueryLookups<'r>,
     sources: &[SubjectSource],
     shown: &[SourceShown],
     scope: &ScopeBioseqs<'_, 'r>,
@@ -2488,11 +2490,7 @@ fn check_query_record_rows<'r>(
         // subject); the HSPs that the sort reads the values of (`pairwise_reads`) except those
         // that `validate_object_hits` converted (`handed`: it hands over their values); else only
         // TBLASTN's HSPs of such a subject, which `validate_object_hits` leaves to this rule.
-        let own_record = blastx
-            && pq
-                .runs
-                .iter()
-                .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
+        let own_record = blastx && pq.self_runs.contains(&true);
         let sorts = reading.sort.sorts();
         let handed_q = handed.get(q).map_or(&[][..], Vec::as_slice);
         let handed_at = |i: usize| handed_q.get(i).copied().flatten();
@@ -2502,9 +2500,9 @@ fn check_query_record_rows<'r>(
             hits.clear();
         } else {
             build_query_hits(
-                q,
                 pq,
                 queries,
+                lookups,
                 sources,
                 shown,
                 scope,
@@ -2539,11 +2537,7 @@ fn check_query_record_rows<'r>(
                 .iter()
                 .map(|&at| shown[at as usize].parsed.clone())
                 .collect();
-            let is_query = |s_idx: u32| {
-                pq.runs.get(s_idx as usize).is_some_and(
-                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
-                )
-            };
+            let is_query = |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
             let stop = blastx_section_stop(
                 view,
                 report_sort,

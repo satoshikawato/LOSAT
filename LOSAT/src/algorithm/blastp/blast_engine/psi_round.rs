@@ -1115,8 +1115,9 @@ impl DeltaCall<'_> {
 /// The one prefetch of a deltablast batch's round-1 results (`BlastFormatter_PreFetchSequenceData`
 /// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
 /// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
-/// makes it, the first whose results have a subject with parsed Seq-ids (the calls before load
-/// nothing of `-db`), and the subjects of the calls after it that its walk loads with its own
+/// makes it, the batch's first (whose arrival makes the report that the batch before held, after
+/// NCBI's prefetch) where a subject of the batch has parsed Seq-ids, and the subjects of the calls
+/// after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
 /// of the run is XML), and, for each call, what the other calls give the prefetch
 /// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
@@ -1160,14 +1161,17 @@ fn batch_pass(
             prefetch_fails: failing > usize::from(fails),
         })
         .collect();
-    let Some(first) = held.iter().position(|(_, searched)| {
+    if !held.iter().any(|(_, searched)| {
         searched
             .titles
             .as_ref()
             .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
-    }) else {
+    }) {
         return (0, Vec::new(), others);
-    };
+    }
+    // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
+    // the batch before held, also where the first query has no hit.
+    let first = 0;
     // The batch's one prefetch is the taker's: so is the warning where it fails.
     for (at, (_, searched)) in held.iter_mut().enumerate() {
         if let Some(titles) = searched.titles.as_mut() {

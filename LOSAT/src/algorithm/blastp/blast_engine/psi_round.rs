@@ -1688,7 +1688,7 @@ fn search_delta_batch(
     // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     let phases = if one_round {
         [false, true]
     } else {

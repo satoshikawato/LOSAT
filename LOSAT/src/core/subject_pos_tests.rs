@@ -380,3 +380,41 @@ fn stored_starts_copy_and_compare_with_their_side_list() {
         view
     );
 }
+
+// A table whose gaps are every negative start (the report's Dense-seg) stores a held start below -1
+// as NCBI's -1 and drops it from its side list; every other held start stays at its cell, and a
+// table without one is unchanged.
+#[test]
+fn held_negative_starts_become_gaps_and_leave_the_side_list() {
+    const FIVE_E9: u64 = 5_000_000_000;
+    let minus_two = -2i64 as u64;
+    let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+    wide.push_cells(
+        &mut cells,
+        [0, minus_two, P32 - 2, u64::MAX, i64::MIN as u64, FIVE_E9],
+    );
+    assert_eq!(cells[1], NARROW_ESCAPE, "-2 is held");
+    wide.negatives_to_none(&mut cells);
+    assert_eq!(
+        cells,
+        [
+            0,
+            NARROW_NONE,
+            NARROW_ESCAPE,
+            NARROW_NONE,
+            NARROW_NONE,
+            NARROW_ESCAPE
+        ]
+    );
+    let mut expected = WidePositions::default();
+    expected.encode(2, P32 - 2);
+    expected.encode(5, FIVE_E9);
+    assert_eq!(
+        wide, expected,
+        "only the starts at and past 2^32 - 2 stay held"
+    );
+
+    let unchanged = (cells.clone(), wide.clone());
+    wide.negatives_to_none(&mut cells);
+    assert_eq!((cells, wide), unchanged);
+}

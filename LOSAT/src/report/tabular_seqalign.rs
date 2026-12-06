@@ -597,7 +597,7 @@ pub(crate) fn row_hsp<'r>(
 /// of the query and `SeqKey::Subject(0)`, `Denseg::new_pair`), whose vectors the rows reuse.
 pub(crate) fn set_pair_denseg(denseg: &mut Denseg, ds: &PairDenseg) {
     denseg.set_pair(
-        ds.starts(),
+        ds.stored_starts(),
         ds.lens().iter().copied(),
         ds.strands,
         ds.widths,
@@ -605,8 +605,9 @@ pub(crate) fn set_pair_denseg(denseg: &mut Denseg, ds: &PairDenseg) {
     );
 }
 
-/// `set_pair_denseg` in a new Dense-seg, for a row that has no `RowBuffers`.
-fn pair_denseg(ds: &PairDenseg) -> Denseg {
+/// `set_pair_denseg` in a new Dense-seg, for a row that has no `RowBuffers` and for each HSP of
+/// blast_formatter's XML reports (`structured`'s `group_hsp`: dropped before the HSP is written).
+pub(crate) fn pair_denseg(ds: &PairDenseg) -> Denseg {
     let mut denseg = Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]);
     set_pair_denseg(&mut denseg, ds);
     denseg
@@ -921,7 +922,7 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         let ds = align.dense_seg(false)?;
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            ds.starts(),
+            ds.stored_starts(),
             ds.lens(),
             ds.strands,
             ds.widths,

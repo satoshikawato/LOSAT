@@ -31,7 +31,7 @@ use std::io::{self, Write};
 use aln_vec::AlnMap;
 use rustc_hash::FxHashMap;
 
-use crate::core::subject_pos::{AlignRow, SubjectPos, WidePositions, NARROW_NONE};
+use crate::core::subject_pos::{AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_NONE};
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -468,14 +468,15 @@ impl HspAlnVec {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1272
     pub(crate) fn set(
         &mut self,
-        starts: impl ExactSizeIterator<Item = SubjectPos>,
+        starts: StoredStarts<'_>,
         lens: &[i32],
         strands: &[crate::report::serial::seqalign::Strand],
         widths: [u32; 2],
         line_length: usize,
     ) -> io::Result<()> {
         use crate::report::serial::seqalign::Strand;
-        if starts.len() != 2 * lens.len() || strands.len() != starts.len() || lens.is_empty() {
+        let count = starts.cells.len();
+        if count != 2 * lens.len() || strands.len() != count || lens.is_empty() {
             return Err(pairwise_internal(
                 "an HSP's segments are not a Dense-seg of two rows",
             ));
@@ -602,18 +603,19 @@ impl Denseg {
     }
 
     /// Sets this Dense-seg of two rows (its ids kept, its vectors reused) to the segments'
-    /// `starts` (two per segment, row 0's then row 1's, -1 for a gap) and `lens`, the rows'
-    /// widths `widths` (none where `[1, 1]`) and each row's strand (`strands`, the segment's that
-    /// `CAlnMap` reads: `IsPositiveStrand` is any strand but minus), reversed by
-    /// `CDense_seg::Reverse` where `reverse` (the caller's rule: the pairwise report reverses an
-    /// HSP whose query strand is minus and is not translated, `HspAlnVec::set`; the tabular
+    /// `starts` (two per segment, row 0's then row 1's, -1 for a gap; the cells and side list of
+    /// the table that holds them, a Dense-seg's or an HSP's segments', which this copies) and
+    /// `lens`, the rows' widths `widths` (none where `[1, 1]`) and each row's strand (`strands`,
+    /// the segment's that `CAlnMap` reads: `IsPositiveStrand` is any strand but minus), reversed
+    /// by `CDense_seg::Reverse` where `reverse` (the caller's rule: the pairwise report reverses
+    /// an HSP whose query strand is minus and is not translated, `HspAlnVec::set`; the tabular
     /// formats a Dense-seg that is not translated and whose first strand is minus,
     /// tabular.cpp:943-952, `pair`). The one builder of both paths' Dense-segs.
     ///
     /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:643-680
     pub(crate) fn set_pair(
         &mut self,
-        starts: impl IntoIterator<Item = SubjectPos>,
+        starts: StoredStarts<'_>,
         lens: impl IntoIterator<Item = u32>,
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],
@@ -621,18 +623,12 @@ impl Denseg {
     ) {
         self.lens.clear();
         self.lens.extend(lens);
-        self.starts.clear();
-        self.wide.clear();
-        // One pass in one form for every start (`subject_pos::narrow`): a gap's -1 `DENSEG_GAP`.
-        let wide = &mut self.wide;
-        self.starts
-            .extend(starts.into_iter().enumerate().map(|(cell, raw)| {
-                if raw < 0 {
-                    DENSEG_GAP
-                } else {
-                    wide.encode(cell, raw as u64)
-                }
-            }));
+        // The starts' cells as their table stores them (`subject_pos::narrow`: -1 is
+        // `DENSEG_GAP`); a start below -1, held in the side list, is a gap here too.
+        starts.copy_into(&mut self.starts, &mut self.wide);
+        if !self.wide.is_empty() {
+            self.wide.negatives_to_none(&mut self.starts);
+        }
         self.widths.clear();
         if widths != [1, 1] {
             self.widths.extend(widths);
@@ -648,7 +644,7 @@ impl Denseg {
     /// (`set_pair`): the archive path's (`report::tabular_seqalign`).
     pub(crate) fn pair(
         keys: [SeqKey; 2],
-        starts: impl IntoIterator<Item = SubjectPos>,
+        starts: StoredStarts<'_>,
         lens: &[u32],
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],

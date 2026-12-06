@@ -1,6 +1,7 @@
 //! Unit tests for blast_formatter's structured reports (outfmt 5, 13, 14, 15, 16).
 
 use super::*;
+use crate::report::query_anchored::{Denseg, SeqKey};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:653-671
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:637-654
@@ -141,7 +142,7 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     let positions = |ds: &PairDenseg| {
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            ds.starts(),
+            ds.stored_starts(),
             ds.lens(),
             ds.strands,
             ds.widths,
@@ -222,7 +223,7 @@ fn hit_positions_past_int4_are_their_values() {
             ds.first_minus = first_minus;
             let denseg = Denseg::pair(
                 [SeqKey::Query, SeqKey::Subject(0)],
-                ds.starts(),
+                ds.stored_starts(),
                 ds.lens(),
                 ds.strands,
                 ds.widths,

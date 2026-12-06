@@ -35,7 +35,7 @@ use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
-use crate::core::subject_pos::{SubjectPos, WidePositions, NARROW_NONE};
+use crate::core::subject_pos::{StoredStarts, SubjectPos, WidePositions, NARROW_NONE};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
 use crate::report::archive::writer::FLUSH_BYTES;
@@ -261,6 +261,17 @@ impl Segments {
             .map(|(cell, &stored)| self.wide.decode(cell, stored) as SubjectPos)
     }
 
+    /// The starts in their cells with their side list (`subject_pos::StoredStarts`): what a
+    /// report's Dense-seg copies (`query_anchored::HspAlnVec::set`) and compares with an
+    /// archive's.
+    #[inline(always)]
+    pub(crate) fn stored_starts(&self) -> StoredStarts<'_> {
+        StoredStarts {
+            cells: &self.starts,
+            wide: &self.wide,
+        }
+    }
+
     /// The start of cell `cell` (`2 * segment + row`; `GAP_VALUE` for a gap).
     #[inline]
     pub(crate) fn start(&self, cell: usize) -> SubjectPos {
@@ -304,10 +315,10 @@ impl Segments {
     /// which every segment takes (the SAM formatter reads the first segment's).
     pub(crate) fn set_dense_seg(&mut self, ds: &PairDenseg) {
         self.clear();
-        let mut starts = ds.starts();
-        while let (Some(query), Some(subject)) = (starts.next(), starts.next()) {
-            self.push_starts([query, subject]);
-        }
+        // The same cells and side list as `push_starts` of each start (both by
+        // `subject_pos::narrow`, cell by cell): a slice copy.
+        ds.stored_starts()
+            .copy_into(&mut self.starts, &mut self.wide);
         self.lens.extend(ds.lens().iter().map(|&len| len as i32));
         for _ in ds.lens() {
             self.strands.extend(ds.strands);

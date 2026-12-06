@@ -56,6 +56,10 @@ fn starts_round_trip_in_four_bytes_a_start() {
         pushed.push_starts([pair[0], pair[1]]);
     }
     assert_reads(&pushed, &EDGES);
+    // `set_dense_seg` copies the Dense-seg's cells and side list: those of `push_starts` of each
+    // start, escaped starts and the start below -1 included.
+    assert_eq!(read.stored_starts(), pair(&EDGES).stored_starts());
+    assert_eq!(read.stored_starts(), pushed.stored_starts());
 
     for segments in [&read, &pushed] {
         assert_eq!(
@@ -101,10 +105,71 @@ fn reused_segments_keep_no_stale_wide_start() {
     segments.set_dense_seg(&pair(&short));
     segments.set_dense_seg(&pair(&EDGES));
     assert_reads(&segments, &EDGES);
+    assert_eq!(segments.stored_starts(), pair(&EDGES).stored_starts());
 
     // `push_starts` after `clear`, as the builders do.
     segments.clear();
     assert!(segments.wide.is_empty() && segments.starts().len() == 0);
     segments.push_starts([0, 7]);
     assert_reads(&segments, &[0, 7]);
+}
+
+// The HSP check of blast_formatter's pairwise reports (`hsp_core`) compares the starts of the
+// segments that the writers make (`push_starts`) with the archive's Dense-seg's as stored starts,
+// cells and side lists: equal exactly where every start is equal (as the starts read back
+// compare), across NCBI's -1, the greatest start a cell holds, the escaped starts 2^32 - 2,
+// 2^32 - 1 and 5e9 at either cell, and lists of another length.
+#[test]
+fn stored_starts_compare_as_their_starts() {
+    const ONE: [SubjectPos; 8] = [
+        -1,
+        0,
+        1 << 31,
+        (1 << 32) - 3,
+        (1 << 32) - 2,
+        (1 << 32) - 1,
+        5_000_000_000,
+        5_000_000_001,
+    ];
+    const TWO: [SubjectPos; 4] = [-1, 0, (1 << 32) - 2, 5_000_000_000];
+    let mut lists: Vec<Vec<SubjectPos>> = Vec::new();
+    for a in ONE {
+        for b in ONE {
+            lists.push(vec![a, b]);
+        }
+    }
+    for a in TWO {
+        for b in TWO {
+            for c in TWO {
+                for d in TWO {
+                    lists.push(vec![a, b, c, d]);
+                }
+            }
+        }
+    }
+    let pushed: Vec<Segments> = lists
+        .iter()
+        .map(|starts| {
+            let mut segments = Segments::default();
+            for pair in starts.chunks_exact(2) {
+                segments.push_starts([pair[0], pair[1]]);
+            }
+            segments
+        })
+        .collect();
+    let read: Vec<PairDenseg> = lists.iter().map(|starts| pair(starts)).collect();
+    let mut equal = 0;
+    for (segments, starts) in pushed.iter().zip(&lists) {
+        for (ds, other) in read.iter().zip(&lists) {
+            let same = segments.stored_starts() == ds.stored_starts();
+            assert_eq!(same, starts == other, "{starts:?} {other:?}");
+            assert_eq!(
+                same,
+                segments.starts().eq(ds.starts()),
+                "{starts:?} {other:?}"
+            );
+            equal += usize::from(same);
+        }
+    }
+    assert_eq!(equal, lists.len(), "each list equals itself only");
 }

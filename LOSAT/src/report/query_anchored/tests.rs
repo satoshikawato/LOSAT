@@ -1631,6 +1631,27 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
 // and `RowString` keep exact 64-bit subject coordinates without u32 truncation or sentinel
 // collision when a single HSP jumps by >= 2^32 (or hits offset 2^32 - 1 / 2^32 - 2) and when
 // two HSPs of one subject span >= 2^32 in either score/input order.
+/// `starts` in cells with their side list as a table of starts stores them
+/// (`WidePositions::push_cells`): what `Denseg::set_pair` and `HspAlnVec::set` copy
+/// (`Stored::view`).
+struct Stored(Vec<u32>, WidePositions);
+
+impl Stored {
+    fn of(starts: &[SubjectPos]) -> Self {
+        let mut cells = Vec::new();
+        let mut wide = WidePositions::default();
+        wide.push_cells(&mut cells, starts.iter().map(|&start| start as u64));
+        Stored(cells, wide)
+    }
+
+    fn view(&self) -> StoredStarts<'_> {
+        StoredStarts {
+            cells: &self.0,
+            wide: &self.1,
+        }
+    }
+}
+
 #[test]
 fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     use crate::report::serial::seqalign::Strand;
@@ -1652,7 +1673,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     let jump_strands = [Strand::Plus; 8];
     let mut vec = HspAlnVec::default();
     vec.set(
-        jump_starts.into_iter(),
+        Stored::of(&jump_starts).view(),
         &jump_lens,
         &jump_strands,
         [1, 1],
@@ -1677,7 +1698,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     // Reversed pair (`reverse = true`): wide starts remap to the reversed segment slots.
     let reversed = Denseg::pair(
         [SeqKey::Query, SeqKey::Subject(0)],
-        jump_starts.iter().copied(),
+        Stored::of(&jump_starts).view(),
         &[60, 60, 60, 60],
         [Strand::Minus, Strand::Plus],
         [1, 1],
@@ -1826,15 +1847,9 @@ fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
         let mut buffers = aln_vec::MapBuffers::default();
         let mut out = b"letters of another row".to_vec();
         for (starts, lens) in rows {
-            reused.set_pair(starts.iter().copied(), lens, strands, [1, 1], reverse);
-            let fresh = Denseg::pair(
-                keys,
-                starts.iter().copied(),
-                &lens,
-                strands,
-                [1, 1],
-                reverse,
-            );
+            let stored = Stored::of(starts);
+            reused.set_pair(stored.view(), lens, strands, [1, 1], reverse);
+            let fresh = Denseg::pair(keys, stored.view(), &lens, strands, [1, 1], reverse);
             assert_eq!(reused.full_starts(), fresh.full_starts(), "{starts:?}");
             if !reverse {
                 assert_eq!(reused.full_starts(), starts);
@@ -1853,6 +1868,84 @@ fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
             }
         }
     }
+}
+
+// `Denseg::set_pair` copies the stored starts of the table that holds them (a pair Dense-seg's,
+// an HSP's segments'): the same cells and side list (2^31, NCBI's -1 as `DENSEG_GAP`, the escaped
+// 2^32 - 2, 2^32 - 1 and 5e9), reversed with its side list; a start below -1 that an HSP's
+// segments hold is a gap as before (`WidePositions::negatives_to_none`); a reused Dense-seg keeps
+// no side-list entry of an earlier HSP and loses none of a later one.
+#[test]
+fn set_pair_copies_the_stored_starts_with_their_side_list() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::serial::seqalign_read::PairDenseg;
+    fn view(ds: &Denseg) -> StoredStarts<'_> {
+        StoredStarts {
+            cells: &ds.starts,
+            wide: &ds.wide,
+        }
+    }
+    let keys = [SeqKey::Query, SeqKey::Subject(0)];
+    let plus = [Strand::Plus, Strand::Plus];
+    let wide: [SubjectPos; 8] = [
+        0,
+        1 << 31,
+        -1,
+        (1 << 32) - 2,
+        7,
+        (1 << 32) - 1,
+        -1,
+        5_000_000_000,
+    ];
+    let lens = [10u32, 11, 12, 13];
+    let ds = PairDenseg::new(&wide, lens, plus, [1, 1]);
+    let mut reused = Denseg::new_pair(keys);
+    reused.set_pair(ds.stored_starts(), lens, plus, [1, 1], false);
+    assert_eq!(view(&reused), ds.stored_starts());
+    assert_eq!(reused.full_starts(), wide);
+    assert_eq!(
+        (reused.starts[2], reused.starts[6]),
+        (DENSEG_GAP, DENSEG_GAP)
+    );
+    assert_eq!(reused.lens, lens);
+
+    // Reversed: the segments in the other order, each held start at its new cell.
+    let reversed: Vec<SubjectPos> = wide.chunks_exact(2).rev().flatten().copied().collect();
+    reused.set_pair(
+        ds.stored_starts(),
+        lens,
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+        true,
+    );
+    assert_eq!(reused.full_starts(), reversed);
+    assert_eq!(view(&reused), Stored::of(&reversed).view());
+
+    // A start below -1 held in an HSP's segments: a gap, its entry dropped, the wide one kept.
+    let held: [SubjectPos; 4] = [0, -2, 5, 5_000_000_000];
+    let gapped: [SubjectPos; 4] = [0, -1, 5, 5_000_000_000];
+    for reverse in [false, true] {
+        reused.set_pair(Stored::of(&held).view(), [10, 20], plus, [1, 1], reverse);
+        let fresh = Denseg::pair(
+            keys,
+            Stored::of(&gapped).view(),
+            &[10, 20],
+            plus,
+            [1, 1],
+            reverse,
+        );
+        assert_eq!(view(&reused), view(&fresh), "reverse {reverse}");
+        assert_eq!(reused.full_starts(), fresh.full_starts());
+    }
+
+    // A short HSP after a wide one, then a wide one after the short one.
+    let short: [SubjectPos; 4] = [3, 4, -1, 6];
+    reused.set_pair(Stored::of(&short).view(), [10, 20], plus, [1, 1], false);
+    assert!(reused.wide.is_empty(), "no stale side-list entry");
+    assert_eq!(reused.full_starts(), short);
+    reused.set_pair(ds.stored_starts(), lens, plus, [1, 1], false);
+    assert_eq!(view(&reused), ds.stored_starts());
+    assert_eq!(reused.full_starts(), wide);
 }
 
 // `HspRow` keeps each line's left and right in 4 bytes each, 8 bytes a line, as dev's `u32`
@@ -1886,7 +1979,7 @@ fn hsp_row_screens_round_trip_in_eight_bytes_a_line() {
     let set = |vec: &mut HspAlnVec, starts: &[i64]| {
         let lens = vec![LINE as i32; starts.len() / 2];
         let strands = vec![Strand::Plus; starts.len()];
-        vec.set(starts.iter().copied(), &lens, &strands, [1, 1], LINE)
+        vec.set(Stored::of(starts).view(), &lens, &strands, [1, 1], LINE)
             .unwrap();
     };
     // Each row's lines as `AlnMap::screen_coords` gives them, and as the row holds them.

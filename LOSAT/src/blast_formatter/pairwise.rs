@@ -3321,7 +3321,7 @@ fn hsp_core<'s>(
         ));
     }
     scratch.denseg.set_pair(
-        ds.starts(),
+        ds.stored_starts(),
         ds.lens().iter().copied(),
         ds.strands,
         ds.widths,
@@ -3447,7 +3447,10 @@ fn hsp_core<'s>(
     if let Some(reused) = check_hit.gap_info.take() {
         scratch.ops = reused;
     }
-    let same = scratch.segments.starts().eq(ds.starts())
+    // Both tables store each start by `subject_pos::narrow` at its cell, with one side-list entry
+    // for each escaped cell in the order of the cells: equal starts are equal cells and side
+    // lists, a slice compare.
+    let same = scratch.segments.stored_starts() == ds.stored_starts()
         && scratch
             .segments
             .lens()
@@ -3593,7 +3596,7 @@ fn sorted_conversions(
         // The columns and the 1-based ends of the rows of the `AlnMap` of `ds`.
         let mut columns = |ds: PairDenseg| {
             scratch.denseg.set_pair(
-                ds.starts(),
+                ds.stored_starts(),
                 ds.lens().iter().copied(),
                 ds.strands,
                 ds.widths,

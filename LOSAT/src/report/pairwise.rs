@@ -2379,7 +2379,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
         let strands = segments_of(segments);
         let widths = if strands.no_widths { [1, 1] } else { widths };
         rows.set(
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             segments.strands(),
             widths,

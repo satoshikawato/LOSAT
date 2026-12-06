@@ -63,13 +63,12 @@ use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
-use crate::report::query_anchored::{Denseg, SeqKey};
 use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular_seqalign::{row_extent, set_pair_denseg};
+use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
@@ -894,7 +893,6 @@ impl Document {
             inputs: &inputs,
             codes: report_genetic_codes(inputs.options, is_xml2),
             letters: LetterCache::new(inputs.formats()),
-            denseg: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map_bufs: MapBuffers::default(),
             made,
         };
@@ -1530,15 +1528,15 @@ fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNam
 
 /// What makes the HSPs of an object's Seq-aligns (`HspMaker::group_hsp`): the object's scope and
 /// inputs, the report's genetic codes (`report_genetic_codes`), the letters that the reads of the
-/// HSPs' rows hold, the HSP's Dense-seg and its sequence maps' buffers (reused from HSP to HSP),
-/// and the sequence maps that NCBI's scope has made (`MadeMaps`: the prefetch's, then those of
-/// each HSP's rows), which a `Hit` reads its subject's length from (`HspMaker::hit_subject`).
+/// HSPs' rows hold, their sequence maps' buffers (reused from HSP to HSP; each HSP's Dense-seg is
+/// its own, dropped before the HSP is written), and the sequence maps that NCBI's scope has made
+/// (`MadeMaps`: the prefetch's, then those of each HSP's rows), which a `Hit` reads its subject's
+/// length from (`HspMaker::hit_subject`).
 struct HspMaker<'p, 'b, 'r> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'p>,
     codes: GeneticCodes,
     letters: LetterCache<'r>,
-    denseg: Denseg,
     map_bufs: MapBuffers,
     made: MadeMaps,
 }
@@ -1760,8 +1758,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         } else {
             None
         };
-        set_pair_denseg(&mut self.denseg, &ds);
-        let aln = AlnMap::new_in(&self.denseg, &mut self.map_bufs).map_err(refused)?;
+        let denseg = pair_denseg(&ds);
+        let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
         let query = (q_idx, &self.scope.queries[q_idx]);
         self.letters
             .read_rows(&aln, self.scope, query, source, &mut self.made)

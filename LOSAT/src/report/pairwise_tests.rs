@@ -1319,6 +1319,7 @@ fn ncbi_first_screen_right(
 // right of a second transcription of NCBI's computation (`ncbi_first_screen_right`).
 #[test]
 fn the_first_line_ends_at_ncbi_s_first_screen() {
+    use crate::core::subject_pos::{StoredStarts, WidePositions};
     use crate::report::serial::seqalign::Strand;
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = |bound: u64| {
@@ -1396,8 +1397,13 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
             ]);
             query += len as i32;
         }
+        let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+        wide.push_cells(&mut cells, starts.iter().map(|&start| start as u64));
         rows.set(
-            starts.iter().copied(),
+            StoredStarts {
+                cells: &cells,
+                wide: &wide,
+            },
             &lens,
             &strands,
             [1, letters],

@@ -266,6 +266,22 @@ impl WidePositions {
         );
     }
 
+    /// Stores each held position that is a negative `SubjectPos` (one below -1: [`narrow`] stores
+    /// -1 itself as [`NARROW_NONE`]) as [`NARROW_NONE`] in `cells`, the table's, and drops it
+    /// from the side list: for a table whose gaps are every negative start (the report's
+    /// Dense-seg of an HSP, `query_anchored::Denseg::set_pair`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn negatives_to_none(&mut self, cells: &mut [u32]) {
+        self.0.retain(|&(cell, pos)| {
+            let negative = (pos as SubjectPos) < 0;
+            if negative {
+                cells[cell] = NARROW_NONE;
+            }
+            !negative
+        });
+    }
+
     /// Moves each held position to the cell `to` gives for its cell, for a table whose cells
     /// move (a Dense-seg reversed, or without its empty rows).
     pub(crate) fn move_cells(&mut self, to: impl Fn(usize) -> usize) {
@@ -308,10 +324,9 @@ impl StoredStarts<'_> {
         self.wide.decode(cell, self.cells[cell]) as SubjectPos
     }
 
-    /// Sets a table's `cells` and side list `wide` to these starts, reusing their room. Its
-    /// callers arrive with the next step of line RG-D2 (the report's Dense-seg and the SAM
-    /// report's segments set from a pair Dense-seg); the round trip is tested now.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Sets a table's `cells` and side list `wide` to these starts, reusing their room: the cells
+    /// a slice copy, the side list (empty for every ordinary input) replaced whole, so no entry
+    /// of the table's earlier starts stays.
     #[inline]
     pub(crate) fn copy_into(self, cells: &mut Vec<u32>, wide: &mut WidePositions) {
         cells.clear();

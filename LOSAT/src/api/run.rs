@@ -589,15 +589,21 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
 
 /// The cuts by which the output formats `numbers` (in the order of the call's searches) are
 /// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
-/// programs' are not cut).
-fn search_cuts(
+/// programs' are not cut), the archive's join decided by the options of `command`
+/// (`BlastpArgs::archive_joins`; options that do not convert keep the archive's own search, which
+/// then fails as the formats' searches do). Also the Web adapter's (`web_adapter`).
+pub(crate) fn search_cuts(
     command: &Commands,
     numbers: &[i32],
 ) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(_) => BlastpApp::Psiblast.search_cuts(numbers),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers),
+        Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, |first| {
+            args.clone()
+                .into_blastp_args()
+                .is_ok_and(|args| args.archive_joins(first))
+        }),
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, |_| false),
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
@@ -953,7 +959,7 @@ fn searches(
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
-                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's formats that cut the hit lists differently, such as outfmt 5 with outfmt 6, or outfmt 11 before outfmt 6): the PSSM files are one search's; search those formats in calls of their own"
+                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 or 11 with other formats): the PSSM files are one search's; search those formats in calls of their own"
             ).into()));
         }
     }

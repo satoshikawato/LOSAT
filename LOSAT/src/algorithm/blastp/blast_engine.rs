@@ -6411,9 +6411,12 @@ fn resolve_for_formats(
     let shared = crate::blastinput::report_counts::common_report_counts(&numbers, &counts)?;
     // The hit lists are cut once for every report of the search (`report_prep::report_values`),
     // so its formats' cuts must be one (`BlastpApp::search_cuts`: the archive after a format that
-    // cuts a copy after the round's PSSM reads the lists that the search keeps before the cut):
-    // the library searches formats of other cuts apart (`api::run::search_groups`).
-    let cuts = args.app.search_cuts(&numbers);
+    // cuts a copy after the round's PSSM reads the lists that the search keeps before the cut,
+    // under the rule of `BlastpArgs::archive_joins`): the library searches formats of other cuts
+    // apart (`api::run::search_groups`).
+    let cuts = args
+        .app
+        .search_cuts(&numbers, |first| args.archive_joins(first));
     if cuts.iter().any(|&cut| cut != cuts[0]) {
         bail!(
             "output formats that cut the hit lists differently in one search (outfmt 11 and 18 keep the search's lists, psiblast's outfmt 5 and 13 to 16 cut them before each round's PSSM) are not supported by LOSAT's {}; request them in separate runs",

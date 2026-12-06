@@ -1567,8 +1567,8 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
 /// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
-/// separate, the archive after a format that cuts after the round's PSSM sharing its search,
-/// LOSAT_X_PSIARCH), the group of the tabular formats first. One group is one `run_local` call,
+/// separate, the archive after a format that cuts after the round's PSSM sharing its search
+/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One group is one `run_local` call,
 /// and every format of it is written from that search, as the CLI writes it alone: the CLI's
 /// search depends on the hit list size, which `-num_descriptions` and `-num_alignments` (without
 /// `-max_target_seqs`) can make differ between the pairwise format 0 and the tabular formats.
@@ -1622,7 +1622,7 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
                 .iter()
                 .map(|&position| ordered[position].number as i32)
                 .collect();
-            let searched_cuts = losat::web_adapter::psiblast_search_cuts(&numbers);
+            let searched_cuts = losat::web_adapter::psiblast_search_cuts(command, &numbers);
             for (position, cut) in searched.into_iter().zip(searched_cuts) {
                 cuts[position] = Some(cut);
             }

@@ -1530,8 +1530,8 @@ fn the_pssm_files_are_the_command_lines() {
         );
     }
     // A call whose formats take two searches (`-num_descriptions` with a report and a table, or
-    // psiblast's outfmt 5, or 11 before another format: their hit lists are cut apart) would write
-    // the files of two searches: refused before any search.
+    // psiblast's outfmt 5 or 11 with another format: their hit lists are cut apart) would write the
+    // files of two searches: refused before any search.
     let search = validate(
         Program::Psiblast,
         &[
@@ -1555,31 +1555,25 @@ fn the_pssm_files_are_the_command_lines() {
         &[&["-num_iterations", "2"][..], &files].concat(),
     )
     .unwrap();
-    for formats in [["11", "6"], ["5", "6"]] {
+    for formats in [["11", "6"], ["6", "11"], ["5", "6"]] {
         let error = run_collect(&other_cuts, inputs, &formats).unwrap_err();
         assert!(refused(&error), "{formats:?}: {error}");
         assert!(take_files(&directory).is_empty(), "{formats:?}");
     }
-    // One format, or formats of one hit list size, search once; so does the archive after a format
-    // that cuts a copy of the lists after the round's PSSM (LOSAT_X_PSIARCH).
-    run_collect(&search, inputs, &["6", "7"]).unwrap();
-    assert!(!take_files(&directory).is_empty());
-    // (One round: the archive of a PSSM round with `-subject` stops with NCBI's engine error,
-    // `psi_archive`, as outfmt 11 alone does.)
+    // The archive after a format that cuts a copy of the lists after the round's PSSM keeps its
+    // own search where a PSSM file is written, one round too (LOSAT_X_PSIARCH,
+    // `BlastpArgs::archive_joins`).
     let one_round = validate(
         Program::Psiblast,
         &[&["-save_pssm_after_last_round"][..], &files].concat(),
     )
     .unwrap();
-    let alone = run_collect(&one_round, inputs, &["11"]).unwrap();
-    let alone_files = take_files(&directory);
-    assert!(!alone_files.is_empty());
-    let joined = run_collect(&one_round, inputs, &["6", "11"]).unwrap();
-    assert!(take_files(&directory) == alone_files, "[6, 11]'s files");
-    assert!(
-        joined.reports[1].bytes == alone.reports[0].bytes,
-        "[6, 11]: the archive"
-    );
+    let error = run_collect(&one_round, inputs, &["6", "11"]).unwrap_err();
+    assert!(refused(&error), "one round, [6, 11]: {error}");
+    assert!(take_files(&directory).is_empty(), "one round, [6, 11]");
+    // One format, or formats of one hit list size, search once.
+    run_collect(&search, inputs, &["6", "7"]).unwrap();
+    assert!(!take_files(&directory).is_empty());
     // A query title that the ASN.1 PSSM cannot write as it is (here the third query's `é`, two
     // bytes outside the visible ASCII range): NCBI writes each such byte as `#` and posts error
     // 803.7 for it as it writes the file, once per file written, and ends with status 0

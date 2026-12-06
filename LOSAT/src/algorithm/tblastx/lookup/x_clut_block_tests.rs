@@ -1099,3 +1099,42 @@ fn later_waves_too_large_keeps_the_largest_batch_of_all_waves() {
         }
     }
 }
+
+// No NCBI counterpart: pins the take of a Pass 1 worker record (3a R5, take path). A record made
+// on a kept first block asks for no advice (`x_no_huge_pages`: a `madvise` that takes the
+// process's `mmap_lock` for writing, so it waits out the page return of the give that Pass 1
+// starts beside); a record made on a new block asks for it once, with `seg_pool` unlocked, so that
+// no other worker's take waits with it.
+#[test]
+fn a_worker_record_takes_a_kept_block_with_no_advice_and_maps_a_new_one_unlocked() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    const B: usize = 64;
+    let seg_pool: Rc<Mutex<Vec<Vec<u32>>>> =
+        Rc::new(Mutex::new(vec![XRecord::<B>::new(B).into_first()]));
+    let asked = Rc::new(Cell::new(0usize));
+    let asked_locked = Rc::new(Cell::new(0usize));
+    X_ADVICE_HOOK.set(Some(Box::new({
+        let (seg_pool, asked, asked_locked) =
+            (seg_pool.clone(), asked.clone(), asked_locked.clone());
+        move || {
+            asked.set(asked.get() + 1);
+            if seg_pool.try_lock().is_err() {
+                asked_locked.set(asked_locked.get() + 1);
+            }
+        }
+    })));
+    let on_kept = x_new_worker_record::<B>(&seg_pool, B);
+    let after_kept = asked.get();
+    let pool_empty = seg_pool.lock().unwrap().is_empty();
+    let on_new = x_new_worker_record::<B>(&seg_pool, B);
+    X_ADVICE_HOOK.set(None);
+    assert!(pool_empty, "the kept block was taken");
+    assert_eq!(after_kept, 0, "a kept first block is taken with no advice");
+    assert_eq!(
+        (asked.get(), asked_locked.get()),
+        (1, 0),
+        "a new first block is advised once, with seg_pool unlocked"
+    );
+    drop((on_kept, on_new));
+}

@@ -1168,7 +1168,7 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
         ));
         let threads = 3;
         {
-            let mut kept = pool.0.lock().unwrap();
+            let mut kept = pool.segments.lock().unwrap();
             assert!(
                 kept.len() <= threads,
                 "round {round}: at most as many as threads"
@@ -1211,7 +1211,7 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
             x_flat_stripes_on(Blosum62Compressed, appends, &query, None, None, Some(&pool))
         });
         x_assert_same_flat_tables_as(&format!("round {round}"), &flat(built), &serial);
-        let kept = pool.0.lock().unwrap();
+        let kept = pool.segments.lock().unwrap();
         assert!(
             (1..=threads).contains(&kept.len()),
             "round {round}: {} kept",
@@ -1228,14 +1228,14 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
 #[test]
 fn a_task_writes_into_kept_segments_first() {
     let lengths = |pool: &XSegmentPool| -> Vec<usize> {
-        pool.0.lock().unwrap().iter().map(Vec::len).collect()
+        pool.segments.lock().unwrap().iter().map(Vec::len).collect()
     };
     let pool = XSegmentPool::default();
     // The empty segment is not kept.
     pool.keep(vec![vec![7u32; 10], Vec::new(), vec![7u32; 4]], 3);
     assert_eq!(lengths(&pool), [10, 4]);
     let kept: Vec<usize> = pool
-        .0
+        .segments
         .lock()
         .unwrap()
         .iter()
@@ -1274,7 +1274,7 @@ fn a_task_writes_into_kept_segments_first() {
     pool.keep(segments, 2);
     assert_eq!(lengths(&pool), [9, 2]);
     assert!(pool
-        .0
+        .segments
         .lock()
         .unwrap()
         .iter()
@@ -1290,7 +1290,7 @@ fn a_task_writes_into_kept_segments_first() {
     made.truncate(4);
     let whole = (made.as_ptr() as usize, made.capacity());
     pool.keep_whole(vec![Vec::new(), made, vec![9u32; 5], vec![6u32; 2]], 2);
-    let kept = pool.0.lock().unwrap();
+    let kept = pool.segments.lock().unwrap();
     assert_eq!(kept.len(), 2);
     assert_eq!((kept[0].as_ptr() as usize, kept[0].len()), whole);
     assert_eq!(kept[0][..4], [8; 4]);

@@ -242,9 +242,17 @@ impl XFlatSpare {
 /// pages past them returned), so that the next build writes their pages, which the last build
 /// touched, instead of faulting the pages of fresh mappings. A kept segment's values are not read: a
 /// piece writes every entry of its range before any is read. What the pool holds is at most the last
-/// build's appends (as many as the hits of the table that build made).
+/// build's appends (as many as the hits of the table that build made), or the last build's record
+/// first blocks (`keep_records`), in a list of their own: each was mapped with the advice that
+/// `x_no_huge_pages` gives (`x_record_block`), so a record takes it back with no system call
+/// (`take_all`), while a segment of appends is given that advice when a record takes it.
 #[derive(Default)]
-pub(crate) struct XSegmentPool(Mutex<Vec<Vec<u32>>>);
+pub(crate) struct XSegmentPool {
+    /// Segments of packed appends (`take`, `keep`, `keep_whole`).
+    segments: Mutex<Vec<Vec<u32>>>,
+    /// Emptied record first blocks (`keep_records`).
+    records: Mutex<Vec<Vec<u32>>>,
+}
 
 impl XSegmentPool {
     // No NCBI counterpart: buffer reuse only (above).
@@ -258,7 +266,7 @@ impl XSegmentPool {
     )]
     fn take(&self, n: usize) -> Option<Vec<u32>> {
         // The lock is held only around a move.
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = x_lock(&self.segments);
         let at = kept.iter().position(|segment| segment.len() >= n)?;
         Some(kept.swap_remove(at))
     }
@@ -285,7 +293,7 @@ impl XSegmentPool {
                 segment
             })
             .collect();
-        self.replace(new);
+        self.replace(new, Vec::new());
     }
 
     // No NCBI counterpart: buffer reuse only (item SC9i of line NP).
@@ -316,23 +324,30 @@ impl XSegmentPool {
                 segment
             })
             .collect();
-        self.replace(new);
+        self.replace(new, Vec::new());
     }
 
-    /// Puts `new` in place of what the pool holds.
-    fn replace(&self, new: Vec<Vec<u32>>) {
-        // The lock is held only around a move; the old segments are dropped after it.
-        let old = std::mem::replace(
-            &mut *self.0.lock().unwrap_or_else(PoisonError::into_inner),
-            new,
-        );
-        drop(old);
+    /// Puts `segments` and `records` in place of what the pool holds (one build's buffers).
+    fn replace(&self, segments: Vec<Vec<u32>>, records: Vec<Vec<u32>>) {
+        // Each lock is held only around a move; the old buffers are dropped after both.
+        let old_segments = std::mem::replace(&mut *x_lock(&self.segments), segments);
+        let old_records = std::mem::replace(&mut *x_lock(&self.records), records);
+        drop((old_segments, old_records));
     }
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
-    /// Takes every kept buffer out of the pool (leaving it empty).
+    /// Takes every kept buffer out of the pool (leaving it empty), each as a record first block
+    /// that `XRecord::from_first` takes with no system call: the kept records' as they are (mapped
+    /// with the advice, `x_record_block`), and segments of appends emptied and given it here.
     fn take_all(&self) -> Vec<Vec<u32>> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        let segments = std::mem::take(&mut *x_lock(&self.segments));
+        let mut records = std::mem::take(&mut *x_lock(&self.records));
+        records.extend(segments.into_iter().map(|mut segment| {
+            segment.clear();
+            x_no_huge_pages(&segment);
+            segment
+        }));
+        records
     }
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
@@ -357,7 +372,7 @@ impl XSegmentPool {
             .collect();
         // `x_new_worker_record` pops from the back.
         new.reverse();
-        self.replace(new);
+        self.replace(Vec::new(), new);
     }
 }
 
@@ -1942,6 +1957,15 @@ fn x_record_block(cap: usize) -> Vec<u32> {
     block
 }
 
+// No NCBI counterpart: a test's hook, which `x_no_huge_pages` calls on its thread each time a
+// step asks for the advice, so that a test can pin which steps ask and that they hold no lock as
+// they do.
+#[cfg(test)]
+thread_local! {
+    static X_ADVICE_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
 /// Asks the system to fault the pages that lie whole inside `buffer`, a record block glibc maps
 /// (`x_is_mapped`), one by one and not as transparent huge pages of 2 MiB; elsewhere (another
@@ -1949,8 +1973,17 @@ fn x_record_block(cap: usize) -> Vec<u32> {
 /// and the partition returns a block's pages as it reads them (`x_release_pages`): with huge pages,
 /// each block would hold up to 2 MiB that no entry uses (at 16 threads some 50 worker records, up
 /// to ~90 MiB beside the table the records are written into) and each return would split one. The
-/// advice changes how the pages are faulted, never what they hold.
+/// advice changes how the pages are faulted, never what they hold. The advice is a system call
+/// that takes the process's `mmap_lock` for writing, so it waits for any page return another thread
+/// makes (as the give of the last block's table does while Pass 1 starts): a record block is given
+/// it once, when it is mapped or grown, and a kept one is taken back without it (`XSegmentPool`).
 fn x_no_huge_pages<T>(buffer: &Vec<T>) {
+    #[cfg(test)]
+    X_ADVICE_HOOK.with_borrow(|hook| {
+        if let Some(hook) = hook {
+            hook();
+        }
+    });
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         let bytes = buffer.capacity() * std::mem::size_of::<T>();
@@ -2042,11 +2075,10 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         }
     }
 
-    /// An empty record reusing an existing first-block allocation (`XSegmentPool`).
+    /// An empty record reusing a kept first block (`XSegmentPool::take_all`), which already has
+    /// the advice of `x_no_huge_pages`: the take makes no system call.
     fn from_first(mut first: Vec<u32>) -> Self {
         first.clear();
-        // A kept buffer may come from another use than a record (`XSegmentPool::keep`).
-        x_no_huge_pages(&first);
         Self {
             full: Vec::new(),
             last: first,

@@ -270,14 +270,16 @@ fn x_batch_run_pieces(parts: usize) -> usize {
 // batches so one `XRecord` per worker serves every accepted batch of the block.
 // No NCBI counterpart: memory only; it changes no value NCBI computes. A new worker record of Pass 1,
 // whose first block is, in this order, a kept first block of an earlier block's records
-// (`seg_pool`, `XSegmentPool`; its pages were returned when it was read) or a new one.
+// (`seg_pool`, `XSegmentPool`; its pages were returned when it was read), taken with no system
+// call, or a new one. `seg_pool` is locked only for the pop: a new block's map and advice wait for
+// the process's `mmap_lock` (behind the page return of the give, `x_no_huge_pages`), and no other
+// worker's take waits with them.
 fn x_new_worker_record<const BLOCK: usize>(
     seg_pool: &Mutex<Vec<Vec<u32>>>,
     first_cap: usize,
 ) -> XWorkerRecord<BLOCK> {
-    let targets = x_lock(seg_pool)
-        .pop()
-        .map_or_else(|| XRecord::new(first_cap), XRecord::from_first);
+    let kept = x_lock(seg_pool).pop();
+    let targets = kept.map_or_else(|| XRecord::new(first_cap), XRecord::from_first);
     XWorkerRecord {
         targets,
         per_offset: Vec::new(),

@@ -2754,7 +2754,7 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         };
         x_assert_same_flat_tables(&first, &want);
         let kept = || -> Vec<usize> {
-            let kept = seg_pool.0.lock().unwrap();
+            let kept = seg_pool.records.lock().unwrap();
             kept.iter().map(|seg| seg.as_ptr() as usize).collect()
         };
         let kept_after_first = kept();
@@ -2821,5 +2821,54 @@ fn keep_records_keeps_every_buffer_and_gives_them_back_in_order() {
     assert_eq!(
         taken, at,
         "every buffer kept and taken back in the order given"
+    );
+}
+
+// No NCBI counterpart: pins the two lists of `XSegmentPool` (3a R5, take path): record first
+// blocks kept by `keep_records` are taken back with no advice (`x_record_block` gave it when it
+// mapped them), a kept segment of appends is emptied and given it once when records take it, `take`
+// gives the appends no record block, and each `keep*` leaves only its own build's buffers.
+#[test]
+fn segment_pool_gives_records_their_blocks_with_no_advice_and_advises_segments_once() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let asked = Rc::new(Cell::new(0usize));
+    let pool = XSegmentPool::default();
+    let blocks = vec![x_record_block(64), x_record_block(64)];
+    X_ADVICE_HOOK.set(Some(Box::new({
+        let asked = asked.clone();
+        move || asked.set(asked.get() + 1)
+    })));
+    pool.keep_records(blocks);
+    let to_appends = pool.take(0).is_some();
+    let records = pool.take_all();
+    let records_asked = asked.get();
+    pool.keep_records(records);
+    pool.keep(vec![vec![7u32; 10]], 1);
+    let records_after_keep = pool.records.lock().unwrap().len();
+    let from_segments = pool.take_all();
+    let segments_asked = asked.get() - records_asked;
+    pool.keep(vec![vec![7u32; 10]], 1);
+    pool.keep_records(from_segments.clone());
+    let segments_after_keep_records = pool.segments.lock().unwrap().len();
+    X_ADVICE_HOOK.set(None);
+    assert!(!to_appends, "the appends take no record block");
+    assert_eq!(records_asked, 0, "record blocks are taken with no advice");
+    assert_eq!(
+        records_after_keep, 0,
+        "keep drops the record blocks kept before"
+    );
+    assert_eq!(
+        (
+            from_segments.len(),
+            from_segments[0].is_empty(),
+            segments_asked
+        ),
+        (1, true, 1),
+        "a segment of appends is emptied and advised once"
+    );
+    assert_eq!(
+        segments_after_keep_records, 0,
+        "keep_records drops the segments kept before"
     );
 }

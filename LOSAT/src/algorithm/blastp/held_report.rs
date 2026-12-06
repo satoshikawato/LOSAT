@@ -601,10 +601,17 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             .filter(|search| answered(search))
             .map(|search| records.search(search).1.len())
             .sum();
-        if hits != made.hits.len() {
+        // The walk answers each `Hit` of a report that does not fail (`HitLoads::make_held`) or
+        // none of them (`HitLoads::held_unordered`: each writes as kept); a failed report reads no
+        // answer. Answers that cover only some `Hit`s would write the others as kept.
+        let covered = made.thrown.is_some()
+            || made.answers.is_empty()
+            || made.answers.len() == made.hits.len();
+        if hits != made.hits.len() || !covered {
             bail!(
-                "the held report keeps {hits} Hits where NCBI makes {}",
-                made.hits.len()
+                "the held report keeps {hits} Hits where NCBI makes {} with {} answers",
+                made.hits.len(),
+                made.answers.len()
             );
         }
     }

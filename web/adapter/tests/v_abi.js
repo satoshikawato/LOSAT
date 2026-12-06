@@ -1181,7 +1181,8 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "-", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "//dev/stderr", ".", "..", "logs/", "logs/.", "", "/dev/null", "//dev/null",
   // Line WQA's D11 round 2 (2026-11-20): names that NCBI reads otherwise than the system: a trailing '/' names the file
   // without it, the spaces at the ends of a relative name are cut, and a file system that reports no free space
-  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost.
+  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost (/dev/zero) or fail (/dev/full:
+  // FAILING_LOG_NAMES).
   "run.log/", "logs//", "a/b/", "<dir>/abs/run.log/", " run.log", "run.log ", " logs/run.log", "  ", "/proc/thread-self/fd/2",
   "/dev/fd/../stderr", "/dev/full", "/dev/zero",
   // What the system does not open (a file descriptor that the run has not opened, a file that the user may not write, a
@@ -1206,6 +1207,14 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "/root/../tmp/<id>.log", "/var/cache/ldconfig/../../../tmp/<id>.log",
   // Round 7: the system follows 40 links in a lookup (`/var/lock` is one) and refuses the 41st, as the CLI's ELOOP.
   `${"/var/lock/../..".repeat(40)}/tmp/<id>.log`, `${"/var/lock/../..".repeat(41)}/tmp/<id>.log`];
+
+// The names of LOG_NAMES whose file fails its writes (Owner decision RGCUT-1, 2026-12-04 Q-RGCUT=A; line RG-T item W2i):
+// a run that posts there (TBLASTX its warning; either program with the `.ncbirc` the load's error) ends as the CLI's,
+// with "BLAST failed to write output", exit status 6, after its outputs; the Web's run then fails with that error and
+// keeps its outputs and stream 3 (the CLI's standard error before the error). TBLASTX's messages go to that file (stream
+// 10 is 8), of which stream 8 has none. A run that posts nothing there completes as before.
+const FAILING_LOG_NAMES = new Set(["/dev/full"]);
+const FAILED_WRITE = "BLAST failed to write output\n";
 
 // The rows of `/`-names (LOG_NAMES) compare the Web with the CLI of the host, which must be a Linux like LOSAT Web's
 // (Ubuntu 24.04, as CI's runner): a user that is not root, `/var/lock` and `/var/run` links to `/run/lock` and `/run`,
@@ -1358,11 +1367,16 @@ async function checkLogfileNames(engine, native, scratch) {
           const words = [program, "-query", query, "-subject", subject, "-max_target_seqs", "1"];
           const outputs = new Map();
           const isInWork = !name.startsWith("/") || name.startsWith("/proc/self/cwd/");
+          const failing = FAILING_LOG_NAMES.has(name);
+          const fails = failing && (program === "tblastx" || ncbirc);
           let cli;
           for (const format of FORMATS[program]) {
             const out = path.join(directory, `native.${format}.out`);
             const result = nativeOnPipes(native, [...words, "-outfmt", String(format), "-num_threads", "1", "-out", out, "-logfile", name], directory);
-            assert.equal(result.status, 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            assert.equal(result.status, fails ? 6 : 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            if (fails) {
+              assert.ok(result.stderr.toString().endsWith(FAILED_WRITE), `${label}: native outfmt ${format} ends with a failed write: ${result.stderr}`);
+            }
             outputs.set(format, fs.readFileSync(out));
             fs.rmSync(out);
             // The file that the run made (NCBI's name for it: `logs` for `logs/`, `run.log` for ` run.log`).
@@ -1380,16 +1394,26 @@ async function checkLogfileNames(engine, native, scratch) {
           if (!standardOutput.has(name)) assert.equal(cli.stdout.length, 0, `${label}: the CLI's standard output with -out`);
           const run = reactor.call("losat_web2_run", argvOf([...words, "-logfile", name, "-num_threads", "1"]), ...handles);
           if (waitForWorkers) await waitForWorkers();
-          assert.equal(run.status, 0, `${label}: ${run.error}`);
+          if (fails) {
+            assert.equal(run.status, -1, `${label}: the run fails as the CLI (exit 6)`);
+            assert.equal(cliError(run.error), FAILED_WRITE, `${label}: the CLI's error`);
+          } else {
+            assert.equal(run.status, 0, `${label}: ${run.error}`);
+          }
           for (const [format, expected] of outputs) {
             assert.equal(sha256(run.streams.get(format) || Buffer.alloc(0)), sha256(expected), `${label}: outfmt ${format}`);
           }
-          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), cli.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
+          // The CLI's standard error: stream 3, then the run's error where it failed.
+          const ended = fails ? cliError(run.error) : "";
+          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString() + ended, cli.stderr.toString(),
+                       `${label}: stream 3${fails ? " and the error" : ""} are the CLI's standard error`);
           const sent = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).map(([entry, bytes]) => [entry, bytes.toString()]) : [];
           assert.deepEqual(sent, files.map(([entry, bytes]) => [entry, bytes.toString()]), `${label}: the files of the run (stream 8)`);
           const warning = `Warning: [${program}] Examining 5 or more matches is recommended\n`;
           const place = run.streams.get(10).readUInt32LE(0);
-          const where = cli.stderr.toString().includes(warning) ? 3 : files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
+          // A file that fails its writes is where TBLASTX's messages go, though the CLI makes none (FAILING_LOG_NAMES).
+          const where = cli.stderr.toString().includes(warning) ? 3
+            : failing || files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
           assert.equal(place, where, `${label}: where the run's messages go (stream 10)`);
           rows++;
         }

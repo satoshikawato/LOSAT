@@ -402,7 +402,7 @@ fn nucleotide_seq_data_is_typed_and_written_as_the_generic_writer_writes_it() {
     let binary = |value: &PssmWithParameters| {
         let mut out = Vec::new();
         let mut enc = AsnBinaryEncoder::new(&mut out);
-        write_value(&mut enc, value);
+        write_value(&mut enc, value, &mut |_| {});
         assert_eq!(enc.error(), None);
         drop(enc);
         out

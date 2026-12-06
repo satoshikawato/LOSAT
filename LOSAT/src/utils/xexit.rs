@@ -87,6 +87,7 @@ pub(crate) fn write() {
     crate::algorithm::blastx::seed::x_seed_scan::print_shadow_stats();
     crate::utils::x_logclone::print_shadow_stats();
     crate::core::composition_adjustment::smith_waterman::x_swinc_print_summary();
+    crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).
     crate::utils::xtiming::print();
 }

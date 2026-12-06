@@ -706,8 +706,6 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
         (300, 1, false),
     ] {
         let dir = make_db(&format!("unlink-pipe-{nvol}"), nvol);
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         let err_file = fs::File::create(dir.join("err.txt")).unwrap();
         let status = Command::new(bin)
             .args(["cleanup-blastdb-volumes.py", "-db", "db", "-dbtype", "prot"])
@@ -716,7 +714,7 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
             .env_remove("BLASTDB")
             .env_remove("NCBI")
             .stdin(Stdio::null())
-            .stdout(writer)
+            .stdout(crate::closed_pipe::closed_pipe())
             .stderr(err_file)
             .status()
             .unwrap();

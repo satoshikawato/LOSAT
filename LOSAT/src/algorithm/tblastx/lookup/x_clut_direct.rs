@@ -1771,8 +1771,9 @@ fn x_for_each_offset(
 //   per append, and BLASTX's `x_bx_buckets_with`, 4 bytes of chunks and 2 of `u16` hits) take
 //   `X_BUCKET_APPENDS_LIMIT`, as many appends as the slices' `u32` offsets and the chunks' `u32`
 //   indices hold: the record plus one query offset's appends (`2 * backbone_size`,
-//   `x_max_bucket_appends`) and, in BLASTX's arena of chunks, their unfilled ends (fewer than
-//   `X_BX_CHUNK` entries per bucket of 2^`X_BUCKET_SHIFT` cells, `x_max_bx_bucket_appends`). A
+//   `x_max_bucket_appends`) and, in BLASTX's arenas of chunks (one per part, each tested on its
+//   own appends after each query offset), their unfilled ends (fewer than `X_BX_CHUNK` entries per
+//   bucket of 2^`X_BUCKET_SHIFT` cells, `x_max_bx_bucket_appends`). A
 //   cell's count stays below 2^23 there: they take queries of fewer than 2^22 letters
 //   (`x_bucket_packs`, `X_U16_LETTERS`), two appends per query offset.
 // And a `Vec` of `u32` grows by doubling: a full capacity `c` asks for `2c`, which panics
@@ -4434,17 +4435,19 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// them. The fill declines a query of more than `X_U16_LETTERS` letters.
 ///
 /// In `parts` (line NP, SC9e: a BLASTX unit under the cap, `LOSAT_X_BXBUILDPAR`, `blastx/x_bx_mem.rs`;
-/// 1: on this thread), the same table slot for slot: the query offsets in order cut into runs
-/// (`x_offset_parts`), each run's appends in chunks of its own (the run's appends in order); a
-/// bucket's appends are then its runs' in run order, the appends of the serial fill in order, and
-/// its slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
+/// 1: on this thread), the same table slot for slot: the query offsets in order cut into pieces
+/// (`x_offset_parts`, `x_bucket_pieces`) that the parts take in turn, each part's appends in chunks
+/// of its own (its pieces' appends in order, with each piece's count per bucket); a bucket's
+/// appends are then its pieces' in piece order, the appends of the serial fill in order, and its
+/// slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
 /// words: 2^`X_BUCKET_SHIFT` cells), are counted, laid out and filled as on one thread, each range
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
-/// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
-/// `x_max_bx_bucket_appends` (its own, the runs' together, or another run's stop, which follows
-/// one of those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
-/// (`None`: `x_max_bx_bucket_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK`
-/// the least appends a run makes between its reports to `appended` (as `x_buckets_with`'s).
+/// fill's but for a pass over each bucket's pieces. A piece stops only where the build's appends
+/// pass `x_max_bx_bucket_appends` (its part's chunks', the parts' together, or another piece's
+/// stop, which follows one of those), where the serial fill stops: `TooLarge` at any part.
+/// `max_appends` is that bound (`None`: `x_max_bx_bucket_appends`; a unit test takes smaller ones,
+/// as `x_buckets_with`), `CHUNK` the least appends a piece makes between its reports to `appended`
+/// (as `x_buckets_with`'s).
 /// `word_of` gives `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -4485,10 +4488,14 @@ where
     // pieces, taken by the parts in turn (a part that is slower, or whose pieces have more appends,
     // takes fewer): each part appends its pieces to chunks of its own, so that a bucket's chunks
     // of a part hold its pieces' appends in piece order, and each piece keeps its number of appends
-    // per bucket. A piece stops where the serial fill would: its part's appends past
-    // `max_appends` (the parts' together, `appended`, at more than one), or where the allocator
-    // refused its part's chunks their room (one check per query offset). The parts' chunks and the
-    // pieces in order, or `XFlatStop::TooLarge` where the build's appends pass `max_appends`,
+    // per bucket. A piece stops where the serial fill would: after the query offset at which its
+    // part's chunks (the appends of all the part's pieces so far) pass `max_appends`, or the parts'
+    // appends together do (`appended`, at more than one), or where the allocator refused its part's
+    // chunks their room (one check per query offset); a part whose chunks passed it, or were
+    // refused, makes no more appends (its later pieces stop at once). So each part's chunks hold at
+    // most `max_appends` and one query offset's appends, on one part or more
+    // (`x_max_bx_bucket_appends` keeps their `u32` indices). The parts' chunks and the pieces in
+    // order, or `XFlatStop::TooLarge` where the build's appends pass `max_appends`,
     // `XFlatStop::OutOfMemory` where the allocator refused a part's chunks.
     let fill = |parts: usize| -> Result<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>), XFlatStop> {
         let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts))?;
@@ -4517,10 +4524,12 @@ where
                 if multi_piece {
                     appends.counts_into(&mut collector.before);
                 }
-                let mut stop = false;
-                // This piece's appends and the part not yet added to `appended`.
-                let start_total = appends.total;
-                let mut reported = 0usize;
+                // The part's chunks passed `max_appends`, or the allocator refused them their room,
+                // in an earlier piece (which stopped).
+                let mut stop = appends.total > max_appends || appends.refused;
+                // The part's appends up to its last report to `appended` in this piece (from the
+                // piece's start: an earlier piece's appends after its last report are not added).
+                let mut reported = appends.total;
                 for &segment in &cuts[piece] {
                     if stop {
                         break;
@@ -4529,13 +4538,12 @@ where
                         x_for_each_offset(word_size, query, &[segment], |offset, word| {
                             appends.high = (offset as u32) << 16;
                             words.for_each_word(word_of(word), appends);
-                            let run_appends = appends.total - start_total;
-                            if run_appends > max_appends || appends.refused {
+                            if appends.total > max_appends || appends.refused {
                                 return false;
                             }
-                            if parts > 1 && run_appends - reported >= CHUNK {
+                            if parts > 1 && appends.total - reported >= CHUNK {
                                 let more =
-                                    run_appends - std::mem::replace(&mut reported, run_appends);
+                                    appends.total - std::mem::replace(&mut reported, appends.total);
                                 if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
                                     || stopped.load(Ordering::Relaxed)
                                 {

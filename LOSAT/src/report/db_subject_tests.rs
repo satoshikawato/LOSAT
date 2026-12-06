@@ -6092,6 +6092,23 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
     assert!(refused.contains(LookupFailure::NCBI_THROWS), "{refused}");
+    // A Bioseq that the scope gets or not by the rest of the run's handles (`GivenBuild::Unsure`:
+    // `pir|AB12|` of a line that holds the name alone `gb||AB12`, line RG-KB item 12i-c) is no
+    // holder and no empty handle: every report, the organism report too, refuses it.
+    let unsure = subject(GivenBuild::Unsure);
+    assert!(!unsure.scope_finds_none_of_other());
+    assert!(!unsure.lookup_gives_holder(other));
+    for refused in [
+        unsure.fetched(false, HitLoad::Loaded).unwrap_err(),
+        unsure
+            .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+            .unwrap_err(),
+    ] {
+        assert!(
+            refused.contains("by the other Seq-ids that the run holds"),
+            "{refused}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423

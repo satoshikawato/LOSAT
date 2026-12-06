@@ -11,7 +11,7 @@
 //!   `CDisplaySeqalign::x_FillLocList` asks of a mask's id and an alignment row's: a mask goes to
 //!   the first row whose id matches its own and whose range meets it
 //!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
-//! - The scope's finding: [`scope_finds`], [`ScopeIndex`] and the keys they index
+//! - The scope's finding: [`loaded_find`], [`ScopeIndex`] and the keys they index
 //!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`match_form`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
@@ -180,7 +180,9 @@ pub(crate) enum NameBlockers<'a> {
     /// Not known: the keys keep every tree's match ([`weak_keys`], a superset), the exact rule
     /// none where the accession packs ([`weak_match_holds`]: not sure). The search programs'
     /// lookups (`algorithm::common::database`, `report::db_subject`, `report::query_bioseq`,
-    /// `blastinput::query_batch`) ask so.
+    /// `blastinput::query_batch`) ask so, and [`loaded_find`], which tests the skip on the
+    /// loaded sequence's own ids alone (`LoadedFind::Unsure` where the run's other handles
+    /// decide).
     Unknown,
     /// The handles' unpacked accessions as they were at the moment of the lookup
     /// (`UnpackedAccessions::now` then): a tree that held one of the packed prefix finds no name.
@@ -1148,9 +1150,138 @@ impl AddedHandles {
     }
 }
 
-/// Whether NCBI's scope finds a Bioseq that has the id `held` for the id `id` (the lookup of
-/// [`ScopeIndex::finds`] in a data source of that one Bioseq).
+/// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
+/// lookup of [`ScopeIndex::finds`] in a data source of that one Bioseq), before the exact rule of
+/// a weak pair ([`loaded_find`] decides what the scope gets).
+#[cfg(test)]
 pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
+    scope_find_keys(held, id) != KeysFind::None
+}
+
+/// Which keys of [`ScopeIndex::finds`] find a Bioseq that has the id `held` for the id `id`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeysFind {
+    /// None: the scope does not find it.
+    None,
+    /// An own key (`defline_set::scope_keys`): the id's handle is `held`'s.
+    Own,
+    /// A weak key only ([`weak_keys`]), which the exact rule of the pair narrows
+    /// ([`weak_match_holds`]).
+    Weak,
+}
+
+/// What NCBI's scope finds for an id in the Bioseq of a loaded database sequence
+/// ([`loaded_find`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoadedFind {
+    /// The scope gets the Bioseq (a handle).
+    Found,
+    /// The scope does not get it (a null handle).
+    NotFound,
+    /// The scope gets it or not by the Seq-id handles that the run holds besides the sequence's
+    /// own, which LOSAT does not know ([`loaded_find`]): every reader refuses it, in the words of
+    /// [`UNSURE_FIND`], except `blast_formatter`'s `database_sequence_of`
+    /// (`blast_formatter::tabular`), which refuses it with `SCOPE_ELSEWHERE`.
+    Unsure,
+}
+
+/// LOSAT's words for a [`LoadedFind::Unsure`] find of an id in a sequence, after the words that
+/// name that id and that sequence: the one text of each refusal of it (the scope's reads of a
+/// subject, `common::database::scope_bioseq` and `ParsedSubject::scope_unsure_reason`;
+/// deltablast's domain loader and `blast_formatter`'s other loads; `blast_formatter`'s
+/// `database_sequence_of` refuses it with `SCOPE_ELSEWHERE` instead; line RG-KB item 12i-c).
+pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for that id only by \
+     a name alone on the line of the Bioseq (for a pir or prf accession alone of up to 4 letters \
+     then 2 to 12 digits, such as gb||AB12 for pir|AB12): NCBI BLAST+ 2.17.0 gets it or not by \
+     the other Seq-ids that the run holds, which LOSAT does not know";
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:185-210
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// What NCBI's scope finds for the id `id` in the Bioseq of a loaded database sequence, whose ids
+/// are `bioseq` (the definition line that `GetBioseq` builds it from) and whose definition lines
+/// hold the ids that `registered` gives: the Bioseq is found where one of `bioseq` is found
+/// by the keys of [`ScopeIndex::finds`]: by its handle or by a weak match that surely holds
+/// ([`weak_match_holds`]); a weak match of the keys that the exact rule of the pair does not
+/// take finds nothing. For a `pir` or `prf` accession alone that packs, the weak match of an id with that name and
+/// nothing else (`eOnlyName`) is skipped where the tree of that id holds an unpacked accession
+/// that starts with the packed accession's prefix (`GoodPrefix`, any letter case): the tree's
+/// `FindMatch` returns before it. The loaded sequence holds a handle of each id of its
+/// definition lines (`RegisterIds`), so one of `registered` in that tree makes it `NotFound`;
+/// else the handles of the rest of the run decide (another database sequence loaded or reported
+/// before, a query read with `-parse_deflines`): `Unsure`, which LOSAT refuses (line RG-KB item
+/// 12i-c: NCBI 2.17.0 gets `lcl|AB12|gb||AB12 ^A pir|AB12` for `pir|AB12` alone, and not where
+/// `gb|AB34|NAMEX` is reported in the same run).
+pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
+    bioseq: &[ParsedSeqId],
+    registered: impl Fn() -> I,
+    id: &ParsedSeqId,
+) -> LoadedFind {
+    let mut unsure = false;
+    for held in bioseq {
+        match scope_find_keys(held, id) {
+            KeysFind::None => {}
+            KeysFind::Own => return LoadedFind::Found,
+            KeysFind::Weak if weak_match_holds(id, held) => return LoadedFind::Found,
+            // The keys widen the exact rule of the pair: no match, except NCBI's skipped
+            // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
+            // decide.
+            KeysFind::Weak => {
+                if let Some(prefix) = skipped_name_prefix(id, held) {
+                    let tree = super::mask_handle::handle_tree(held);
+                    unsure |= !registered().any(|other| holds_unpacked_prefix(other, tree, prefix));
+                }
+            }
+        }
+    }
+    if unsure {
+        LoadedFind::Unsure
+    } else {
+        LoadedFind::NotFound
+    }
+}
+
+/// The prefix of the packed accession of `id` where the weak keys find `held` for `id` only by
+/// NCBI's match of a `pir` or `prf` accession alone that packs with an id of that name and
+/// nothing else (`eOnlyName`), which the tree of `held` skips where it holds an unpacked
+/// accession of that prefix ([`loaded_find`]); `None` for any other pair.
+fn skipped_name_prefix<'i>(id: &'i ParsedSeqId, held: &ParsedSeqId) -> Option<&'i [u8]> {
+    let (text, held_text) = (id.textseq()?, held.textseq()?);
+    let only_name = held_text.accession.is_none()
+        && held_text.version.is_none()
+        && held_text.release.is_none()
+        && held_text.name.as_deref().is_some_and(|name| {
+            text.accession
+                .as_deref()
+                .is_some_and(|accession| accession.eq_ignore_ascii_case(name))
+        });
+    if !matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
+        || text.version.is_some()
+        || !only_name
+    {
+        return None;
+    }
+    // Where the accession does not pack, `weak_match_holds` takes the pair.
+    super::mask_handle::textseq_pack_prefix(text)
+}
+
+/// Whether `id` is a Seq-id of the handle tree `tree` (`mask_handle::handle_tree`) with an
+/// accession that does not pack and starts with `prefix` in any letter case: a key of that tree's
+/// map of unpacked accessions (`m_ByAcc`) that `GoodPrefix` takes.
+fn holds_unpacked_prefix(id: &ParsedSeqId, tree: u8, prefix: &[u8]) -> bool {
+    super::mask_handle::handle_tree(id) == tree
+        && id.textseq().is_some_and(|text| {
+            !super::mask_handle::textseq_packs(text)
+                && text.accession.as_deref().is_some_and(|accession| {
+                    accession.len() >= prefix.len()
+                        && accession[..prefix.len()].eq_ignore_ascii_case(prefix)
+                })
+        })
+}
+
+/// [`KeysFind`] of `held` for `id`.
+fn scope_find_keys(held: &ParsedSeqId, id: &ParsedSeqId) -> KeysFind {
     let (mut held_keys, mut held_len) = ([0u64; 2], 0);
     scope_keys_with(held, |key| {
         held_keys[held_len] = key;
@@ -1165,7 +1296,7 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
         .iter()
         .any(|key| id_keys[..id_len].contains(key))
     {
-        return true;
+        return KeysFind::Own;
     }
     // `for_each_kind_key` gives at most three keys: the version's own kind and the name's two.
     let (mut held_weak, mut held_weak_len) = ([0u64; 3], 0);
@@ -1174,13 +1305,18 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
         held_weak_len += 1;
     });
     if held_weak_len == 0 {
-        return false;
+        return KeysFind::None;
     }
     let mut id_weak = Vec::new();
     weak_keys(id, &mut id_weak);
-    held_weak[..held_weak_len]
+    if held_weak[..held_weak_len]
         .iter()
         .any(|key| id_weak.contains(key))
+    {
+        KeysFind::Weak
+    } else {
+        KeysFind::None
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3268-3330

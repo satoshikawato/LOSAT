@@ -19,7 +19,7 @@
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
@@ -65,13 +65,13 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, compare_ordered, match_keys, tabular_id, Sic, TabularId};
-use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::id_scope::{Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, unpacked_accession, PackedGenbankFamily, UnpackedAccessions,
 };
 use crate::seqid::model::ObjectId;
-use crate::seqid::relation::{AddedHandles, NameBlockers};
+use crate::seqid::relation::{loaded_find, AddedHandles, LoadedFind, NameBlockers, UNSURE_FIND};
 use crate::seqid::ParsedSeqId;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
@@ -1848,6 +1848,30 @@ impl<'r> QueryLookups<'r> {
         }
     }
 
+    /// Whether NCBI's scope finds a loaded sequence whose Bioseq has the ids `held` for the id
+    /// `id` (`seqid::relation::loaded_find`, with the handles of every loaded sequence's ids):
+    /// refused where the other handles of the run decide (`seqid::relation::UNSURE_FIND`).
+    fn loaded_finds(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        subjects: &[SubjectSource],
+        held: &[ParsedSeqId],
+        id: &ParsedSeqId,
+    ) -> std::result::Result<bool, Cow<'static, str>> {
+        let registered = || {
+            self.loaded
+                .iter()
+                .flat_map(move |&from| self.ids(scope, subjects, from))
+        };
+        match loaded_find(held, registered, id) {
+            LoadedFind::Found => Ok(true),
+            LoadedFind::NotFound => Ok(false),
+            LoadedFind::Unsure => Err(Cow::Owned(format!(
+                "a query id and a loaded sequence {UNSURE_FIND}"
+            ))),
+        }
+    }
+
     /// The ids of a loaded sequence.
     fn ids<'s>(
         &'s self,
@@ -2006,7 +2030,7 @@ impl<'r> QueryLookups<'r> {
             None if how == Lookup::AccVer => None,
             None => self
                 .loaded_sequence(scope, &subjects.sources, id)
-                .map_err(|what| refused_in(inputs.format, what))?,
+                .map_err(|what| refused_in(inputs.format, &what))?,
         };
         match loaded {
             Some(LoadedFrom::Query(at)) => return Ok(at),
@@ -2086,33 +2110,40 @@ impl<'r> QueryLookups<'r> {
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
-    ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
+    ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
         if let Some(at) = self.loaded_ids.first_holding(id) {
             return Ok(Some(self.loaded[at]));
         }
         match self.loaded_ids.finds(id) {
             None => return Ok(None),
-            Some(Finds::One(at)) => return Ok(Some(self.loaded[at])),
+            // Found by a weak key alone (no load holds `id` itself), which the exact rule of the
+            // pair narrows (`loaded_find`).
+            Some(Finds::One(at)) => {
+                let held = self.ids(scope, subjects, self.loaded[at]);
+                return Ok(self
+                    .loaded_finds(scope, subjects, held, id)?
+                    .then_some(self.loaded[at]));
+            }
             Some(Finds::Several) => {}
         }
         if !id
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
         {
-            return Err(
+            return Err(Cow::Borrowed(
                 "a query id that two loaded database sequences match, by an id that is \
                         not an accession without a version",
-            );
+            ));
         }
         // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
         // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
         // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
-        // only those that the id matches weakly hold an id that `scope_finds` takes, as no load
+        // only those that the id matches weakly hold an id that `loaded_find` takes, as no load
         // holds the id itself.
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         for (at, &from) in self.loaded.iter().enumerate() {
             for id_held in self.ids(scope, subjects, from) {
-                if scope_finds(id_held, id)
+                if self.loaded_finds(scope, subjects, std::slice::from_ref(id_held), id)?
                     && !held.iter().any(|&(other, _)| one_handle(other, id_held))
                 {
                     held.push((id_held, at));
@@ -2142,11 +2173,11 @@ impl<'r> QueryLookups<'r> {
             .as_slice()
         {
             [(_, at)] => Ok(Some(self.loaded[*at])),
-            _ => Err(
+            _ => Err(Cow::Borrowed(
                 "a query id that two loaded database sequences of the same latest version match, \
                  by an accession without a version, where NCBI BLAST+'s choice between them \
                  depends on memory addresses",
-            ),
+            )),
         }
     }
 }
@@ -2708,12 +2739,13 @@ fn lookup_database_oid(
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
-/// `asks_no_server` no sequence and no ask (`Refusal::NotInDatabase`); a lookup that throws, a header with a
-/// UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as it is
-/// (`ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq
-/// whose ids NCBI's scope does not find for `id`, `id_scope::scope_finds`) are refused; an id
-/// that an earlier load registered gives that load's OID (`LoaderRun::resolve`, refused where
-/// the map may have dropped it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
+/// `asks_no_server` no sequence and no ask (`Refusal::NotInDatabase`); a lookup that throws, a
+/// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
+/// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
+/// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
+/// `seqid::relation::loaded_find`) are refused; an id that an earlier load registered gives that
+/// load's OID (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
+/// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
@@ -2771,16 +2803,7 @@ fn database_sequence_of(
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
-        if subject.found().is_some()
-            || subject.unfetchable()
-            || subject.bioseq_load_throws()
-            || subject.scope_finds_none()
-            || !subject
-                .bioseq_defline()
-                .ids
-                .iter()
-                .any(|held| scope_finds(held, id))
-        {
+        if load_given_elsewhere(subject, id) {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
@@ -2789,6 +2812,28 @@ fn database_sequence_of(
         ordinal,
         header,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// Whether NCBI's lookup or loader may not give the database sequence `subject` as it is for the
+/// id `id` of its load ([`database_sequence_of`]'s refusal, `SCOPE_ELSEWHERE`): the lookup gives
+/// another sequence or none (`ParsedSubject::found`), the formatters do not find its definition
+/// line (`unfetchable`), the load throws (`bioseq_load_throws`), the handle is empty
+/// (`scope_finds_none`), or NCBI's scope does not get its Bioseq for `id`, or gets it or not by
+/// the rest of the run's handles (`seqid::relation::loaded_find`, line RG-KB item 12i-c).
+fn load_given_elsewhere(subject: &ParsedSubject, id: &ParsedSeqId) -> bool {
+    subject.found().is_some()
+        || subject.unfetchable()
+        || subject.bioseq_load_throws()
+        || subject.scope_finds_none()
+        || match loaded_find(
+            &subject.bioseq_defline().ids,
+            || subject.deflines().iter().flat_map(|line| line.ids.iter()),
+            id,
+        ) {
+            LoadedFind::Found => false,
+            LoadedFind::NotFound | LoadedFind::Unsure => true,
+        }
 }
 
 /// One subject of the object's rows, by subject index.

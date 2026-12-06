@@ -297,6 +297,11 @@ pub enum GivenBuild {
     /// that holds the id or its local form, `scope_bioseq`'s `bioseq`): a holder whose record the
     /// writers write ([`ParsedSubject::lookup_gives_holder`]).
     Bioseq,
+    /// A Bioseq that NCBI's scope gets for the Seq-align id or not by the Seq-id handles that
+    /// the run holds besides that sequence's own (`kept_bioseq`'s `LoadedFind::Unsure`, line
+    /// RG-KB item 12i-c), which LOSAT does not know: refused
+    /// ([`ParsedSubject::scope_unsure_reason`]).
+    Unsure,
     /// The build throws (none of its definition lines holds the Seq-align id as the load reads
     /// the ids, `scope_bioseq`'s `throws`; `ParsedSubject::bioseq_load_throws`): that sequence's
     /// length, which NCBI's `GetSequenceLength` reads by the Seq-align id without the Bioseq
@@ -309,7 +314,7 @@ impl GivenBuild {
     pub fn thrown_length(self) -> Option<usize> {
         match self {
             GivenBuild::Throws(length) => Some(length),
-            GivenBuild::Unread | GivenBuild::Null | GivenBuild::Bioseq => None,
+            GivenBuild::Unread | GivenBuild::Null | GivenBuild::Bioseq | GivenBuild::Unsure => None,
         }
     }
 }
@@ -5307,6 +5312,18 @@ impl ParsedSubject {
             && self.resolution.gives_build == GivenBuild::Null
     }
 
+    /// The reason of LOSAT's refusal of this subject where the lookup of its Seq-align id gives
+    /// the database sequence `other` first, whose Bioseq NCBI's scope gets for that id or not by
+    /// the Seq-id handles of the rest of the run (`GivenBuild::Unsure`,
+    /// `seqid::relation::LoadedFind::Unsure`; line RG-KB item 12i-c).
+    pub fn scope_unsure_reason(&self, other: DbSequence) -> String {
+        format!(
+            "has the Seq-align id {}, by which NCBI BLAST+'s lookup gives database sequence {other} first, {}",
+            String::from_utf8_lossy(&self.alignment_fasta()),
+            crate::seqid::relation::UNSURE_FIND
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1576-1589
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
     /// Whether the outfmt 0 to 4 description line of the subject prints a GI that nothing set:
@@ -5785,6 +5802,11 @@ impl ParsedSubject {
             FoundInstead::CopyApart(other, CopyApart::TaxonomyTexts) => format!(
                 "has the Seq-align id {id}, which database sequence {other} also holds with the same definition lines and letters: where NCBI BLAST+ 2.17.0 shows that sequence for it, the volume of that sequence looks its taxids up, and the taxonomy database writes a text at such a lookup"
             ),
+            FoundInstead::Sequence(other)
+                if self.resolution.gives_build == GivenBuild::Unsure =>
+            {
+                self.scope_unsure_reason(*other)
+            }
             FoundInstead::Sequence(other) if self.scope_finds_none_of_other() => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id (depending on the format and its fields, NCBI BLAST+ 2.17.0 writes Unknown or the id's accession for it with fields left from the row before, leaves it out, or stops; LOSAT does not write that yet)"
             ),

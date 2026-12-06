@@ -604,8 +604,10 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 /// far hold, sorted by tree and upper-case accession: what decides whether a tree's `FindMatch` of
 /// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
 /// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
-/// one owner of that rule: makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
-/// keys (`seqid::relation::weak_keys_with`).
+/// owner of that rule for makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
+/// keys (`seqid::relation::weak_keys_with`); `seqid::relation::loaded_find` still tests a loaded
+/// sequence's own ids by the same rule on its own (`holds_unpacked_prefix`), which line RG-KB
+/// item 12i-d moves here.
 ///
 /// [`blocks`]: UnpackedAccessions::blocks
 ///

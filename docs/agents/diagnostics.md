@@ -3370,9 +3370,15 @@ Rebuilding less:
   context, query chunks, 2 threads, `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`).
   With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N apart=M` at exit: the queries whose
   archive masks the search made, and the DUST masks kept apart among them; no line with `=0`.
-  Evidence (callgrind Ir, 1 thread, release build of dev 87a4172fe1 with and without the change, line WUX-3a):
-  BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects, outfmt 11 <Ir> -> <Ir> (x<Ir>); outfmt 6
-  <Ir>; `=0` <Ir>. Max RSS of the outfmt 11 run <RSS> -> <RSS> KiB (max of 3).
+  Evidence (release builds of dev 87a4172fe1 and of the change, 1 thread, line WUX-3a; BLASTN `-subject` 10,000
+  queries x 100 letters vs 203 subjects): callgrind Ir, outfmt 11 1,984.4 M -> 1,868.6 M (x0.942; the archive's
+  part 478.5 M -> 362.5 M), with `-lcase_masking` 2,165.5 M -> 2,050.5 M (x0.947), with `-filtering_db` 3,547.4 M
+  -> 3,422.6 M (x0.965); outfmt 6 (no archive) 1,505.9 M -> 1,506.1 M (x1.0001); `=0` within 0.06 % of dev. Wall
+  time on ws (one pinned CPU, median of 11): 0.275 -> 0.266 s (x0.967), 0.314 -> 0.308 s (x0.980), 0.515 ->
+  0.507 s (x0.985); outfmt 6 0.221 -> 0.220 s. Max RSS (local, max of 3): 88,024 -> 89,348, 89,272 -> 88,556,
+  94,092 -> 94,424 KiB; the live heap at the peak (valgrind DHAT, `-filtering_db`) grows by the masks kept apart,
+  34 KB; the steps of 1 to 4 MB in some ws runs are glibc's placement (dev's runs show them too, and none come
+  with `MALLOC_MMAP_THRESHOLD_` pinned).
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

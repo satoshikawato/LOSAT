@@ -17,6 +17,38 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
+// `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
+// source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
+// 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that
+// grows down from a wide start reads its new start.
+#[test]
+fn checked_extents_round_trip_in_four_bytes_a_position() {
+    let ranges: [(u64, u64); 4] = [
+        (0, 1 << 31),
+        ((1 << 32) - 3, (1 << 32) - 2),
+        ((1 << 32) - 1, (1 << 32) + 15),
+        (1 << 33, (1 << 33) + 7),
+    ];
+    let mut checked = CheckedExtents::new(ranges.len() + 1);
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), None);
+        checked.set(source, range);
+    }
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), Some(range), "source {source}");
+    }
+    assert_eq!(checked.get(ranges.len()), None);
+    checked.set(3, (5, (1 << 33) + 7));
+    assert_eq!(checked.get(3), Some((5, (1 << 33) + 7)));
+    checked.set(0, (0, 9));
+    assert_eq!(checked.get(0), Some((0, 9)));
+    assert_eq!(
+        std::mem::size_of_val(&*checked.stored),
+        12 * (ranges.len() + 1),
+        "12 bytes a subject source"
+    );
+}
+
 // The subject letters that the rows read (`row_extent` of row 1): from the first to the last
 // letter of row 1.
 #[test]

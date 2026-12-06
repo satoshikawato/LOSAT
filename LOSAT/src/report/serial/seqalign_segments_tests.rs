@@ -1,0 +1,109 @@
+//! `Segments` (`seqalign.rs`): its starts held in 4 bytes each, as dev's `i32` starts, and read
+//! back whole (`starts`, `start`, `is_gap`) by every reader.
+
+use super::*;
+use crate::core::subject_pos::NARROW_ESCAPE;
+
+/// Starts at each edge of the 4-byte cells: 0, NCBI's -1 (a gap), a start below -1, 2^31, the
+/// greatest start a cell holds (2^32 - 3), 2^32 - 2 (`NARROW_ESCAPE`), 2^32 - 1 (`NARROW_NONE`),
+/// 2^32 + 15 and 2^33. Two a segment, query then subject.
+const EDGES: [SubjectPos; 10] = [
+    0,
+    -1,
+    -2,
+    1 << 31,
+    (1 << 32) - 3,
+    (1 << 32) - 2,
+    (1 << 32) - 1,
+    (1 << 32) + 15,
+    1 << 33,
+    0,
+];
+
+/// The starts that the cells do not hold, which `wide` keeps: -2, 2^32 - 2, 2^32 - 1, 2^32 + 15
+/// and 2^33.
+const ESCAPED: usize = 5;
+
+fn pair(starts: &[SubjectPos]) -> PairDenseg {
+    let lens = (1..=starts.len() as u32 / 2).map(|len| 10 * len);
+    PairDenseg::new(starts, lens, [Strand::Plus, Strand::Minus], [1, 1])
+}
+
+/// Every reader's view of `segments`: `starts()`, `start(cell)` and `is_gap(cell)` agree with
+/// `expected`.
+fn assert_reads(segments: &Segments, expected: &[SubjectPos]) {
+    assert_eq!(segments.starts().len(), expected.len());
+    assert_eq!(segments.starts().collect::<Vec<_>>(), expected);
+    for (cell, &start) in expected.iter().enumerate() {
+        assert_eq!(segments.start(cell), start, "cell {cell}");
+        assert_eq!(segments.is_gap(cell), start == -1, "cell {cell}");
+    }
+}
+
+// Both builders that fill the starts (`set_dense_seg`, and `push_starts`, which every other
+// builder calls) keep each start whole, 4 bytes a start in the cells.
+#[test]
+fn starts_round_trip_in_four_bytes_a_start() {
+    let mut read = Segments::default();
+    read.set_dense_seg(&pair(&EDGES));
+    assert_reads(&read, &EDGES);
+    assert_eq!(read.lens(), [10, 20, 30, 40, 50]);
+    assert_eq!(read.strands().len(), EDGES.len());
+
+    let mut pushed = Segments::default();
+    for pair in EDGES.chunks_exact(2) {
+        pushed.push_starts([pair[0], pair[1]]);
+    }
+    assert_reads(&pushed, &EDGES);
+
+    for segments in [&read, &pushed] {
+        assert_eq!(
+            std::mem::size_of_val(&*segments.starts),
+            4 * EDGES.len(),
+            "4 bytes a start"
+        );
+        let escaped = segments
+            .starts
+            .iter()
+            .filter(|&&stored| stored == NARROW_ESCAPE);
+        assert_eq!(escaped.count(), ESCAPED);
+        assert_eq!(segments.starts[1], NARROW_NONE, "NCBI's -1 in its cell");
+    }
+}
+
+// A reused `Segments` clears its side list with its cells: an alignment after one with wide
+// starts reads its own starts (none stale), and one after a short alignment keeps its wide
+// starts.
+#[test]
+fn reused_segments_keep_no_stale_wide_start() {
+    let wide_at_1 = [0, 1 << 33, 10, 20];
+    let wide_at_3 = [0, 5, 10, (1 << 32) + 15];
+    let short = [0, 7, 10, 20];
+    let mut segments = Segments::default();
+
+    segments.set_dense_seg(&pair(&wide_at_1));
+    assert_reads(&segments, &wide_at_1);
+    segments.set_dense_seg(&pair(&short));
+    assert_reads(&segments, &short);
+    assert!(
+        segments.wide.is_empty(),
+        "a short alignment holds no wide start"
+    );
+
+    segments.set_dense_seg(&pair(&wide_at_1));
+    segments.set_dense_seg(&pair(&wide_at_3));
+    assert_reads(&segments, &wide_at_3);
+    let mut held = WidePositions::default();
+    held.encode(3, (1 << 32) + 15);
+    assert_eq!(segments.wide, held, "only the alignment's own wide start");
+
+    segments.set_dense_seg(&pair(&short));
+    segments.set_dense_seg(&pair(&EDGES));
+    assert_reads(&segments, &EDGES);
+
+    // `push_starts` after `clear`, as the builders do.
+    segments.clear();
+    assert!(segments.wide.is_empty() && segments.starts().len() == 0);
+    segments.push_starts([0, 7]);
+    assert_reads(&segments, &[0, 7]);
+}

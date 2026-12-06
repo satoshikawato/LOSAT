@@ -1854,3 +1854,93 @@ fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
         }
     }
 }
+
+// `HspRow` keeps each line's left and right in 4 bytes each, 8 bytes a line, as dev's `u32`
+// pairs, and `HspAlnVec::line` gives them back whole (`AlnMap::screen_coords`'s positions): 0,
+// 2^31, 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 as a line's left or right, and a line of the
+// subject row's gap. A reused `HspAlnVec` clears the side list with the lines.
+#[test]
+fn hsp_row_screens_round_trip_in_eight_bytes_a_line() {
+    use crate::report::serial::seqalign::Strand;
+
+    const LINE: usize = 60;
+    // Query starts 0, 60, ...; the subject row's lines: (0, 59), a gap, (2^31, 2^31 + 59),
+    // (2^32 - 61, 2^32 - 2), (2^32 - 1, 2^32 + 58), (2^32 + 15, 2^32 + 74), (2^33, 2^33 + 59).
+    let wide: [i64; 14] = [
+        0,
+        0,
+        60,
+        -1,
+        120,
+        1 << 31,
+        180,
+        (1 << 32) - 61,
+        240,
+        (1 << 32) - 1,
+        300,
+        (1 << 32) + 15,
+        360,
+        1 << 33,
+    ];
+    let short: [i64; 2] = [0, 10];
+    let set = |vec: &mut HspAlnVec, starts: &[i64]| {
+        let lens = vec![LINE as i32; starts.len() / 2];
+        let strands = vec![Strand::Plus; starts.len()];
+        vec.set(starts.iter().copied(), &lens, &strands, [1, 1], LINE)
+            .unwrap();
+    };
+    // Each row's lines as `AlnMap::screen_coords` gives them, and as the row holds them.
+    let lines = |vec: &mut HspAlnVec, row: usize| {
+        let mut buffers = aln_vec::MapBuffers::default();
+        let map = AlnMap::new_in(&vec.ds, &mut buffers).unwrap();
+        let mut given = Vec::new();
+        map.screen_coords(row, LINE as u32, |left, right| given.push((left, right)))
+            .unwrap();
+        let data = &vec.rows[row];
+        let held: Vec<(u64, u64)> = (0..data.screens.len())
+            .map(|line| {
+                let [left, right] = data.screens[line];
+                (
+                    data.wide.decode(2 * line, left),
+                    data.wide.decode(2 * line + 1, right),
+                )
+            })
+            .collect();
+        assert_eq!(held, given, "row {row}");
+        assert_eq!(
+            std::mem::size_of_val(&*data.screens),
+            8 * data.screens.len(),
+            "8 bytes a line"
+        );
+        held
+    };
+
+    let mut vec = HspAlnVec::default();
+    set(&mut vec, &wide);
+    assert_eq!(lines(&mut vec, 0).len(), 7);
+    let subject = lines(&mut vec, 1);
+    for (line, expected) in [
+        (0, (0, 59)),
+        (2, (1 << 31, (1 << 31) + 59)),
+        (3, ((1 << 32) - 61, (1 << 32) - 2)),
+        (4, ((1 << 32) - 1, (1 << 32) + 58)),
+        (5, ((1 << 32) + 15, (1 << 32) + 74)),
+        (6, (1 << 33, (1 << 33) + 59)),
+    ] {
+        assert_eq!(subject[line], expected, "line {line}");
+        let from = (LINE * line) as i64;
+        assert_eq!(
+            vec.line(1, line, from, from + LINE as i64 - 1).unwrap(),
+            Some(expected)
+        );
+    }
+    assert!(!vec.rows[1].wide.is_empty());
+
+    // A short HSP after the wide one: its own line, no wide position left.
+    set(&mut vec, &short);
+    assert_eq!(lines(&mut vec, 1), [(10, 69)]);
+    assert!(vec.rows.iter().all(|row| row.wide.is_empty()));
+    // The wide one after the short one: every line whole again.
+    set(&mut vec, &wide);
+    assert_eq!(lines(&mut vec, 1), subject);
+}

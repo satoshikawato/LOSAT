@@ -20,6 +20,7 @@
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
 use std::borrow::Borrow;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -4422,6 +4423,12 @@ fn prefetch_flipped(align: &ReadAlign<'_>, formats: FormatsName) -> Result<bool>
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
+/// A Seq-align of `prefetch_maps`: its subject id, the subject's index plus one (`None`: an id
+/// that no Bioseq holds), its subject range (`from`, `to`) and whether the range is taken back
+/// from the subject's length. The index is held one up, so that `Option` takes no tag of its own
+/// and an entry keeps the 40 bytes of dev's 32-bit range with its 64-bit positions.
+type PrefetchEntry<'s> = (&'s ParsedSeqId, Option<NonZeroUsize>, u64, u64, bool);
+
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
 /// The sequence maps that the prefetch makes (`LoadSequencesToScope`, where it reads every
 /// Seq-align, `prefetch_reads`): a virtual delta of one interval per Seq-align
@@ -4468,9 +4475,8 @@ fn prefetch_maps<'db, 'r>(
         )
     };
     let read_stop = |stop: ReadStop| prefetch_read_stop(stop, formats);
-    // By Seq-align: its subject id, the subject's index (`None`: an id that no Bioseq holds),
-    // the range, and whether the range is taken back from the subject's length.
-    let mut entries: Vec<(&ParsedSeqId, Option<usize>, u64, u64, bool)> = Vec::new();
+    // By Seq-align (`PrefetchEntry`).
+    let mut entries: Vec<PrefetchEntry<'_>> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
@@ -4484,12 +4490,12 @@ fn prefetch_maps<'db, 'r>(
                 })?
             };
             let flipped = prefetch_flipped(&align, formats)?;
-            let s_idx = if inputs.database.is_none() && scope.holds_none(id) {
+            let slot = if inputs.database.is_none() && scope.holds_none(id) {
                 None
             } else {
-                Some(subjects.index_of(inputs, scope, id)?)
+                Some(NonZeroUsize::MIN.saturating_add(subjects.index_of(inputs, scope, id)?))
             };
-            entries.push((id, s_idx, from, to, flipped));
+            entries.push((id, slot, from, to, flipped));
         }
     }
     let mut unordered = false;
@@ -4508,10 +4514,10 @@ fn prefetch_maps<'db, 'r>(
     // The intervals up to the first of an id that no Bioseq holds, whose resolution throws.
     let mut resolved = None;
     let mut total = 0u64;
-    for &(_, s_idx, from, to, flipped) in &entries {
+    for &(_, slot, from, to, flipped) in &entries {
         // (A flipped range of an id that no Bioseq holds ended the prefetch before any map,
         // `prefetch_object`.)
-        let Some(s_idx) = s_idx else {
+        let Some(s_idx) = slot.map(|slot| slot.get() - 1) else {
             resolved.get_or_insert(intervals.len());
             total += to - from + 1;
             continue;

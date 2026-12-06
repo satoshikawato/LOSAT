@@ -660,3 +660,15 @@ fn a_translated_minus_row_of_an_archive_takes_its_frame_from_the_true_subject_le
         assert_eq!(row, (1, 5, length, s0 + 1, -1), "subject of {length}");
     }
 }
+
+// The rows' buffers hold no Dense-seg until a row sets one (`RowBuffers::denseg`): buffers that
+// no row fills (`blast_formatter -outfmt 6`'s pre-pass) keep no block for it, as dev's rows, which
+// made one each. The first row makes it; the next ones reuse it.
+#[test]
+fn row_buffers_make_their_dense_seg_at_the_first_row() {
+    let mut buffers = RowBuffers::default();
+    assert!(buffers.ds.is_none());
+    let made: *const Denseg = RowBuffers::denseg(&mut buffers.ds);
+    assert!(std::ptr::eq(made, RowBuffers::denseg(&mut buffers.ds)));
+    assert!(buffers.ds.is_some());
+}

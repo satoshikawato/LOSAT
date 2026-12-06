@@ -3106,3 +3106,7 @@ pub(crate) fn write_hit_list_seqaligns<'a, L>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "seqalign_segments_tests.rs"]
+mod segments_tests;

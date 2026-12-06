@@ -346,8 +346,15 @@ BLAST+.
    Q-RGCUT, option A (a failed run ends with an exit status other than 0), which is later than the
    Owner's Q-T8b-N2=A of 2026-11-28 above and applies to the program as to the others, with no
    switch of its own; a run that posts nothing to a failing `-logfile`, and a failing standard error
-   without `-logfile`, end as above. The search programs' own `-logfile` is not yet so: a failed
-   write there ends with exit code 0, as NCBI's does (line RG-T item W2i).
+   without `-logfile`, end as above. Since `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES #1946` the search programs' own `-logfile`
+   (blastn, blastp, blastx, tblastn, tblastx, psiblast, deltablast, rpsblast and rpstblastn, and
+   the search runs of LOSAT Web) is so too: a failed write of a post to it (a disk that fills up
+   during the run, a file at its size limit, `-logfile /dev/stdout` whose reader has closed the pipe, which ends NCBI by the
+   signal) ends a run that would end with exit code 0 with `BLAST failed to write output`, exit
+   code 6; a run that ends with an error keeps that error, a run that posts nothing to a failing
+   `-logfile` ends as before, and a run whose writes succeed is unchanged: the same decision
+   RGCUT-1 and the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST (a closed pipe ends as a
+   failed write, exit code 6), with no switch of its own (line RG-T item W2i).
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
    closed (`>&-`), NCBI's first write to `cout` fails: outfmt 0 reports `BLAST failed to
@@ -684,8 +691,8 @@ BLAST+.
    banner is still written. A post to the `-logfile` file (`-logfile /dev/stdout` or a named
    pipe) whose reader has closed it ends NCBI by SIGPIPE at that post as well, and LOSAT ends
    there with exit status 0 and no message (the post's write is NCBI's, which ignores its result
-   on any other failure: a full disk runs on); the search programs' `-logfile` is unchanged
-   (line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
+   on any other failure: a full disk runs on); the search programs' `-logfile` was unchanged then
+   and ends with exit status 6 at a failed write since `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES #1946` (exception 5; line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
    `-xmlhelp` texts on a closed pipe or a full disk end with `BLAST failed to write output` and exit
    status 6 (since version 1.51; before, with exit status 0), an argument error with exit status 1,
    as in the other programs.

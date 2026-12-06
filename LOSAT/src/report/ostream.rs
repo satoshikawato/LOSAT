@@ -4267,7 +4267,9 @@ pub fn before_read(from_cin: bool) -> std::io::Result<bool> {
 /// run, `DiagTarget::into_standard_error`), a failed write is dropped and the next is made, as
 /// NCBI's handler of that file writes each post and ignores what the write returns
 /// (`CFileHandleDiagHandler::Post`; NCBI BLAST+ 2.17.0 tblastx `-logfile /dev/full` runs and
-/// writes its report; line WQA's D11 round 2, 2026-11-20).
+/// writes its report; line WQA's D11 round 2, 2026-11-20); the run notes it, and a run that ends
+/// without an error then ends as a failed write, exit status 6 where NCBI's is 0
+/// (`ncbi_environment::note_log_write_failed`; line RG's RGCUT-1, line RG-T item W2i).
 pub(crate) struct Cerr(std::sync::atomic::AtomicBool);
 
 /// The command line's `cerr`: the process's standard error.
@@ -4295,12 +4297,19 @@ impl Cerr {
     }
 
     /// Writes `text` to the process's standard error (`write`), or to the file of `-logfile`,
-    /// whose failed write is dropped.
+    /// whose failed write is dropped and noted: the run's end reads it
+    /// (`ncbi_environment::note_log_write_failed`; line RG-T item W2i).
     fn write_process(&self, text: &[u8]) {
         if crate::blastinput::ncbi_environment::terminal_stderr().is_some() {
             use std::io::Write;
             let mut stderr = std::io::stderr();
-            let _ = stderr.write_all(text).and_then(|()| stderr.flush());
+            if stderr
+                .write_all(text)
+                .and_then(|()| stderr.flush())
+                .is_err()
+            {
+                crate::blastinput::ncbi_environment::note_log_write_failed();
+            }
             return;
         }
         self.write(&mut std::io::stderr(), text);

@@ -589,3 +589,218 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
     assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
 }
+
+/// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by
+/// a weak key alone finds a load only where the exact rule of the pair takes it
+/// (`QueryLookups::loaded_sequence`, `seqid::relation::loaded_find`): `gb|KCW91010.1|` does not
+/// find a loaded `gb|KCW91010|` (the lookup goes on to the database), `gb|KCW91010|` finds a loaded
+/// `gb|KCW91010.1|`, and `pir|AB12|` finds a loaded `lcl|AB12 gb||AB12` or not by the other
+/// handles of the run, which LOSAT refuses (`UNSURE_FIND`), with one load or several that hold
+/// it; a loaded `gb|AB34|NAMEX` decides it (not found).
+#[test]
+fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let scope = ScopeBioseqs::new(&[], &[]);
+    let found = |loads: &[&[&str]], asked: &str| {
+        let mut lookups = QueryLookups::new();
+        for (at, texts) in loads.iter().enumerate() {
+            let ids: Vec<ParsedSeqId> = texts.iter().map(|&text| id(text)).collect();
+            let mut entry = QueryEntry::unresolved(&ids[0], false, false);
+            entry.located_ids.clone_from(&ids);
+            lookups.rows.push(entry);
+            lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));
+        }
+        lookups
+            .loaded_sequence(&scope, &[], &id(asked))
+            .map(|from| {
+                from.map(|from| match from {
+                    LoadedFrom::Row(at) => at,
+                    LoadedFrom::Query(_) | LoadedFrom::Subject(_) => usize::MAX,
+                })
+            })
+            .map_err(|what| what.into_owned())
+    };
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010.1|"), Ok(None));
+    assert_eq!(found(&[&["gb|KCW91010.1|"]], "gb|KCW91010|"), Ok(Some(0)));
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010|"), Ok(Some(0)));
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let unsure = Err(format!("a query id and a loaded sequence {UNSURE_FIND}"));
+    assert_eq!(found(&[name_alone], "pir|AB12|"), unsure);
+    assert_eq!(
+        found(&[name_alone, &["lcl|AB13", "gb||AB12"]], "pir|AB12|"),
+        unsure
+    );
+    assert_eq!(
+        found(&[name_alone, &["gb|AB34|NAMEX"]], "pir|AB12|"),
+        Ok(None)
+    );
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: a load whose Bioseq holds the load's id only by a name
+/// alone (`pir|AB12|` of `lcl|AB12 gb||AB12`, the Bioseq of the local form's line) is refused as
+/// one that NCBI's lookup may not give as it is (`load_given_elsewhere`), where nothing but
+/// `seqid::relation::loaded_find` decides it: `Unsure` where no handle of the sequence's lines
+/// blocks the name, `NotFound` where its line `gb|AB34|NAMEX` does; its own `lcl|AB12` is found.
+#[test]
+fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str]| BlastDefline {
+        ids: texts.iter().map(|&text| id(text)).collect(),
+        ..BlastDefline::default()
+    };
+    let subject_of = |lines: &[&[&str]], asked: &ParsedSeqId| {
+        let set = DeflineSet {
+            deflines: lines.iter().map(|&texts| line(texts)).collect(),
+            utf8: false,
+        };
+        ParsedSubject::of_seq_align_id(set, Some(asked)).unwrap()
+    };
+    let find = |subject: &ParsedSubject, asked: &ParsedSeqId| {
+        loaded_find(
+            &subject.bioseq_defline().ids,
+            || subject.deflines().iter().flat_map(|line| line.ids.iter()),
+            asked,
+        )
+    };
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let blocker: &[&str] = &["gb|AB34|NAMEX"];
+    let pir = id("pir|AB12|");
+    for (lines, found) in [
+        (&[name_alone][..], LoadedFind::Unsure),
+        (&[blocker, name_alone][..], LoadedFind::NotFound),
+    ] {
+        let loaded = subject_of(lines, &pir);
+        // No other condition of the refusal holds: the Bioseq's line is the one the formatters
+        // show, the loader keeps it and its load does not throw.
+        assert!(loaded.found().is_none());
+        assert!(!loaded.unfetchable());
+        assert!(!loaded.bioseq_load_throws());
+        assert!(!loaded.scope_finds_none());
+        assert_eq!(find(&loaded, &pir), found);
+        assert!(load_given_elsewhere(&loaded, &pir), "{lines:?}");
+    }
+    let own = id("lcl|AB12");
+    let loaded = subject_of(&[name_alone], &own);
+    assert_eq!(find(&loaded, &own), LoadedFind::Found);
+    assert!(!load_given_elsewhere(&loaded, &own));
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
+/// NCBI's lookup may not give as it is (`tests/db_search/kb12ic/aA`, `lcl|AB12 gb||AB12 ^A
+/// pir|AB12`): for `pir|AB12|` the loader builds the Bioseq of the local form's line, which holds
+/// the id only by a name alone, while the formatters show the line `pir|AB12` (`unfetchable`); its
+/// own `lcl|AB12` is not refused.
+#[test]
+fn a_database_sequence_found_by_a_name_alone_is_refused() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12ic/aA");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+    else {
+        panic!("aA has parsed Seq-ids");
+    };
+    assert!(subject.found().is_none());
+    assert!(subject.unfetchable());
+    assert!(load_given_elsewhere(&subject, &pir));
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format) else {
+        panic!("pir|AB12| of aA is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format).is_ok());
+}
+
+// NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
+// that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
+// is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
+// query, is not read, and the reports are those of the archive without it. One on the query
+// Bioseq itself is still refused.
+#[test]
+fn a_biosource_on_a_set_of_the_queries_is_not_read() {
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let run = |archive: &str, words: &[&str]| {
+        let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
+        line.extend(words.iter().map(std::ffi::OsString::from));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut archive.as_bytes(), &mut out, &mut err);
+        (status, out, String::from_utf8(err).unwrap())
+    };
+    // The `-subject` self-hits of `in/self_subj.asn`: each subject is found as its query.
+    let plain = String::from_utf8(
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/blast_formatter/in/self_subj.asn"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let queries = "queries bioseq-set {\n        seq-set {\n";
+    let first = plain.find(queries).unwrap() + queries.len();
+    let first_end =
+        first + plain[first..].find("\n          },\n").unwrap() + "\n          }".len();
+    let on_set = plain.replacen(
+        queries,
+        &format!("queries bioseq-set {{\n        descr {{ {SOURCE} }},\n        seq-set {{\n"),
+        1,
+    );
+    let on_inner_set = format!(
+        "{}set {{ descr {{ {SOURCE} }}, seq-set {{ {} }} }}{}",
+        &plain[..first],
+        &plain[first..first_end],
+        &plain[first_end..]
+    );
+    let own_descr = "            descr {\n              user {";
+    assert!(plain[first..first_end].contains(own_descr));
+    let on_query = plain.replacen(
+        own_descr,
+        &format!("            descr {{\n              {SOURCE},\n              user {{"),
+        1,
+    );
+    for words in [
+        &["-outfmt", "18"][..],
+        &["-outfmt", "6 qseqid sseqid staxids"],
+    ] {
+        let expected = run(&plain, words);
+        assert_eq!(expected.0, 0, "{words:?}: {}", expected.2);
+        assert_eq!(
+            run(&on_set, words),
+            expected,
+            "{words:?}: on the queries' set"
+        );
+        assert_eq!(
+            run(&on_inner_set, words),
+            expected,
+            "{words:?}: on a set around a query"
+        );
+        let (status, out, err) = run(&on_query, words);
+        assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
+        assert!(
+            err.contains(
+                "a subject Bioseq with a BioSource or an Org-ref, whose taxid NCBI BLAST+ shows"
+            ),
+            "{words:?}: {err}"
+        );
+    }
+}

@@ -397,10 +397,11 @@ on the compare rows below (2026-11-26), run as above:
 
 NCBI's text ASN.1 reader takes, where the grammar holds a pointer, `NULL` or a value with a `:Type` prefix. The prefix
 may name the declared type or another one. A value of another type is read as that type when NCBI's process has built
-that class by then (a class of a value read before in the run, or the type of a member read or skipped, or of an absent
-OPTIONAL reference member passed, before it): its posts (803.7 for a bad byte) are made, and the archive's reading ends
-there. Another type ends the reading without a message. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1
-binary and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as above:
+that class by then (a class of a value read before in the run, the type of a member or variant read or skipped, the
+type of the elements of a named list read or skipped, even empty, or the type of an absent OPTIONAL reference member passed,
+before it): its posts (803.7 for a bad byte) are made, and the archive's reading ends there. Another type ends the
+reading without a message. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1 binary and Bioconda's
+0.5.1 gave the same bytes on the compare rows, run as above:
 
 - `first_level_type_prefixes.asn`: `:Type` prefixes with the declared types (`:Seq-entry`, `:Seq-id`, `:Seqdesc`,
   `:User-field`, ...).
@@ -425,6 +426,26 @@ binary and Bioconda's 0.5.1 gave the same bytes on the compare rows, run as abov
 - `first_level_other_type_skipped.asn` and `first_level_other_type_skipped_unknown.asn`: in a `pub` descriptor, an author
   list whose `names` NCBI skips holds `:Dbtag` with a 0x01 byte (the skip posts 803.7 and goes on) and `:Nope` (the
   reading ends without a message).
+- `first_level_other_type_named_list.asn`: `:Seq-align` with a 0x01 byte as a `descr` element of a second archive,
+  after a first archive whose `alignments` is empty: reading the empty `Seq-align-set` (a named list) builds the
+  class of its elements though no `Seq-align` was read, and NCBI posts 803.7.
+- `first_level_other_type_passed_at_end.asn`: `:Seq-hist` with a 0x01 byte as a `descr` element of a second archive.
+  The first archive's `inst` ends after `seq-data`; its absent `hist` (an OPTIONAL `Seq-hist` reference) is passed at
+  the closing brace, which builds the class: NCBI posts 803.7.
+- `first_level_other_type_annot_variant.asn`, `first_level_other_type_annot_member.asn`,
+  `first_level_other_type_annot_passed_before.asn`, `first_level_other_type_annot_passed_at_end.asn` and
+  `first_level_other_type_annot_named_list.asn`: a first archive whose query (with a title) has an `annot` that holds
+  one protein feature (`data prot { name { "p" } }`, a `whole` location), then, as a `descr` element of a second
+  archive with a 0x01 byte: `:Prot-ref` (the type of the variant `prot` read), `:SeqFeatData` (of the member `data`
+  read), `:Feat-id` (`Seq-feat.id`, an OPTIONAL reference passed before `data`), `:SeqFeatSupport` (`Seq-feat.support`,
+  passed at the feature's end) and, with an empty `desc` in the `Seq-annot`, `:Annotdesc` (the element of the named
+  list `Annot-descr`). NCBI posts 803.7 in each.
+- `first_level_other_type_titleless_variant.asn` and `first_level_other_type_titleless_passed_at_end.asn`: the same
+  `annot` on a query without a title, whose title NCBI takes from the feature (see "Title-less annotated queries"), then
+  `:Prot-ref` and `:SeqFeatSupport` as above: NCBI posts 803.7.
+- `first_level_other_type_variant.asn` and `first_level_other_type_root.asn`: a `descr` element given as
+  `:Blast4-queue-search-request` (the type of the variant `queue-search` of the request body read before it) and as
+  `:Blast4-archive` (the archive's own class), each with a 0x01 byte: NCBI posts 803.7.
 - `first_level_descr_null_after_title_taxid.asn`: a `gi` query whose `descr` holds a title, a `source` whose organism
   gives a taxon id, then `NULL`. NCBI reads no descriptor after both for a query without a local id.
 - `refuse_entry_null.asn` and `refuse_field_null.asn` (`refused/`): a `NULL` `Seq-entry` in `seq-set` and a `NULL`

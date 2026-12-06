@@ -1764,8 +1764,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 query.bioseq_length_with(place.length)
             } as i32;
             let masks = query_masks(batch, qidx, query);
+            let shown_id = queries[label].names().query_id();
             let xml_query = XmlQuery {
-                id: label_text.query_id(queries[label].internal_id.as_bytes()),
+                id: label_text.query_id(&shown_id),
                 title: &label_text.title,
                 len: i32::try_from(queries[label].sequence.len())?,
                 stats: query_stats(batch, qidx, options.gapped, &gapped_karlin),

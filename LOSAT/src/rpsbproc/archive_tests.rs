@@ -899,7 +899,7 @@ fn set_nest(depth: usize, inner: &str) -> String {
 // A User-object or User-field holds values of its own type (`object`, `objects` and `fields` of a
 // User-field), which rpsbproc does not read: NCBI's reader reads them to any depth with a stack
 // large enough (NCBI rpsbproc 0.5.1 with no stack limit read 20,000 and 100,000 levels as the
-// archive without them; docs/evidence/asn1_nest_depth), and LOSAT's typed reader keeps the values
+// archive without them), and LOSAT's typed reader keeps the values
 // it has open on the heap (PD-LOSAT-NCBI-DEFECTS exception 15). A value below them that does not
 // read as its type is NCBI's error, which ends the input.
 #[test]
@@ -929,7 +929,7 @@ fn user_values_nest_to_any_depth() {
 // A query Bioseq-set that holds Bioseq-sets (`set` entries): NCBI's reader reads them to any
 // depth with a stack large enough, and rpsbproc fails at the first `set` entry of the queries
 // (`CSeq_entry::GetSeq`; NCBI rpsbproc 0.5.1 with no stack limit, 20,000 levels: exit 3 with
-// this message; docs/evidence/asn1_nest_depth), as at one level. An entry below them that does
+// this message), as at one level. An entry below them that does
 // not read as its type is NCBI's error, which ends the input.
 #[test]
 #[cfg_attr(
@@ -965,57 +965,41 @@ fn query_sets_nest_to_any_depth() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:412-436
-// Bad-char diagnostic traces posted by the shared typed reader below the grammar's first level
-// (`User-field.data.object` nested two levels and `Seq-entry.set.release`) match NCBI rpsbproc
-// 0.5.1's exact frame path.
+// A string below the grammar's first level (here, the `class` of a User-object two `object`
+// levels down in a descriptor's User-field, and the `release` of a query Bioseq-set) is read by
+// the typed reader, whose post names the frames above it as NCBI's reader does: the trace, line
+// and piece of NCBI rpsbproc 0.5.1 on these two archives (with 8 MiB and with no stack limit
+// alike). The second one then ends as at any `set` entry (`query_sets_nest_to_any_depth`).
 #[test]
-fn bad_char_posts_below_first_level_keep_ncbi_trace() {
-    let text = String::from_utf8(ONE.to_vec()).unwrap();
-    let defline = "                  {\n                    label str \"DefLine\",";
-    let nested_obj = text.replacen(
-        defline,
-        "{ label str \"x\", data object { type str \"y\", data { { label str \"z\", \
-         data object { class \"a\x01b\", type str \"w\", data { { label str \"q\", data int 1 } } } } } } },\n\
-         { label str \"DefLine\",",
+fn a_bad_char_below_the_first_level_posts_ncbi_s_trace() {
+    let user = user_nest(
+        &["object"],
+        0,
+        "object { type str \"y\", data { { label str \"z\", data object { class \"a\u{1}b\", \
+         type str \"w\", data { { label str \"q\", data int 1 } } } } } }",
+    );
+    let (read, posts) = read_with_posts(user.as_bytes());
+    assert_eq!(format!("{read:?}"), format!("{:?}", read_all(ONE)));
+    let trace = format!("{DESCR}.user.data.E.data.object.data.E.data.object.class");
+    assert_eq!(posts, [bad_char(&trace, 0x1, 17, "a\u{1}b")]);
+
+    let set = set_nest(1, "");
+    assert_eq!(set.matches("set { seq-set { ").count(), 1);
+    let set = set.replacen(
+        "set { seq-set { ",
+        "set { release \"a\u{1}b\", seq-set { ",
         1,
     );
-    let (_, posts) = read_with_posts(nested_obj.as_bytes());
-    assert_eq!(posts.len(), 1, "{posts:?}");
+    let (read, posts) = read_with_posts(set.as_bytes());
+    assert_eq!(read.len(), 1);
+    let RequestBody::QueueSearch(search) = &read[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
     assert!(
-        posts[0].starts_with(
-            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
-             seq-set.E.seq.descr.E.user.data.E.data.object.data.E.data.object.class"
-        ),
-        "{:?}",
-        posts[0]
+        matches!(&search.queries, Queries::BioseqSet(entries) if matches!(entries[..], [SeqEntry::Set]))
     );
-
-    let (open, close) = (
-        "        seq-set {\n          seq {",
-        "          }\n        }\n      },\n      subject",
-    );
-    let nested_set = text
-        .replacen(
-            open,
-            "        seq-set {\nset { release \"a\x01b\", seq-set {           seq {",
-            1,
-        )
-        .replacen(
-            close,
-            "          } } }\n        }\n      },\n      subject",
-            1,
-        );
-    let (_, posts) = read_with_posts(nested_set.as_bytes());
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert!(
-        posts[0].starts_with(
-            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
-             seq-set.E.set.release"
-        ),
-        "{:?}",
-        posts[0]
-    );
+    let trace = "Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.set.release";
+    assert_eq!(posts, [bad_char(trace, 0x1, 9, "a\u{1}b")]);
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221

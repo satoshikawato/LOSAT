@@ -14,9 +14,8 @@ use anyhow::Result;
 use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::ORGANISM_FORMAT;
 use super::tabular::{
-    first_read_texts, load_texts_of, prefetch_object, prefetches, query_sets_taxon, refused_in,
-    set_titles, BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
-    SubjectSource, Subjects,
+    first_read_texts, load_texts_of, prefetch_object, prefetches, refused_in, BioseqRecords,
+    LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -177,9 +176,6 @@ pub(super) fn print_object(
             "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
         ));
     }
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
-    }
     let protein = !super::search_program::program_type(options.program).subject_nucleotide;
     let db = inputs.database.map(|(_, db)| db);
 
@@ -321,7 +317,6 @@ pub(super) fn print_object(
         inputs.believe,
         db.is_some(),
         true,
-        query_sets_taxon(&request.queries),
         inputs.formats(),
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());

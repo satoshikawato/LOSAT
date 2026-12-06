@@ -4,7 +4,7 @@
 //! standard error to standard output (`tie_standard_output`).
 
 use crate::cli::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
-use crate::report::serial::out_buffer::BufferPiece;
+use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
 /// NCBI's region of the report where an insertion is made: what NCBI's code does where the stream's
@@ -563,39 +563,119 @@ fn write_device_gathered(
     }
 }
 
-/// NCBI's insertions of `pieces` (their sizes) of an object (an object stream's buffer writes)
-/// into NCBI's buffer `buffer`, from the stream's position `position`, against a device that took
-/// the stream's first `landed` bytes: the first piece at which the buffer writes past them (the
-/// write that fails), by its index and the stream's position at its end; `None` where every write
-/// of the buffer inside the object succeeds (`Core::resolve_object`, `side_file_failure`).
-fn failed_piece(
-    mut buffer: NcbiBuffer,
-    mut position: u64,
-    pieces: impl IntoIterator<Item = usize>,
+/// NCBI's insertions of the pieces of an object (an object stream's buffer writes, their sizes
+/// given one by one to `fails`) into NCBI's buffer `buffer`, from the stream's position
+/// `position`, against a device that took the stream's first `landed` bytes: whether the buffer
+/// writes past them at the piece given (the write that fails), which ends the search; none fails
+/// where every write of the buffer inside the object succeeds (`Core::resolve_object`,
+/// `side_file_failure`).
+struct PieceSearch {
+    buffer: NcbiBuffer,
+    position: u64,
     landed: u64,
-) -> Option<(usize, u64)> {
-    for (k, piece) in pieces.into_iter().enumerate() {
-        position += piece as u64;
-        let held = buffer.held();
-        // The pieces' bytes are not read: a file's buffer counts them.
-        buffer.sputn(piece, &[]);
-        let writes = piece > 0 && buffer.held() < held + piece;
-        if writes && position - buffer.held() as u64 > landed {
-            return Some((k, position));
+}
+
+impl PieceSearch {
+    fn new(buffer: NcbiBuffer, position: u64, landed: u64) -> Self {
+        Self {
+            buffer,
+            position,
+            landed,
         }
     }
-    None
+
+    /// Whether the buffer's write at the next piece, of `piece` bytes, fails.
+    fn fails(&mut self, piece: usize) -> bool {
+        self.position += piece as u64;
+        let held = self.buffer.held();
+        // The pieces' bytes are not read: a file's buffer counts them.
+        self.buffer.sputn(piece, &[]);
+        let writes = piece > 0 && self.buffer.held() < held + piece;
+        writes && self.position - self.buffer.held() as u64 > self.landed
+    }
+}
+
+/// The bytes of the first of `object`'s pieces for which `fails` holds and those that its write
+/// left in NCBI's buffer (`FailedWindow`); `None` where it holds for none.
+fn object_window(
+    object: &mut dyn ObjectPieces,
+    fails: &mut dyn FnMut(usize) -> bool,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut window = FailedWindow::new(fails);
+    object.pass(&mut window)?;
+    Ok(window.into_bytes())
+}
+
+/// NCBI's pieces of an object whose write failed at the device (the writes of its object
+/// stream's buffer) and its bytes, which decide NCBI's end (`ReportWrite::resolve_object`): an
+/// object held whole (`HeldPieces`), or one encoded again on each pass, through `Traced`, with as
+/// little memory as when it was written (a closure, `Traced::pass_to`).
+pub trait ObjectPieces {
+    /// Gives `sink` the object's pieces and its bytes, in order (`PassSink`).
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()>;
+}
+
+/// An object's pieces `pieces` and its bytes `object`, held.
+pub struct HeldPieces<'a> {
+    pub pieces: &'a [BufferPiece],
+    pub object: &'a [u8],
+}
+
+impl ObjectPieces for HeldPieces<'_> {
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()> {
+        for piece in self.pieces {
+            sink.piece(piece);
+        }
+        sink.write_all(self.object)
+    }
+}
+
+impl<F: FnMut(&mut dyn PassSink) -> std::io::Result<()>> ObjectPieces for F {
+    fn pass(&mut self, sink: &mut dyn PassSink) -> std::io::Result<()> {
+        self(sink)
+    }
+}
+
+/// A device whose every write fails as NCBI's stream fails at its device (`undecided`), which
+/// takes each pass over an object whose write failed (`ReportWrite::resolve_object`) held whole
+/// (`HeldPass`; for the tests).
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FailedDevice {
+    pub(crate) passes: Vec<crate::report::serial::out_buffer::HeldPass>,
+}
+
+#[cfg(test)]
+impl std::io::Write for FailedDevice {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(undecided_failure())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl ReportWrite for FailedDevice {
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        let mut pass = crate::report::serial::out_buffer::HeldPass::default();
+        object.pass(&mut pass)?;
+        self.passes.push(pass);
+        Ok(())
+    }
 }
 
 /// Whether NCBI's insertions `pieces` of an object, from the start of a stream with NCBI's buffer
 /// `stdio` whose device took its first `landed` bytes, make a write of the device that fails
-/// inside the object (`failed_piece`): an object stream's `write fault` before its `Close`, which
+/// inside the object (`PieceSearch`): an object stream's `write fault` before its `Close`, which
 /// a masking program's `~CObjectOStream` turns into NCBI's abort; else only the `Close`'s flush
 /// fails (`close_failure_posts`). NCBI BLAST+ 2.17.0 on `/dev/full` (line WW item WW4f): an
 /// `-out` file's buffer writes from an object of 8,191 bytes; standard output's (4,096 bytes)
 /// from 4,096 bytes of ASN.1 binary or XML and 4,097 of ASN.1 text.
 pub(crate) fn object_write_fails(stdio: NcbiStdio, pieces: &[usize], landed: u64) -> bool {
-    failed_piece(NcbiBuffer::new(stdio), 0, pieces.iter().copied(), landed).is_some()
+    let mut search = PieceSearch::new(NcbiBuffer::new(stdio), 0, landed);
+    pieces.iter().any(|&piece| search.fails(piece))
 }
 
 /// Where NCBI's buffer, as it was `before` an insertion of which it writes the first `written`
@@ -1273,7 +1353,7 @@ impl Core {
     }
 
     /// NCBI's end of an object whose write failed at the device (`undecided`), from NCBI's pieces
-    /// of it (`pieces`: the writes of its object stream's buffer, `object`: its bytes). The first
+    /// of it (`object`: the writes of its object stream's buffer and its bytes). The first
     /// piece that NCBI's buffer writes past the bytes the device took (on a stream that was bad
     /// already, the first piece) fails inside the object, and `Close` writes it again with the
     /// bytes it left in the buffer (`close_rewrite`); where that write fails too, `Close` posts
@@ -1284,32 +1364,24 @@ impl Core {
     /// output tied to a good `cerr` each post's tie throws (`std::terminate`). The failed
     /// `DefaultFlush` of a JSON stream's throw is swallowed (`swallow_thrown_flush`).
     #[cold]
-    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        let Some(start) = self.undecided.take() else {
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        let Some(start) = self.undecided else {
             return Ok(());
         };
         if self.site == Site::SerialThrow {
-            return self.swallow_thrown_flush(start, pieces, object);
+            return self.swallow_thrown_flush(start, object);
         }
         let failed = if start.bad {
-            pieces
-                .first()
-                .map(|piece| (0, start.position + piece.size as u64))
+            object_window(object, &mut |_| true)?
         } else {
-            failed_piece(
-                start.buffer,
-                start.position,
-                pieces.iter().map(|piece| piece.size),
-                self.landed,
-            )
+            let mut search = PieceSearch::new(start.buffer, start.position, self.landed);
+            object_window(object, &mut |piece| search.fails(piece))?
         };
-        let Some((k, end)) = failed else {
+        self.undecided = None;
+        let Some(window) = failed else {
             return self.post(&cannot_close_post(self.program));
         };
-        let piece = &pieces[k];
-        let from = ((end - start.position) as usize - piece.size).min(object.len());
-        let to = (from + piece.size + piece.leave).min(object.len());
-        let rewritten = self.close_rewrite(&object[from..to]);
+        let rewritten = self.close_rewrite(&window);
         if !self.throws {
             if rewritten {
                 return Ok(());
@@ -1318,7 +1390,7 @@ impl Core {
             return self.post(&format!(
                 "Error: (802.5) {tag}CObjectOStream: error at byte {}: stack is empty: write \
                  fault\n",
-                to - from
+                window.len()
             ));
         }
         if let Site::Xml2Report { json } = self.site {
@@ -1341,7 +1413,7 @@ impl Core {
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:816-835, :910-918
     /// The failed `DefaultFlush` of a JSON stream's throw (`Site::SerialThrow`, from `start`;
-    /// `pieces`: its one write of the object stream's buffer, `object`: its bytes), whose failure
+    /// `object`: its one write of the object stream's buffer and its bytes), whose failure
     /// NCBI swallows: the stream stays bad, and its `Close` writes again what the failed write left
     /// (`thrown_close`, `close_thrown`): the object stream's bytes where their write failed (the
     /// buffer keeps them), nothing where only the stream's flush failed (a file's buffer keeps its
@@ -1352,18 +1424,26 @@ impl Core {
     fn swallow_thrown_flush(
         &mut self,
         start: ObjectStart,
-        pieces: &[BufferPiece],
-        object: &[u8],
+        object: &mut dyn ObjectPieces,
     ) -> std::io::Result<()> {
+        let whole = |object: &mut dyn ObjectPieces| {
+            let mut window = FailedWindow::whole();
+            object.pass(&mut window)?;
+            Ok::<_, std::io::Error>(window.into_bytes().unwrap_or_default())
+        };
         let kept = if start.bad {
-            self.close_rewrite(object);
+            let bytes = whole(object)?;
+            self.undecided = None;
+            self.close_rewrite(&bytes);
             Vec::new()
         } else {
-            let sizes = pieces.iter().map(|piece| piece.size);
-            match failed_piece(start.buffer, start.position, sizes, self.landed) {
-                Some(_) => object.to_vec(),
+            let mut search = PieceSearch::new(start.buffer, start.position, self.landed);
+            let kept = match object_window(object, &mut |piece| search.fails(piece))? {
+                Some(_) => whole(object)?,
                 None => Vec::new(),
-            }
+            };
+            self.undecided = None;
+            kept
         };
         self.thrown_close = Some(kept);
         Ok(())
@@ -2116,8 +2196,8 @@ impl ReportHandle {
         lock(&self.0).flush()
     }
 
-    fn resolve_object(&self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        lock(&self.0).resolve_object(pieces, object)
+    fn resolve_object(&self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        lock(&self.0).resolve_object(object)
     }
 
     fn badbit(&self) -> std::io::Result<()> {
@@ -2140,8 +2220,8 @@ impl ReportHandle {
     }
 
     /// `ReportWrite::resolve_object`, for a hold.
-    pub(crate) fn resolve(&self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        self.resolve_object(pieces, object)
+    pub(crate) fn resolve(&self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        self.resolve_object(object)
     }
 
     /// `~CBlastFormat`'s reset of the stream's exceptions, before the writes of a format that
@@ -2175,10 +2255,11 @@ pub trait ReportWrite: std::io::Write {
     }
 
     /// After `is_undecided_report_write_failure`: NCBI's pieces of the object being written
-    /// (`pieces`, the writes of its object stream's buffer; `object`, its bytes from the start of
-    /// its region), which decide NCBI's end (`Core::resolve_object`; an error: the run stops, or the
-    /// region where the failure is caught).
-    fn resolve_object(&mut self, _pieces: &[BufferPiece], _object: &[u8]) -> std::io::Result<()> {
+    /// (`object`: the writes of its object stream's buffer and its bytes from the start of its
+    /// region), which decide NCBI's end (`Core::resolve_object`; an error: the run stops, or the
+    /// region where the failure is caught). A pass over `object` that fails returns its error
+    /// before anything is decided.
+    fn resolve_object(&mut self, _object: &mut dyn ObjectPieces) -> std::io::Result<()> {
         Ok(())
     }
 
@@ -2386,8 +2467,8 @@ impl ReportWrite for ReportStream {
         lock(&self.0).flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        lock(&self.0).resolve_object(pieces, object)
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        lock(&self.0).resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -2422,8 +2503,8 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         (**self).ncbi_flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        (**self).resolve_object(pieces, object)
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        (**self).resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -2540,8 +2621,8 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
         self.inner.ncbi_flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        self.inner.resolve_object(pieces, object)
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+        self.inner.resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -3055,7 +3136,10 @@ impl CutCursor<'_> {
                 .find(|(_, cut)| matches!(cut, Cut::Site(_)))
                 .map_or(report.len(), |&(at, _)| at);
             let object = &report[start.min(end)..end];
-            writer.resolve_object(&report_pieces(site, object), object)
+            writer.resolve_object(&mut HeldPieces {
+                pieces: &report_pieces(site, object),
+                object,
+            })
         } else {
             Err(error)
         };
@@ -3377,9 +3461,9 @@ impl ReportWrite for NcbiOstream<'_> {
         }
     }
 
-    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+    fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
         match &self.report {
-            Some(report) => report.resolve_object(pieces, object),
+            Some(report) => report.resolve_object(object),
             None => Ok(()),
         }
     }
@@ -3529,14 +3613,13 @@ fn write_file_pieces(
 fn side_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyhow::Result<()> {
     use std::io::Write;
     // A write of the file's buffer inside the object that passes the bytes the file took.
-    let buffer = NcbiBuffer::new(NcbiStdio::File);
-    let sizes = pieces.iter().map(|piece| piece.size);
-    if let Some((k, end)) = failed_piece(buffer, 0, sizes, landed) {
+    let mut search = PieceSearch::new(NcbiBuffer::new(NcbiStdio::File), 0, landed);
+    if let Some(k) = pieces.iter().position(|piece| search.fails(piece.size)) {
         // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
         // write leaves none). NCBI's `CATCH_ALL` swallows the write fault (exit status 0); LOSAT's
         // run ends there as a failed write, its post first (Owner decision RGCUT-1, 2026-12-04,
         // Q-RGCUT=A).
-        let post = write_fault_post(program, end as usize + pieces[k].leave);
+        let post = write_fault_post(program, search.position as usize + pieces[k].leave);
         return Err(crate::cli::NativeError::write_failure_after(&post).into());
     }
     let end: usize = pieces.iter().map(|piece| piece.size).sum();
@@ -4064,7 +4147,10 @@ fn insert_request(
     let mut core = lock(core);
     let resolved = match result {
         Err(error) if is_undecided_report_write_failure(&error) => {
-            core.resolve_object(pieces, bytes)
+            core.resolve_object(&mut HeldPieces {
+                pieces,
+                object: bytes,
+            })
         }
         other => other,
     };

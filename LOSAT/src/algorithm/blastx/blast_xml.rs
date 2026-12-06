@@ -490,11 +490,9 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::encoder::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
-        self.report
-            .map_or(Ok(()), |report| report.resolve(pieces, object))
+        self.report.map_or(Ok(()), |report| report.resolve(object))
     }
 }
 

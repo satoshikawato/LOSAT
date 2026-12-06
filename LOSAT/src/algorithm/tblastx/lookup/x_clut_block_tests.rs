@@ -273,8 +273,11 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
 // on a pool of `threads` with `parts` parts, every block on one pool thread (`X_CARRY_SPANS` is
 // per thread), and checks that each block's table equals a fresh `x_buckets_with` build of its
 // batches and that a carry moves no entry: the carry holds the overflowing batch's records in the
-// blocks they were written to, and the next block's batch 0 reads them there. Returns the runs of
-// each carried record of each carry (`XBlockCarry::record_runs`).
+// blocks they were written to, and the next block's batch 0 reads them there. Returns the places
+// of the runs of each carried record of each carry (`XBlockCarry::record_run_places`). `parts > 1`
+// needs `threads > 1`: with one thread `with_search_pool` makes no pool, and the gang's scope of
+// `parts` would build the blocks on the global pool, where this thread's `X_CARRY_SPANS` and
+// `X_CUT_TURNS` are not seen.
 #[allow(clippy::too_many_arguments)]
 fn blocks_reading_carried_records_in_place(
     name: &str,
@@ -288,6 +291,10 @@ fn blocks_reading_carried_records_in_place(
     parts: usize,
     turns: usize,
 ) -> Vec<Vec<Vec<usize>>> {
+    assert!(
+        parts == 1 || threads > 1,
+        "{name}: {parts} parts need a pool (threads > 1)"
+    );
     let mut carried_runs = Vec::new();
     crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
         pool.install(|| {
@@ -419,10 +426,10 @@ fn a_block_cut_carries_its_records_without_moving_an_entry() {
 }
 
 // No NCBI counterpart: memory only (RG-X 3a R5, F1 T2). Two collectors claim the parts of a capped
-// batch in turn (`X_CUT_TURNS`, on one thread), so the records a cut carries hold interleaved runs
-// (one parts {0, 2, ..}, the other {1, 3, ..}); the next block gives each run its own slot in the
-// items' order, so each block's table equals a fresh build of its batches (runs read in another
-// order, or one slot per record, put hits in other places).
+// batch in turn (`X_CUT_TURNS`, on the building thread of a pool of two), so the records a cut
+// carries hold interleaved runs (one parts {0, 2, ..}, the other {1, 3, ..}); the next block gives
+// each run its own slot in the items' order, so each block's table equals a fresh build of its
+// batches (runs read in another order, or one slot per record, put hits in other places).
 #[test]
 fn a_carried_record_of_several_runs_keeps_their_slots() {
     let (query, locs, batch_ends) = make_query_and_batches(
@@ -454,7 +461,7 @@ fn a_carried_record_of_several_runs_keeps_their_slots() {
             &query,
             &batch_locs,
             (total / divisor).max(1),
-            1,
+            2,
             6,
             2,
         );

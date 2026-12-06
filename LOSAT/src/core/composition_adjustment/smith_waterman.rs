@@ -228,10 +228,10 @@ impl CutCarry {
 }
 
 /// Where the top edge of a strip's next tile is during a recording scan (`recorded_scan`), as the
-/// record keeps it (`ScanRecord::top`): a word, its discriminant.
+/// record keeps it (`ScanRecord::top`): its discriminant, a word (strip 0's: `first_top`, a `u16`).
 // No NCBI counterpart: the state of the recording scan.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[repr(u32)]
+#[repr(u16)]
 enum TopEdge {
     /// In the record: the tile above was not computed (or there is none), so the strip's columns
     /// hold no edge of this scan; a tile computed below reads the checkpoint above it (NCBI's start
@@ -395,8 +395,9 @@ struct ScanRecord {
     /// The top edge of strip 0's next tile during a scan.
     first_top: TopEdge,
     /// The tiles whose bests are in `bests`: the first form's segments (`ceil(rows / u)`, at most
-    /// `row_segments`, 16,391), a `u32` beside `first_top`, so that the record is no larger for it.
-    kept: u32,
+    /// `row_segments`, 16,391), a `u16` beside `first_top` (a `u16`), so that the record is no
+    /// larger for it on every target.
+    kept: u16,
     /// The columns kept whole (`ESCAPED_COLUMN`) of each strip of each checkpoint, checkpoint by
     /// checkpoint, in column order.
     escapes: Vec<Vec<SwGapInfo>>,
@@ -455,8 +456,11 @@ impl ScanRecord {
         self.strips = strips;
         let unit = unit_rows(rows, columns);
         let kept = rows.div_ceil(unit);
-        // At most `row_segments(columns)`, 16,391.
-        self.kept = kept as u32;
+        debug_assert!(
+            kept <= row_segments(columns) && row_segments(columns) <= usize::from(u16::MAX),
+            "the first form's segments, at most 16,391, fit a u16"
+        );
+        self.kept = kept as u16;
         grow(&mut self.bests, kept, TileBest::default());
         let checkpoints = segments.saturating_sub(1);
         self.cuts_at = checkpoints * columns;

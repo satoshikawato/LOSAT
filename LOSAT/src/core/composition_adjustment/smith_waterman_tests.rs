@@ -2125,13 +2125,17 @@ fn a_strips_first_column_is_kept_whole_only_where_the_first_form_kept_it() {
     }
 }
 
-// The count of the tile bests in their own buffer (`ScanRecord::kept`, a `u32`) sits beside the
-// top edge of strip 0 (`ScanRecord::first_top`, a `u32`), in what was its padding on a 64-bit
-// target, so the record, inline in each thread's scratch, is no larger for it there.
-#[cfg(target_pointer_width = "64")]
+// The count of the tile bests in their own buffer (`ScanRecord::kept`, a `u16`) sits beside the
+// top edge of strip 0 (`ScanRecord::first_top`, a `u16`), in the 4 bytes that `first_top` took
+// alone before it (a `u32`), so the record, inline in each thread's scratch, is no larger for it
+// on every target: 168 bytes on a 64-bit one, 84 on a 32-bit one (the Web's wasm32). Constants,
+// so that every build of the lib tests checks them, the wasm32 one of the Web API tests in CI too.
 #[test]
 fn the_record_is_no_larger_for_its_count_of_tile_bests() {
-    assert_eq!(size_of::<ScanRecord>(), 168);
+    #[cfg(target_pointer_width = "64")]
+    const _: () = assert!(size_of::<ScanRecord>() == 168);
+    #[cfg(target_pointer_width = "32")]
+    const _: () = assert!(size_of::<ScanRecord>() == 84);
 }
 
 /// The round loop of a window with the scans of every row (NCBI's loop, redo_alignment.c:1438-1529,

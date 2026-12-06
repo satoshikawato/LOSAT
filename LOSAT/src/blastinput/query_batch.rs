@@ -3361,6 +3361,70 @@ impl QueryBatches {
             .map_or(self.searched_done, |&(_, searched)| searched);
         self.start_of(query).1..end
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
+    /// The first searched query of the held report whose results the result of the searched query
+    /// `query` joins (NCBI's `m_AccumulatedQueries[0]`, the query of the report): `query`, or the
+    /// first of the queries before it, of its batch or of earlier ones, whose results it joins
+    /// (`XmlShow::joins_held`, the one owner of the joins); `query` itself without the run's
+    /// scopes (no `-parse_deflines`: each query's generated local id is its own).
+    pub(crate) fn held_lead(&self, query: usize) -> usize {
+        let scopes = self.query_scopes.as_ref();
+        let mut lead = query;
+        while lead > 0 && QueryScopes::xml_show(scopes, lead).joins_held {
+            lead -= 1;
+        }
+        lead
+    }
+
+    /// The `DroppedRun` of the batch of the searched queries `span` (not empty): from the first of
+    /// its queries whose results the held report of its last query holds (`held_lead`, the
+    /// batch's first where that report starts in an earlier batch) to its end.
+    pub(crate) fn dropped_run(&self, span: std::ops::Range<usize>) -> DroppedRun {
+        DroppedRun {
+            start: self.held_lead(span.end - 1).max(span.start),
+            end: span.end,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+/// The searched queries of a batch whose results NCBI's XML2 and JSON formatter shows in the held
+/// report that it makes after it dropped the batch from its scope (`ResetScopeHistory`; the next
+/// batch's first result that does not join the report, or the epilog, makes it): the batch's
+/// trailing joined run (`QueryBatches::dropped_run`), a run of one query where its last query's
+/// result joins no result of the batch before it. Each result of the run is formatted after the
+/// drop: the scope is asked for the Seq-align's query id, its own Seq-loc id
+/// (`blast_engine::refuse_held_xml2_reports`), and the report shows the id, title and length of
+/// its first query (`QueryBatches::held_lead`). A result that joins a held report of an earlier
+/// batch while its own batch is in NCBI's scope is not in it (the query of its `Hsp`s is its own
+/// record, R7c cell `k1_unv_ref_f15`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DroppedRun {
+    start: usize,
+    end: usize,
+}
+
+impl DroppedRun {
+    /// The run of the one searched query `query` (deltablast's batch with rounds: its first
+    /// query's later rounds end it).
+    pub(crate) fn one(query: usize) -> Self {
+        Self {
+            start: query,
+            end: query + 1,
+        }
+    }
+
+    /// The run's searched queries.
+    pub(crate) fn queries(self) -> std::ops::Range<usize> {
+        self.start..self.end
+    }
+
+    /// Whether the run holds the searched query `query`.
+    pub(crate) fn contains(self, query: usize) -> bool {
+        self.queries().contains(&query)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171

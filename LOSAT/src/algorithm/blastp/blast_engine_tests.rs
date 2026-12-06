@@ -3871,8 +3871,8 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     let mut label = Vec::new();
     crate::seqid::label::fasta(&own, &mut label);
     assert_eq!(label, b"ref|NP_2.1|");
-    assert_eq!(held_report_maker(&batches, &searched, &own, 1), Some(2));
+    assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert_eq!(held_report_maker(&batches, &searched, &shown, 1), None);
+    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
 }

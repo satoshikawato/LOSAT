@@ -1109,7 +1109,7 @@ pub(super) fn xml2_query_dropped(
 /// The call's queries as `blastp_xml2_run` reads them: whether they are FASTA queries (a psiblast
 /// round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm` and `-in_msa`; a later
 /// round searches a PSSM of either, `PsiRoundIo::fasta_query`), and whether the call's report is
-/// made after NCBI drops its batch, where it is the batch's last report (`ScopeRecords::dropped`).
+/// made after NCBI drops its batch, where it is in the batch's last report (`ScopeRecords::dropped`).
 pub(super) fn xml2_call_queries(
     args: &ResolvedBlastpArgs,
     reports: &BlastpReports<'_>,
@@ -1118,9 +1118,11 @@ pub(super) fn xml2_call_queries(
     let fasta_queries = reports
         .psi_round
         .map_or(args.psi_search.is_none(), |io| io.fasta_query);
-    let last_of_batch = reports
-        .scope_records
-        .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
+    let last_of_batch = reports.scope_records.is_none_or(|scope| {
+        scope
+            .dropped
+            .is_some_and(|run| run.contains(ranges.searched_base))
+    });
     (fasta_queries, last_of_batch)
 }
 

@@ -6996,12 +6996,17 @@ fn refuse_held_xml2_reports(
         if span.is_empty() {
             continue;
         }
-        let first_rounds = (rounds && span.len() > 1).then_some(span.start);
-        for query in first_rounds.into_iter().chain([span.end - 1]) {
+        // The batch's trailing joined run (`QueryBatches::dropped_run`): each result of it asks
+        // the scope for its own Seq-loc id once NCBI has dropped the batch.
+        let run = batches.dropped_run(span.clone());
+        let first_rounds = (rounds && span.len() > 1)
+            .then_some(span.start)
+            .filter(|&first| !run.contains(first));
+        for query in first_rounds.into_iter().chain(run.queries()) {
             let id = held_query_id(&searched[query]);
             let found = crate::report::query_bioseq::found_dropped_query(
                 &id,
-                held_report_maker(batches, searched, &id, query)
+                held_report_maker(batches, searched, query)
                     .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query_batch(maker))),
                 &databases,
                 searched_batches,
@@ -7078,10 +7083,11 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-/// The searched query whose first result makes the held report of the searched query `query`
-/// (Seq-id `id`, `held_query_id`), whose report ends its batch, of the run's batches `batches`
-/// and searched queries `searched`: the first searched query after the batch whose Seq-id does
-/// not join the report, after `ResetScopeHistory` has put that query's batch in NCBI's scope
+/// The searched query whose first result makes the held report of the searched query `query`,
+/// whose report ends its batch (`DroppedRun`), of the run's batches `batches` and searched queries
+/// `searched`: the first searched query after the batch whose Seq-id does not match the Seq-id
+/// (`held_query_id`) of the report's first query (`QueryBatches::held_lead`, NCBI's
+/// `m_AccumulatedResults[0]`), after `ResetScopeHistory` has put that query's batch in NCBI's scope
 /// (`QueryBatches::searched_span`); `None` where no searched query does (the epilog makes it, with
 /// no query in the scope). The one maker of both kinds of query ids: under `-parse_deflines`, the
 /// scope of the maker's batch alone (`QueryScopes::of_query_batch`, also where the call writes BLAST XML,
@@ -7094,17 +7100,17 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 fn held_report_maker(
     batches: &crate::blastinput::query_batch::QueryBatches,
     searched: &[FastaRecord],
-    id: &crate::seqid::ParsedSeqId,
     query: usize,
 ) -> Option<usize> {
     if query >= batches.searched_done {
         return None;
     }
+    let id = held_query_id(searched.get(batches.held_lead(query))?);
     let after = batches.searched_span(query).end;
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !same_held_id(&held_query_id(record), id))?;
+        .position(|record| !same_held_id(&held_query_id(record), &id))?;
     Some(after + maker)
 }
 
@@ -7181,22 +7187,23 @@ fn refuse_dropped_hits(
         .or_else(|| (first == 0).then_some(query_records));
     titles.refuse_dropped_hits(hit_lists, |query| {
         let record = query_records.get(query);
-        let maker = record.zip(searched).zip(reports.run_batches).and_then(
-            |((record, searched), batches)| {
-                let maker =
-                    held_report_maker(batches, searched, &held_query_id(record), first + query)?;
-                Some(match reports.query_scopes {
-                    Some(scopes) => ReportMaker::Shown(scopes.run().of_query_batch(maker)),
-                    None => {
-                        let records = batches.input_span(maker);
-                        ReportMaker::Generated {
-                            first: records.start,
-                            end: records.end,
+        let maker =
+            record
+                .and(searched)
+                .zip(reports.run_batches)
+                .and_then(|(searched, batches)| {
+                    let maker = held_report_maker(batches, searched, first + query)?;
+                    Some(match reports.query_scopes {
+                        Some(scopes) => ReportMaker::Shown(scopes.run().of_query_batch(maker)),
+                        None => {
+                            let records = batches.input_span(maker);
+                            ReportMaker::Generated {
+                                first: records.start,
+                                end: records.end,
+                            }
                         }
-                    }
-                })
-            },
-        );
+                    })
+                });
         DroppedReport {
             query: record.and_then(|record| args.dropped_queries.of(&record.local_id)),
             maker,
@@ -10010,12 +10017,13 @@ pub(super) struct ScopeRecords<'a> {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) in_pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
-    /// The query whose XML2 and JSON report the calls make after NCBI's loop drops the batch from
-    /// the scope (`ResetScopeHistory`, before the next batch's first result or the epilog makes the
-    /// held report): the query of the batch's last report, for the calls of that report; `None`
-    /// for calls that another query's report follows in the batch, whose reports NCBI makes at that
-    /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
-    pub(super) dropped: Option<usize>,
+    /// The queries whose XML2 and JSON report the calls make after NCBI's loop drops the batch
+    /// from the scope (`ResetScopeHistory`, before the next batch's first result or the epilog
+    /// makes the held report): the queries of the batch's last report (`DroppedRun`, the batch's
+    /// trailing joined run), for the calls of that report; `None` for calls that another query's
+    /// report follows in the batch, whose reports NCBI makes at that query's first result
+    /// (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
+    pub(super) dropped: Option<crate::blastinput::query_batch::DroppedRun>,
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call

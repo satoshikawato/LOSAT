@@ -1695,14 +1695,15 @@ fn search_delta_batch(
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // With rounds, a batch of several queries ends with its first query's later rounds where
         // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
-        // else with its last query's round 1. No other round 1 is the batch's last report.
+        // else with the round 1s of its trailing joined run (`QueryBatches::dropped_run`). No
+        // other round 1 is in the batch's last report.
         let round_scope = super::ScopeRecords {
             dropped: match outcomes.first() {
                 _ if one_round || alone => scope_records.dropped,
                 Some(RoundOutcome {
                     has_alignments: false,
                     ..
-                }) => Some(batch_queries.end - 1),
+                }) => Some(batches.dropped_run(batch_queries.clone())),
                 _ => None,
             },
             ..scope_records
@@ -1866,14 +1867,15 @@ fn run_queries(
             start: input_start,
             end: input_end,
             in_pssm: args.psi_search.as_deref(),
-            // The query of the batch's last report: the batch's last query (psiblast's batches are
-            // of one query); with rounds, the first query's, whose later rounds (below) end a
-            // deltablast batch of several queries where its round 1 has alignments (else
-            // `search_delta_batch` names the last query's round 1).
+            // The queries of the batch's last report: the batch's trailing joined run
+            // (`QueryBatches::dropped_run`; psiblast's batches are of one query); with rounds, the
+            // first query's, whose later rounds (below) end a deltablast batch of several queries
+            // where its round 1 has alignments (else `search_delta_batch` names the run of the
+            // round 1s).
             dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
-                batch_queries.start
+                crate::blastinput::query_batch::DroppedRun::one(batch_queries.start)
             } else {
-                batch_queries.end - 1
+                batches.dropped_run(batch_queries.clone())
             }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {

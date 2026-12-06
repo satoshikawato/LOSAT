@@ -735,7 +735,9 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
 // that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
 // is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
 // query, is not read, and the reports are those of the archive without it. One on the query
-// Bioseq itself is still refused.
+// Bioseq itself is refused where the rows show its taxid (`staxids`); the organism report reads
+// a taxid only from a Blast-def-line (taxFormat.cpp:959-964) and shows the archive's bytes
+// without it (the generated title of this titled query is its title).
 #[test]
 fn a_biosource_on_a_set_of_the_queries_is_not_read() {
     const SOURCE: &str =
@@ -794,6 +796,10 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
             expected,
             "{words:?}: on a set around a query"
         );
+        if words == ["-outfmt", "18"] {
+            assert_eq!(run(&on_query, words), expected, "{words:?}: on the query");
+            continue;
+        }
         let (status, out, err) = run(&on_query, words);
         assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
         assert!(
@@ -803,4 +809,113 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
             "{words:?}: {err}"
         );
     }
+}
+
+/// `bioseq_titles` of the Bioseq of the ASN.1 text `descr` (descriptors, or none) and `annot`
+/// (annotations, or none) of a nucleotide or protein (`protein`) with the id `lcl|s1`.
+fn titles_of(
+    protein: bool,
+    descr: &str,
+    annot: &str,
+) -> std::result::Result<BioseqTitles, &'static str> {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let mol = if protein { "aa" } else { "dna" };
+    let text = format!(
+        "Bioseq ::= {{ id {{ local str \"s1\" }}{descr}, inst {{ repr raw, mol {mol}, length 4 }}{annot} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    bioseq_titles(Bioseq::of(V::new(named::BIOSEQ, &value)))
+}
+
+/// The heading's and the description's titles (`BioseqTitles::get`) as text.
+fn shown(titles: &BioseqTitles) -> [String; 2] {
+    [false, true]
+        .map(|leave| String::from_utf8(titles.get(leave).expect("a title").text).expect("UTF-8"))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1545,3963-3970,4030-4040
+// The titles of a Bioseq of the request are `GenerateDefline` of the whole Bioseq: an untitled
+// one's are made of its BioSource (the organism, its strain, its organelle; a protein's `unnamed
+// protein product` with the organism), and a metagenome source puts `MAG: ` before the
+// heading's title but not the description's (`fLeavePrefixSuffix`). Each title is NCBI
+// BLAST+ 2.17.0's of the probe's archives (`-outfmt 0`, `-outfmt 5`).
+#[test]
+fn a_request_bioseq_s_titles_are_generated_of_the_whole_bioseq() {
+    const ORG: &str = "taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } }";
+    let src = format!(", descr {{ source {{ org {{ {ORG} }} }} }}");
+    let srcx = format!(
+        ", descr {{ source {{ genome mitochondrion, org {{ {ORG}, orgname {{ mod {{ {{ subtype \
+         strain, subname \"X1\" }} }} }} }} }} }}"
+    );
+    let mag = format!(
+        ", descr {{ title \"s1 subject one\", source {{ org {{ {ORG}, orgname {{ mod {{ {{ \
+         subtype metagenome-source, subname \"human gut metagenome\" }} }} }} }} }} }}"
+    );
+    let titled = ", descr { title \"s1 subject one\" }";
+    let both = |text: &str| [text.to_string(), text.to_string()];
+    let cases: [(bool, &str, [String; 2]); 8] = [
+        (false, titled, both("s1 subject one")),
+        (false, "", both("")),
+        (false, &src, both("Homo sapiens")),
+        (false, &srcx, both("Homo sapiens strain X1 mitochondrion")),
+        (
+            false,
+            &mag,
+            ["MAG: s1 subject one".into(), "s1 subject one".into()],
+        ),
+        (true, "", both("unnamed protein product")),
+        (true, &src, both("unnamed protein product [Homo sapiens]")),
+        (
+            true,
+            &srcx,
+            both("unnamed protein product (mitochondrion) [Homo sapiens]"),
+        ),
+    ];
+    for (protein, descr, expected) in cases {
+        let titles = titles_of(protein, descr, "").expect("titles");
+        assert_eq!(shown(&titles), expected, "{protein} {descr}");
+        assert!(!titles.reads_past_end(), "{protein} {descr}");
+    }
+    // A Bioseq with the title descriptor alone has the titles of a record of that title.
+    let record = titles_of(true, titled, "").expect("titles");
+    for leave in [false, true] {
+        assert_eq!(
+            record.get(leave),
+            crate::report::defline::generate_defline(b"s1 subject one", true, leave)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
+// A protein title of punctuation is one that NCBI's `x_CleanAndCompress` reads past the end of
+// (`reads_past_end`, which the reports refuse), as a record's.
+#[test]
+fn a_request_bioseq_s_title_of_punctuation_reads_past_the_end() {
+    let titles = titles_of(true, ", descr { title \", ,\" }", "").expect("titles");
+    assert!(titles.reads_past_end());
+    assert_eq!(
+        titles.get(false),
+        crate::report::defline::generate_defline(b", ,", true, false)
+    );
+}
+
+// A Bioseq with annotations whose title may read their features (an untitled one; NCBI's object
+// manager indexes them, LOSAT's formatter does not) is refused; a titled nucleotide's title reads
+// none, and annotations do not change it.
+#[test]
+fn a_request_bioseq_whose_title_may_read_its_features_is_refused() {
+    let annot =
+        ", annot { { data ftable { { data comment NULL, location whole local str \"s1\" } } } }";
+    assert_eq!(
+        titles_of(false, "", annot),
+        Err("with annotations whose features its title may read")
+    );
+    let titled = titles_of(false, ", descr { title \"s1 subject one\" }", annot).expect("titles");
+    assert_eq!(
+        shown(&titled),
+        ["s1 subject one".to_string(), "s1 subject one".to_string()]
+    );
 }

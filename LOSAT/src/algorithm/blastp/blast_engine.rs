@@ -9743,6 +9743,7 @@ struct DomainResults<'a> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// A call of deltablast's round 1 (`psi_round::search_delta_batch`) as one result of its query
 /// batch (`BlastpReports::delta_result`): `CDeltaBlast::Run` gathers the results of every query of
@@ -9762,6 +9763,10 @@ struct DeltaResult<'a> {
     /// The run's index of the call's subject 0: the subject of a later result's call, whose
     /// subject set is that one record (`psi_round::subject_results`); 0 for the first.
     first_subject: usize,
+    /// Whether the call is the batch's last result, after whose prefetch the batch's archive is
+    /// written (`psi_round::write_delta_batch_archive`): the loads of all of the batch's results
+    /// come before its lookups (`db_subject::refuse_weak_reads`'s `archive_written`).
+    last: bool,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -12360,9 +12365,13 @@ fn prefetch_call<'a>(
     // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of
     // deltablast's round 1 is one result of its batch (`DeltaResult`), whose records are the run's,
     // by the run's indices (`RecordReads::numbered_from`), made once for the batch's calls
-    // (`DeltaResult::run_believed`); the run's earlier results are read before it. The archive
-    // lists the call's records: a later result's call has one, which the first result's call, whose
-    // records are the run's, checked with the others (line DBID item s7wk-dl, review 1 B1).
+    // (`DeltaResult::run_believed`); the run's earlier results are read before it. The batch's
+    // archive is written after the prefetch of all of its results: its lookups are checked at the
+    // batch's last result's call, over the run's records, after the loads of all of them
+    // (`DeltaResult::last`; line DBID s7dl review 5, B1); an earlier result's call checks the
+    // archive's listing against its own records (a later result's call has one), only for the
+    // PSSM's reads after it (line DBID item s7wk-dl, review 1 B1: the run's records in every
+    // call cost O(n^2)).
     if !records_parsed.is_empty() {
         let own_believed: Vec<_>;
         let (believed, first_subject) = match reports.delta_result {
@@ -12373,6 +12382,13 @@ fn prefetch_call<'a>(
             }
         };
         let call_believed = &believed[first_subject..first_subject + subject_records.len()];
+        // The batch's archive is written after the call (`DeltaResult::last`): at its last result,
+        // over the run's records, whose loads by all of the batch's results come before it.
+        let (archive_believed, archive_written) = match reports.delta_result {
+            Some(result) if result.last => (believed, true),
+            Some(_) => (call_believed, false),
+            None => (call_believed, true),
+        };
         let own_hits = std::sync::Mutex::default();
         let mut held = reports
             .record_hits
@@ -12412,12 +12428,13 @@ fn prefetch_call<'a>(
             let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
             // A PSSM search's archive with `-subject` is NCBI's engine error, which lists no
             // record and ends the run: nothing of the call is checked.
-            if !(archive && report_write::psi_archive_fails(&args, database.is_some())) {
+            if !(archive && report_write::psi_archive_fails(&args, reports, database.is_some())) {
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_reads(
-                        if archive { call_believed } else { believed },
+                        if archive { archive_believed } else { believed },
                         lookups,
+                        archive_written,
                         held.format(index),
                         batches.report_batches().map(|(batch, one_by_one)| {
                             (
@@ -12431,13 +12448,18 @@ fn prefetch_call<'a>(
                         args.app.name(),
                     ))?;
             }
-            // The format's run holds what its batches read (`db_subject::FormatRecordHits`).
+            // The format's run holds what its batches read (`db_subject::FormatRecordHits`): the
+            // archive's, the loads before the run's first archive, which its later reads follow
+            // (`db_subject::refuse_archive_reads`; a deltablast batch's PSSM reads come after the
+            // batch's archive).
             let queries = 0..hit_lists.len();
-            held.format(index).add(
-                reads
-                    .format_loads(queries.clone(), rows)
-                    .chain(reads.pssm_reads(queries, false)),
-            );
+            let loads = reads.format_loads(queries.clone(), rows);
+            if archive {
+                held.format(index).add(loads);
+            } else {
+                held.format(index)
+                    .add(loads.chain(reads.pssm_reads(queries, false)));
+            }
         }
     }
     // deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids that NCBI's
@@ -12901,12 +12923,12 @@ fn report_call(
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
         // deltablast's round 1 writes one archive for the whole query batch in
-        // `psi_round::search_delta_batch`, not one per query or subject call; with one round,
-        // `-show_domain_hits` skips domain results for `-outfmt 11` (`skip_archive`).
+        // `psi_round::search_delta_batch`, not one per query or subject call
+        // (`report_write::delta_batch_archive`); with one round, `-show_domain_hits` skips domain
+        // results for `-outfmt 11` (`skip_archive`).
         if outfmt == BlastpReport::Archive
             && (args.domain_formatter.is_some()
-                || (args.app == BlastpApp::Deltablast
-                    && reports.psi_round.is_some_and(|io| io.state.number() == 1)))
+                || report_write::delta_batch_archive(&args, reports))
         {
             continue;
         }

@@ -1595,7 +1595,8 @@ fn search_delta_batch(
             }
             continue;
         }
-        for (call, searched) in std::mem::take(&mut held) {
+        let last = held.len().saturating_sub(1);
+        for (index, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
             let done = prefetch_call(
                 searched,
@@ -1610,6 +1611,7 @@ fn search_delta_batch(
                         batch_seq_aligns,
                         run_believed: &run_believed,
                         first_subject: call.first_subject,
+                        last: index == last,
                     }),
                     ..round_reports(
                         &[],

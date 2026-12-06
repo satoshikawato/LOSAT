@@ -3446,12 +3446,13 @@ and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and ch
 
 ## `kb7e/shown_*`: a repeated query shows the earlier record's id (line RG-KB item 7e, 2026-12-06)
 
-Rows `db.kb7e.shown.*` (`../db_search_manifest/<program>.kb7e.tsv`, 9 rows over blastp, psiblast, deltablast, blastn,
-blastx, tblastn and tblastx; formats `0`, `5` and `15`), frozen from NCBI BLAST+ 2.17.0 with `-parse_deflines`. Each
+Rows `db.kb7e.shown.*` (`../db_search_manifest/<program>.kb7e.tsv`, 10 rows over blastp, psiblast, deltablast, blastn,
+blastx, tblastn and tblastx; formats `0`, `5`, `7` and `15`), frozen from NCBI BLAST+ 2.17.0 with `-parse_deflines`. Each
 query file holds `>gb|AB000001.1|ref|<acc>_000001.1| q one` then `>ref|<acc>_000001.1| q two` with the same letters
 (`NP` for the protein queries, `NM` for the nucleotide ones): NCBI's scope finds the first record's Bioseq for the
 second's Seq-id, so the second is shown as `Query= AB000001.1 q one` and with the query id `AB000001.1` (psiblast, which
-reads each query in a scope of its own, only in outfmt 5).
+reads each query in a scope of its own, only in outfmt 5); the tabular rows of the second carry `AB000001.1` too
+(`db.kb7e.shown.tx.7`).
 
 - `shown_p.faa`: the protein pair (letters of `../delta/dbs.faa`'s `s1`), against `../delta/dbs` (blastp, psiblast);
   `shown_p3.faa`: the pair and a third query `lcl|q3` (`s2`), so the repeat is not the batch's last (deltablast,

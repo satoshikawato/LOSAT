@@ -12,4 +12,5 @@
   `>ref|NP_000001.1| q two` after `>gb|AB000001.1|ref|NP_000001.1| q one`), in `Query=` of
   `-outfmt 0`, `# Query:` of `-outfmt 7` and the query id of `-outfmt 5`, 13, 14, 15 and 16
   (`psiblast`: `-outfmt 5`, where NCBI keeps the batch's queries). It showed its own id beside the
-  earlier record's title. The tabular columns were already the earlier record's.
+  earlier record's title. Its rows in the tabular formats of `tblastx` now carry that record's id
+  too, as those of the other programs already did.

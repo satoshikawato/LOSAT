@@ -1029,7 +1029,8 @@ fn with_line(report: &[u8], start: &str, line: &str) -> Vec<u8> {
 // with `-sorthits`, total `-1.0`, query cover `-1%`, identity `0%`), the row of the Seq-align
 // first after the sort; `-sorthsps 1` writes the report as without it, and a broken Std-seg ends
 // the sorted report at its display as the unsorted one. NCBI BLAST+ 2.17.0's runs of these
-// archives (line WQA item D43, review r5's N1, ad-WQA-42, 2026-12-06).
+// archives (line WQA item D43, review r5's N1, ad-WQA-42, 2026-12-06); past `-num_alignments`,
+// where nothing reads the broken Std-seg, by NCBI's source (ad-WQA-44).
 #[test]
 fn a_seq_hspnum_gives_the_description_table_the_seq_scores() {
     let archive = bx_subj_with(|aligns| aligns[4] = with_seq_hspnum(&aligns[4]));
@@ -1068,6 +1069,12 @@ fn a_seq_hspnum_gives_the_description_table_the_seq_scores() {
         "{err}"
     );
     assert!(err.contains(&query_9()), "{err}");
+    // Past `-num_alignments` no part of the report reads it (NCBI's source): the report is the
+    // one without the broken segment.
+    let words = ["-sorthits", "1", "-num_alignments", "2"];
+    let shown = run_on(&archive, &words);
+    assert_eq!((shown.0, shown.2.as_str()), (0, ""));
+    assert_eq!(run_on(&broken, &words), shown);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410

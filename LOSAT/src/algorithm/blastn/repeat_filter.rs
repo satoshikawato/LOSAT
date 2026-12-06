@@ -284,7 +284,7 @@ impl RepeatFilter {
 /// its `masks` (`combine`), in the record's letters with the masks `outside` its interval, then
 /// cut to the interval; the letters before the interval that the combination joins are added to
 /// `outside` (`RepeatFilter::add_masks`).
-fn join(
+pub(super) fn join(
     hits: &[(usize, usize)],
     masks: &[MaskedInterval],
     length: usize,

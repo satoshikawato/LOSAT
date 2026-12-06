@@ -2526,15 +2526,17 @@ type EpilogLoads = (
 /// exception of the first whose load throws and the made records (`EpilogLoads`): the one making
 /// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
 /// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
-/// (`CallReads::held_found`).
+/// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
+/// formatter keeps (`CallReads::epilog_in_scope`).
 fn epilog_held_loads(
     database: &super::database::BlastpDatabase,
     held: &crate::report::db_subject::HeldCarry,
-    making: Option<&super::database::HeldMaking<'_>>,
+    (making, in_scope): (Option<&super::database::HeldMaking<'_>>, bool),
 ) -> Result<EpilogLoads> {
     let call = crate::report::db_subject::CallReads {
         held: true,
         epilog: true,
+        epilog_in_scope: in_scope,
         held_in: held.hits.clone(),
         held_found: making
             .map(|making| {
@@ -2556,12 +2558,12 @@ fn epilog_held_loads(
 /// `epilog_held_loads` of `-db`'s walk, with what the run's formats read of the records that the
 /// loads give (`HeldMaking`, as a call's, `report_prep::held_made_records`; no query of a call is
 /// in the scope) and the `Hit`s whose Seq-align id the epilog's scope finds as a query
-/// (`report_prep::epilog_finds`).
+/// (`report_prep::epilog_finds`), in the last round's scope where `in_scope`.
 fn epilog_made_loads(
     args: &ResolvedBlastpArgs,
     outputs: &ReportOutputs<'_>,
     database: &super::database::BlastpDatabase,
-    held: &crate::report::db_subject::HeldCarry,
+    (held, in_scope): (&crate::report::db_subject::HeldCarry, bool),
 ) -> Result<EpilogLoads> {
     let plans = super::BlastpReport::read_plans(
         &super::call_setup::requested_reports(args, outputs)?.0,
@@ -2578,7 +2580,7 @@ fn epilog_made_loads(
         seen: Default::default(),
         arrival: &arrival,
     };
-    epilog_held_loads(database, held, Some(&making))
+    epilog_held_loads(database, held, (Some(&making), in_scope))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -2605,11 +2607,23 @@ fn write_round_epilogs(
         None => args.subject_taxdb_found,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
-    // The epilog makes the held report after the last query's `ResetScopeHistory`: its `Hit`s load
-    // their subjects in a new scope, and the first whose lookup throws fails the report
-    // (`Xml2Document::fail_held`). The first format, where it is one of these documents, writes the
-    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a
-    // call's).
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
+    // The epilog makes the held report after the last query's `ResetScopeHistory`, where the loop
+    // of queries drops them (`Xml2Run::query_dropped`, the run's XML2 and JSON documents' at the
+    // epilog): its `Hit`s load their subjects in a new scope; psiblast's PSSM query stays in the
+    // last round's scope, where the `Hit`s find what the rounds resolved. The first whose lookup
+    // throws fails the report (`Xml2Document::fail_held`). The first format, where it is one of
+    // these documents, writes the texts of those loads there (`BlastpDatabase::held_arrival`, as
+    // `report_prep` models a call's).
+    let epilog_run = || {
+        super::report_write::blastp_xml2_run(
+            args,
+            subject_source.database().is_some(),
+            subject_source.fasta_records(),
+            (args.psi_search.is_none(), true),
+        )
+    };
+    let in_scope = || !epilog_run().query_dropped;
     let first_xml2 = outputs
         .formats
         .first()
@@ -2619,7 +2633,7 @@ fn write_round_epilogs(
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
     let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
         Some(side) if !ends.domain_held.hits.is_empty() => {
-            epilog_held_loads(side.database(), ends.domain_held, None)?.2
+            epilog_held_loads(side.database(), ends.domain_held, (None, in_scope()))?.2
         }
         _ => None,
     };
@@ -2627,7 +2641,7 @@ fn write_round_epilogs(
         _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
         Some(database) if !ends.held.hits.is_empty() => {
             let (call, loads, failure, records) =
-                epilog_made_loads(args, outputs, database, ends.held)?;
+                epilog_made_loads(args, outputs, database, (ends.held, in_scope()))?;
             let made = loads.made().first().cloned();
             let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {
@@ -2703,16 +2717,9 @@ fn write_round_epilogs(
                 let ended = if ends.xml_fails_at_end {
                     Err(crate::report::blast_xml::matrix::unsupported_score_matrix())
                 } else {
-                    let database = subject_source.database().is_some();
-                    let params = super::report_write::blastp_xml2_run(
-                        args,
-                        database,
-                        subject_source.fasta_records(),
-                        (args.psi_search.is_none(), true),
-                    );
                     super::report_write::write_xml2_round_end(
                         args,
-                        (kind, params),
+                        (kind, epilog_run()),
                         (carry, kept, held_made.as_ref(), &made_records),
                         (
                             held_failure.as_ref(),

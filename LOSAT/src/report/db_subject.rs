@@ -8735,7 +8735,8 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// the held report that the calls before handed on (psiblast's rounds and queries, each a call of
 /// its own), loaded at this call's first arrival or its epilog. A held report's `Hit`s give the
 /// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
-/// not as the cache of their batch's prefetch does, which no writer reads.
+/// in the scope there: the arrival's batch's, and at the epilog a scope of its own, which the
+/// formatter emptied after the last query, unless it keeps the last batch's (`epilog_in_scope`).
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8751,6 +8752,13 @@ pub struct CallReads {
     pub held_found: std::collections::HashSet<(usize, usize)>,
     pub joins: Vec<bool>,
     pub epilog: bool,
+    /// Whether the epilog (`epilog`) makes the held report in the scope of the run's last query
+    /// batch, which NCBI's formatter keeps there: psiblast's PSSM query of `-in_pssm` or
+    /// `-in_msa`, which its loop of queries never drops (`blast_xml2::Xml2Run::query_dropped`
+    /// false), so that the `Hit`s find what the rounds' loads resolved (their prefetch's cache);
+    /// else the formatter emptied the scope after the last query (`ResetScopeHistory`), and the
+    /// epilog's scope is its own.
+    pub epilog_in_scope: bool,
     pub later: bool,
 }
 
@@ -8974,8 +8982,9 @@ impl LightReads {
     }
 }
 
-/// The query batch of the scope in which the epilog makes the held report (`CallReads::epilog`): no
-/// batch of the run's, whose scope the formatter emptied after the last query.
+/// The query batch of the scope in which the epilog makes the held report (`CallReads::epilog`)
+/// after the formatter emptied the scope after the last query (not `CallReads::epilog_in_scope`):
+/// no batch of the run's.
 const EPILOG_SCOPE: usize = usize::MAX;
 
 /// The `Hit`s of a held report's entries `subjects` (keys in the report's order, `None` for an
@@ -9564,11 +9573,14 @@ impl HitLoads {
         } else if call.held {
             match call.held_end() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
+                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
                 // The epilog makes the held report, after the reads after the last report (its
-                // PSSM) and the formatter's `ResetScopeHistory` after the last query: a scope of
-                // its own.
+                // PSSM): in a scope of its own after the formatter's `ResetScopeHistory` after the
+                // last query, else in the last batch's (`CallReads::epilog_in_scope`).
                 HeldEnd::Epilog => {
-                    walk.enter(Some(EPILOG_SCOPE));
+                    if !call.epilog_in_scope {
+                        walk.enter(Some(EPILOG_SCOPE));
+                    }
                     loads.make_held(
                         given,
                         &mut pending,

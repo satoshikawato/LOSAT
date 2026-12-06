@@ -5693,6 +5693,55 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
     ));
 }
 
+// Line PS, PS15b-7 U8: psiblast's PSSM query (`-in_pssm`, `-in_msa`) is never dropped from the
+// scope, so the epilog makes the held report in the last batch's scope
+// (`CallReads::epilog_in_scope`): the `Hit`s find what the batch's prefetch resolved, H for S's
+// Seq-align id and S for T's, and NCBI writes H's record for S. After the formatter emptied the
+// scope (FASTA queries) the epilog's scope is its own: T's load loads S's blob, and S's load gives
+// S itself (U1).
+#[test]
+fn the_epilog_in_the_last_batchs_scope_finds_what_its_prefetch_resolved() {
+    let subjects = placed_subjects();
+    let made = |in_scope: bool| {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            epilog_in_scope: in_scope,
+            ..CallReads::default()
+        };
+        let report = (
+            ReportRead {
+                one_by_one: false,
+                batch: Some(0),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(1), Some(2)]),
+        );
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [report],
+            |key: usize| subjects.get(key),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        );
+        let [made] = loads.made() else {
+            panic!("one held report, made at the epilog: {:?}", loads.made());
+        };
+        assert_eq!(made.hits, [HeldKey::Key(1), HeldKey::Key(2)]);
+        made.answers.clone()
+    };
+    let holder = |answer: &HitLoad| match answer {
+        HitLoad::Shown(shown) => shown.holder(),
+        _ => None,
+    };
+    let kept = made(true);
+    assert_eq!(holder(&kept[0]), Some(DbSequence::of_unrestricted(0)));
+    assert_eq!(holder(&kept[1]), Some(DbSequence::of_unrestricted(1)));
+    let own = made(false);
+    assert_eq!(own[1], HitLoad::Placed, "{own:?}");
+}
+
 #[test]
 fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
     // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O

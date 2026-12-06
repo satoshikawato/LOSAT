@@ -6896,11 +6896,13 @@ fn blastp_xml_failing_query(
 ///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
 ///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
 ///   sequence that holds it in another case, `DroppedReport::hit`); the reports before it in the
-///   batch are made in the scope. That query is the batch's last
-///   (psiblast's batches are of one query); with rounds (`-num_iterations` other than 1), a
+///   batch are made in the scope. Those queries are the batch's trailing joined run
+///   (`QueryBatches::dropped_run`; psiblast's batches are of one query) and the query its report
+///   shows (`QueryBatches::report_query`); with rounds (`-num_iterations` other than 1), a
 ///   deltablast batch of several queries ends with its first query's later rounds where that
-///   query's round 1 has alignments, else with its last query's round 1, which the search
-///   decides: both are refused (`searched_queries` by `batches`). With `-parse_deflines`, the
+///   query's round 1 has alignments, in the run's report where they join it
+///   (`QueryBatches::rounds_join`), else with the run's round 1s, which the search decides: all
+///   are asked (`searched_queries` by `batches`). With `-parse_deflines`, the
 ///   lookup asks first the queries of the batch whose result makes the report (NCBI's scope then,
 ///   `held_report_maker`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
 ///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`). A reported sequence whose
@@ -6997,16 +6999,29 @@ fn refuse_held_xml2_reports(
             continue;
         }
         // The batch's trailing joined run (`QueryBatches::dropped_run`): each result of it asks
-        // the scope for its own Seq-loc id once NCBI has dropped the batch.
+        // the scope for its own Seq-loc id once NCBI has dropped the batch, and so does the query
+        // that the run's report shows where it is an earlier query of the batch
+        // (`QueryBatches::report_query`). With rounds, the first query's later rounds too, in
+        // that report where they join it (`QueryBatches::rounds_join`), else in their own.
         let run = batches.dropped_run(span.clone());
+        let last = span.end - 1;
+        let shown = Some(batches.report_query(batches.held_lead(last)))
+            .filter(|&shown| shown >= span.start && !run.contains(shown));
+        let joined = rounds && batches.rounds_join(span.clone());
         let first_rounds = (rounds && span.len() > 1)
             .then_some(span.start)
-            .filter(|&first| !run.contains(first));
-        for query in first_rounds.into_iter().chain(run.queries()) {
+            .filter(|&first| !run.contains(first) && Some(first) != shown)
+            .map(|first| (first, if joined { last } else { first }));
+        // Each query with a query of its report (`held_report_maker`).
+        let asked = first_rounds
+            .into_iter()
+            .chain(shown.map(|shown| (shown, last)))
+            .chain(run.queries().map(|query| (query, query)));
+        for (query, of_report) in asked {
             let id = held_query_id(&searched[query]);
             let found = crate::report::query_bioseq::found_dropped_query(
                 &id,
-                held_report_maker(batches, searched, query)
+                held_report_maker(batches, searched, of_report)
                     .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query_batch(maker))),
                 &databases,
                 searched_batches,
@@ -7215,12 +7230,14 @@ fn refuse_dropped_hits(
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-300, 423-431
 /// With `-parse_deflines` and rounds (`-num_iterations` other than 1), LOSAT's refusal of the next
 /// batch's first query (after the searched queries `span` of a batch) with the Seq-id of a query
-/// of `span` whose report may end the batch (its first query's later rounds, its last query's
-/// round 1), where `span` or the next batch has several queries. NCBI's formatter joins the next
-/// result to the held report by the Seq-id of the batch's last result, and gives the first query's
-/// later rounds a report of their own after the batch's other round-1 reports, which the search
-/// decides (review of line PS item PS15b-6, `C.dup.it0.15`); LOSAT's reports join by the order of
-/// the queries (`QueryScopes::xml_show`).
+/// of `span` that may lead the report that ends the batch (its first query, whose later rounds
+/// lead a report of their own unless they join the trailing run's; the lead of the report of its
+/// trailing joined run, `QueryBatches::held_lead` of its last query, R7c3 cells `j4`/`j5`),
+/// where `span` or the next batch has several queries. NCBI's formatter joins the next result to
+/// the held report by the Seq-id of the report's first result (`m_AccumulatedResults[0]`), and
+/// the first query's later rounds come after the batch's round 1s, which the search decides
+/// (review of line PS item PS15b-6, `C.dup.it0.15`); LOSAT's reports join by the order of the
+/// queries' round 1s (`QueryScopes::xml_show`).
 fn refuse_rounds_join(
     batches: &crate::blastinput::query_batch::QueryBatches,
     searched: &[FastaRecord],
@@ -7234,7 +7251,8 @@ fn refuse_rounds_join(
         return Ok(());
     }
     let next_id = held_query_id(next);
-    for query in [span.start, span.end - 1] {
+    let lead = batches.held_lead(span.end - 1);
+    for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
         if same_held_id(&id, &next_id) {
             let mut label = Vec::new();

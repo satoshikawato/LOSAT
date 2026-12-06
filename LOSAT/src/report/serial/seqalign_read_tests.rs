@@ -438,7 +438,10 @@ fn a_pair_dense_seg_reads_back_every_start_it_holds() {
 // query's Dense-segs to sort them (`blast_formatter::sam_archive`).
 #[test]
 fn a_pair_dense_seg_holds_4_bytes_a_start_and_a_length() {
-    assert_eq!(std::mem::size_of::<PairDenseg>(), 56);
+    // 56 bytes on a 64-bit target; a 32-bit target (Wasm) has 4-byte pointers and lengths.
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<PairDenseg>(), 56);
+    }
     let ds = PairDenseg::new(
         &[4, 20, 14, -1, 17, 30, -1, 50],
         [10, 3, 20, 2],

@@ -1,8 +1,9 @@
 //! The searches of a byte string that LOSAT's ports share: the first byte that a test holds
-//! for ([`find_first`]), the first of one byte ([`find_byte`], C's `memchr`), the first of two
-//! bytes ([`find_two_bytes`]), the first occurrence of a byte string ([`find`], `string::find`),
-//! the count of one byte ([`count_byte`]) and the mask of one byte in a block of 16
-//! ([`equal_bytes_16`], [`gather_high_bits`]).
+//! for ([`find_first`]), the first of one byte ([`find_byte`], C's `memchr`), the last of one
+//! byte ([`find_last_byte`], `memrchr`), the first of two bytes ([`find_two_bytes`]), the first
+//! occurrence of a byte string ([`find`], `string::find`), the count of one byte
+//! ([`count_byte`]) and the mask of one byte in a block of 16 ([`equal_bytes_16`],
+//! [`gather_high_bits`]).
 //! makeblastdb's FASTA reader, its titles and its header writer search every byte of every line,
 //! so the search tests the bytes a block or window at a time while keeping near matches
 //! proportional to their distance.
@@ -227,6 +228,23 @@ pub(crate) fn find_byte(haystack: &[u8], byte: u8) -> Option<usize> {
         |offset| equal_bytes_8(haystack[offset..offset + HALF].try_into().unwrap(), byte),
         |b| b == byte,
     )
+}
+
+/// The index of the last `byte` of `haystack` (`memrchr`): the windows of [`WINDOW`] bytes from
+/// the end, each tested whole ([`holds_in`]), and the first one that holds it searched byte by
+/// byte. The ASN.1 text writer looks back over the line it writes for its last end of line, and
+/// a line of a deep nest is indented by two bytes a level (`asn_text`'s `flush_to`).
+pub(crate) fn find_last_byte(haystack: &[u8], byte: u8) -> Option<usize> {
+    let mut windows = haystack.rchunks_exact(WINDOW);
+    let mut end = haystack.len();
+    for window in &mut windows {
+        end -= WINDOW;
+        let window: &[u8; WINDOW] = window.try_into().unwrap();
+        if holds_in(window, |b| b == byte) {
+            return window.iter().rposition(|&b| b == byte).map(|i| end + i);
+        }
+    }
+    windows.remainder().iter().rposition(|&b| b == byte)
 }
 
 /// The index of the first byte of `haystack` that equals `first` or `second`.

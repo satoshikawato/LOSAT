@@ -2518,3 +2518,44 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     // Only the call's first `queries` queries.
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
 }
+
+#[test]
+fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
+    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
+    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
+    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
+    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
+    use crate::report::db_subject::{HeldKey, HeldMade, HitLoad, HitLoads};
+    let database = open("prot_v4");
+    // The first `Hit`'s load throws (`HitLoads::make_held` keeps its exception with `thrown`).
+    let made = |hits: Vec<HeldKey>| {
+        HitLoads::making(vec![HeldMade {
+            at: 0,
+            hits,
+            answers: vec![HitLoad::Throws],
+            thrown: Some(0),
+            exception: Some(crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::GET_BIOSEQ_SITE,
+                crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+            )),
+        }])
+    };
+    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
+    // `MadeRecord` has no `Debug`: no `expect_err`.
+    let Err(error) = database.check_held_in(&[], &carried_first, Some("DELTABLAST"), None) else {
+        panic!("a carried Hit that throws first is refused");
+    };
+    let words = error.to_string();
+    assert!(
+        words.contains("-show_domain_hits")
+            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
+        "{words}"
+    );
+    assert!(database
+        .check_held_in(&[], &carried_first, None, None)
+        .is_ok());
+    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
+    assert!(database
+        .check_held_in(&[], &own_first, Some("DELTABLAST"), None)
+        .is_ok());
+}

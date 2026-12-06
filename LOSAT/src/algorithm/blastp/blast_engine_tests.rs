@@ -756,11 +756,11 @@ fn written_finds_follow_each_programs_rule() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // The scope is reset after each batch of FASTA queries whatever the search
-// (`report_write::scope_reset_after_batch`): psiblast `-phi_pattern -num_iterations 2` of two
-// FASTA queries resets it after query 1, as NCBI's loop of queries does, although PHI-BLAST's
-// report is not iterative and its epilog keeps the scope (`epilog_scope_kept`, which the reset
-// followed before); only psiblast's PSSM query of `-in_pssm` or `-in_msa`, added to the scope
-// outside that loop, is never reset.
+// (`report_write::scope_reset_after_batch`): psiblast `-phi_pattern` resets it after each FASTA
+// query, as NCBI's loop of queries does (the reset comes before NCBI's epilog), so the value of
+// `epilog_scope_kept` pinned here for `-phi_pattern` is not read (no held report; with
+// `-num_iterations 2` or more, two FASTA queries are refused); only psiblast's PSSM query of
+// `-in_pssm` or `-in_msa`, added to the scope outside that loop, is never reset.
 #[test]
 fn the_scope_is_reset_after_each_fasta_query_of_a_phi_pattern_search_too() {
     let base = make_blastp_args().resolve().expect("resolved blastp args");

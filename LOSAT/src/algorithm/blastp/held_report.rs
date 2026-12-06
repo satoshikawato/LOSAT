@@ -263,6 +263,16 @@ impl HeldCarries {
         std::mem::take(&mut *self.place(of).lock().expect("the held report's Hits"))
     }
 
+    /// Notes that a result of another database made the report whose `Hit`s of database `of` the
+    /// calls before handed on, before the next call of `of` prefetches (deltablast's domain
+    /// section with rounds: `HeldCarry::made_first`).
+    pub(crate) fn note_made_first(&self, of: HeldOf) {
+        self.place(of)
+            .lock()
+            .expect("the held report's Hits")
+            .made_first = true;
+    }
+
     /// Hands the `Hit`s of database `of` of the report held at the call's end, `held`, on to the
     /// next call.
     pub(crate) fn put_held_hits(&self, of: HeldOf, held: HeldCarry) {

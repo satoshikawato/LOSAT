@@ -1518,6 +1518,18 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.made()[0].failure(), loads.carried_thrown(0));
     assert_eq!(loads.carried(1), HitLoad::Loaded);
     assert!(!loads.reaches(0) && loads.prefetches(0));
+    // A result of another database made it before this call's prefetch (deltablast's domain
+    // section with rounds, `CallReads::held_made_first`): the `Hit`s load as the walk enters the
+    // call's batch, and the run ends there, before the batch's prefetch.
+    let first = CallReads {
+        held_made_first: true,
+        ..next.clone()
+    };
+    let early = walk(vec![report(false, 1, &[2])], &first);
+    assert_eq!(early.carried(0), HitLoad::Throws);
+    assert_eq!(early.made()[0].at, 0);
+    assert!(!early.reaches(0) && !early.prefetches(0));
+    assert_eq!(early.load(2), HitLoad::Unread);
     // The query whose arrival threw makes no PSSM.
     assert!(loads.run_ended() && !loads.passes(0));
     // A report whose results join it (the query's next round) makes nothing; the epilog makes the
@@ -1951,16 +1963,19 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
             crate::seqdb::tax_files::NO_ACCESSION_INFO,
         ))))];
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-    assert_eq!(walk.peek_with(&parsed[0], true), HitLoad::Throws);
+    assert_eq!(walk.made_later(true).load(&parsed[0]), HitLoad::Throws);
     let mut loads = HitLoads::default();
-    let none = std::collections::HashSet::new();
+    let none = rustc_hash::FxHashSet::default();
     loads.note_shown(0, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
     assert_eq!(loads.written.get(&0), Some(&Some((h, 1))));
     let mut pending = vec![(HeldKey::Key(0), vec![0])];
-    let mut passed = std::collections::HashSet::new();
+    let mut passed = rustc_hash::FxHashSet::default();
     loads.hand_held_on(
         &mut pending,
-        Some(RunThrow::every_row(AfterThrow::EndsRun)),
+        (
+            Some(RunThrow::every_row(AfterThrow::EndsRun)),
+            &CallReads::default(),
+        ),
         &walk,
         &|key: usize| parsed.get(key),
         (&none, &mut passed),
@@ -2013,6 +2028,243 @@ fn a_held_report_handed_on_writes_the_holder_that_its_lookup_gives() {
     assert_eq!(loads.held_out(), &[HeldKey::Key(1)]);
     assert_eq!(loads.load(1), shown_at(0, ShownBy::Holder, 1));
     assert_eq!(loads.written_holder(1), Some((s, 1)));
+}
+
+// Line PS, PS15b-5 (fix 24): deltablast's two queries in one batch against `-db "vA vB"`, where
+// vA's A has the id X (`gb|AA000001.1|`) and vB's B has the id Y on its first line and X on its
+// second: the second query's call holds its report of B, then A, at the batch's end, and the
+// epilog makes it after NCBI's loop drops the batch from the scope (`CallReads::dropped`). There
+// B's load registers both of its ids with the loader, and A's load by X finds B, whose record the
+// call writes for A; where the batch's scope stays (the first query's load of A cached X), A's
+// load finds A. The call that hands the report on makes its bytes in that scope
+// (`HitLoads::hand_held_on`, `ScopeWalk::made_later`), not in its own walk's (which wrote A's
+// record for A and the epilog refused it).
+#[test]
+fn a_held_report_handed_on_past_its_batch_writes_what_a_scope_of_its_own_gives() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b_sequence = DbSequence::of_unrestricted(1);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]]).in_database(b_sequence);
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let loads = |dropped: bool| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            dropped,
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            // The batch's scope after the first query's report, which loaded A.
+            recorded(0, &[&a], Some(0), false),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(1), Some(0)])],
+            parsed,
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let dropped = loads(true);
+    assert!(dropped.made().is_empty());
+    assert_eq!(dropped.held_out(), &[HeldKey::Key(1), HeldKey::Key(0)]);
+    assert_eq!(
+        dropped.written_holder(0).map(|(holder, _)| holder),
+        Some(b_sequence)
+    );
+    assert_eq!(dropped.written_holder(1), None);
+    let kept = loads(false);
+    assert_eq!(kept.held_out(), &[HeldKey::Key(1), HeldKey::Key(0)]);
+    assert_eq!(kept.written_holder(0), None);
+    assert_eq!(kept.written_holder(1), None);
+}
+
+// PS15b-5 (review r7-3, B1): A (`gb|AA000001.1|`, X) was the `Hit` of the query before, handed on;
+// this call's batch prefetches B, which holds X on its second line. Where a result of another
+// database made the held report before that prefetch (deltablast's domain section with rounds,
+// `CallReads::held_made_first`), A's load by X comes as the walk enters the batch and finds A,
+// as the call that handed it on made its bytes (`HitLoads::hand_held_on`); made at the arrival
+// after the prefetch, it does not.
+#[test]
+fn a_held_report_made_before_the_prefetch_loads_its_hits_before_it() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(1),
+        prefetch_fails: false,
+    };
+    let loads = |held_made_first: bool| {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            held_in: vec![handed_on(&a, 0)],
+            held_made_first,
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(1)])],
+            parsed,
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let first = loads(true);
+    assert_eq!(first.carried(0), HitLoad::Loaded);
+    assert_eq!(first.made()[0].at, 0);
+    assert!(first.reaches(0) && first.prefetches(0));
+    assert_ne!(loads(false).carried(0), HitLoad::Loaded);
+}
+
+// PS15b-5 (rows `k9.*.q1N2.*.pd.*`): deltablast's batches [q1] and [qN, q2], qN without hits.
+// q1's `Hit` A (`gb|AA000001.1|`, X) is handed on; NCBI's one prefetch of the second batch, before
+// its first report, loads q2's B (which holds X on its second line), and qN's arrival then makes
+// q1's report, whose load of X finds B. qN's call, with no subject of its own, takes the batch's
+// pass (`CallReads::batch_pass`) in its walk before it makes the held report; without the pass
+// A's load finds A.
+#[test]
+fn a_call_without_subjects_takes_its_batchs_pass_before_the_held_report() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(1),
+        prefetch_fails: false,
+    };
+    let loads = |pass: bool| {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            held_in: vec![handed_on(&a, 0)],
+            batch_pass: if pass {
+                vec![(1, std::sync::Arc::new(b.clone()))]
+            } else {
+                Vec::new()
+            },
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, Vec::<Option<usize>>::new())],
+            |_| None,
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let taken = loads(true);
+    assert_eq!(taken.batch_pass().len(), 1);
+    assert_eq!(taken.made()[0].at, 0);
+    assert_ne!(taken.carried(0), HitLoad::Loaded);
+    assert_eq!(loads(false).carried(0), HitLoad::Loaded);
+}
+
+// PS15b-5 (rows `k5.*.q21.it0.*.pd.e1`): deltablast's batch [q2, q1], whose round 1 NCBI prefetches
+// in one pass of the batch's results in `CSeq_id_Handle`'s order. q2's result is B (`gb|BB000003.1|`,
+// which holds A's id on its second line), q1's A (`gb|AA000001.1|`): A's id comes first (its
+// packed number 1 before B's 3, as `ref|NP_100001.1|` before `ref|NP_300001.1|` in the rows), finds
+// A and stays in the batch's scope, and q1's report (made after q2's prefetch in that scope) writes
+// A. The first call's walk takes the later call's subjects (`CallReads::batch_pass`) into its
+// prefetch, and its note gives the later call A; without them the note held B for A's id. Where
+// the two ids have one packed number (`gb|BB000001.1|`), NCBI orders them by their infos'
+// addresses: where its prefetch made both handles (deltablast's one round,
+// `CallReads::pass_made`), in `CSeq_id::CompareOrdered` order, so A's id comes first and the later
+// call writes A (rows `c1.g1.*.it1.*`); elsewhere LOSAT does not know that order
+// (`ScopeWalk::bulk_ties`) and the later call's load is not written as A's. With the ids swapped
+// (A `gb|BB000001.1|`, B `gb|AA000001.1|` holding A's id on its second line; rows `c1.s1.*.it1.*`)
+// B's id comes first, its blob registers A's id, and the later call writes B: the order is the
+// ids', not the queries'.
+#[test]
+fn the_batchs_first_call_prefetches_the_later_calls_subjects_in_one_pass() {
+    let later_load = |pass: bool, own: &str| later_pass_load(pass, false, "AA000001", own);
+    assert_eq!(later_load(true, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(false, "BB000003"), HitLoad::Loaded);
+    assert_ne!(later_load(true, "BB000001"), HitLoad::Loaded);
+    assert_eq!(
+        later_pass_load(true, true, "AA000001", "BB000001"),
+        HitLoad::Loaded
+    );
+    let holder = DbSequence::of_unrestricted(1);
+    assert!(matches!(
+        later_pass_load(true, true, "BB000001", "AA000001"),
+        HitLoad::Shown(shown) if shown.holder() == Some(holder) && shown.by() != ShownBy::Order
+    ));
+    assert_ne!(
+        later_pass_load(true, false, "BB000001", "AA000001"),
+        HitLoad::Loaded
+    );
+}
+
+/// The load of A (`gb|<a>.1|`) by the later call of a batch whose first call reports B
+/// (`gb|<own>.1|`, which holds A's id on its second line), with the later call's subjects in the
+/// first call's prefetch (`pass`) and that prefetch making their handles (`made`).
+fn later_pass_load(pass: bool, made: bool, a: &str, own: &str) -> HitLoad {
+    let b =
+        lines(vec![vec![gb(own, 1)], vec![gb(a, 1)]]).in_database(DbSequence::of_unrestricted(1));
+    let a = sequence(vec![gb(a, 1)], 0);
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    let call = CallReads {
+        batch_pass: if pass {
+            vec![(0, std::sync::Arc::new(a.clone()))]
+        } else {
+            Vec::new()
+        },
+        pass_made: made,
+        ..CallReads::default()
+    };
+    let (first, walk) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(0), false),
+        run(),
+        [(read, vec![Some(1)])],
+        |key| (key == 1).then_some(&b),
+        |_, _| 0,
+        (&call, NO_HOLDER_LINES),
+    );
+    assert_eq!(first.batch_pass().len(), usize::from(pass));
+    assert_eq!(first.load(1), HitLoad::Loaded);
+    let noted: Vec<&ParsedSubject> = std::iter::once(&b)
+        .chain(
+            first
+                .batch_pass()
+                .iter()
+                .map(|(_, subject)| subject.as_ref()),
+        )
+        .collect();
+    record
+        .write()
+        .unwrap()
+        .note_with(0, noted, &first.held_loads(0..1), walk);
+    let (later, _) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(0), false),
+        run(),
+        [(read, vec![Some(0)])],
+        |key| (key == 0).then_some(&a),
+        |_, _| 0,
+        (&CallReads::default(), NO_HOLDER_LINES),
+    );
+    later.load(0)
 }
 
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw
@@ -5572,7 +5824,7 @@ fn a_subjects_loads_are_placed_only_where_every_load_is() {
     loads.note_own(2, HitLoad::Loaded, s);
     loads.note_own(2, HitLoad::Placed, s);
     assert_eq!(loads.load(2), HitLoad::Loaded);
-    let loaded = std::collections::HashSet::new();
+    let loaded = rustc_hash::FxHashSet::default();
     let holder = ShownInstead::new(Some(DbSequence::of_unrestricted(0)), ShownBy::Holder, 0);
     loads.note_own(3, HitLoad::Placed, s);
     loads.shown.insert(3, holder);
@@ -6536,7 +6788,7 @@ fn a_report_takes_no_answer_as_its_batchs_own_load() {
     // takes no answer for a subject that its batch's prefetch read as the subject itself: another
     // sequence writes its holder, and a later batch's load of the subject itself clears it.
     let mut loads = HitLoads::default();
-    let loaded = std::collections::HashSet::new();
+    let loaded = rustc_hash::FxHashSet::default();
     let subject = sequence(vec![gb("AAA00001", 1)], 0);
     let holder = Some((DbSequence::of_unrestricted(1), 0));
     let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
@@ -7106,6 +7358,23 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
     assert!(refused.contains(LookupFailure::NCBI_THROWS), "{refused}");
+    // A Bioseq that the scope gets or not by the rest of the run's handles (`GivenBuild::Unsure`:
+    // `pir|AB12|` of a line that holds the name alone `gb||AB12`, line RG-KB item 12i-c) is no
+    // holder and no empty handle: every report, the organism report too, refuses it.
+    let unsure = subject(GivenBuild::Unsure);
+    assert!(!unsure.scope_finds_none_of_other());
+    assert!(!unsure.lookup_gives_holder(other));
+    for refused in [
+        unsure.fetched(false, HitLoad::Loaded).unwrap_err(),
+        unsure
+            .fetched_with_scope(organism_report, HitLoad::Loaded, false)
+            .unwrap_err(),
+    ] {
+        assert!(
+            refused.contains("by the other Seq-ids that the run holds"),
+            "{refused}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423

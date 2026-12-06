@@ -757,6 +757,9 @@ fn round_reports<'r>(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: Some(record_hits),
+        batch_pass: &[],
+        pass_made: false,
+        batch_others: super::BatchOthers::default(),
     }
 }
 
@@ -1109,6 +1112,113 @@ impl DeltaCall<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
+/// The one prefetch of a deltablast batch's round-1 results (`BlastFormatter_PreFetchSequenceData`
+/// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
+/// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
+/// makes it, the batch's first (whose arrival makes the report that the batch before held, after
+/// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
+/// Seq-ids, and the subjects of the calls after it that its walk loads with its own
+/// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
+/// of the run is XML), and, for each call, what the other calls give the prefetch
+/// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
+/// with the call's own (`blastp_seq_aligns`), and whether a subject of theirs fails it (a lookup
+/// that throws on the id): NCBI decides once for the batch, and writes the warning of its failed
+/// prefetch once, which the batch's first call with a subject of parsed Seq-ids does
+/// (`shared::PrefetchWarning`). None and zeros where the batch's calls search no database or are
+/// one.
+fn batch_pass(
+    run: &RoundsRun<'_>,
+    scope_records: super::ScopeRecords<'_>,
+    held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
+    xml: bool,
+) -> (
+    usize,
+    Vec<crate::report::db_subject::PassSubject>,
+    Vec<super::BatchOthers>,
+) {
+    use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
+    let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
+        return (0, Vec::new(), vec![Default::default(); held.len()]);
+    };
+    let own: Vec<(usize, bool)> = held
+        .iter()
+        .map(|(_, searched)| {
+            let ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
+            let fails = searched.titles.as_ref().is_some_and(|titles| {
+                BatchPrefetch::prefetch_fails_among(
+                    ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
+                )
+            });
+            let gapped = !searched.args.ungapped;
+            (super::blastp_seq_aligns(&searched.hit_lists, gapped), fails)
+        })
+        .collect();
+    let total: usize = own.iter().map(|&(seq_aligns, _)| seq_aligns).sum();
+    let failing = own.iter().filter(|&&(_, fails)| fails).count();
+    let others: Vec<super::BatchOthers> = own
+        .iter()
+        .map(|&(seq_aligns, fails)| super::BatchOthers {
+            seq_aligns: total - seq_aligns,
+            prefetch_fails: failing > usize::from(fails),
+        })
+        .collect();
+    let Some(writer) = held.iter().position(|(_, searched)| {
+        searched
+            .titles
+            .as_ref()
+            .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
+    }) else {
+        return (0, Vec::new(), others);
+    };
+    // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
+    // the batch before held, also where the first query has no hit: the first call's walk takes
+    // it. The warning where it fails is written by the first call that reads a subject's Seq-ids.
+    let first = 0;
+    for (at, (_, searched)) in held.iter_mut().enumerate() {
+        if let Some(titles) = searched.titles.as_mut() {
+            titles.share_prefetch(if at == writer {
+                PrefetchWarning::Taker(others[at].prefetch_fails)
+            } else {
+                PrefetchWarning::Other
+            });
+        }
+    }
+    let (taker, later) = held.split_at_mut(first + 1);
+    // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
+    let taker = &taker[first].1;
+    let mut skip: std::collections::HashSet<u32> = taker
+        .listed_subjects
+        .iter()
+        .flat_map(|listed| {
+            super::database::ListedTitles::walked_subjects(&taker.hit_lists, &[])
+                .map(move |(_, rank)| listed.ordinals[rank])
+        })
+        .collect();
+    let mut pass = Vec::new();
+    for (call, searched) in later {
+        let reports = round_reports(
+            &[],
+            call.formatted,
+            &call.io,
+            run.batches,
+            call.query,
+            run.searched_queries,
+            scope_records,
+            Some(run.xml2_carries),
+            run.record_hits,
+        );
+        pass.extend(super::pass_subjects(
+            searched,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            (database, xml),
+            (&call.ranges(run.query_records), &reports),
+            &mut skip,
+        ));
+    }
+    (first, pass, others)
+}
+
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
 /// call of rpsblast's (`delta_hooks::DomainReports`) of its query on the domain database, held
 /// from its search to its report as the round's calls are (`DeltaCall`). Its query input is the
@@ -1137,6 +1247,9 @@ struct DomainCall<'d> {
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
     followed: bool,
+    /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
+    /// (`DomainResults::before_prefetch`).
+    before_prefetch: bool,
 }
 
 impl DomainCall<'_> {
@@ -1187,9 +1300,38 @@ impl DomainCall<'_> {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
                 scope_next: self.scope_next,
+                before_prefetch: self.before_prefetch,
             }),
             record_hits: Some(self.record_hits),
+            batch_pass: &[],
+            pass_made: false,
+            batch_others: super::BatchOthers::default(),
         }
+    }
+}
+
+/// The scope records of a deltablast round-1 call (`ScopeRecords::dropped`), one answer for its
+/// prefetch's walk (whether the report that the call holds at its end is made after NCBI drops
+/// the batch, `db_subject::CallReads::dropped`) and for its report. With rounds, a batch of
+/// several queries ends with its first query's later rounds where that query's round 1 has
+/// alignments (`first_has_alignments`, its round's outcome; `run_queries`), whose query
+/// `scope_records` names; else with its last query's round 1 (`last_query`). No other round 1 is
+/// the batch's last report: the next round 1 makes the report of the one before in the batch's
+/// scope. `first_has_alignments` is `None` before the first query's outcome is made (that
+/// query's own call, not the last report either way). `alone`: one round or one query, whose
+/// `scope_records` hold the answer.
+fn round_one_scope(
+    scope_records: super::ScopeRecords<'_>,
+    (alone, last_query): (bool, usize),
+    first_has_alignments: Option<bool>,
+) -> super::ScopeRecords<'_> {
+    super::ScopeRecords {
+        dropped: match first_has_alignments {
+            _ if alone => scope_records.dropped,
+            Some(false) => Some(last_query),
+            _ => None,
+        },
+        ..scope_records
     }
 }
 
@@ -1517,6 +1659,7 @@ fn search_delta_batch(
                 xml2_carries,
                 record_hits,
                 followed: !one_round && !alone,
+                before_prefetch: !one_round,
             };
             let searched = search_call(
                 domain.args.clone(),
@@ -1552,7 +1695,7 @@ fn search_delta_batch(
     // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     let phases = if one_round {
         [false, true]
     } else {
@@ -1581,8 +1724,54 @@ fn search_delta_batch(
             }
             continue;
         }
-        for (call, searched) in std::mem::take(&mut held) {
+        let xml = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
+        for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
+            // The first query's round-1 outcome, which its call's prefetch has made by now
+            // (`round_outcome`), as the reports below read it.
+            let first_has_alignments = prefetched
+                .first()
+                .filter(|(first, _, _)| first.query == batch_queries.start)
+                .and_then(|(first, _, _)| {
+                    first
+                        .io
+                        .outcome
+                        .lock()
+                        .expect("the round's outcome")
+                        .as_ref()
+                        .map(|outcome| outcome.has_alignments)
+                });
+            let mut reports = round_reports(
+                &[],
+                call.formatted,
+                &call.io,
+                batches,
+                call.query,
+                searched_queries,
+                round_one_scope(
+                    scope_records,
+                    (one_round || alone, batch_queries.end - 1),
+                    first_has_alignments,
+                ),
+                Some(xml2_carries),
+                record_hits,
+            );
+            if at == pass_call {
+                reports.batch_pass = &pass;
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364 (one round)
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490 (rounds)
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+                // The one round's prefetch makes the handle of each Seq-align id of the batch in
+                // `CSeq_id::CompareOrdered` order before any load; queries read without
+                // `-parse_deflines` have local ids, which no packed handle shares. The rounds'
+                // prefetch follows the iterations' own uses of the ids, whose order LOSAT does
+                // not know (`ScopeWalk::bulk_made`).
+                reports.pass_made = one_round && !args.parse_deflines;
+            }
+            reports.batch_others = others[at];
             let done = prefetch_call(
                 searched,
                 record,
@@ -1591,17 +1780,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &round_reports(
-                    &[],
-                    call.formatted,
-                    &call.io,
-                    batches,
-                    call.query,
-                    searched_queries,
-                    scope_records,
-                    Some(xml2_carries),
-                    record_hits,
-                ),
+                &reports,
             );
             match done {
                 Ok((searched, done)) => prefetched.push((call, searched, done)),
@@ -1701,20 +1880,13 @@ fn search_delta_batch(
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
         let record = std::slice::from_ref(&searched_queries[call.query]);
-        // With rounds, a batch of several queries ends with its first query's later rounds where
-        // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
-        // else with its last query's round 1. No other round 1 is the batch's last report.
-        let round_scope = super::ScopeRecords {
-            dropped: match outcomes.first() {
-                _ if one_round || alone => scope_records.dropped,
-                Some(RoundOutcome {
-                    has_alignments: false,
-                    ..
-                }) => Some(batch_queries.end - 1),
-                _ => None,
-            },
-            ..scope_records
-        };
+        let round_scope = round_one_scope(
+            scope_records,
+            (one_round || alone, batch_queries.end - 1),
+            outcomes
+                .first()
+                .map(|outcome: &RoundOutcome| outcome.has_alignments),
+        );
         let reported = report_call(
             searched,
             done,
@@ -1836,8 +2008,9 @@ fn run_queries(
     // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
     // of the report held across the calls, which the next query's first result or the epilog makes
     // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
-    // the run takes and hands them on, deltablast's results of round 1 and its domain sections too
-    // (whose `Hit`s are the domain database's, `HeldOf::Domain`).
+    // the run takes and hands them on, deltablast's results of round 1 too, and its domain
+    // sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the domain
+    // database's, which join their query's `-db` report, before its `Hit`s).
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
@@ -2555,7 +2728,8 @@ fn epilog_held_loads(
             .unwrap_or_default(),
         ..Default::default()
     };
-    let loads = database.held_loads((0, None), 0, (held.run, &call));
+    // The epilog's loads go into no record: its walk's order is not kept.
+    let (loads, _) = database.held_loads((0, None), 0, (held.run, &call));
     let records = database.check_held_in(&call.held_in, &loads, None, making)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure, records))
@@ -2647,7 +2821,7 @@ fn write_round_epilogs(
                             crate::report::db_subject::HeldKey::Key(_) => None,
                         })
                         .collect();
-                    Some(database.held_arrival(made, &hits, None, &call.held_found)?)
+                    Some(database.held_arrival(made, &hits, &call.held_found)?)
                 }
                 None => None,
             };

@@ -2620,10 +2620,11 @@ fn write_round_epilogs(
             args,
             subject_source.database().is_some(),
             subject_source.fasta_records(),
-            (args.psi_search.is_none(), true),
+            super::report_write::epilog_query(args),
         )
     };
-    let in_scope = || !epilog_run().query_dropped;
+    let in_scope =
+        super::report_write::epilog_scope_kept(args, subject_source.database().is_some());
     let first_xml2 = outputs
         .formats
         .first()
@@ -2633,7 +2634,7 @@ fn write_round_epilogs(
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
     let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
         Some(side) if !ends.domain_held.hits.is_empty() => {
-            epilog_held_loads(side.database(), ends.domain_held, (None, in_scope()))?.2
+            epilog_held_loads(side.database(), ends.domain_held, (None, in_scope))?.2
         }
         _ => None,
     };
@@ -2641,7 +2642,7 @@ fn write_round_epilogs(
         _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
         Some(database) if !ends.held.hits.is_empty() => {
             let (call, loads, failure, records) =
-                epilog_made_loads(args, outputs, database, (ends.held, in_scope()))?;
+                epilog_made_loads(args, outputs, database, (ends.held, in_scope))?;
             let made = loads.made().first().cloned();
             let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {

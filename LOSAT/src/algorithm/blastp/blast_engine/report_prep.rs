@@ -957,6 +957,8 @@ pub(super) fn prefetch_reported_subjects(
         // rounds, deltablast's domain sections) hands it on to the next call, or to the rounds'
         // epilog (`psi_round::write_round_epilogs`).
         epilog: reports.epilog && reports.xml2_carries.is_none(),
+        // In the last batch's scope where NCBI's formatter keeps it there.
+        epilog_in_scope: super::report_write::epilog_scope_kept(args, database.is_some()),
         later: reports.xml2_carries.is_some() || !reports.last_call,
         // The `Hit`s of the held report that the calls before handed on (`held_carry`).
         held_in: held_carry

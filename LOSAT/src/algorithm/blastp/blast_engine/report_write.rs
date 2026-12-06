@@ -1128,13 +1128,40 @@ pub(super) fn blastp_xml2_run(
         query_gencode: None,
         db_gencode: None,
         program_type,
-        query_dropped: crate::report::blast_xml2::queries_dropped(
-            !database,
-            program_type.is_some_and(crate::report::record::ProgramType::is_iterative),
-            fasta_queries,
-            last_of_batch,
-        ),
+        query_dropped: run_queries_dropped(args, database, (fasta_queries, last_of_batch)),
     }
+}
+
+/// Whether NCBI's formatter dropped the queries of the run's search before it makes a report of
+/// query `(fasta_queries, last_of_batch)` (`blast_xml2::queries_dropped`, as `blastp_xml2_run`).
+fn run_queries_dropped(
+    args: &ResolvedBlastpArgs,
+    database: bool,
+    (fasta_queries, last_of_batch): (bool, bool),
+) -> bool {
+    crate::report::blast_xml2::queries_dropped(
+        !database,
+        args.xml2_program_type()
+            .is_some_and(crate::report::record::ProgramType::is_iterative),
+        fasta_queries,
+        last_of_batch,
+    )
+}
+
+/// The query of the run's epilog, as `blastp_xml2_run` reads it: the run's query (a FASTA query,
+/// not psiblast's PSSM query of `-in_pssm` or `-in_msa`), the last of its batch.
+pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
+    (args.psi_search.is_none(), true)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
+/// Whether the epilog makes the run's held report in the scope of its last query batch
+/// (`CallReads::epilog_in_scope`): where NCBI's formatter did not drop the queries there
+/// (`run_queries_dropped` of `epilog_query`), as for psiblast's PSSM query, which is added to
+/// the scope outside the loop of queries that resets it. The one rule of the epilog's walks (a
+/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`).
+pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bool {
+    !run_queries_dropped(args, database, epilog_query(args))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562

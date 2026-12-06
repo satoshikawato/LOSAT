@@ -3,7 +3,7 @@
 New entries go into `PD-LOSAT-NCBI-DEFECTS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.157
+- Version: 1.156
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1357,22 +1357,8 @@ New entries go into `PD-LOSAT-NCBI-DEFECTS.d/<pull request number>.md`, one file
   RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
   as 1.153 writes BLASTP's; line RG item X7-3 PR-C (same day) writes the query-anchored formats (outfmt 1 to 4) of the same calls
   (BLASTP, BLASTN, RPSBLAST, psiblast without `-phi_pattern`, deltablast) for such a sequence found by the query's own, weak or display id
-  as NCBI writes it; BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, and the generated id `lcl|Query_N`, keep the refusal in these formats
-  (BLAST XML, XML2 and JSON write the found query since 1.157, for RPSBLAST's profile and the domain section's too, as 1.157 says);
-  inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
+  as NCBI writes it; BLAST XML, XML2 and JSON, and BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, and the generated id `lcl|Query_N`, keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
-  1.157 2026-12-04 (rule 2's refusal of a sequence that NCBI's scope finds as a query in BLAST XML, XML2 and JSON,
-  line RG-XT item X7-2c: BLASTP, BLASTN, TBLASTX, RPSBLAST, psiblast and deltablast write the found query in BLAST XML
-  (outfmt 5), XML2 and JSON (13 to 16, with the side files of 13 and 14), as NCBI does, for the ids and rounds in which
-  1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
-  query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
-  holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-15, Owner-delegated,
-  standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
-  past the 1.156 of line RG item X7-3 PR-B (PR #1942), which the merge of dev a36922eba1 brought; at that merge, decision
-  XT-X7-2c-15, RPSBLAST's profile and deltablast's domain-section profile that NCBI's scope finds as a query by its own id are
-  written in BLAST XML, XML2 and JSON as well, and the test whether a database sequence holds a dropped query's id is
-  #1943's scope lookup)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6503,7 +6489,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   in its place (version 1.135, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
   BLASTX, TBLASTN and TBLASTX to every program with `-db`, `deltablast`, `rpsblast` and `rpstblastn` included):
   as the Seq-align id in outfmt 0 to 4, and in outfmt 5 and 13 to 16 where BLAST XML, XML2 and JSON do not write the
-  found query since version 1.157 (the paragraph "Since version 1.157" below; with outfmt 5, whose scope NCBI keeps for
+  found query since #1935 (the paragraph "Since #1935" below; with outfmt 5, whose scope NCBI keeps for
   the run, also the id of a later batch's query, which NCBI then searches as the database
   sequence, probe `b1.bp.q2x.f5`), in the tables (outfmt 6, 7, 10 and 20) whose fields show what
   NCBI finds by that id (its ids and titles; its own id, `sseqid`, `sacc` and `saccver`, the
@@ -6596,9 +6582,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   formats (outfmt 1 to 4) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write
   the tables write such a sequence the same way (line RG item X7-3 PR-C: the sequence's ids, length and letters in the rows
   NCBI stacks under the query); the query-anchored and pairwise reports of BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, psiblast's
-  `-phi_pattern` and the generated id keep the refusal (BLAST XML, XML2 and JSON write the found query since version 1.157,
+  `-phi_pattern` and the generated id keep the refusal (BLAST XML, XML2 and JSON write the found query since #1935,
   below).
-  Since version 1.157 (line RG-XT item X7-2c), these programs write NCBI's bytes for such a sequence in BLAST XML
+  Since #1935 (line RG-XT item X7-2c), these programs write NCBI's bytes for such a sequence in BLAST XML
   (outfmt 5), XML2 and JSON (13 to 16, with the side files of 13 and 14) too, for the ids and rounds in which version
   1.153 writes the tables (the generated id alone in psiblast's `-in_pssm` and rounds after the first), and for the profile
   that NCBI's scope finds as a query by its own id in RPSBLAST (outfmt 5 and 13 to 16, with `-parse_deflines`) and in
@@ -6614,14 +6600,14 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   sequence, in BLASTP, BLASTN and TBLASTX alike (rows `db.pd.q1c.bp.clash.before.b1.5`,
   `db.pd.q1c.bn.clash.before.b1.5` and `db.pd.q1c.tx.clash.before.b1.5`, of which only BLASTP's query is the longer); in
   RPSBLAST it writes the profile's record (item X7-2f). psiblast's XML2 and JSON reports (13 to 16) of a FASTA query
-  against a database, and deltablast's of the report that ends each query batch (the batch's last query's; with `-num_iterations 0` and several queries read together, the first query's later rounds where its round 1 has alignments), which NCBI makes after it drops the query from its scope, write the database sequence that holds
+  against a database, and deltablast's of the report that ends each query batch (that of the batch's trailing run of queries whose Seq-ids match, a batch that ends in a query of its own having a run of one: NCBI joins their results into one report, written after the drop, which shows the first query of the batch that matches the run's first; with `-num_iterations 0` and several queries read together, the only batches of several queries that have rounds, the batch's first query's later rounds join that report where its Seq-id matches the run's first query's, and make a report of their own, which ends the batch, where it does not and its round 1 has alignments; decision XT-X7-2c-18, rows `db.x72c.dl.r7b_a1.f15`, `db.x72c.dl.r7b_m3.f15`, `db.x72c.dl.r7c_c3.f15`, `db.x72c.dl.r7c_c4.f15` and `db.x72c.dl.r7c_a3_i0.f15`), which NCBI makes after it drops the query from its scope, write the database sequence that holds
   the query's Seq-id as the query: its Seq-id, generated title and letters at the query's positions, and the Hits written
   after the drop show that sequence (decisions XT-X7-2c-4 and XT-X7-2c-5, rows `db.ps15b4.r.nzp.self.15` and `.16`,
   `db.dl15b6.r.nzp.self.it1.15`, `db.dl15b6.r.nzp.last.it1.16`, `db.dl15b6.r.dom.q2nd0.15` and `db.dl15b6.r.dom.qpd.16`).
   A database holds the Seq-id there as NCBI's data loader decides (`CBlastDbDataLoader::x_GetOid`, the rule that line DBID item dlz's
   domain records follow; one front end answers it for the dropped query's find and for the domain loader's answers, decision
   XT-X7-2c-14): the loader takes the first sequence that its lookup gives for the id, and no other where the lookup gives
-  several (rows `db.ps15b4.r.x72c.several.15` and `db.dl15b6.r.x72c.several.15`, whose database holds the id in two
+  several, unless it has loaded another sequence that holds the id (below) (rows `db.ps15b4.r.x72c.several.15` and `db.dl15b6.r.x72c.several.15`, whose database holds the id in two
   sequences, `db.x72c.ps.m1_s1_lcl.f15` and `db.x72c.ps.m1_s1_v4.f15`, where the first sequence does not hold the id and a
   later one does, so nothing is served, and `db.x72c.ps.m1_s2_gb.f15`, where the first one holds it), and it holds the id where one of the ids of that sequence is the id and the
   definition line that NCBI builds the sequence's Bioseq from (the first one that holds the id or its local form) holds it
@@ -6634,6 +6620,29 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   the id (`lcl|AB000001` for `gb|AB000001|`) is not served, the next database is asked (deltablast's domain database before
   `-db`, row `db.x72c.dl.ab_lcl.pd.f15`), and where none serves the id the report names the query by its id, as NCBI writes it
   (rows `db.x72c.ps.ab_gb.pd.f15` and `db.x72c.dl.ab_gb.pd.f15`; decision XT-X7-2c-12).
+  NCBI's data loader answers a Seq-id first from the sequences that it has loaded for the ids that they hold (its
+  `m_Ids`, `bdbloader.cpp:380-388`, `cached_sequence.cpp:98-110`) and only then from its lookup. A run of one query
+  batch therefore refuses, after the search, a dropped query whose id (or an id that differs from it in letter case
+  alone) is held by a `-db` sequence that the query's batch loads for its reports and that is not the sequence that the
+  lookup gives first (or where the lookup gives none): NCBI can then show that loaded sequence for the query, which
+  LOSAT does not know before the search ends (rows `db.x72c.ps.f1c_m1b.f15`, `db.x72c.ps.f1c_m1a.f15`,
+  `db.x72c.dl.f1c_m1b.f15`, `db.x72c.dl.f1c_m1a.f15` and `db.x72c.dl.f1c_u8d.f15`; decision XT-X7-2c-16, as extended by
+  decision XT-X7-2c-17, which also closed the two gaps that the probes `x72c/r38/F1d` confirmed). The refusal reads
+  `the query lcl|AB000001 has the Seq-id of the database sequence 1, which holds the id or one that differs from it in
+  letter case alone and which the query's batch loads for its reports (NCBI BLAST+'s data loader gives a sequence that
+  it has loaded for each id that it holds, before its lookup)`, then the words that name the reports and the program.
+  deltablast makes its main report once for each query, so in a run of one batch the sequences that the reports of the
+  batch's other queries load count too (LOSAT reads the run's record of `-db`'s loads, `TaxdbRun::loaded`; rows
+  `db.x72c.dl.f1d_g1a.f15` and `db.x72c.dl.f1d_g1b.f15`). With `-show_domain_hits`, NCBI's scope asks the domain
+  database's loader first, and nothing records its loads or the `-db` sequences that the domain reports load for the
+  Seq-align ids that the domain database's loader does not give: in a run of one batch, before the search, LOSAT
+  refuses a query whose id (or an id that differs from it in letter case alone) is held by a sequence of the domain
+  database that its loader does not serve (`Unsure::DomainLoaded`; rows `db.x72c.dl.f1d_g2a.f15` and
+  `db.x72c.dl.f1d_g2b.f15`) and one held by a sequence of `-db` that `-db`'s loader does not serve
+  (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
+  (`Unsure::OtherBatch`). These are over-refusals (the whole run's loads count, not only those before the report, and
+  the record also holds `-db` sequences that the domain reports show from the domain database): they are refusals, never
+  silent output. The follow-up of line DBID (item dlzmid, after `Scope::loads()`) writes NCBI's answer instead.
   Those reports refuse a query whose loader read meets a header that holds a UTF8String while the run has not posted NCBI's
   warning `(803.10)` of it: NCBI posts the warning at that read, whether its loader then serves the sequence or not (the
   read of the first sequence that the lookup gives, `lcl|AB000001` for `gb|AB000001|`, rows `db.x72c.ps.b1_u1_gb.f15`; or
@@ -6642,13 +6651,16 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   there (it refuses as #1930's domain loader does, instead of posting the warning at NCBI's place: one producer of the warning;
   decision XT-X7-2c-13); a query whose database's lookup fails or whose lookup files do not open; a sequence without a parsed
   header or without a definition line that holds the id, one whose title NCBI makes from the
-  taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, and a psiblast library
+  taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, one whose Bioseq NCBI's
+  scope gets for the id only by a name alone on the line of the Bioseq (such as `gb||AB12` for `pir|AB12|`: NCBI gets it
+  or not by the other Seq-ids that the run holds, which LOSAT does not know; refused with the words that #1959 (line RG-KB
+  item 12i-c) gives an unsure find of an id, decision XT-X7-2c-19), and a psiblast library
   call that writes XML2 or JSON together with BLAST XML (outfmt 5) where NCBI's scope finds a query for a reported
   database sequence: BLAST XML shows that query and the XML2 or JSON report the database sequence, from the one search
   that the library makes for these formats (it searches again for psiblast's other formats, each written as its call
   alone; the command line writes one format per call, and deltablast has no library call). Where a query's id (the one
   that `-parse_deflines` reads, or the generated `lcl|Query_N`) differs from a database sequence's id in letter case
-  alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title;
+  alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title), unless the query's batch loads another sequence that holds the id or an id that differs from it in letter case alone (refused after the search, above;
   rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused where another sequence of the database holds the id or an id that differs from it in letter case alone while the loader does not give that sequence for the id: NCBI then
   shows the database sequence for the query once another batch's search has found that sequence (rows
   `db.x72c.ps.qc_then_other.f15`, `db.x72c.ps.other_then_qc.f15` and `db.x72c.ps.gen_case.two.f15`), and writes the report as in one batch where none
@@ -6674,7 +6686,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   sequence is written, as NCBI writes it (row `db.x72c.dl.ab_lcl_q2.pd.f15`; decision XT-X7-2c-12). The domain loader's answers for a
   reported sequence's Seq-align id (line DBID item dlz's domain records) come from the same front end: where the version check of
   its lookup reads a header that holds a UTF8String while the run has not posted the warning, LOSAT refuses (a version 4 domain database, as
-  for `-db`; row `db.x72c.dl.n1_lookup.f15`; where the run has posted it, as in `db.x72c.dl.n1_posted.f15`, the report is written). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
+  for `-db`; row `db.x72c.dl.n1_lookup.f15`; where the run has posted it, as in `db.x72c.dl.n1_posted.f15`, the report is written). A query that repeats an earlier query's Seq-id in a run (`-parse_deflines`) uses its own record's Seq-loc id there, as NCBI does: for the lookup of the dropped query's id, in the Seq-aligns of `-outfmt` 8, 9 and 11 (rows `db.x72c.bp.r7b_e1.f8`, `db.x72c.bp.r7b_e3.f9` and `db.x72c.bp.r7b_e2.f11`), in `-outfmt` 17's SAM (row `db.x72c.bn.rd_sam.f17`) and in the reports above (decision XT-X7-2c-18). With rounds, a next batch whose first query matches the lead of the run that ends the batch before stays refused (NCBI gives that query a report of its own; row `db.x72c.dl.r7c_j4_i0.f15`). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise report (outfmt 0) and the query-anchored reports (outfmt 1 to 4, item X7-3) where version 1.156
   (above) does not write the found query, with psiblast's `-phi_pattern`, with an
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next

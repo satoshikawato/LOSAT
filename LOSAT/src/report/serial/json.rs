@@ -26,6 +26,19 @@ pub struct JsonEncoder<'b> {
     /// The length of `out` before the document (`JsonThrow::at` and `JsonThrow::line` count from
     /// there).
     start: usize,
+    /// The bytes of the document that `drain_front` dropped from the front of `out` after
+    /// `start` (`JsonThrow::at` and `JsonThrow::line` count them).
+    drained: usize,
+    /// The ends of line of the document before its offset `fed_to` (`drain_front`'s caller's
+    /// count, from which `JsonThrow::line` goes on; `fed_to` is `drained` or more).
+    fed_to: usize,
+    fed_lines: u64,
+    /// The bytes that stand for the dropped ones where a throw rebuilds NCBI's object stack
+    /// (`WrittenScan`): the document's head kept by `keep_stack_head`, and the offset of the
+    /// document from which the bytes held follow it (the head's end, then each `drain_front`'s
+    /// place); `None` before `keep_stack_head`, the stack then rebuilt from the bytes held.
+    stack_head: Vec<u8>,
+    stack_from: Option<usize>,
     /// The document's type (`begin_document`), the root of NCBI's object stack, which its throw
     /// names (`JsonThrow`, `WrittenScan`).
     root: String,
@@ -267,6 +280,11 @@ impl<'b> JsonEncoder<'b> {
             array_element: false,
             error: None,
             start: out.len(),
+            drained: 0,
+            fed_to: 0,
+            fed_lines: 0,
+            stack_head: Vec::new(),
+            stack_from: None,
             root: String::new(),
             thrown: None,
             scan: None,
@@ -311,8 +329,27 @@ impl<'b> JsonEncoder<'b> {
             .scan
             .take()
             .unwrap_or_else(|| Box::new(WrittenScan::new(!self.array_element)));
-        scan.feed(&self.out[self.start..]);
-        self.thrown = Some(Box::new(scan.at_value(&self.root, error)));
+        let held = &self.out[self.start..];
+        let Some(from) = self.stack_from else {
+            scan.feed(held);
+            self.thrown = Some(Box::new(scan.at_value(&self.root, error)));
+            return;
+        };
+        // A report drained in parts (`drain_front`; never a `scanning` encoder): the stack from
+        // the head kept and the bytes held after the last drain's place, the place and the line
+        // from the bytes drained and the ends of line that the caller's model counted.
+        debug_assert!(self.drained + held.len() >= from && self.fed_to >= self.drained);
+        scan.feed(&self.stack_head);
+        scan.feed(&held[from - self.drained..]);
+        let mut thrown = scan.at_value(&self.root, error);
+        thrown.at = self.drained + held.len();
+        thrown.line = 1
+            + self.fed_lines
+            + held[self.fed_to - self.drained..]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count() as u64;
+        self.thrown = Some(Box::new(thrown));
     }
 
     /// The first `count` bytes of `out` handed on: those of the document scanned (`scanning`),
@@ -322,6 +359,48 @@ impl<'b> JsonEncoder<'b> {
             scan.feed(&self.out[self.start.min(count)..count]);
         }
         self.start = self.start.saturating_sub(count);
+    }
+
+    /// Keeps the bytes of the document so far as the head of NCBI's object stack for the bytes
+    /// that `drain_front` drops later: called before the first element of the list between whose
+    /// elements the document is drained (a report's `Hit`s), so that the head and the bytes held
+    /// from the last drain's place give the stack that the whole document gives (an element's end
+    /// of line, `,\n` or the first's `\n`, opens the same element frame, `ObjectStack::element`).
+    pub fn keep_stack_head(&mut self) {
+        let held = &self.out[self.start..];
+        self.stack_head.clear();
+        self.stack_head.extend_from_slice(held);
+        self.stack_from = Some(self.drained + held.len());
+    }
+
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
+    /// report of outfmt 15 written in parts while it is made
+    /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
+    /// Called between two elements of the list that `keep_stack_head` stood before (after a
+    /// report's `Hit`), the place from which the bytes held continue the head's stack. The
+    /// caller's model of NCBI's buffer (`out_buffer::ObjectPieces`, which reads every byte it is
+    /// fed) was fed the first `fed` bytes held (`count` or more) and counts `fed_lines` ends of
+    /// line in the document up to there: a throw's line goes on from it, so that no byte is read
+    /// again here.
+    pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        debug_assert!(count <= fed && fed <= self.out.len() - self.start);
+        debug_assert!(
+            count == 0 || self.stack_from.is_some(),
+            "a drained document keeps its stack's head (keep_stack_head)"
+        );
+        if self.stack_from.is_some() {
+            self.stack_from = Some(self.drained + self.out.len() - self.start);
+        }
+        (self.fed_to, self.fed_lines) = (self.drained + fed, fed_lines);
+        self.out.drain(self.start..self.start + count);
+        self.drained += count;
+    }
+
+    /// The bytes of the document that the encoder holds, from the document's start (what
+    /// `drain_front` drops and `keep_stack_head` keeps; `Encoder::held` holds the output's bytes
+    /// before the document too, which `encoder::Traced` counts as foreign).
+    pub fn document_held(&self) -> &[u8] {
+        &self.out[self.start..]
     }
 
     /// The length of the output written so far (`XmlEncoder::written`).

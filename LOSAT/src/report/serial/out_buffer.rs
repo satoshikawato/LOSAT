@@ -21,7 +21,9 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
-use crate::utils::byte_search::{find, find_byte, find_first, find_two_bytes};
+use crate::utils::byte_search::{
+    count_byte, find, find_byte, find_first, find_two_bytes, leading_bytes,
+};
 
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,6 +389,16 @@ impl OutBuffer {
         }
     }
 
+    /// `drop_pieces`, handing the pieces dropped on (a document written in parts,
+    /// `ObjectPieces::take_pieces`).
+    pub(super) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        let rest = self.pieces.split_off(count);
+        if self.byte_block_from != usize::MAX {
+            self.byte_block_from = self.byte_block_from.saturating_sub(count);
+        }
+        std::mem::replace(&mut self.pieces, rest)
+    }
+
     /// The bytes of the document that NCBI has written to its output.
     pub(super) fn written(&self) -> u64 {
         self.written
@@ -656,7 +668,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -762,7 +774,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -948,7 +960,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -1009,6 +1021,154 @@ impl OutBuffer {
     }
 }
 
+/// NCBI's buffer of one document of its XML stream in its standard-XML mode or of its JSON stream
+/// (`CObjectOStreamJson`): a report of outfmt 16 or 15, a side file of 14 or 13, or 12's and 15's
+/// objects, followed from the document's bytes as they are made, part after part (`feed_xml`,
+/// `feed_json`): the writes of the buffer to its output so far (`pieces`), each one insertion into
+/// the stream's output, the bytes it has written (`written`), and for JSON the ends of line fed
+/// (`lines`). A part ends between two calls of NCBI's stream (after an end tag's `>`, so that each
+/// text of the next part follows its opening tag in that part; after a JSON `}` or `]`), and the
+/// calls of a part are put one by one (`OutBuffer::xml_markup`, the tokens of
+/// `feed_json`; `put` adds a call's bytes at once only where its calls one by one would make no
+/// write, `check_room`), so a document fed in such parts gives the writes of the document fed
+/// whole.
+#[derive(Clone, Debug)]
+pub(crate) struct ObjectPieces {
+    buffer: OutBuffer,
+    /// XML: the file header and the root's start tag are still to come, put as one call at the
+    /// first feed (`xml_document`).
+    root: bool,
+    /// The ends of line fed.
+    lines: u64,
+}
+
+impl ObjectPieces {
+    /// The buffer of a whole document of the XML stream in its standard-XML mode (an outfmt 14
+    /// side file, a report of 16): the declaration and the root's start tag with its attributes,
+    /// at the start of the buffer, are one call, then the document as `xml_written_at` takes it.
+    pub(crate) fn xml_document() -> Self {
+        Self {
+            root: true,
+            ..Self::new(Stream::Xml)
+        }
+    }
+
+    /// The buffer of a document of the JSON stream.
+    pub(crate) fn json() -> Self {
+        Self::new(Stream::Json)
+    }
+
+    fn new(stream: Stream) -> Self {
+        Self {
+            buffer: OutBuffer::new(stream),
+            root: false,
+            lines: 0,
+        }
+    }
+
+    /// The XML document's next bytes `bytes` (see `xml_written_at`), with what the buffer had
+    /// written at each offset of `posts` (ascending, in `bytes`) pushed to `written`.
+    pub(crate) fn feed_xml(
+        &mut self,
+        mut bytes: &[u8],
+        posts: &[usize],
+        written: &mut Vec<u64>,
+        is_string: impl Fn(&[u8]) -> bool,
+    ) {
+        debug_assert_eq!(self.buffer.stream, Stream::Xml);
+        let mut skipped = 0;
+        if std::mem::take(&mut self.root) {
+            // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag`
+            // with its namespace attributes): well below the buffer's 4,096 bytes.
+            skipped = find(bytes, b"<BlastOutput2")
+                .and_then(|at| find_byte(&bytes[at..], b'>').map(|end| at + end + 1))
+                .unwrap_or(0);
+            self.buffer.skip(skipped);
+            self.lines += count_byte(&bytes[..skipped], b'\n') as u64;
+            bytes = &bytes[skipped..];
+        }
+        let first = posts.partition_point(|&at| at < skipped);
+        written.resize(written.len() + first, self.buffer.written());
+        let posts: Vec<usize> = posts[first..].iter().map(|&at| at - skipped).collect();
+        xml_calls(
+            &mut self.buffer,
+            &mut self.lines,
+            bytes,
+            &posts,
+            written,
+            is_string,
+            usize::MAX,
+        );
+    }
+
+    /// The JSON document's next bytes `bytes`: an end of line and its indentation, strings in
+    /// quotes (`json_string`), single bytes of markup, and a keyword value (a number, `true`,
+    /// `false`) as one `PutString`.
+    pub(crate) fn feed_json(&mut self, bytes: &[u8]) {
+        debug_assert_eq!(self.buffer.stream, Stream::Json);
+        let buffer = &mut self.buffer;
+        // Counted here and added at the end, as `xml_calls` counts.
+        let mut lines = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    lines += 1;
+                    buffer.skip(1);
+                    i += 1;
+                    let indent = leading_bytes(&bytes[i..], b' ');
+                    buffer.skip(indent);
+                    i += indent;
+                }
+                b'"' => i += buffer.json_string(&bytes[i..]),
+                b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' => {
+                    buffer.skip(1);
+                    i += 1;
+                }
+                _ => {
+                    let value =
+                        find_first(&bytes[i..], |b| matches!(b, b',' | b'\n' | b']' | b'}'))
+                            .unwrap_or(bytes.len() - i);
+                    buffer.put_string(value);
+                    i += value;
+                }
+            }
+        }
+        self.lines += lines;
+    }
+
+    /// The document's end (`EndOfWrite`): the buffer writes what it holds.
+    pub(crate) fn end(&mut self) {
+        self.buffer.end_of_write();
+    }
+
+    /// The writes of the buffer to its output so far, in order.
+    pub(crate) fn pieces(&self) -> &[BufferPiece] {
+        self.buffer.pieces()
+    }
+
+    /// The bytes of the document that the buffer has written to its output.
+    pub(crate) fn written(&self) -> u64 {
+        self.buffer.written()
+    }
+
+    /// The ends of line fed.
+    pub(crate) fn lines(&self) -> u64 {
+        self.lines
+    }
+
+    /// Takes the first `count` writes of the buffer (`pieces`), handed on: a document written in
+    /// parts keeps only the writes of the part being made.
+    pub(crate) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        self.buffer.take_pieces(count)
+    }
+
+    /// The writes of the buffer, all of them (`pieces`).
+    pub(crate) fn into_pieces(self) -> Vec<BufferPiece> {
+        self.buffer.pieces
+    }
+}
+
 /// The bytes of `document`, a document of NCBI's XML stream in its standard-XML mode without a
 /// file header (a `BlastOutput2` of outfmt 16), that NCBI's buffer had written to its output at
 /// each offset of `posts` (ascending): the stream's calls taken back from the document's bytes
@@ -1021,98 +1181,76 @@ pub(crate) fn xml_written_at(
     posts: &[usize],
     is_string: impl Fn(&[u8]) -> bool,
 ) -> Vec<u64> {
-    let mut buffer = OutBuffer::new(Stream::Xml);
+    let mut pieces = ObjectPieces::new(Stream::Xml);
     let mut written = Vec::with_capacity(posts.len());
     xml_calls(
-        &mut buffer,
+        &mut pieces.buffer,
+        &mut pieces.lines,
         document,
         posts,
         &mut written,
         is_string,
         posts.len(),
     );
-    written.resize(posts.len(), buffer.written());
+    written.resize(posts.len(), pieces.written());
     written
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its XML stream in its standard-XML mode
-/// (an outfmt 14 side file: the declaration and the root's start tag with its attributes, at the
-/// start of the buffer, then a document as `xml_written_at` takes it), each one insertion into
-/// the stream's output, the last `EndOfWrite`'s.
+/// (`ObjectPieces::xml_document`), each one insertion into the stream's output, the last
+/// `EndOfWrite`'s.
 pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> Vec<BufferPiece> {
-    let mut buffer = OutBuffer::new(Stream::Xml);
-    // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag` with its
-    // namespace attributes): well below the buffer's 4,096 bytes.
-    let root = find(document, b"<BlastOutput2")
-        .and_then(|at| find_byte(&document[at..], b'>').map(|end| at + end + 1))
-        .unwrap_or(0);
-    buffer.skip(root);
-    xml_calls(
-        &mut buffer,
-        &document[root..],
-        &[],
-        &mut Vec::new(),
-        is_string,
-        usize::MAX,
-    );
-    buffer.end_of_write();
-    buffer.pieces
+    let mut pieces = ObjectPieces::xml_document();
+    pieces.feed_xml(document, &[], &mut Vec::new(), is_string);
+    pieces.end();
+    pieces.into_pieces()
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its JSON stream (`CObjectOStreamJson`:
-/// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes: an end of line
-/// and its indentation, strings in quotes (`json_string`), single bytes of markup, and a keyword
-/// value (a number, `true`, `false`) as one `PutString`; the last write is `EndOfWrite`'s.
+/// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes
+/// (`ObjectPieces::feed_json`); the last write is `EndOfWrite`'s.
 pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
-    let mut buffer = OutBuffer::new(Stream::Json);
-    let mut i = 0;
-    while i < document.len() {
-        match document[i] {
-            b'\n' => {
-                buffer.skip(1);
-                i += 1;
-                let indent = document[i..].iter().take_while(|&&b| b == b' ').count();
-                buffer.skip(indent);
-                i += indent;
-            }
-            b'"' => i += buffer.json_string(&document[i..]),
-            b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' => {
-                buffer.skip(1);
-                i += 1;
-            }
-            _ => {
-                let value = find_first(&document[i..], |b| matches!(b, b',' | b'\n' | b']' | b'}'))
-                    .unwrap_or(document.len() - i);
-                buffer.put_string(value);
-                i += value;
-            }
-        }
-    }
-    buffer.end_of_write();
-    buffer.pieces
+    let mut pieces = ObjectPieces::json();
+    pieces.feed_json(document);
+    pieces.end();
+    pieces.into_pieces()
 }
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
-/// at each of `posts` in `written`, until `limit` of them are known.
+/// at each of `posts` in `written`, until `limit` of them are known. A part after the first
+/// starts at markup (the part before ended after an end tag, `ObjectPieces`), so each text's
+/// opening tag is in its part; `lines` counts its ends of line (every raw one is markup: the
+/// stream writes a string's as `&#xa;`). A call without a post is put without any
+/// (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a
+/// call checks `limit`.
 fn xml_calls(
     buffer: &mut OutBuffer,
+    lines: &mut u64,
     document: &[u8],
     posts: &[usize],
     written: &mut Vec<u64>,
     is_string: impl Fn(&[u8]) -> bool,
     limit: usize,
 ) {
+    if written.len() >= limit {
+        return;
+    }
     let mut next_post = 0;
+    // The offset of the next post, past the document once none is left.
+    let mut post_at = posts.first().copied().unwrap_or(usize::MAX);
+    let mut line_count = 0;
     let mut i = 0;
+    // The name of the last opening tag.
     let mut tag: &[u8] = &[];
-    while i < document.len() && written.len() < limit {
+    while i < document.len() {
         let start = i;
         // The tags (ends of line with their indentation, opening and closing tags).
         loop {
             match document.get(i) {
                 Some(b'\n') => {
+                    line_count += 1;
                     i += 1;
-                    i += document[i..].iter().take_while(|&&b| b == b' ').count();
+                    i += leading_bytes(&document[i..], b' ');
                 }
                 Some(b'<') => {
                     let end =
@@ -1133,17 +1271,27 @@ fn xml_calls(
         } else {
             Piece::Number
         };
-        let mut here = Vec::new();
-        while next_post < posts.len() && posts[next_post] < text_end.max(i + 1) {
-            here.push(posts[next_post] - start);
-            next_post += 1;
+        let call_end = text_end.max(i + 1);
+        if post_at < call_end {
+            let mut here = Vec::new();
+            while next_post < posts.len() && posts[next_post] < call_end {
+                here.push(posts[next_post] - start);
+                next_post += 1;
+            }
+            post_at = posts.get(next_post).copied().unwrap_or(usize::MAX);
+            buffer.put(piece, &document[start..text_end], &here, written);
+            if written.len() >= limit {
+                break;
+            }
+        } else {
+            buffer.put(piece, &document[start..text_end], &[], written);
         }
-        buffer.put(piece, &document[start..text_end], &here, written);
         i = text_end.max(i);
         if i == start {
             break;
         }
     }
+    *lines += line_count;
 }
 
 #[cfg(test)]

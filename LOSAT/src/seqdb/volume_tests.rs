@@ -1663,6 +1663,66 @@ fn an_entry_inside_a_long_sequence_is_read_at_its_stored_offset() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+/// D-LS-AMB's placement is chosen once per sequence (`x_decode_ambiguity_runs`). Of a sequence
+/// of 2^31 bases or fewer, the instance that reads every offset as NCBI's `Int4` gives the runs
+/// of the one that compares each offset with the length (and the chosen one gives them too), for
+/// the offsets 0, 2^31 - 1, 2^31, 2^32 - 1, one below the length and one at it, by both
+/// rebuilds, of the whole sequence and of a region that ends early, with the data whole and
+/// shorter than their count. A sequence longer than 2^31 bases still reads an offset of 2^31 or
+/// more below its length where it is stored, which the `Int4` instance would not.
+#[test]
+fn a_short_sequence_places_its_entries_as_a_long_one_would() {
+    use super::{x_decode_ambiguity_runs, x_decode_placed_ambiguity_runs as placed};
+    const P31: u32 = 1 << 31;
+    for length in [1, 7, 1000, u64::from(P31) - 1, u64::from(P31)] {
+        let (below, at) = ((length - 1) as u32, length as u32);
+        for offset in [0, P31 - 1, P31, u32::MAX, below, at] {
+            let entry = new_entry(3, 4, offset as i32);
+            // A count of 4 words where 2 are held: the read past the data.
+            for count in [2, 4] {
+                let words = [0x8000_0000 | count, entry[0], entry[1]];
+                let whole = length as usize;
+                for (rebuild, end) in [
+                    (RebuildDna::Na8, whole),
+                    (RebuildDna::Na8, whole.div_ceil(2)),
+                    (RebuildDna::Na4, whole),
+                ] {
+                    let int4 = placed::<false>(&words, rebuild, end, length);
+                    let case = format!("{offset} in {length}, count {count}, {rebuild:?} to {end}");
+                    assert_eq!(placed::<true>(&words, rebuild, end, length), int4, "{case}");
+                    assert_eq!(x_decode_ambiguity_runs(&words, rebuild, end, length), int4);
+                }
+            }
+        }
+    }
+    for (offset, length) in [
+        (P31, u64::from(P31) + 1),
+        (u32::MAX, 1 << 32),
+        (u32::MAX, (1 << 33) + 5),
+    ] {
+        let entry = new_entry(3, 1, offset as i32);
+        let words = [0x8000_0002, entry[0], entry[1]];
+        let end = length as usize;
+        let run = AmbiguityRun {
+            offset,
+            length: 1,
+            ncbi4na: 3,
+        };
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            assert_eq!(
+                x_decode_ambiguity_runs(&words, rebuild, end, length),
+                Ok((vec![run], None)),
+                "{offset} in {length}, {rebuild:?}"
+            );
+        }
+        assert_eq!(
+            placed::<false>(&words, RebuildDna::Na8, end, length),
+            Ok((Vec::new(), None))
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1833-1838
 /// The stored length that places a block's ambiguity entries (D-LS-AMB): its letters' one, 0
 /// for letters of no byte (NCBI's negative length: every offset is its `Int4`), and the checked

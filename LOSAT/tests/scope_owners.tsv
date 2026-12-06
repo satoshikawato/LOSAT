@@ -78,6 +78,7 @@ not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of ot
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
+typed	repeat	QueryScopes::repeat and QueryScopesFrom::repeat (the earlier record of a repeated query id); std's str::repeat and slice::repeat	feature/rg-kb7d
 not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
 not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
 not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-

@@ -1,5 +1,7 @@
 # Line and stage IDs
 
+New rows go into `LINE_IDS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none, and its counts cover its own rows.
+
 Code comments, tests, changelog entries and documents in this repository cite the maintainer's work
 lines and their stages by short IDs: "line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3".
 The working records of those lines (plans, state, decision logs) are kept outside the repository.
@@ -11,7 +13,7 @@ As of dev b2217b2b9 with line PS's PS12c (2026-11-23): 241 IDs cited in the tree
 
 - `python3 scripts/line_ids.py list --all` lists the IDs the tree cites, with the number of citing
   lines and the first one; `python3 scripts/line_ids.py check` names the IDs that `CHANGELOG.md`,
-  `changelog.d/` and `docs/` cite without a row here.
+  `changelog.d/` and `docs/` cite without a row here or in `LINE_IDS.d/`.
 - State: done (its work merged or the stage closed), in progress (work remains), stopped (abandoned,
   folded into other work or superseded; the meaning says which).
 - Families with a registry of their own are not repeated here: DW-n (decision log of

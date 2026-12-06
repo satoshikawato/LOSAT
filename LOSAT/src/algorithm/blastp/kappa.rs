@@ -341,7 +341,11 @@ pub(crate) fn evalue_adjust_contexts(
 
 #[derive(Clone)]
 struct CachedSubjectRangeData {
-    subject: BlastCompoSequenceData,
+    // SEG's masked intervals of the range (offsets in the range, end exclusive; a range's
+    // offsets are NCBI's `Int4`, so they fit in `u32`): the masked range is the range's letters
+    // with X over them. The intervals, not a copy of the masked letters, are kept, so an entry
+    // holds no byte per letter.
+    masked: std::sync::Arc<[(u32, u32)]>,
     subject_maybe_biased: bool,
     // `read_aa_composition(subject.data())`, read when the
     // entry was made.
@@ -352,8 +356,8 @@ struct CachedSubjectRangeData {
 //
 // Protein redo windows use the full subject range for each query. SEG masking
 // depends only on the subject range and SEG parameters after the near-identical
-// branch has decided masking is required, so Rust reuses that masked range for
-// later query-subject pairs while preserving the same returned sequence bytes.
+// branch has decided masking is required, so Rust reuses that SEG result (the masked
+// intervals) for later query-subject pairs while preserving the same returned sequence bytes.
 pub(crate) struct BlastpKappaSubjectRangeCache {
     masked_ranges: HashMap<(i32, i32, i32), CachedSubjectRangeData>,
     // Graduated 2026-10-22 (was `LOSAT_X_SEGSHARE`): when set, used instead of `masked_ranges`.
@@ -361,9 +365,9 @@ pub(crate) struct BlastpKappaSubjectRangeCache {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1629-1637
-// SEG of the subject range depends on the range and the SEG parameters only, so one masked copy
-// serves every query that reaches the same range. Placement of an identical result; no value is
-// computed differently.
+// SEG of the subject range depends on the range and the SEG parameters only, so one SEG result
+// (the masked intervals) serves every query that reaches the same range. Placement of an
+// identical result; no value is computed differently.
 /// Graduated 2026-10-22 (was `LOSAT_X_SEGSHARE`): one store of masked subject ranges for all
 /// queries of a search.
 ///
@@ -485,7 +489,7 @@ impl BlastpKappaSubjectRangeCache {
         &mut self,
         matching_seq: &BlastCompoMatchingSequence<'_>,
         subject_range: &BlastCompoSequenceRange,
-        subject: &BlastCompoSequenceData,
+        masked: std::sync::Arc<[(u32, u32)]>,
         subject_maybe_biased: bool,
         x_composition: Option<std::sync::Arc<XSubjectComposition>>,
     ) {
@@ -495,7 +499,7 @@ impl BlastpKappaSubjectRangeCache {
         if let Some(shared) = &self.x_shared {
             let key = (matching_seq.index, subject_range.begin, subject_range.end);
             let value = CachedSubjectRangeData {
-                subject: subject.clone(),
+                masked,
                 subject_maybe_biased,
                 x_composition,
             };
@@ -505,7 +509,7 @@ impl BlastpKappaSubjectRangeCache {
         self.masked_ranges.insert(
             (matching_seq.index, subject_range.begin, subject_range.end),
             CachedSubjectRangeData {
-                subject: subject.clone(),
+                masked,
                 subject_maybe_biased,
                 x_composition,
             },
@@ -885,8 +889,12 @@ fn build_subject_range_data_direct(
     let end = usize::try_from(subject_range.end)
         .expect("NCBI blast_kappa.c requires non-negative subject_range.end");
     let subject_len = end.saturating_sub(begin);
-    let mut buffer = vec![0u8; subject_len + 2];
-    buffer[1..1 + subject_len].copy_from_slice(&matching_seq.data[begin..end]);
+    // A zero sentinel, the range's letters, a zero sentinel: written once each (no zero fill that
+    // the letters then overwrite).
+    let mut buffer = Vec::with_capacity(subject_len + 2);
+    buffer.push(0u8);
+    buffer.extend_from_slice(&matching_seq.data[begin..end]);
+    buffer.push(0u8);
     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
     BlastCompoSequenceData {
         buffer,
@@ -894,6 +902,19 @@ fn build_subject_range_data_direct(
         length: i32::try_from(subject_len)
             .expect("NCBI blast_kappa.c subject range length must fit in Int4"),
     }
+}
+
+/// No NCBI counterpart: an offset in a subject range (NCBI's `Int4`) as the SEG store keeps it.
+fn range_offset(offset: usize) -> u32 {
+    u32::try_from(offset).expect("NCBI blast_kappa.c keeps subject range offsets in Int4")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1449-1450
+/// Writes X over the letters `start..end` of the range in `subject` (offsets in the range), as
+/// `s_DoSegSequenceData` does for a masked interval.
+fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) {
+    let offset = subject.data_offset;
+    subject.buffer[offset + start..offset + end].fill(ncbistdaa::X);
 }
 
 fn build_subject_range_data(
@@ -941,13 +962,17 @@ fn build_subject_range_data(
         if let Some(cache) = subject_range_cache.as_mut() {
             if let Some(cached) = cache.get(matching_seq, subject_range) {
                 record_blastp_kappa_range_event(&BLASTP_KAPPA_SUBJECT_SEG_CACHE_HITS);
-                record_blastp_kappa_range_counter(
-                    &BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED,
-                    cached.subject.length.max(0) as usize,
-                );
+                // The range's letters with X over the intervals that SEG masked in them: the bytes
+                // that SEG left when the entry was made.
+                let mut subject = subject_for_near_identical.take().unwrap_or_else(|| {
+                    build_subject_range_data_direct(matching_seq, subject_range)
+                });
+                for &(start, end) in cached.masked.iter() {
+                    x_mask_range(&mut subject, start as usize, end as usize);
+                }
                 return BlastRedoRangeResult {
                     query,
-                    subject: cached.subject,
+                    subject,
                     subject_maybe_biased: cached.subject_maybe_biased,
                     x_subject_composition: cached.x_composition,
                 };
@@ -971,9 +996,7 @@ fn build_subject_range_data(
                 &BLASTP_KAPPA_SUBJECT_SEG_MASKED_RESIDUES,
                 interval.end.saturating_sub(interval.start),
             );
-            for pos in interval.start..interval.end {
-                subject.buffer[subject.data_offset + pos] = ncbistdaa::X;
-            }
+            x_mask_range(&mut subject, interval.start, interval.end);
         }
         // The composition of the masked bytes, read once here
         // and kept with them.
@@ -985,7 +1008,10 @@ fn build_subject_range_data(
             cache.insert(
                 matching_seq,
                 subject_range,
-                &subject,
+                intervals
+                    .iter()
+                    .map(|iv| (range_offset(iv.start), range_offset(iv.end)))
+                    .collect(),
                 subject_maybe_biased,
                 x_composition.clone(),
             );

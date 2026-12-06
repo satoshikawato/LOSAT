@@ -30,7 +30,7 @@ fn record(title: &str, letters: usize) -> FastaRecord {
 /// error) or at the end of the queries.
 fn scan(batches: &[Vec<FastaRecord>], stops: bool, holds_back: bool) -> Result<QueryScan> {
     let options = super::super::stage_c_tests::options();
-    scan_queries(&options, holds_back, true, None, None, &mut |deliver| {
+    scan_queries(&options, holds_back, true, None, &mut |deliver| {
         for batch in batches {
             deliver(batch)?;
         }
@@ -75,7 +75,7 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
     // A run whose XML format fails for its matrix name writes no report and no title
     // (`xml_matrix_failure`, probe K4f of line RG): its batches are read, no title is checked.
     let options = super::super::stage_c_tests::options();
-    let found = scan_queries(&options, false, false, None, None, &mut |deliver| {
+    let found = scan_queries(&options, false, false, None, &mut |deliver| {
         deliver(&[bad(), plain()])?;
         deliver(&[bad()])
     })
@@ -87,7 +87,10 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
 // queries, and LOSAT's refusal of two queries with one id stops it at the batch of the second
 // (line WQA D10 round 4, 2026-11-20): the batch before is written, the refused batch's titles
 // are not checked, and the search's add of that batch gives the refusal. A batch that NCBI fails
-// at its set-up adds nothing (review M3, 2026-11-20).
+// at its set-up adds nothing (review M3, 2026-11-20). A record with every id of an earlier one
+// is a repeat that LOSAT follows (`RepeatQuery`, line RG-KB item 7d): its batch is not refused,
+// and its own title is not checked (its result shows the earlier record's); the refusal stays
+// for a record with a new id and an earlier one (`>gi|5|lcl|q1` after `>q1`).
 #[test]
 fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -108,30 +111,42 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         .unwrap()
         .into_iter()
         .map(|read| FastaRecord {
+            internal_id: "Query_1".to_string(),
             title: read.title,
-            source: read.source,
             sequence: letters.to_vec(),
-            ..record("x", 0)
+            lowercase_masks: Vec::new(),
+            source: read.source,
+            around: None,
+            skipped: None,
         })
         .collect()
     };
     let options = super::super::stage_c_tests::options();
-    let letters = record("x", 300).sequence;
+    let letters = record("x", 300).sequence.clone();
     let first = parsed(&["q1", "q2"], &letters);
-    // The second `q1`, with other letters (a record repeated as read is searched, line DBID U1d)
-    // and a title that the documents refuse.
-    let other: Vec<u8> = letters
-        .iter()
-        .map(|&letter| if letter == b'A' { b'C' } else { b'A' })
-        .collect();
-    let mut second = parsed(&["q1"], &other);
+    // The second `q1`, with a title that the documents refuse: a repeat, read on.
+    let mut repeat = parsed(&["q1"], &letters);
+    repeat[0].title = b", ,".to_vec();
+    let found = scan_queries(
+        &options,
+        false,
+        true,
+        Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+        &mut |deliver| {
+            deliver(&first)?;
+            deliver(&repeat)
+        },
+    )
+    .unwrap();
+    assert_eq!(found.stops_after, None);
+    // `lcl|q1` with a new id, with a title that the documents refuse.
+    let mut second = parsed(&["gi|5|lcl|q1"], &letters);
     second[0].title = b", ,".to_vec();
     let found = scan_queries(
         &options,
         false,
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-        None,
         &mut |deliver| {
             deliver(&first)?;
             deliver(&second)
@@ -163,7 +178,6 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         false,
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-        None,
         &mut |deliver| {
             deliver(&first)?;
             deliver(&empty)
@@ -251,16 +265,7 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
             #[cfg(unix)]
             let descriptor = std::os::fd::AsRawFd::as_raw_fd(&*file);
             let (scan, mut file) = prescan_queries(
-                file,
-                &path,
-                &settings,
-                &options,
-                false,
-                batch_size,
-                None,
-                false,
-                true,
-                &|_, _| None,
+                file, &path, &settings, &options, false, batch_size, None, false, true, None,
             )
             .unwrap();
             assert_eq!(scan.stops_after, None);
@@ -278,20 +283,19 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// `prescan_queries` skips per-record marks in normal `-db -outfmt 5` runs (no cross-batch
-// duplicate ids), retries once with marks when a cross-batch repeat occurs (answering exact
-// repeats and refusing differing records), and shares a copied `IdScope` on `-subject` without
-// mutating the search's original `IdScope`.
+// `prescan_queries` handles cross-batch exact and differing-letter full-id repeats in one pass
+// (rewinding to `start`), refuses partial-id matches at their batch, and copies `IdScope` on
+// `-subject` without mutating the search's original `IdScope`.
 #[test]
-fn prescan_queries_defers_marks_and_isolates_subject_id_scope() {
+fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
     use crate::blastinput::query_batch::{BatchCount, QueryScopeSpan, QueryScopes};
     use std::io::Seek;
     let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-blastx-prescan-marks-{}",
+        "losat-blastx-prescan-repeats-{}",
         crate::utils::test_dir::process_id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let seq_a = record("", 300).sequence;
+    let seq_a = record("", 300).sequence.clone();
     let seq_b: Vec<u8> = seq_a
         .iter()
         .map(|&b| if b == b'A' { b'C' } else { b'A' })
@@ -318,15 +322,6 @@ fn prescan_queries_defers_marks_and_isolates_subject_id_scope() {
             batch_count: BatchCount::of_search(true, false, true, "BLASTX"),
         }
     };
-    let make_scopes = |scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-                       defer: bool| {
-        Some(
-            QueryScopes::new(QueryScopeSpan::Run, "BLASTX")
-                .with_id_scope(scope)
-                .with_deferred_marks(defer),
-        )
-    };
-
     let run_prescan =
         |path: &std::path::Path, settings: &super::super::input_source::QueryStreamSettings| {
             let file =
@@ -341,49 +336,59 @@ fn prescan_queries_defers_marks_and_isolates_subject_id_scope() {
                 None,
                 false,
                 true,
-                &make_scopes,
+                Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
             )
             .unwrap()
         };
-    let check_ok = |scan: &QueryScan, queries: usize, expect_marks: bool| {
-        assert_eq!(scan.stops_after, None);
-        assert_eq!(scan.queries, queries);
-        assert_eq!(
-            scan.query_scopes.as_ref().unwrap().has_stored_marks(),
-            expect_marks
-        );
-    };
 
-    // 1. Distinct queries across batches (`-db -outfmt 5`): zero stored marks.
+    // 1. Distinct queries across batches (`-db -outfmt 5`).
     let distinct = write_fasta("distinct.fna", &[("q1 a", &seq_a), ("q2 b", &seq_b)]);
     let (scan, mut file) = run_prescan(&distinct, &make_settings(None));
-    check_ok(&scan, 2, false);
+    assert_eq!((scan.stops_after, scan.queries), (None, 2));
     assert_eq!(file.stream_position().unwrap(), 0);
 
-    // 2. Cross-batch exact repeat (`-db -outfmt 5`): retries with marks and accepts.
+    // 2. Cross-batch exact repeat (`-db -outfmt 5`): accepted in one pass and rewound.
     let repeat = write_fasta(
         "repeat.fna",
         &[("q1 a", &seq_a), ("q2 b", &seq_b), ("q1 a", &seq_a)],
     );
     let (scan, mut file) = run_prescan(&repeat, &make_settings(None));
-    check_ok(&scan, 3, true);
-    assert_eq!(file.stream_position().unwrap(), 0, "rewound after retry");
+    assert_eq!((scan.stops_after, scan.queries), (None, 3));
+    assert_eq!(file.stream_position().unwrap(), 0);
 
-    // 3. Cross-batch different record with same id (`-db -outfmt 5`): retries and refuses batch 1.
+    // 3. Cross-batch differing-letter full-id repeat (`-db -outfmt 5`): accepted; partial-id
+    // match (`gi|5|lcl|q1`) stops at batch 1.
     let diff = write_fasta("diff.fna", &[("q1 a", &seq_a), ("q1 a", &seq_b)]);
-    let (scan, _) = run_prescan(&diff, &make_settings(None));
+    let (scan, mut file) = run_prescan(&diff, &make_settings(None));
+    assert_eq!((scan.stops_after, scan.queries), (None, 2));
+    assert_eq!(file.stream_position().unwrap(), 0);
+    let partial = write_fasta(
+        "partial.fna",
+        &[("q1 a", &seq_a), ("gi|5|lcl|q1 a", &seq_b)],
+    );
+    let (scan, _) = run_prescan(&partial, &make_settings(None));
     assert_eq!(scan.stops_after, Some(1));
 
-    // 4. `-subject` with `IdScope`: prescan uses its own copy, stores no marks, accepts exact
-    // repeat, and leaves the original `IdScope` untouched for the main search stream.
+    // 4. `-subject` with `IdScope`: prescan uses its own copy and leaves the original `IdScope`
+    // untouched for the main search stream.
     let orig_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
     let settings = make_settings(Some(orig_scope.clone()));
     let (scan, file) = run_prescan(&repeat, &settings);
-    check_ok(&scan, 3, false);
-    // Original `IdScope` has seen 0 queries until the main stream runs.
-    assert!(!orig_scope.is_exact_query_repeat(2));
+    assert_eq!((scan.stops_after, scan.queries), (None, 3));
+    let other_subject = |scope: &crate::seqid::id_scope::IdScope| {
+        scope.add_record(
+            &[crate::seqid::model::ParsedSeqId::Local(
+                crate::seqid::model::ObjectId::Str(b"q1".to_vec()),
+            )],
+            None,
+            "subject",
+            "BLASTX",
+        )
+    };
+    // Original `IdScope` has seen no queries yet (subject q1 does not conflict until main stream).
+    assert!(other_subject(&orig_scope.copy()).is_ok());
     assert_eq!(search_reads(&settings, file, 100).len(), 3);
-    assert!(orig_scope.is_exact_query_repeat(2));
+    assert!(other_subject(&orig_scope.copy()).is_err());
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

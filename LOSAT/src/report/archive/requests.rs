@@ -60,7 +60,7 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
     }
 
     fn lowercase_runs(&self) -> Vec<(i32, i32)> {
-        crate::algorithm::common::masks::lowercase_runs(self.archive_letters())
+        self.archive_lowercase_runs()
     }
 
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {
@@ -199,15 +199,20 @@ impl<'a> RunRequests<'a> {
             .map(|record| record.bioseq(self.policy.query_protein))
             .collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:587-605
-        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when a range
-        // cut it to less than its record.
+        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when its length
+        // is not that of the request's first Bioseq (whose letters are the whole ones of the
+        // Bioseq that the scope holds for the query's id): a range cut it to less than its
+        // record, or the query repeats an earlier record's ids (`query_batch::RepeatQuery`: that
+        // record's Bioseq) and its interval has another length (NCBI BLAST+ 2.17.0, probe 4 of
+        // line RG-KB item 7d: `>q1` of 80 letters first in the second batch of a `-subject` search
+        // after `>q1` of 30 in the first, `RequiredEnd 79`).
         let required = queries
             .first()
-            .zip(first_placement)
-            .and_then(|(query, placement)| {
+            .zip(query_inputs.first())
+            .and_then(|(query, input)| {
+                let offset = first_placement.map_or(0, |placement| placement.offset);
                 let cut = query.searched_len();
-                (cut != placement.length)
-                    .then_some((placement.offset as i32, (placement.offset + cut) as i32 - 1))
+                (cut != input.letters.len()).then_some((offset as i32, (offset + cut) as i32 - 1))
             });
         let lcase_masks = self
             .policy

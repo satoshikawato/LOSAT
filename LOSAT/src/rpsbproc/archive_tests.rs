@@ -1173,10 +1173,9 @@ fn first_level_pointers_type_prefixes_and_nulls() {
 // `:Type` of another type than the declared one: NCBI's `ReadPointer` reads the value as that
 // class when its process has built the class, posts what it posts in it and stops at
 // "incompatible member type", and stops at "class not found" otherwise; rpsbproc 0.5.1 ends the
-// input at either (exit status 0). LOSAT gives the posts where the class is surely built (a
-// class that a pointer read before was given, the class of a value open around it), ends at a
-// class that the archive does not reach, and refuses a value that posts where the class may not
-// be built.
+// input at either (exit status 0). LOSAT keeps NCBI's registry of the classes built so far (the
+// classes of the values read, and of the members read or passed absent), and reads or stops as
+// NCBI does.
 #[test]
 fn pointers_to_a_value_of_another_type() {
     let text = String::from_utf8(ONE.to_vec()).unwrap();
@@ -1214,13 +1213,9 @@ fn pointers_to_a_value_of_another_type() {
     );
     // A name that the archive's types do not reach.
     silent(descr(":Nope local str \"a\x01b\""));
-    // A `Dbtag`, which no value read so far holds: refused when it posts.
-    let (archives, posts) = read_with_posts(descr(":Dbtag { db \"a\x01b\", tag id 1 }").as_bytes());
-    assert!(posts.is_empty(), "{posts:?}");
-    assert!(
-        matches!(&archives[..], [Err(error)] if error.kind == AsnTextErrorKind::Unsupported),
-        "{archives:?}"
-    );
+    // A `Dbtag`, which no value read so far holds: NCBI's registry has its class once the
+    // `Bioseq-set` that holds the query passed its absent OPTIONAL `coll`.
+    posted(descr(":Dbtag { db \"a\x01b\", tag id 1 }"), "descr.E.db");
     silent(descr(":Dbtag { db \"ab\", tag id 1 }"));
 
     // `PDB-seq-id.rel`, a `Date`.

@@ -199,6 +199,7 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:952-983
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:248-253
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:297-366
+// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:184-195
 // `Get1LetterSeqData` converts the residues, then asks for `inst.length` whether it is set or
 // not: `GetLength` of an unset member throws `CUnassignedMember`, which ends rpsbproc as NCBI's
 // does (exit 3, after the `SESSION` line). The residues serve the site output (PS16b; a
@@ -207,8 +208,11 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
 // match (where NCBI prints a host-dependent stack trace). For a query with a local id, the first
 // problem in its `CFastaReader` objects (`Query::defline_error`) ends it: a `DefLine` that is not a
 // string throws NCBI's `CInvalidChoiceSelection`, a `NULL` `User-field` is refused.
-// `GetTaxId` (biodata_core.cpp:977) reads the `org` and `source` descriptors but never throws,
-// and the taxid is not printed, so those descriptors are only read past.
+// `GetTaxId` (biodata_core.cpp:977, `CBioseq::GetTaxId`) reads the descriptors up to the first
+// `source` whose `org` gives a non-zero taxid and never throws otherwise; the taxid is not
+// printed. A `NULL` `Seqdesc` is reached (and refused) when the query has a local id
+// (`ObtainUserDeflineFromBioseq` reads every descriptor), or when it comes before the first
+// `title` (`GetDescrTitleFromBioseq`) or before that `source`; one after both is never read.
 // The title and the residues, where there are any, are taken out of `query`, which nothing reads
 // again (NCBI copies them from its Bioseq, which it keeps): a long title or sequence is not held
 // twice.
@@ -232,7 +236,15 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
     let Some(length) = query.length else {
         return Err(unassigned_member("NCBI-Sequence", "Seq-inst", "length"));
     };
-    if let Some(what) = query.null_element {
+    let local = query
+        .ids
+        .iter()
+        .any(|id| matches!(id, ParsedSeqId::Local(_)));
+    let descr_null_reached = query.descr_null.is_some_and(|early| local || early);
+    let null_element = query
+        .null_element
+        .or(descr_null_reached.then_some("a NULL Seqdesc in Bioseq.descr"));
+    if let Some(what) = null_element {
         return Err(ProcessError::Unsupported(format!(
             "a query Bioseq that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
         )));
@@ -241,10 +253,6 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
     // `ObtainUserDeflineFromBioseq` runs for a query with a local id only: a non-string `DefLine`
     // throws `CInvalidChoiceSelection::eFail` (`CUser_field::C_Data::GetStr()`), and a `NULL`
     // `User-field` is refused cleanly where NCBI prints a NULL pointer stack trace.
-    let local = query
-        .ids
-        .iter()
-        .any(|id| matches!(id, ParsedSeqId::Local(_)));
     if local {
         match query.defline_error {
             None => {}

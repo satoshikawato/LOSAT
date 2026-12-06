@@ -388,7 +388,12 @@ fn the_mask_reader_and_the_text_reader_build_the_same_seq_id() {
         let mut reader = TextReader::new(SliceSource::new(&data), "Seq-id", "test reader");
         let mut posts: Vec<crate::report::serial::asn_types::read::Post> = Vec::new();
         let from_text = reader
-            .seq_id(&Frame::ROOT, &mut posts, &mut None)
+            .seq_id(
+                &Frame::ROOT,
+                &mut posts,
+                &mut crate::report::serial::asn_types::read::Built::default(),
+                &mut None,
+            )
             .unwrap_or_else(|error| panic!("{shown}: {error}"));
         assert!(posts.is_empty(), "{shown}: {posts:?}");
         assert_eq!(from_mask, from_text, "{shown}");

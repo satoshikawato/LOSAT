@@ -29,6 +29,22 @@ pub enum ListCut {
     BeforePssm,
 }
 
+/// Where the archive (outfmt 11) joins the search of a format before it that cuts a copy of the
+/// lists after the round's PSSM (`BlastpApp::search_cuts`, LOSAT_X_PSIARCH): made of the run's
+/// options by `BlastpArgs::archive_join`, the one owner of the options under which that search
+/// writes the bytes of the archive's own search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveJoin {
+    /// Nowhere: the archive keeps a search of its own.
+    Never,
+    /// After a first format above 4 only (`-num_descriptions`, `-line_length`, `-sorthits` or
+    /// `-sorthsps` given: the formatting handler's warnings of formats 0 to 4 are not the
+    /// archive's).
+    AfterTabular,
+    /// After any format that cuts after the PSSM.
+    AfterAny,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:877-886
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:44-56
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:418-421
@@ -128,33 +144,39 @@ impl BlastpApp {
     /// searches' formats) is searched with others: formats of one value share one search
     /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
     /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
-    /// joins the formats that cut a copy of the lists after the round's PSSM when one of them
-    /// comes before it (LOSAT_X_PSIARCH, `search_cuts_with`): such a search keeps the lists
-    /// before the cut for the archive (`report_prep::report_values`).
-    pub fn search_cuts(self, numbers: &[i32]) -> Vec<ListCut> {
-        self.search_cuts_with(numbers, crate::utils::xswitch::on("LOSAT_X_PSIARCH"))
-    }
-
-    /// `search_cuts` with LOSAT_X_PSIARCH's state `joins` (`=0`: each format's `list_cut`, a
-    /// search of its own for the archive beside psiblast's other formats). The archive joins
-    /// where the search's other decisions stay those of the formats' own runs: after a format
-    /// that cuts after the PSSM (a search's first format decides its reads of the subjects and
-    /// its warnings, so an archive that comes first keeps its own search), and not where the
-    /// organism report (outfmt 18) is asked, whose search keeps the lists as the archive's does
-    /// (the two stay one search, which keeps no copy).
-    pub fn search_cuts_with(self, numbers: &[i32], joins: bool) -> Vec<ListCut> {
-        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
-        let joins = joins && !numbers.contains(&TAX_FORMAT);
-        let mut after_pssm_before = false;
+    /// joins the formats that cut a copy of the lists after the round's PSSM where `join` allows
+    /// it (`BlastpArgs::archive_join`, LOSAT_X_PSIARCH) and one of them comes before it: such a
+    /// search keeps the lists before the cut for the archive (`report_prep::report_values`). The
+    /// first of them is the search's first format, which decides its reads of the subjects and
+    /// its warnings, so an archive that comes first keeps its own search; and the archive does not
+    /// join where the organism report (outfmt 18) is asked, whose search keeps the lists as the
+    /// archive's does (the two stay one search, which keeps no copy). `ArchiveJoin::Never` gives
+    /// each format's `list_cut`.
+    pub fn search_cuts(self, numbers: &[i32], join: ArchiveJoin) -> Vec<ListCut> {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, FLAT_QUERY_ANCHORED_NO_IDENTITIES, TAX_FORMAT,
+        };
+        let join = match numbers.contains(&TAX_FORMAT) {
+            true => ArchiveJoin::Never,
+            false => join,
+        };
+        let mut first_after_pssm: Option<i32> = None;
         numbers
             .iter()
             .map(|&number| {
                 let cut = self.list_cut(number);
-                after_pssm_before |= cut == ListCut::AfterPssm;
-                match cut {
-                    ListCut::Uncut if joins && after_pssm_before && number == ARCHIVE_FORMAT => {
-                        ListCut::AfterPssm
+                if cut == ListCut::AfterPssm {
+                    first_after_pssm.get_or_insert(number);
+                }
+                let joins = match (join, first_after_pssm) {
+                    (ArchiveJoin::AfterAny, Some(_)) => true,
+                    (ArchiveJoin::AfterTabular, Some(first)) => {
+                        first > FLAT_QUERY_ANCHORED_NO_IDENTITIES
                     }
+                    _ => false,
+                };
+                match cut {
+                    ListCut::Uncut if joins && number == ARCHIVE_FORMAT => ListCut::AfterPssm,
                     cut => cut,
                 }
             })

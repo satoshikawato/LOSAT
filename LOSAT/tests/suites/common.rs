@@ -39,6 +39,8 @@ mod blastx_library_db_hold;
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
 mod cli_smoke;
+#[path = "../closed_pipe.rs"]
+mod closed_pipe;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]
@@ -55,6 +57,8 @@ mod db_stop_held_batches;
 mod db_taxdb_unreadable;
 #[path = "../db_taxid_root.rs"]
 mod db_taxid_root;
+#[path = "../db_tool_own_output_failures.rs"]
+mod db_tool_own_output_failures;
 #[path = "../db_unreadable_files.rs"]
 mod db_unreadable_files;
 #[path = "../default_bundle.rs"]

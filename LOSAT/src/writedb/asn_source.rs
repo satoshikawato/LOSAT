@@ -842,7 +842,8 @@ pub(crate) fn null_pointer(muted: bool) -> WriteDbError {
 /// whose posts go to `warn` at this place and whose last may leave the main thread's diagnostic
 /// stream failed for the rest of the run (`set_main_diag_failbit`). Its exception ends the run as
 /// NCBI's does, the volumes written so far kept (`WriteDbError::Exception`, `WriteDbError::Std`,
-/// `WriteDbError::Native`, the failed write's silent end among them); what LOSAT refuses is
+/// `WriteDbError::Native`, the failed write's end among them, exit status 6 where NCBI's is 0);
+/// what LOSAT refuses is
 /// `WriteDbError::Unsupported`, which leaves no volume (`makeblastdb::is_losat_error`).
 ///
 /// The posts up to phase I are written here; those of phase I and its end wait in the `PhaseI`

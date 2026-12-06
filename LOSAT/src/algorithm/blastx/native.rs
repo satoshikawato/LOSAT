@@ -21,6 +21,7 @@ use super::{
 };
 use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
@@ -38,6 +39,9 @@ pub use crate::cli::{exit_on_native_error, NativeError};
 // a query batch): a child module, so that it calls the private functions of this file.
 mod run_parts;
 use run_parts::{read_subjects, ArchiveBatch, RunSetup, SubjectRead};
+// The delivery of the reader batches to the loop (`BatchTake::deliver_views`): a child module, for
+// the parts of `BatchTake` it shares with the loop's take.
+mod batch_views;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
 pub(crate) fn engine(message: impl fmt::Display) -> anyhow::Error {
@@ -83,7 +87,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         error
     } else if error.downcast_ref::<NativeError>().is_some_and(|e| {
         (e.exit == 1 && e.message.starts_with(b"Command line argument error"))
-            || (e.exit == 6 && e.message == b"BLAST failed to write output\n")
+            || (e.exit == 6 && e.message.ends_with(b"BLAST failed to write output\n"))
             || (e.exit == 3 && e.message.starts_with(ENGINE_ERROR.as_bytes()))
             || (e.exit == 2 && e.message.starts_with(DATABASE_ERROR.as_bytes()))
             || e.exit == 255
@@ -93,7 +97,8 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:199-202
         // An outfmt 13 or 14 side file NCBI cannot open (`CArgException`, exit status 1), a
         // write to one that fails (`framing::side_file_write_error`; on the command line NCBI's
-        // write fault, which `CATCH_ALL` swallows: exit status 0, `ostream::write_side_file`),
+        // write fault, which NCBI's `CATCH_ALL` swallows with exit status 0, ends LOSAT's run as
+        // a failed write after its post, `ostream::write_side_file`),
         // NCBI's engine error made
         // already (`blast_xml::matrix::unsupported_score_matrix`), or any exception of NCBI's
         // that a report raises and that ends the program through `CATCH_ALL`'s `CException`
@@ -133,6 +138,32 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3468-3468
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3479-3479
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:198-200
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-735
+// NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
+/// Opens `-subject` (or an imported strategy's subject Bioseqs) for `run_inner`, forwarding open
+/// errors through `early_archive_error`.
+fn open_subject_input(
+    args: &BlastxArgs,
+    program: super::args::ProgramName,
+    early_archive_error: &impl Fn(anyhow::Error) -> anyhow::Error,
+) -> Result<Option<crate::blastinput::input_files::InputFile>> {
+    let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
+    match (&args.db, args.subject.as_deref()) {
+        (Some(_), _) => Ok(None),
+        (None, _) if imported.is_some() => Ok(Some(
+            crate::report::archive::read::import::ImportRun::input_of(
+                "subject",
+                imported.expect("imported subjects"),
+            )?,
+        )),
+        (None, Some(path)) => Ok(Some(
+            crate::blastinput::input_files::open_input(path, "subject", program.refusal)
+                .map_err(early_archive_error)?,
+        )),
+        (None, None) => Err(crate::blastinput::app::missing_subject_error()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:213-217
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:260-297
@@ -180,22 +211,7 @@ fn run_inner(
     };
     // `-subject -` is `cin` (ncbiargs.cpp:717-721, cited at `input_files::open_input`), the
     // stream that `-query -` names too: one owner opens both (`open_input`).
-    // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
-    let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
-    let subject_file = match (&args.db, subject_path) {
-        (Some(_), _) => None,
-        (None, _) if imported.is_some() => {
-            Some(crate::report::archive::read::import::ImportRun::input_of(
-                "subject",
-                imported.expect("imported subjects"),
-            )?)
-        }
-        (None, Some(path)) => Some(
-            crate::blastinput::input_files::open_input(path, "subject", program.refusal)
-                .map_err(early_archive_error)?,
-        ),
-        (None, None) => return Err(crate::blastinput::app::missing_subject_error()),
-    };
+    let subject_file = open_subject_input(args, program, &early_archive_error)?;
     // With 2+ threads batches are searched on other threads while this function runs. A diagnostic
     // or a panic message written there must not wait for a lock this thread keeps for the whole
     // run, so the handle is used unlocked: the same bytes, the lock taken for each write.
@@ -517,8 +533,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
-    let query_scopes_of = |scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-                           defer_marks: bool| {
+    let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
             database.is_none(),
@@ -532,8 +547,6 @@ fn run_inner(
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))
-                .with_id_scope(scope)
-                .with_deferred_marks(defer_marks)
         })
     };
     let mut read_ahead_scopes = None;
@@ -592,10 +605,7 @@ fn run_inner(
             query_range.as_ref(),
             holds_back,
             xml_matrix.is_none(),
-            &|scope, defer_marks| {
-                query_scopes_of(scope, defer_marks)
-                    .map(|scopes| scopes.with_xml_matrix_failure(xml_matrix))
-            },
+            query_scopes_of().map(|scopes| scopes.with_xml_matrix_failure(xml_matrix)),
         )?;
         query_file = file;
         stops_after = scan.stops_after;
@@ -645,6 +655,11 @@ fn run_inner(
         && database
             .as_ref()
             .is_some_and(|database| database.prefetch_can_stop());
+    // A record that `-query_loc` skips is still the Bioseq that NCBI's scope finds for a later
+    // record with its ids (read past its end: line RG-KB item 7d, review 2 B2-F1); where the query
+    // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
+    query_stream.hold_skipped =
+        query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`): NCBI reads the subjects first.
     if args.db.is_none() {
@@ -834,12 +849,7 @@ fn run_inner(
         }
         error
     };
-    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| {
-        query_scopes_of(
-            database.is_none().then(|| id_scope.clone()).flatten(),
-            false,
-        )
-    }));
+    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
     // batch.
     let archive_requests = archive.as_ref().map(|_| {
@@ -855,7 +865,15 @@ fn run_inner(
     // (a query without letters in a batch without a valid context, `Warning: Sequence contains no
     // data`; the sequence file of `-db`) has one, and the file is apart from the reports. An empty
     // batch has none: its `Empty CBlastQueryVector` comes before it. Each unit of a batch the
-    // search split takes it once (`StrategyExport::takes`).
+    // search split takes it once (`StrategyExport::takes`). The earlier records that a query read
+    // past them reads: `batch_views::run_earlier_records`.
+    let earlier = batch_views::run_earlier_records(
+        args,
+        &query_settings,
+        (batch_size, query_stream.around),
+        archive.is_some() || strategy.is_some(),
+        query_scopes.borrow().as_ref(),
+    );
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),
@@ -865,7 +883,8 @@ fn run_inner(
         &search_error,
         database.is_none().then_some(&subjects[..]),
     )
-    .with_held(held.as_ref());
+    .with_held(held.as_ref())
+    .with_earlier_records(earlier, query_stream.around);
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let asks = ReportedAsks::of(&options);
@@ -1054,6 +1073,7 @@ fn run_inner(
     // (after the prolog) and after each batch is delivered (searched and reported, or queued with
     // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
     // reads no more (`input_source::read_source_batches`).
+    // Each batch as the loop searches and reports it (`BatchTake::deliver_views`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
@@ -1061,7 +1081,7 @@ fn run_inner(
             args.lcase_masking,
             batch_size,
             query_range.as_ref(),
-            deliver,
+            &mut |queries| batch_take.deliver_views(queries, deliver),
             warn,
             &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
@@ -2089,11 +2109,15 @@ pub(crate) type BatchRender<'r> = dyn FnMut(
 // `take`: the batch's query factory, then its request, before its search)
 /// The add of the reader batch `queries` (its first query `queries_before` of the run) to the
 /// scopes of the queries (`query_scopes`), where the loop takes the batch: once per batch
-/// (`taken`: the batch taken last, whose units the loop takes one by one), after the batch's reader
-/// messages and the reports of the batches before, before the batch's request and search. LOSAT's
+/// (`taken`: the batch added last; the loop takes a batch's units one by one, and the reader's
+/// delivery adds each batch before the loop takes it, `BatchTake::deliver_views`, RPSTBLASTN's
+/// window after the batches read behind it), after the batch's reader messages and the reports of
+/// the batches before, before the batch's request and search. LOSAT's
 /// refusal of two queries of one scope with one id stops the run there, in the one form of every
 /// program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
-/// `-export_search_strategy` (`export`) no request of the batch is written; else NCBI's error of
+/// `-export_search_strategy` (`export`) the refusal, before the batch's request, but for a batch
+/// whose repeats LOSAT views (`ScopeRefusal::repeats`: NCBI's set-up of it fails, `SetUpStop`,
+/// which the delivery raises after the batch's request); else NCBI's error of
 /// the set-up of the batch's records that NCBI's set-up reads with their own letters
 /// (`reader_batch::set_up_error`, as `search_error` makes the search's), else the batch's search
 /// where that set-up passes and the run's XML failure for its matrix name takes the refusal
@@ -2106,51 +2130,109 @@ pub(super) fn add_batch_scope(
     query_scopes: &std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
     taken: &std::cell::Cell<Option<usize>>,
     queries: &[FastaRecord],
-    prior: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
     queries_before: usize,
     export: bool,
     options: &super::args::ResolvedOptions,
     subjects: Subjects<'_>,
     search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
-) -> Result<()> {
-    if taken.replace(Some(queries_before)) == Some(queries_before) {
-        return Ok(());
+) -> Result<Option<SetUpStop>> {
+    use crate::blastinput::query_batch::ScopeRefusal;
+    if taken.get().is_some_and(|added| added >= queries_before) {
+        return Ok(None);
     }
+    taken.set(Some(queries_before));
     let mut borrowed = query_scopes.borrow_mut();
     let Some(scopes) = borrowed.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
     // Every record read, those that the range skipped among them (`input::scope_records`).
     let ordered = super::input::scope_records(queries);
-    let scopes = scopes.add_batch_records(
-        ordered.iter().map(|&(record, _)| record),
-        prior,
+    let added = scopes.add_batch_records(
+        ordered
+            .iter()
+            .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
     );
     drop(borrowed);
-    scopes.or_else(|refusal| {
-        use crate::blastinput::query_batch::BatchSetUp;
-        crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {
-            if options.rpstblastn.is_some() {
-                return BatchSetUp::Unknown;
-            }
-            let records: Vec<FastaRecord> = ordered
-                .iter()
-                .zip(first)
-                .filter_map(|(&(_, place), &first)| place.filter(|_| first))
-                .map(|place| queries[place].clone())
-                .collect();
-            match super::reader_batch::set_up_error(
-                &records,
-                queries.len(),
-                queries.first().map_or(0, |record| record.sequence.len()),
-                options,
-                subjects,
-            ) {
-                BatchSetUp::Fails(error) => BatchSetUp::Fails(search_error(error)),
-                other => other,
-            }
-        })
+    let Err(refusal) = added else {
+        return Ok(None);
+    };
+    // BLASTX's and RPSTBLASTN's searches follow every repeat of a batch that NCBI sets up
+    // (`query_batch::QueryScopes::add_batch_records`), so a refusal with repeats is one whose
+    // set-up NCBI fails after the batch's request (and after RPSTBLASTN's batch DB open, whose
+    // alias id-list posts come before setup failure with or without `-export_search_strategy`),
+    // whose error `refused_batch_error` gives also with `export` (`ScopeRefusal::viewed_failure`).
+    let viewed = ScopeRefusal::of(&refusal)
+        .and_then(ScopeRefusal::repeats)
+        .filter(|_| export || options.rpstblastn.is_some())
+        .map(<[_]>::to_vec);
+    let error = match refused_batch_set_up(
+        refusal,
+        export,
+        &ordered,
+        queries,
+        options,
+        subjects,
+        search_error,
+    ) {
+        Ok(()) => return Ok(None),
+        Err(error) => error,
+    };
+    match viewed {
+        Some(repeats) if ScopeRefusal::of(&error).is_none() => {
+            Ok(Some(SetUpStop { error, repeats }))
+        }
+        _ => Err(error),
+    }
+}
+
+/// NCBI's error of a batch whose set-up fails with `-export_search_strategy`, where LOSAT views
+/// the batch's repeats (`query_batch::ScopeRefusal::repeats`): NCBI writes the batch's request,
+/// which holds them as its scope finds them, before the set-up fails. The delivery of the batch
+/// (`BatchTake::deliver_views`) gives the loop their views, whose take writes the request and
+/// then raises `error` (`batch_views::Delivered::setup_error`).
+pub(super) struct SetUpStop {
+    pub(super) error: anyhow::Error,
+    pub(super) repeats: Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+}
+
+/// `query_batch::refused_batch_error` of the refusal of the batch `queries` (read as `ordered`,
+/// `add_batch_scope`), with the program's set-up of the records that NCBI's set-up reads with their
+/// own letters.
+fn refused_batch_set_up(
+    refusal: anyhow::Error,
+    export: bool,
+    ordered: &[(
+        Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+        usize,
+        super::input::ScopePlace<'_>,
+    )],
+    queries: &[FastaRecord],
+    options: &super::args::ResolvedOptions,
+    subjects: Subjects<'_>,
+    search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
+) -> Result<()> {
+    use crate::blastinput::query_batch::BatchSetUp;
+    crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {
+        if options.rpstblastn.is_some() {
+            return BatchSetUp::Unknown;
+        }
+        let records: Vec<FastaRecord> = ordered
+            .iter()
+            .zip(first)
+            .filter_map(|(&(_, _, place), &first)| place.kept().filter(|_| first))
+            .map(|place| queries[place].clone())
+            .collect();
+        match super::reader_batch::set_up_error(
+            &records,
+            queries.len(),
+            queries.first().map_or(0, |record| record.sequence.len()),
+            options,
+            subjects,
+        ) {
+            BatchSetUp::Fails(error) => BatchSetUp::Fails(search_error(error)),
+            other => other,
+        }
     })
 }
 
@@ -2172,7 +2254,8 @@ pub(super) struct BatchTake<'a> {
     options: &'a super::args::ResolvedOptions,
     subjects: Subjects<'a>,
     search_error: &'a dyn Fn(anyhow::Error) -> anyhow::Error,
-    prior_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
+    /// The batches delivered to the loop (`deliver_views`).
+    delivered: batch_views::Delivered<'a>,
 }
 
 impl<'a> BatchTake<'a> {
@@ -2197,8 +2280,23 @@ impl<'a> BatchTake<'a> {
             options,
             subjects,
             search_error,
-            prior_queries: None,
+            delivered: Default::default(),
         }
+    }
+
+    /// The earlier input records that a repeat reads where the batch being delivered does not
+    /// hold them (`deliver_views`): read again where the input can be read again, else kept as
+    /// the batches are delivered (`earlier`, `batch_views::Delivered::earlier`), and the letters
+    /// on each side of a `-query_loc` interval that the reader keeps (`around`,
+    /// `input_source::QueryStream::around`).
+    pub(super) fn with_earlier_records(
+        mut self,
+        earlier: EarlierRecords<'a, super::held_record::HeldRecord>,
+        around: usize,
+    ) -> Self {
+        self.delivered.earlier = Some(earlier);
+        self.delivered.around = around;
+        self
     }
 
     // No NCBI counterpart: attaches LOSAT's `HeldOutput` so strategy request releases interleave
@@ -2210,16 +2308,6 @@ impl<'a> BatchTake<'a> {
         self
     }
 
-    /// Attaches in-memory input records (`local::report_batches`) so `QueryScopes` can compare
-    /// cross-batch repeats directly without allocating per-record marks.
-    pub(super) fn with_prior_queries(
-        mut self,
-        prior: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
-    ) -> Self {
-        self.prior_queries = prior;
-        self
-    }
-
     /// Takes the reader batch `queries`, after the `queries_before` queries of the batches
     /// before it.
     pub(super) fn take(
@@ -2228,17 +2316,45 @@ impl<'a> BatchTake<'a> {
         queries: &[FastaRecord],
         queries_before: usize,
     ) -> Result<()> {
-        add_batch_scope(
+        let stop = add_batch_scope(
             self.query_scopes,
             &self.scope_taken,
             queries,
-            self.prior_queries,
             queries_before,
             self.strategy.is_some(),
             self.options,
             self.subjects,
             self.search_error,
         )?;
+        self.write_request(diagnostics, queries, queries_before)?;
+        if let Some(stop) = stop {
+            return Err(stop.error);
+        }
+        // NCBI's set-up error of the batch that its delivery found (`Delivered::setup_error`),
+        // after the batch's request, as NCBI writes the request before the search.
+        if self.delivered.has_setup_error.get() {
+            let mut errors = self.delivered.setup_error.borrow_mut();
+            let error = errors.remove(&queries_before);
+            if errors.is_empty() {
+                self.delivered.has_setup_error.set(false);
+            }
+            if let Some(error) = error {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// With `-export_search_strategy`, the request of the batch `queries` (after `queries_before`
+    /// queries) and NCBI's posts of the bytes that its stream replaced in it (`take`); then what
+    /// NCBI writes before the batch's search (`ostream::before_wait`), with or without the file,
+    /// and rpstblastn's lines of its batch's RPS search start.
+    fn write_request(
+        &self,
+        diagnostics: &mut dyn Write,
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
         // rpstblastn's search asks no OIDs: the batch's RPS search opens the database again, its
         // lines follow the batch's request, after the wait, where that open builds the list
         // (`common::database::RpsBatchPosts::start`; the others after the batch's search,
@@ -2464,7 +2580,7 @@ pub(super) fn run_query_batches(
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
                     // threads, at one place a thread.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
-                        Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
+                        Some(k) => super::search::x_bx_mem::flow_bounds(k),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
                     };
                     let x_ahead =
@@ -2485,7 +2601,7 @@ pub(super) fn run_query_batches(
                     &|queries: &[super::input::FastaRecord],
                       layout: Option<&std::sync::Arc<ReaderBatchShape>>| match layout {
                         Some(layout) => prepare_unit(queries, layout, options, search_subjects),
-                        None => prepare_lone_unit(queries, options, false),
+                        None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
                         let queries = unit.queries();
@@ -2836,8 +2952,8 @@ pub fn run(
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:307-310
                     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:232-235
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ = crate::report::archive::write_error_archive(handle, &lines, writer);
                 }
             }
@@ -3358,8 +3474,10 @@ fn x_flow(
                 }
                 // The receiver is gone only when the run already ended at an error.
                 let _ = sender.send((index, searched));
+                crate::utils::threading::x_flow_wake();
                 self.release(scope, &sender);
             });
+            crate::utils::threading::x_flow_wake();
         }
     }
     debug_assert!(rayon::current_thread_index().is_some());
@@ -3449,23 +3567,27 @@ fn x_flow(
                     }
                 }
                 let x_t = super::x_timing::lap();
+                let seen = crate::utils::threading::x_flow_seq();
                 if let Some(rayon::Yield::Executed) = rayon::yield_now() {
                     let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
                     super::x_timing::run_add(XRun::FlowJobs, 1);
                     super::x_timing::run_add(XRun::Search, x_ns);
                 } else {
                     // No task is pending now: the unwritten batches are searched on other
-                    // threads (each sends its result once). Wait for a result, but look for
-                    // pending work again soon: a batch searched alone hands out parts of its
-                    // search as it goes.
-                    match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
-                        Ok((index, searched)) => {
-                            state.borrow_mut().searched.insert(index, searched);
+                    // threads (each sends its result once). Wait on the flow wakeup signal so
+                    // newly spawned build/scan/prepare work or a finished batch wakes this
+                    // worker immediately instead of polling on a 1 ms timer.
+                    let mut got = None;
+                    crate::utils::threading::x_flow_wait(seen, || {
+                        if let Ok(item) = receiver.try_recv() {
+                            got = Some(item);
+                            true
+                        } else {
+                            false
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            unreachable!("the reading thread keeps a sender")
-                        }
+                    });
+                    if let Some((index, searched)) = got {
+                        state.borrow_mut().searched.insert(index, searched);
                     }
                     let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
                     super::x_timing::run_add(XRun::Search, x_ns);
@@ -3494,6 +3616,7 @@ fn x_flow(
                             }
                         });
                     }
+                    crate::utils::threading::x_flow_wake();
                 }
                 for unit in units {
                     {

@@ -1082,7 +1082,10 @@ the volumes of an alias by their base names; there `gnl|BL_ORD_ID|6` of `pord_v5
 `ids/nord_q<k>.fna` and `.faa`, and `ids/nord_qall.fna` with the three in reverse order). NCBI looks n up
 plus the first ordinal id of the volume, so its own number finds the sequence, which LOSAT reads as one without
 parsed Seq-ids; another n finds no sequence or another one, which LOSAT refuses in the formats that read the
-Bioseq. No record names `gnl|BL_ORD_ID|0`: makeblastdb stores it with a string tag.
+Bioseq, but another one whose header holds only its own ordinal id (the second of `pord_x` for `gnl|BL_ORD_ID|6`
+through `pord_vx`): NCBI's data loader keeps it and its formatters write its names and letters, the holder that
+LOSAT writes too (line RG-KB item 12i-b, rows `db.id.blastp.ord.alias.6` and `db.kb12i.blastp.pordt.*`). No record
+names `gnl|BL_ORD_ID|0`: makeblastdb stores it with a string tag.
 
 Aliases that restrict a database with parsed Seq-ids by `FIRST_OID` and `LAST_OID` (line DBID ordnum; rows
 `db.id.on.*`): `make_ids.py` writes `ids/pfound_r.pal` (OIDs 1 to 9 of `ids/pfound_v5`), `ids/refuse_r.pal` (OIDs 1
@@ -3560,6 +3563,14 @@ which `x_GetOid` keeps, but NCBI builds its Bioseq from the first line that hold
 does not hold `gi|888`, so the scope asks `-db`'s loader and NCBI writes `-db`'s `gi|888`. `db.dlz.dg2.btd_empty.f6.reject` runs with `BLASTDB=tests/seqdb/taxdb/btd_empty`: NCBI's domain loader has loaded that blob and looked its taxid 9606 up in the empty `taxdb.btd`, where it crashes; LOSAT stops with the taxonomy database's error (PD-LOSAT-NCBI-DEFECTS 1.131). `db.dlz.gxn.f6c` and
 `db.dlz.pg2n.f6c` take `-rpsdb tests/db_search/idlist/dt_sqffn` (an alias with `NSEQ` whose id list NCBI reads at the scope's
 first ask): the domain section reads nothing, and the main report's first ask posts the list's warning once.
+
+Line RG-KB item 12i-b (2026-12-05, review B1). `pbo.faa` has `pz.faa`'s letters under `gnl|BL_ORD_ID|1`, `gnl|BL_ORD_ID|2` and
+`sp|P00002.1|MAIN2` (`makeblastdb -dbtype prot -parse_seqids`, version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`).
+With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`, and `.it2` with `-num_iterations 2`, which warns `Failed to retrieve sequence gnl|BL_ORD_ID|1`), the domain database's lookup of each parsed
+`gnl|BL_ORD_ID|N` gives its sequence N, whose ordinal id compares equal, so NCBI's domain loader keeps it and the reports write
+it in that place (`lcl|AB000001`, 18 letters, for `gnl|BL_ORD_ID|1`; `lcl|Query_2` for `|2`), its letters ending in gaps where
+they end before the alignment's range; `MAIN2` stays `-db`'s. `gnl|BL_ORD_ID|0` is left out: makeblastdb stores the tag `0`
+as a string (`CObject_id::SetStrOrId`, Object_id.cpp:187-198), and NCBI 2.17.0 then writes that subject as `Unknown` and outfmt 0 stops with an `Object_id` choice error.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

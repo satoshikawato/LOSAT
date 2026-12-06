@@ -1114,6 +1114,9 @@ fn run_app_target<'a>(
     // after the arguments have passed their definitions; LOSAT refuses the settings it refuses
     // in a run first). NCBI BLAST+ 2.17.0 dustmasker: `-in missing.fa -dryrun` and
     // `-infmt blastdb -in missing -dryrun` give exit status 0 and no output.
+    // The file streams of the run (makeprofiledb's database and RPS files, blastdb_aliastool's
+    // lists) note a failed write in its notes, which its end reads (`finish_streams`).
+    let _run = files.enter_run();
     let status = if dryrun {
         match tool.dry_run {
             Some(init) => init(

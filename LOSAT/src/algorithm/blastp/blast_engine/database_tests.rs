@@ -2476,18 +2476,30 @@ fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     let mut reads = PssmReads::default();
     reads.read.insert(2, None);
     reads.read.insert(4, Some(b"\0READ\0".to_vec()));
-    let own = || Ok(b"OWN".to_vec());
+    let own = || Ok(std::borrow::Cow::Borrowed(&b"OWN"[..]));
     assert_eq!(reads.letters(0, 2, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
-    assert_eq!(reads.letters(0, 4, own).unwrap(), Some(b"READ".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+    assert_eq!(
+        reads.letters(0, 4, own).unwrap().as_deref(),
+        Some(&b"READ"[..])
+    );
     let held =
         std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
-    assert_eq!(reads.letters(0, 2, own).unwrap(), Some(b"HOLDER".to_vec()));
+    // A read held already is lent, not copied.
+    let holder = reads.letters(0, 2, own).unwrap();
+    assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
+    assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
     assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
     assert_eq!(reads.letters(1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
 }
 
 #[test]

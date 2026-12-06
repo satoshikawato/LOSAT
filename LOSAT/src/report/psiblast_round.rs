@@ -389,6 +389,7 @@ impl<'a> RoundSections<'a> {
             group,
             (self.parsed_subjects, Some(self.loads)),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
+            |hsp| sequences.hsp_query(q_idx, hsp),
             false,
         );
         crate::report::query_anchored::write_decorated_section(
@@ -583,6 +584,7 @@ impl QuerySections for RoundSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                |hsp| sequences.hsp_query(q_idx, hsp),
                 false,
             )
         })

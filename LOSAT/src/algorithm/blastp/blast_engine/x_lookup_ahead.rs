@@ -36,8 +36,9 @@
 //! Why the reports do not change: block i + 1's frames, table and contexts are functions of block i +
 //! 1's query records and the search's arguments only. The task computes them by the calls the
 //! block's own search makes, with the same inputs: `blastp_query_frames` of the block's records,
-//! and `blastp_compressed_lookup` with the block's batches (`QueryInput::whole` of its records cut
-//! by the search's batch size, as the block loop gives them to `run_resolved_in_pool`) and lengths,
+//! and `blastp_compressed_lookup` with the block's batches (the block's part of the search's input,
+//! `QueryInput::slice`, whose repeats count their earlier records' letters, cut by the search's
+//! batch size, as the block loop gives them to `run_resolved_in_pool`) and lengths,
 //! and the same pool (the flat table and the Karlin blocks do not depend on the threads that
 //! compute them, `tblastx/lookup/x_clut_par.rs` and `x_query_blocks.rs`); for exact blastp the call
 //! of `blastp_aa_lookup` (`blastp_aa_lookup_ahead`: the same threshold, matrix, word length and
@@ -199,7 +200,9 @@ pub(crate) fn x_bp_lkp_ahead_print_summary() {
         let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         let (blocks, prebuilt, dropped) = (load(&X_BLOCKS), load(&X_PREBUILT), load(&X_DROPPED));
         if blocks != 0 || prebuilt != 0 || dropped != 0 {
-            eprintln!("[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}");
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BPLKPAHEAD blocks={blocks} prebuilt={prebuilt} dropped={dropped}"
+            );
         }
     }
 }
@@ -702,6 +705,7 @@ fn x_make_room_flat(
 fn x_build_ahead(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
+    query_input: &seq_range::QueryInput,
     batch_size: u32,
     pool: &SearchPool<'_>,
 ) -> Option<XAheadLookup> {
@@ -715,7 +719,7 @@ fn x_build_ahead(
         .iter()
         .map(|record| record.seq().len())
         .collect();
-    let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
+    let query_batches = query_input.batches(batch_size);
     let words = super::CallTableWords::of(args, &query_batches, &query_lengths, false).ok()?;
     // `blastp_aa_lookup`'s call on the block search's spare vectors.
     let (table, contexts) =
@@ -762,6 +766,7 @@ struct XFlatAheadPart {
 fn x_flat_ahead_appends(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
+    query_input: &seq_range::QueryInput,
     batch_size: u32,
     pool: &SearchPool<'_>,
 ) -> Option<XFlatAheadPart> {
@@ -774,7 +779,7 @@ fn x_flat_ahead_appends(
         .iter()
         .map(|record| record.seq().len())
         .collect();
-    let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
+    let query_batches = query_input.batches(batch_size);
     let (x_flat, query, mut locations, mut contexts) =
         crate::algorithm::blastp::x_query_blocks::XLookupFlat::lookup_query(
             &query_frames,
@@ -923,17 +928,23 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         }
     }
 
+    /// Whether build-ahead is active for this block loop.
+    pub(super) fn acts(&self) -> bool {
+        self.acts
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (module header)
     /// Searches a block with `run` (its `run_resolved_in_pool`), giving it the values built ahead for
     /// it (its search checks that they are its records', `XAheadBlock::take_prebuilt`); with `next`
-    /// (the next block's records) and where the switch acts,
+    /// (the next block's records and its part of the search's input, which the block loop gives
+    /// that block's search) and where the switch acts,
     /// the next block's build is spawned in a `rayon::in_place_scope` around the search when the
     /// block's table is ready, and its outcome kept for the next call. A kept panic of the build for
     /// this block is resumed here, before its search (module header). `later_blocks` is the number
     /// of blocks after this one (`XAheadBlock::x_table_taken_later`).
     pub(super) fn run_block<R>(
         &mut self,
-        next: Option<&[FastaRecord]>,
+        next: Option<(&[FastaRecord], seq_range::QueryInput)>,
         later_blocks: usize,
         run: impl FnOnce(XAheadBlock<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
@@ -962,7 +973,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
-        if let Some(next) = next {
+        if let Some((next, next_input)) = next {
             let (args, pool, batch_size, largest_hits) =
                 (self.args, self.pool, self.batch_size, &self.largest_hits);
             // The most hits (exact blastp: overflow entries) of the next block's table (`x_room_of`).
@@ -970,7 +981,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             // Item SC2d: blastp-fast's flat table in two parts (module header).
             if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable {
                 let (result, built) = x_run_with_split_build_ahead(
-                    move || x_flat_ahead_appends(args, next, batch_size, pool),
+                    move || x_flat_ahead_appends(args, next, &next_input, batch_size, pool),
                     |part| x_flat_ahead_table(part, pool),
                     |start, vectors| {
                         // On this thread, when the block's last flat table is ready (its own, or
@@ -1007,7 +1018,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 return result;
             }
             let (result, built) = x_run_with_build_ahead(
-                move || x_build_ahead(args, next, batch_size, pool),
+                move || x_build_ahead(args, next, &next_input, batch_size, pool),
                 |spawn| {
                     // On this thread, when the block's own table is ready: the next table's vectors
                     // are made ready here, then its build is spawned.

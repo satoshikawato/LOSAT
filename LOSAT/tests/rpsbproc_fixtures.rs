@@ -5,7 +5,7 @@
 //! against CDD v3.22, the data files are CDD v3.22 cut to the rows the archives reach). A `compare` case gives NCBI's standard output, standard
 //! error and exit status (and the `-o` file `out.txt` and the `-logfile` file `log.txt`), a `linux`
 //! case so on Linux, a `device` case so on Linux with a stream on a device that fails (a closed
-//! pipe ends LOSAT with exit status 0 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
+//! pipe ends LOSAT with `BLAST failed to write output` and exit status 6 where SIGPIPE ends NCBI); a `refuse` case is refused by LOSAT
 //! (exit 1, the
 //! last line of standard error `Error: ... is not supported by LOSAT's rpsbproc...`, standard
 //! output cut at a line end) with the bytes of `refused/` (LOSAT's own; README.md); a `widened`
@@ -977,13 +977,15 @@ fn rpsbproc_refuses_reader_variables() {
 // error on `/dev/full`), `merged` (standard error into the pipe of standard output). NCBI's
 // rpsbproc 0.5.1 never reads its streams' state: a failed write drops the later writes of that
 // stream and the run goes on to its exit status (where it is 0 after a failed write of the report,
-// LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
+// LOSAT's is 6 with its text of a failed write). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
-// before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-// exception 10; `-help`, `-xmlhelp` and `-version` end with its text of a failed write and exit
-// status 6, as on a full standard output, line RG-T item W2f), also where the write is a post to a
-// `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
-// in `compare_rows` (a run that ends before `Init` opens them leaves none).
+// before it and ends there with its text of a failed write on a standard error that is open and
+// exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
+// 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before; `-help`, `-xmlhelp` and
+// `-version` end so too, as on a full standard output, line RG-T item W2f), also where the write
+// is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o`
+// file `out.txt` and the `-logfile` file `log.txt` are compared as in `compare_rows` (a run that
+// ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]
 fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
@@ -1019,12 +1021,11 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
                 (output.stdout, Vec::new(), output.status)
             }
             mode @ ("closed" | "errclosed") => {
-                let (reader, writer) = std::io::pipe().unwrap();
-                drop(reader);
+                let closed = crate::closed_pipe::closed_pipe();
                 if mode == "closed" {
-                    command.stdout(writer);
+                    command.stdout(closed);
                 } else {
-                    command.stderr(writer);
+                    command.stderr(closed);
                 }
                 let output = command.output().unwrap();
                 (output.stdout, output.stderr, output.status)
@@ -1045,23 +1046,27 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         let code = status
             .code()
             .unwrap_or_else(|| panic!("{case}: ended by a signal ({status:?})"));
-        // A full standard output where NCBI's run ends with exit status 0; `-help`, `-xmlhelp`
-        // and `-version` also on a closed pipe, which ends NCBI's run by SIGPIPE (line RG-T item
-        // W2f: their text cannot be written).
-        let info_text = matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"]);
-        let (err, status) = if (case.starts_with("full.") && frozen_status(&oracle, &case) == 0)
-            || (case.starts_with("closed.") && info_text)
-        {
-            without_failed_write_end(&case, &err, code)
-        } else {
-            (&err[..], code)
+        // LOSAT's end of a failed write (exit status 6) where NCBI's run ended with 0 after a
+        // failed write of the report (standard output on `/dev/full`) and where a write met a
+        // closed pipe (NCBI's SIGPIPE): its text after NCBI's on standard error, which is taken
+        // off, but where standard error is the closed pipe; `-help`, `-xmlhelp` and `-version`
+        // end so too, on a full standard output and on a closed pipe (line RG-T item W2f).
+        let frozen = frozen_status(&oracle, &case);
+        let failed_end = (case.starts_with("full.") && frozen == 0) || frozen == -13;
+        let err = match failed_end && !case.starts_with("errclosed.") {
+            true => err
+                .strip_suffix(b"BLAST failed to write output\n".as_slice())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{case}: no text of a failed write at the end of stderr:\n{}",
+                        String::from_utf8_lossy(&err)
+                    )
+                }),
+            false => &err[..],
         };
         assert_same_streams(&oracle, &case, &out, err);
-        let expected = match frozen_status(&oracle, &case) {
-            -13 => 0,
-            frozen => frozen,
-        };
-        assert_eq!(status, expected, "{case}: exit status");
+        let expected = if failed_end { 6 } else { frozen };
+        assert_eq!(code, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));
             let got = fs::read(dir.join(made)).ok();
@@ -1088,12 +1093,10 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
 fn rpsbproc_drops_an_argument_error_it_cannot_write() {
     let run_dir = RunDir::new("argerr");
     let dir = &run_dir.0;
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let output = command(dir)
         .args(["-i", "arch/three.asn", "-x"])
         .stdin(Stdio::null())
-        .stderr(Stdio::from(writer))
+        .stderr(crate::closed_pipe::closed_pipe())
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

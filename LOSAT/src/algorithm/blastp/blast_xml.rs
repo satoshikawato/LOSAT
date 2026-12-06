@@ -339,6 +339,17 @@ fn write_documents<W: StructuredXml>(
     buf.clear();
     // The queries whose warnings are written.
     let mut warned = 0usize;
+    // The ids that the results show for the call's queries and for the earlier queries of
+    // `before_texts` (`RecordNames::query_id`), made before the results: a kept `Search`
+    // (`KeptSearch`) holds its query's id until NCBI makes the held report.
+    let shown_ids: Vec<std::borrow::Cow<'_, [u8]>> = xml.queries.records[..reports]
+        .iter()
+        .map(|record| record.names().query_id())
+        .collect();
+    let before_ids: Vec<std::borrow::Cow<'_, [u8]>> = before_texts
+        .iter()
+        .map(|(_, record, _)| record.names().query_id())
+        .collect();
     // The `Search`es of the held database report that the call makes itself (`BlastpXml::made`),
     // kept until NCBI makes the report (`make_kept`).
     let mut kept: Vec<KeptSearch<'_>> = Vec::new();
@@ -438,26 +449,26 @@ fn write_documents<W: StructuredXml>(
         }
         // The query whose id, title and length the result shows (`XmlShow::label`, or before
         // the call: `before_texts`).
-        let (record, text, len) = match show.before {
+        let (shown_id, text, len) = match show.before {
             Some(before) => {
-                let (_, record, text) = before_texts
+                let at = before_texts
                     .iter()
-                    .find(|(query, ..)| *query == before)
+                    .position(|(query, ..)| *query == before)
                     .context("the earlier query that a result shows")?;
-                (*record, text, record.seq().len())
+                let (_, record, text) = &before_texts[at];
+                (&before_ids[at], text, record.seq().len())
             }
             None => {
                 let label = show.label.unwrap_or(q_idx);
                 (
-                    &xml.queries.records[label],
+                    &shown_ids[label],
                     &texts[label],
                     xml.queries.searched_lengths[label],
                 )
             }
         };
-        let shown_id = record.names().query_id();
         let query = XmlQuery {
-            id: text.query_id(&shown_id),
+            id: text.query_id(shown_id),
             title: &text.title,
             len: len as i32,
             stats: xml.stats[q_idx],

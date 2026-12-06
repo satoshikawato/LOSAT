@@ -1485,10 +1485,10 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531
 /// An object file whose object stream fails only at its `Close`'s flush (a document that its
 /// buffer holds whole) gets NCBI's chain of four posts on the run's diagnostics and the run goes
-/// on (`Ok(false)`), whatever runs it. Where NCBI's
-/// stream throws at the document's end (an element stated as `NULL`), the throw's flush is inside
-/// its `catch (...)` and `Close` does not throw again: a failed open or device that no write of
-/// the buffer before the throw met is swallowed (`Ok(true)`), nothing posted.
+/// on (`Ok(false)`), whatever runs it. Where NCBI's stream throws at the document's end (an element
+/// stated as `NULL`), the throw's flush is inside a handler that catches every exception and
+/// `Close` does not throw again: a failed open or device that no write of the buffer before the
+/// throw met is swallowed (`Ok(true)`), nothing posted.
 #[test]
 fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it() {
     let doc = b"PssmWithParameters ::= {}\n";

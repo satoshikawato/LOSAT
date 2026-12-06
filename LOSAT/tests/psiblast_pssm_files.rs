@@ -1251,9 +1251,9 @@ Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialExcepti
 // NCBI 2.17.0 (probes n.file, n.full, n.nodir of I-D48r, line WQA D48, 2026-12-06; row
 // db.ptr.ps.b_descr_elem_null.asn): `-in_pssm` with an element stated as NULL in the query. NCBI's
 // object stream throws at the element as round 1 writes the input PSSM's file; the flush of its
-// throw is inside its `catch (...)` and its `Close` does not throw again, so a file that fails
-// there (`/dev/full`, a missing directory) changes nothing: the run ends with the throw's posts
-// and status 255 alike, without a write fault.
+// throw is inside a handler that catches every exception and its `Close` does not throw again, so a
+// file that fails there (`/dev/full`, a missing directory) changes nothing: the run ends with the
+// throw's posts and status 255 alike, without a write fault.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_pssm_file_that_fails_at_ncbis_throw_ends_with_the_throw_alone() {

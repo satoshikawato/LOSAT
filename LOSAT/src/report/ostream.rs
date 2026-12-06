@@ -3543,10 +3543,10 @@ fn write_file_pieces(
 /// stream's last write fails (its `Close`'s flush), NCBI posts its chain of four errors and its
 /// run goes on: the chain goes to `diagnostics` (with the BLAST archive, four of its messages, as
 /// NCBI's `CBlastAppDiagHandler` saves every post) and the run goes on (`Ok(false)`: the caller
-/// ends the run so after its reports). Where the stream throws, NCBI's flush of the throw is
-/// inside its `try`/`catch (...)` and `Close` does not throw again on a stream that is not in a
-/// good state: a write that fails there is swallowed, nothing is posted, and the throw ends the
-/// run (`Ok(true)`). The command line, a library call and LOSAT Web's run end alike.
+/// ends the run so after its reports). Where the stream throws, NCBI's flush of the throw is inside
+/// a handler that catches every exception and `Close` does not throw again on a stream that is not
+/// in a good state: a write that fails there is swallowed, nothing is posted, and the throw ends
+/// the run (`Ok(true)`). The command line, a library call and LOSAT Web's run end alike.
 pub fn write_object_file(
     file: std::io::Result<impl std::io::Write>,
     document: &[u8],

@@ -750,18 +750,20 @@ pub(crate) enum LoadedFind {
     NotFound,
     /// The scope gets it or not by the Seq-id handles that the run holds besides the sequence's
     /// own, which LOSAT does not know ([`loaded_find`]): every reader refuses it, in the words of
-    /// [`UNSURE_FIND`].
+    /// [`UNSURE_FIND`], except `blast_formatter`'s `database_sequence_of`
+    /// (`blast_formatter::tabular`), which refuses it with `SCOPE_ELSEWHERE`.
     Unsure,
 }
 
 /// LOSAT's words for a [`LoadedFind::Unsure`] find of an id in a sequence, after the words that
 /// name that id and that sequence: the one text of each refusal of it (the scope's reads of a
 /// subject, `common::database::scope_bioseq` and `ParsedSubject::scope_unsure_reason`;
-/// deltablast's domain loader; `blast_formatter`'s loads; line RG-KB item 12i-c).
+/// deltablast's domain loader and `blast_formatter`'s other loads; `blast_formatter`'s
+/// `database_sequence_of` refuses it with `SCOPE_ELSEWHERE` instead; line RG-KB item 12i-c).
 pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for that id only by \
      a name alone on the line of the Bioseq (for a pir or prf accession alone of up to 4 letters \
-     then digits, such as gb||AB12 for pir|AB12): NCBI BLAST+ 2.17.0 gets it or not by the other \
-     Seq-ids that the run holds, which LOSAT does not know";
+     then 2 to 12 digits, such as gb||AB12 for pir|AB12): NCBI BLAST+ 2.17.0 gets it or not by \
+     the other Seq-ids that the run holds, which LOSAT does not know";
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442

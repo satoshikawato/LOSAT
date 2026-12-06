@@ -3422,7 +3422,7 @@ Rebuilding less:
   1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects): callgrind Ir, outfmt 11
   1,901.1 M -> 1,785.3 M (x0.939; the archive's part 395.2 M -> 279.3 M), with `-lcase_masking` 2,080.8 M ->
   1,967.0 M (x0.945), with `-filtering_db` 3,459.4 M -> 3,334.0 M (x0.964); outfmt 6 (no archive) 1,505.90 M ->
-  1,505.96 M (+0.004 %: the code of the per-query loops whose functions take the new argument, the same in `=0`);
+  1,505.96 M (+0.004 %: the code of the per-query loops that pass the kept list on, the same in `=0`);
   `=0` within 0.03 % of dev. Wall time on ws (node 1, one pinned CPU, median of 11; dev, a second copy of dev's
   binary, the change and `=0` interleaved): 0.255 -> 0.248 s (x0.970), 0.298 -> 0.290 s (x0.970), 0.497 ->
   0.490 s (x0.985); outfmt 6 0.222 -> 0.222 s. Max RSS in the same run, median: 86,724 -> 86,728, 88,064 ->

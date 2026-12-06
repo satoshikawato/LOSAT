@@ -152,7 +152,7 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
     hsps.push_dense_seg(
         SeqKey::Query,
         subject,
-        &starts,
+        starts.iter().copied(),
         &lens,
         0,
         0,
@@ -1121,7 +1121,7 @@ fn subject_starts_past_int4_merge_as_their_values() {
     hsps.push_dense_seg(
         SeqKey::Query,
         0,
-        &[0, far],
+        [0, far],
         &[5],
         0,
         0,
@@ -1130,7 +1130,7 @@ fn subject_starts_past_int4_merge_as_their_values() {
     hsps.push_dense_seg(
         SeqKey::Query,
         1,
-        &[0, 7, 3, -1, 4, 10],
+        [0, 7, 3, -1, 4, 10],
         &[3, 1, 1],
         0,
         1 << 32,
@@ -1158,7 +1158,7 @@ fn subject_starts_past_int4_travel_with_their_rows_in_a_swap() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            &[0, base + 2],
+            [0, base + 2],
             &[6],
             0,
             0,
@@ -1169,7 +1169,7 @@ fn subject_starts_past_int4_travel_with_their_rows_in_a_swap() {
         hsps.push_dense_seg(
             SeqKey::Subject(1),
             0,
-            &[10, base + 4],
+            [10, base + 4],
             &[3],
             0,
             0,
@@ -1237,7 +1237,7 @@ fn subject_coordinates_past_int4_are_their_values() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            &[0, 0],
+            [0, 0],
             &[12],
             0,
             base,
@@ -1289,7 +1289,7 @@ fn a_subject_row_below_and_past_the_escape_writes_its_values() {
         hsps.push_dense_seg(
             SeqKey::Query,
             0,
-            &[0, 0, -1, 6, 6, 9],
+            [0, 0, -1, 6, 6, 9],
             &[6, 3, 6],
             0,
             base,
@@ -1651,8 +1651,14 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     let jump_lens = [60i32, 60, 60, 60];
     let jump_strands = [Strand::Plus; 8];
     let mut vec = HspAlnVec::default();
-    vec.set(&jump_starts, &jump_lens, &jump_strands, [1, 1], 60)
-        .unwrap();
+    vec.set(
+        jump_starts.into_iter(),
+        &jump_lens,
+        &jump_strands,
+        [1, 1],
+        60,
+    )
+    .unwrap();
     assert_eq!(vec.ds.full_starts(), jump_starts);
     assert_eq!(vec.line(1, 0, 0, 59).unwrap(), Some((0, 59)));
     assert_eq!(
@@ -1725,7 +1731,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
             hsps.push_dense_seg(
                 SeqKey::Query,
                 0,
-                &starts,
+                starts.iter().copied(),
                 &lens,
                 0,
                 0,
@@ -1763,7 +1769,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     hsps.push_dense_seg(
         SeqKey::Query,
         0,
-        &[0, 0, 20, 4_500_000_000],
+        [0, 0, 20, 4_500_000_000],
         &[10, 10],
         0,
         0,

@@ -1156,7 +1156,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
         let mut segments = crate::report::serial::seqalign::Segments::default();
         crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
         assert_eq!(
-            segments.starts(),
+            segments.starts().collect::<Vec<_>>(),
             [(q_start - 1) as crate::core::subject_pos::SubjectPos, 50],
             "{label} starts"
         );
@@ -1396,8 +1396,14 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
             ]);
             query += len as i32;
         }
-        rows.set(&starts, &lens, &strands, [1, letters], line_length)
-            .unwrap();
+        rows.set(
+            starts.iter().copied(),
+            &lens,
+            &strands,
+            [1, letters],
+            line_length,
+        )
+        .unwrap();
         let last = line_length.min(columns) as i64 - 1;
         let (_, right) = rows.line(1, 0, 0, last).unwrap().unwrap();
         let scrn_width = (line_length as u32).wrapping_mul(letters);

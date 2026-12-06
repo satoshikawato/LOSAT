@@ -428,7 +428,7 @@ fn a_pair_dense_seg_reads_back_every_start_it_holds() {
 
     let mut segments = Segments::default();
     segments.set_dense_seg(&ds);
-    assert_eq!(segments.starts(), STARTS);
+    assert_eq!(segments.starts().collect::<Vec<_>>(), STARTS);
     assert_eq!(segments.lens(), [10, 20, 30]);
     assert_eq!(segments.strands(), [strands; 3].concat());
 }

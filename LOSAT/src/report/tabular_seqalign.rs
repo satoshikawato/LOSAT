@@ -109,22 +109,21 @@ impl GeneticCodes {
 }
 
 /// The vectors that the rows of a report reuse: the row's Dense-seg (`set_pair_denseg`), its
-/// map's and its rows' letters.
+/// map's and its rows' letters. The Dense-seg is made by the first row that sets one
+/// (`RowBuffers::denseg`), so that buffers no row fills hold no block, as dev's rows, which made
+/// one each.
+#[derive(Default)]
 pub(crate) struct RowBuffers {
-    ds: Denseg,
+    ds: Option<Denseg>,
     map: MapBuffers,
     query: Vec<u8>,
     subject: Vec<u8>,
 }
 
-impl Default for RowBuffers {
-    fn default() -> Self {
-        Self {
-            ds: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
-            map: MapBuffers::default(),
-            query: Vec::new(),
-            subject: Vec::new(),
-        }
+impl RowBuffers {
+    /// The Dense-seg that the rows reuse, made by the first.
+    fn denseg(ds: &mut Option<Denseg>) -> &mut Denseg {
+        ds.get_or_insert_with(|| Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]))
     }
 }
 
@@ -506,6 +505,7 @@ pub(crate) fn row_hsp<'r>(
         query,
         subject,
     } = buffers;
+    let denseg = RowBuffers::denseg(denseg);
     set_pair_denseg(denseg, ds);
     let aln = AlnMap::new_in(denseg, &mut *map).map_err(ReadStop::Unsupported)?;
     if spec.has_any(&[
@@ -630,8 +630,9 @@ pub(crate) fn row_reads<E: From<ReadStop>>(
     else {
         return Ok(());
     };
-    set_pair_denseg(&mut buffers.ds, ds);
-    let aln = AlnMap::new_in(&buffers.ds, &mut buffers.map).map_err(ReadStop::Unsupported)?;
+    let denseg = RowBuffers::denseg(&mut buffers.ds);
+    set_pair_denseg(denseg, ds);
+    let aln = AlnMap::new_in(denseg, &mut buffers.map).map_err(ReadStop::Unsupported)?;
     for row in 0..2 {
         let plus = aln.is_positive_strand(row);
         aln.seq_string_reads(row, |from, to| read(row, plus, from, to))?;

@@ -35,7 +35,7 @@ use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{SubjectPos, WidePositions, NARROW_NONE};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
 use crate::report::archive::writer::FLUSH_BYTES;
@@ -238,7 +238,14 @@ impl Strand {
 /// `write_dense_seg` adds). Kept from HSP to HSP to reuse the vectors.
 #[derive(Default)]
 pub struct Segments {
-    starts: Vec<SubjectPos>,
+    /// The starts, cell `2 * segment + row`, each in 4 bytes as dev's `i32` starts by the one
+    /// owner [`subject_pos::narrow`](crate::core::subject_pos::narrow) (a start of 2^32 - 2 or
+    /// more, or below -1, in `wide`): a reused scratch keeps the capacity of the longest HSP it
+    /// held, 4 bytes a start.
+    starts: Vec<u32>,
+    /// The starts of `starts` that 32 bits do not hold, by cell: empty for every ordinary input,
+    /// cleared with the cells.
+    wide: WidePositions,
     lens: Vec<i32>,
     strands: Vec<Strand>,
 }
@@ -246,9 +253,42 @@ pub struct Segments {
 impl Segments {
     /// The numbers of the segments' rows: `starts` (2 per segment, query then subject,
     /// `GAP_VALUE` for a gap; in the searched letters, before the remaps of the query's and
-    /// the subject's ranges), `lens` and `strands` (2 per segment).
-    pub(crate) fn starts(&self) -> &[SubjectPos] {
-        &self.starts
+    /// the subject's ranges) in the order of their cells, `lens` and `strands` (2 per segment).
+    pub(crate) fn starts(&self) -> impl ExactSizeIterator<Item = SubjectPos> + Clone + '_ {
+        self.starts
+            .iter()
+            .enumerate()
+            .map(|(cell, &stored)| self.wide.decode(cell, stored) as SubjectPos)
+    }
+
+    /// The start of cell `cell` (`2 * segment + row`; `GAP_VALUE` for a gap).
+    #[inline]
+    pub(crate) fn start(&self, cell: usize) -> SubjectPos {
+        self.wide.decode(cell, self.starts[cell]) as SubjectPos
+    }
+
+    /// Whether cell `cell` is a gap (its start `GAP_VALUE`, which `narrow` stores as
+    /// `NARROW_NONE`).
+    #[inline]
+    pub(crate) fn is_gap(&self, cell: usize) -> bool {
+        self.starts[cell] == NARROW_NONE
+    }
+
+    /// Empties the segments (their vectors kept).
+    fn clear(&mut self) {
+        self.starts.clear();
+        self.wide.clear();
+        self.lens.clear();
+        self.strands.clear();
+    }
+
+    /// Appends the starts of one segment, the query's and the subject's.
+    #[inline]
+    fn push_starts(&mut self, pair: [SubjectPos; 2]) {
+        for start in pair {
+            let stored = self.wide.encode(self.starts.len(), start as u64);
+            self.starts.push(stored);
+        }
     }
 
     pub(crate) fn lens(&self) -> &[i32] {
@@ -263,11 +303,12 @@ impl Segments {
     /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
     /// which every segment takes (the SAM formatter reads the first segment's).
     pub(crate) fn set_dense_seg(&mut self, ds: &PairDenseg) {
-        self.starts.clear();
-        self.starts.extend(ds.starts());
-        self.lens.clear();
+        self.clear();
+        let mut starts = ds.starts();
+        while let (Some(query), Some(subject)) = (starts.next(), starts.next()) {
+            self.push_starts([query, subject]);
+        }
         self.lens.extend(ds.lens().iter().map(|&len| len as i32));
-        self.strands.clear();
         for _ in ds.lens() {
             self.strands.extend(ds.strands);
         }
@@ -350,7 +391,7 @@ fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Seg
     let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
     let extra = hit.length.saturating_sub(ops_len);
     if extra > 0 {
-        segments.starts.extend([-1, -1]);
+        segments.push_starts([GAP_VALUE, GAP_VALUE]);
         segments.lens.push(extra as i32);
         segments.strands.extend([Strand::Unknown, Strand::Unknown]);
     }
@@ -369,12 +410,8 @@ pub(crate) fn nucleotide_left_of_record_segments(
 ) -> crate::report::query_anchored::HspStrands {
     let minus = hit.query_frame < 0;
     let s_low = hit.s_start.min(hit.s_end) as SubjectPos - 1;
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments
-        .starts
-        .extend([SubjectPos::from(query_start), s_low]);
+    segments.clear();
+    segments.push_starts([SubjectPos::from(query_start), s_low]);
     segments.lens.push(query_len as i32);
     segments.strands.extend([
         if minus { Strand::Minus } else { Strand::Plus },
@@ -575,12 +612,8 @@ pub(crate) fn empty_row_segments(
 ) -> crate::report::query_anchored::HspStrands {
     let q_from = hit.q_start.min(hit.q_end);
     let s_from = hit.s_start.min(hit.s_end);
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments
-        .starts
-        .extend([q_from as SubjectPos, s_from as SubjectPos]);
+    segments.clear();
+    segments.push_starts([q_from as SubjectPos, s_from as SubjectPos]);
     segments.lens.push(0);
     segments
         .strands
@@ -605,10 +638,8 @@ pub(crate) fn empty_subject_row_segments(
 ) -> crate::report::query_anchored::HspStrands {
     let q_from = hit.q_start.min(hit.q_end).saturating_sub(1) as i32;
     let len = (hit.q_end.abs_diff(hit.q_start) + 1) as i32;
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments.starts.extend([SubjectPos::from(q_from), -1]);
+    segments.clear();
+    segments.push_starts([SubjectPos::from(q_from), GAP_VALUE]);
     segments.lens.push(len);
     segments.strands.extend([Strand::Unknown, Strand::Unknown]);
     crate::report::query_anchored::HspStrands {
@@ -675,9 +706,7 @@ fn collect_seq_align_data(
     translate2: bool,
     segments: &mut Segments,
 ) {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
+    segments.clear();
     let mut start1 = SubjectPos::from(hsp.q_offset);
     let mut start2 = hsp.s_offset;
     let mut length1 = query_length;
@@ -721,7 +750,7 @@ fn collect_seq_align_data(
                     hsp.s_frame,
                 );
                 segments.strands.extend([m_strand, s_strand]);
-                segments.starts.extend([m_start, s_start]);
+                segments.push_starts([m_start, s_start]);
             }
             GapEditOp::Ins(_) => {
                 let m_start = get_alignment_start(
@@ -741,7 +770,7 @@ fn collect_seq_align_data(
                         s_strand
                     },
                 ]);
-                segments.starts.extend([m_start, GAP_VALUE]);
+                segments.push_starts([m_start, GAP_VALUE]);
             }
             GapEditOp::Del(_) => {
                 let s_start = get_alignment_start(
@@ -761,7 +790,7 @@ fn collect_seq_align_data(
                     },
                     s_strand,
                 ]);
-                segments.starts.extend([GAP_VALUE, s_start]);
+                segments.push_starts([GAP_VALUE, s_start]);
             }
         }
         segments.lens.push(num as i32);
@@ -1121,12 +1150,11 @@ fn write_dense_seg<E: Encoder>(
     // indices) use `big_int` so positions >= 2^31 are written as their values.
     let q_off = offsets[0];
     let s_off = offsets[1];
-    for pair in segments.starts.chunks_exact(2) {
+    let mut starts = segments.starts();
+    while let (Some(q), Some(s)) = (starts.next(), starts.next()) {
         enc.element();
-        let q = pair[0];
         enc.int(if q >= 0 { (q + q_off) as i32 } else { q as i32 });
         enc.element();
-        let s = pair[1];
         enc.big_int(if s >= 0 { s + s_off } else { s });
     }
     enc.end_list();
@@ -1169,7 +1197,7 @@ fn remap_strands(segments: &mut Segments) {
     let numseg = segments.lens.len();
     let mut known = [Strand::Plus; 2];
     for (row, known) in known.iter_mut().enumerate() {
-        if let Some(seg) = (0..numseg).find(|&seg| segments.starts[2 * seg + row] != GAP_VALUE) {
+        if let Some(seg) = (0..numseg).find(|&seg| !segments.is_gap(2 * seg + row)) {
             let strand = segments.strands[2 * seg + row];
             *known = if strand == Strand::Unknown {
                 Strand::Plus
@@ -1178,12 +1206,13 @@ fn remap_strands(segments: &mut Segments) {
             };
         }
     }
-    for (index, strand) in segments.strands.iter_mut().enumerate() {
-        *strand = if segments.starts[index] != GAP_VALUE {
-            if *strand == Strand::Unknown {
+    for index in 0..segments.strands.len() {
+        let strand = segments.strands[index];
+        segments.strands[index] = if !segments.is_gap(index) {
+            if strand == Strand::Unknown {
                 Strand::Plus
             } else {
-                *strand
+                strand
             }
         } else {
             known[index % 2]
@@ -1362,7 +1391,7 @@ fn write_std_segs<E: Encoder>(
         begin_std_seg(enc, query_id, subject_id);
         for row in 0..2 {
             enc.element();
-            let start = segments.starts[2 * seg + row];
+            let start = segments.start(2 * seg + row);
             if start == GAP_VALUE {
                 write_seq_loc_empty(enc, ids[row]);
             } else {
@@ -2176,12 +2205,10 @@ pub(crate) fn ungapped_segments(
     hsps: &[HspRecord<'_>],
     segments: &mut Segments,
 ) {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
+    segments.clear();
     for hsp in hsps {
         let segment = dendiag_segment(query, subject, hsp);
-        segments.starts.extend(segment.starts);
+        segments.push_starts(segment.starts);
         segments.lens.push(segment.len);
         segments.strands.extend(segment.strands);
     }
@@ -2210,9 +2237,7 @@ pub(crate) fn translated_segments(
     hsps: &[HspRecord<'_>],
     segments: &mut Segments,
 ) -> Result<(), InconsistentStrands> {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
+    segments.clear();
     let mut row_strands = [Strand::Unknown; 2];
     for (seg, hsp) in hsps.iter().enumerate() {
         let (q_from, q_to) = ungapped_interval(
@@ -2235,7 +2260,7 @@ pub(crate) fn translated_segments(
                 return Err(InconsistentStrands);
             }
         }
-        segments.starts.extend([q_from, s_from]);
+        segments.push_starts([q_from, s_from]);
         segments.lens.push((q_to - q_from + 1) as i32);
     }
     for _ in hsps {

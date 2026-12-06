@@ -221,7 +221,7 @@ impl Hsps {
         &mut self,
         query: SeqKey,
         subject: u32,
-        starts: &[SubjectPos],
+        starts: impl IntoIterator<Item = SubjectPos>,
         lens: &[i32],
         query_offset: u32,
         subject_offset: u64,
@@ -238,13 +238,17 @@ impl Hsps {
             |start: SubjectPos| (start >= 0).then(|| (start as u32).wrapping_add(query_offset));
         let seg_base = self.segments.len();
         self.segments.reserve(lens.len());
-        for (idx, (pair, &len)) in starts.chunks_exact(2).zip(lens).enumerate() {
-            let subject = (pair[1] >= 0).then(|| {
+        let mut starts = starts.into_iter();
+        for (idx, &len) in lens.iter().enumerate() {
+            let (Some(query_start), Some(subject_start)) = (starts.next(), starts.next()) else {
+                break;
+            };
+            let subject = (subject_start >= 0).then(|| {
                 self.wide_subjects
-                    .encode(seg_base + idx, pair[1] as u64 + subject_offset)
+                    .encode(seg_base + idx, subject_start as u64 + subject_offset)
             });
             self.segments.push(Segment {
-                query: query_pos(pair[0]),
+                query: query_pos(query_start),
                 subject,
                 len: len as u32,
             });
@@ -419,10 +423,17 @@ pub(crate) struct HspAlnVec {
 
 /// A row of an `HspAlnVec`: `scrn_lefts` and `scrn_rights` (`TSeqPosList`, whose fronts are
 /// read and popped a line at a time: the entries of line `k` are the `k`-th, `HspAlnVec::line`),
-/// as pairs of 64-bit positions, and `GetSeqAlnRange`.
+/// as pairs, and `GetSeqAlnRange`.
 #[derive(Default)]
 struct HspRow {
-    screens: Vec<(u64, u64)>,
+    /// Line `k`'s left and right, cells `2 * k` and `2 * k + 1`, each in 4 bytes as dev's `u32`
+    /// pairs by the one owner [`subject_pos::narrow`](crate::core::subject_pos::narrow) (a
+    /// position of 2^32 - 2 or more, but NCBI's -1, in `wide`): a reused scratch keeps the
+    /// capacity of the longest HSP it held, 8 bytes a line.
+    screens: Vec<[u32; 2]>,
+    /// The positions of `screens` that 32 bits do not hold, by cell: empty for every ordinary
+    /// input, cleared with the cells.
+    wide: WidePositions,
     range: (i64, i64),
 }
 
@@ -457,7 +468,7 @@ impl HspAlnVec {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1272
     pub(crate) fn set(
         &mut self,
-        starts: &[SubjectPos],
+        starts: impl ExactSizeIterator<Item = SubjectPos>,
         lens: &[i32],
         strands: &[crate::report::serial::seqalign::Strand],
         widths: [u32; 2],
@@ -472,7 +483,7 @@ impl HspAlnVec {
         let first = [strands[0], strands[1]];
         let reverse = first[0] == Strand::Minus && widths[0] != 3;
         self.ds.set_pair(
-            starts.iter().copied(),
+            starts,
             lens.iter().map(|&len| len as u32),
             first,
             widths,
@@ -480,12 +491,18 @@ impl HspAlnVec {
         );
         let map = AlnMap::new_in(&self.ds, &mut self.map).map_err(pairwise_internal)?;
         for (row, data) in self.rows.iter_mut().enumerate() {
-            let screens = &mut data.screens;
+            let HspRow {
+                screens,
+                wide,
+                range,
+            } = data;
             screens.clear();
+            wide.clear();
             map.screen_coords(row, line_length as u32, |left, right| {
-                screens.push((left, right));
+                let cell = 2 * screens.len();
+                screens.push([wide.encode(cell, left), wide.encode(cell + 1, right)]);
             })?;
-            data.range = map.seq_aln_range(row);
+            *range = map.seq_aln_range(row);
         }
         self.aln_stop = map.aln_stop();
         Ok(())
@@ -554,7 +571,10 @@ impl HspAlnVec {
             return Ok(None);
         }
         match data.screens.get(line) {
-            Some(&(left, right)) => Ok(Some((left, right))),
+            Some(&[left, right]) => Ok(Some((
+                data.wide.decode(2 * line, left),
+                data.wide.decode(2 * line + 1, right),
+            ))),
             None => Err(pairwise_internal("a row has no coordinates for a line")),
         }
     }

@@ -3406,7 +3406,7 @@ fn hsp_core<'s>(
     if let Some(reused) = check_hit.gap_info.take() {
         scratch.ops = reused;
     }
-    let same = scratch.segments.starts().iter().copied().eq(ds.starts())
+    let same = scratch.segments.starts().eq(ds.starts())
         && scratch
             .segments
             .lens()

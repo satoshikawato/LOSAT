@@ -828,7 +828,6 @@ impl SamDocument {
     ) -> Result<()> {
         let [query, subject] = rows;
         let segments = &scratch.segments;
-        let starts = segments.starts();
         let lens = segments.lens();
         let strands = segments.strands();
         let offsets = read.offsets;
@@ -837,7 +836,7 @@ impl SamDocument {
         // `CDense_diag::OffsetRow` adds the range offset unconditionally (unsigned `TSeqPos`),
         // whereas `CDense_seg::OffsetRow` only shifts starts >= 0.
         let start_of = |seg: usize, row: usize| -> SubjectPos {
-            let start = starts[2 * seg + row];
+            let start = segments.start(2 * seg + row);
             if read.offset_gaps || start >= 0 {
                 start.wrapping_add(offsets[row])
             } else {
@@ -1129,11 +1128,10 @@ fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
 /// Returns `None` when every segment of row 0 has a start < 0 after applying `offset`, in which
 /// case `CDense_seg::GetSeqStop` and `GetSeqStart` throw `Row is empty`.
 fn query_row_start(segments: &Segments, offset: SubjectPos, gapped: bool) -> Option<i32> {
-    let starts = segments.starts();
     let lens = segments.lens();
     // A query's start, below 2^31: the truncation is NCBI's `int` sum.
     let start_of = |seg: usize| -> i32 {
-        let start = starts[2 * seg];
+        let start = segments.start(2 * seg);
         (if !gapped || start >= 0 {
             start + offset
         } else {
@@ -1160,9 +1158,8 @@ fn query_row_start(segments: &Segments, offset: SubjectPos, gapped: bool) -> Opt
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:152-300
 fn translated_row_start(segments: &Segments, offset: SubjectPos) -> i32 {
-    let starts = segments.starts();
     (0..segments.lens().len())
-        .map(|seg| (starts[2 * seg] + offset) as u32)
+        .map(|seg| (segments.start(2 * seg) + offset) as u32)
         .min()
         .unwrap_or(0) as i32
 }

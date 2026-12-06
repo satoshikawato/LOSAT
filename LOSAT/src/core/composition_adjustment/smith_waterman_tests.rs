@@ -1599,19 +1599,20 @@ fn the_tile_law_bounds_the_record() {
 }
 
 // One thread's record through a sequence of windows (one `ScanRecord`, as the thread's scratch
-// keeps it, `finish` after each window): its words never take more than the first form's largest
-// coded columns over the windows so far, its tile bests are fewer than the first form's most
-// segment bests and the strips of its widest window, and its lists of escaped columns are never
-// more than the first form's most (the buffers that the first form kept, each at its largest).
-// With the coded columns, the cuts and the tile bests each in a buffer of its own and the cuts and
-// coded columns apart, a titin-length query against a subject of 25,000 positions and then one of
-// 26,000 kept 1,112,296 bytes of them (the first window's checkpoints beside the second window's
-// cuts), the first form 728,096; with the coded columns and the cuts in one buffer, 724,204 and
-// 96 of tile bests. A thread whose most tile bests come from a window of several strips and its
-// largest words from another (34,350 x 25,000, then 2 x 175,000: 11 tiles where the first form
-// keeps 2 segment bests, and 8 for the first window) keeps 36 bytes more than the first form,
-// under 12 bytes for each strip past the first. Then random threads of 2 to 4 windows, queries of
-// up to 6,000 positions against subjects of up to 120,000.
+// keeps it, `finish` after each window), in use (the buffers' lengths, whose capacities
+// `a_thread_keeps_the_first_forms_capacities_of_words_and_lists` tests): its words never take more
+// than the first form's largest coded columns over the windows so far, its tile bests are fewer
+// than the first form's most segment bests and the strips of its widest window, and its lists of
+// escaped columns are never more than the first form's most (the buffers that the first form kept,
+// each at its largest). With the coded columns, the cuts and the tile bests each in a buffer of its
+// own and the cuts and coded columns apart, a titin-length query against a subject of 25,000
+// positions and then one of 26,000 used 1,112,296 bytes of them (the first window's checkpoints
+// beside the second window's cuts), the first form 728,096; with the coded columns and the cuts in
+// one buffer, 724,204 and 96 of tile bests. A thread whose most tile bests come from a window of
+// several strips and its largest words from another (34,350 x 25,000, then 2 x 175,000: 11 tiles
+// where the first form keeps 2 segment bests, and 8 for the first window) uses 36 bytes more than
+// the first form, under 12 bytes for each strip past the first. Then random threads of 2 to 4
+// windows, queries of up to 6,000 positions against subjects of up to 120,000.
 #[test]
 fn a_thread_keeps_no_more_than_the_first_form_over_its_windows() {
     let named: [&[(usize, usize)]; 9] = [

@@ -8126,8 +8126,8 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
         )
     };
     assert!(archive(vec![]).is_ok());
-    assert!(records_find_each_other(&records));
-    assert!(!records_find_each_other(&[Some(&emb_y), None]));
+    assert!(records_find_each_other(records.iter().copied()));
+    assert!(!records_find_each_other([Some(&emb_y), None].into_iter()));
 }
 
 // Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/`): deltablast's round 1

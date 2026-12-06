@@ -7742,9 +7742,9 @@ fn refuse_loaded_before_archive(
     held: &HeldBefore<'_>,
     program: &str,
 ) -> anyhow::Result<()> {
-    let loaded: Vec<bool> = (0..records.len()).map(|index| held.holds(index)).collect();
-    let loaded = loaded.as_slice();
-    let loads: Vec<usize> = (0..records.len()).filter(|&index| loaded[index]).collect();
+    let loads: Vec<usize> = (0..records.len())
+        .filter(|&index| held.holds(index))
+        .collect();
     if loads.is_empty() {
         return Ok(());
     }
@@ -7784,7 +7784,7 @@ fn refuse_loaded_before_archive(
         .filter_map(|(key, loads)| Some((weak.get(key)?, loads)))
         .flat_map(|(indices, loads)| {
             indices.iter().copied().filter(move |&index| {
-                !loaded[index] && loads.iter().any(|&found| finds(index, found))
+                !held.holds(index) && loads.iter().any(|&found| finds(index, found))
             })
         })
         .min();
@@ -7932,13 +7932,75 @@ const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as th
 /// (`RecordLookups::PrefetchOffSorted`).
 const PREFETCH_OFF_SORTED: &str = "where both have hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails, or one there and the other in an earlier batch, the reports, reading them in the order of -sorthits, may show";
 
-/// Whether two of the `-subject` records `records` (as `refuse_weak_records`) find each other
-/// weakly where NCBI's scope looks them up one by one (`RecordLookups::PrefetchOff`, all of them
-/// with hits): the records of which `refuse_weak_batches` may refuse a batch.
-pub fn records_find_each_other(
-    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+/// Whether one of the `-subject` records `records` (as `refuse_weak_records`, by subject index)
+/// has an id by which NCBI's scope may find another of them weakly, whatever the order of their
+/// lookups, their hits and the batches: a weak key (`seqid::relation::weak_keys`) of one of its
+/// ids that is a kind key (`kind_keys`) of an id of another record. Every weak find that LOSAT
+/// refuses or lists is one (`refuse_weak_among`, `refuse_batch_reads`, and by a record's best id,
+/// one of its ids, `BelievedIds::new`, `refuse_loaded_before_archive` and `archive_listed`), so
+/// where this is false none of them refuses (`reads_refusable`). Each pair counts, also where the
+/// record that finds holds the key itself (`gb|X|` with `emb|X.2|`, which finds `gb|X.1|` of
+/// another record held before it), which `refuse_weak_among`, holding one record for a key, does
+/// not see. The weak keys come first: a set whose ids find none (accessions with a version and no
+/// name, a common `-subject` set; records without parsed ids) makes no kind key and no map entry.
+pub fn records_find_each_other<'r>(
+    records: impl Iterator<Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>>
+        + Clone,
 ) -> bool {
-    refuse_weak_records(records, |_| true, RecordLookups::PrefetchOff, "").is_err()
+    // Each weak key with the first record that looks it up, and whether another record does too.
+    let mut finding = std::collections::HashMap::<u64, (usize, bool)>::new();
+    let mut keys = Vec::new();
+    for (index, ids) in records.clone().enumerate() {
+        let Some(ids) = ids else {
+            continue;
+        };
+        keys.clear();
+        for id in &ids.ids {
+            crate::seqid::relation::weak_keys(id, &mut keys);
+        }
+        for &key in &keys {
+            finding
+                .entry(key)
+                .and_modify(|(first, several)| *several |= *first != index)
+                .or_insert((index, false));
+        }
+    }
+    if finding.is_empty() {
+        return false;
+    }
+    records.enumerate().any(|(index, ids)| {
+        let Some(ids) = ids else {
+            return false;
+        };
+        keys.clear();
+        for id in &ids.ids {
+            crate::seqid::relation::kind_keys(id, &mut keys);
+        }
+        keys.iter().any(|key| {
+            finding
+                .get(key)
+                .is_some_and(|&(first, several)| several || first != index)
+        })
+    })
+}
+
+/// Whether a call's reads of a run's `-subject` records `records` (by subject index), whose
+/// archive listing is `listing` (`ArchiveListing::of_run`), can be refused (`refuse_weak_reads`,
+/// `refuse_weak_batches`): where no record finds another (`records_find_each_other`) and the
+/// listing lists each record as itself without a refusal (`ArchiveListing::lists_own`), none of
+/// their steps refuses, whatever the reads, the batches and the records held before:
+/// `refuse_batch_reads` refuses a read whose ids find another record weakly; the archive's,
+/// `ArchiveListing::check` by the listing's refusal, `refuse_archive_reads` a PSSM's read of a
+/// record listed as another, and `refuse_loaded_before_archive` a loaded record listed as another
+/// or a record whose best id finds a loaded one weakly. A run where none can keeps none of its
+/// calls' reads (blastp's `RunRecords::refusable`; line DBID s7dl, the Owner's P4 kind K2 of
+/// 2026-12-06: no cost per call or per record where nothing can be found).
+pub fn reads_refusable<'r>(
+    records: impl Iterator<Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>>
+        + Clone,
+    listing: &ArchiveListing,
+) -> bool {
+    !listing.lists_own() || records_find_each_other(records)
 }
 
 // No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
@@ -7956,7 +8018,10 @@ pub fn records_find_each_other(
 /// do not act on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the
 /// batch reads each record by its own id, and its reports show each record's letters
 /// (`blast_xml::subjects::XmlSubjects::joins`).
-/// `program` names the running application.
+/// `program` names the running application. The tests' statement of the refusal of the records
+/// together: a run refuses its calls' reads (`refuse_weak_reads`), which none can refuse where
+/// no record finds another (`records_find_each_other`, `reads_refusable`; line DBID s7dl).
+#[cfg(test)]
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     with_hits: impl Fn(usize) -> bool,
@@ -8162,6 +8227,11 @@ impl ArchiveListing {
         &self.others
     }
 
+    /// Whether the archive lists each record as itself, without a refusal (`own`'s answer).
+    pub fn lists_own(&self) -> bool {
+        self.others.is_empty() && self.refusal.is_none()
+    }
+
     /// The refusal of the records, in the words of the running application `program`.
     pub fn check(&self, program: &str) -> anyhow::Result<()> {
         match self.refusal.as_deref() {
@@ -8205,6 +8275,7 @@ fn archive_refusal(record: &str, found: &str, program: &str) -> anyhow::Error {
 /// `refuse_weak_records` of the records `considered` (subject indices in ascending order) of a
 /// batch whose prefetch is off, each found either way, refused with where NCBI shows the record
 /// found (`where_`, `weak_refusal`'s).
+#[cfg(test)]
 fn refuse_weak_among(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     considered: &[usize],

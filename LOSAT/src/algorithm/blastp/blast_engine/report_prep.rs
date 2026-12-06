@@ -3037,8 +3037,10 @@ pub(super) struct ReportValues<'a> {
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
     /// The `-subject` records that NCBI's scope reads for each query, by each format's batches
     /// (`FormatReads`): the batches of `db_subject::refuse_weak_reads` and the records that the
-    /// run's later calls find held (`BlastpReports::record_hits`).
-    pub(super) record_reads: FormatReads,
+    /// run's later calls find held (`BlastpReports::record_hits`). `None` where the call reads no
+    /// `-subject` records with parsed ids or the run's reads cannot be refused
+    /// (`BlastpReports::records_reads`): nothing made or moved for each call.
+    pub(super) record_reads: Option<Box<FormatReads>>,
     pub(super) engine_counts: EngineCounts,
 }
 
@@ -3559,9 +3561,13 @@ pub(super) fn report_values<'a>(
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
     // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the
     // formatter's cut (`RecordReads`); those that the reports of a batch that reads one by one
-    // read, by the rows of each format (`first_report_rows`), below.
-    let mut record_reads = if args.parse_deflines && listed_titles.is_none() {
-        FormatReads::of(
+    // read, by the rows of each format (`first_report_rows`), below. None where the run's reads
+    // cannot be refused (`BlastpReports::records_reads`).
+    let mut record_reads = (args.parse_deflines
+        && listed_titles.is_none()
+        && setup.reports.records_reads())
+    .then(|| {
+        Box::new(FormatReads::of(
             hit_lists,
             &batch_prefetch,
             requested_formats
@@ -3569,10 +3575,8 @@ pub(super) fn report_values<'a>(
                 .map(|outfmt| outfmt.prefetch_format(archive_after_prefetch)),
             prefetch_limit,
             batches_of,
-        )
-    } else {
-        FormatReads::default()
-    };
+        ))
+    });
     // The numbers of HSPs of psiblast's lists before the formatter's cut (`# N hits found` of
     // outfmt 7), and the cut: here for psiblast's XML report, after the PSSMs otherwise.
     let mut psiblast_hits_found: Option<Vec<usize>> = None;
@@ -3704,7 +3708,7 @@ pub(super) fn report_values<'a>(
     // yet), after the reports, which read them after the cut. It reaches a file where it is
     // `-out_pssm`'s (`psi_pssm`) or where the rounds write their PSSMs (the next round's, made
     // here, at the top of that round).
-    if pssm_made {
+    if let (true, Some(record_reads)) = (pssm_made, record_reads.as_mut()) {
         let filed = args.psi_pssm.is_some()
             || args
                 .psi_rounds
@@ -3716,20 +3720,20 @@ pub(super) fn report_values<'a>(
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
-    record_reads.add_report_reads(
-        hit_lists,
-        &batch_prefetch,
-        std::iter::once(first_report_rows(
-            first_read,
-            prefetch_format,
-            archive_after_prefetch,
-        ))
-        .chain(
-            requested_formats.iter().skip(1).map(|&outfmt| {
+    if let Some(record_reads) = record_reads.as_mut() {
+        record_reads.add_report_reads(
+            hit_lists,
+            &batch_prefetch,
+            std::iter::once(first_report_rows(
+                first_read,
+                prefetch_format,
+                archive_after_prefetch,
+            ))
+            .chain(requested_formats.iter().skip(1).map(|&outfmt| {
                 format_report_rows(outfmt, args.phi.is_some(), archive_after_prefetch)
-            }),
-        ),
-    );
+            })),
+        );
+    }
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
     let searched_other_letters = psi_round::searched_other_letters(args)
@@ -3765,12 +3769,14 @@ pub(super) fn report_values<'a>(
         pssm_making,
         psi_found_before,
         psiblast_hits_found,
-        record_reads: record_reads.numbered_from(
-            setup
+        record_reads: record_reads.map(|mut reads| {
+            let first_subject = setup
                 .reports
                 .delta_result
-                .map_or(0, |result| result.first_subject),
-        ),
+                .map_or(0, |result| result.first_subject);
+            *reads = std::mem::take(&mut *reads).numbered_from(first_subject);
+            reads
+        }),
         engine_counts,
     })
 }

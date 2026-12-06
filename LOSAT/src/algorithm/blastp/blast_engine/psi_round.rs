@@ -1566,12 +1566,17 @@ fn search_delta_batch(
         .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
         .sum();
     // The ids of the run's records, which each result's call refuses by (`DeltaResult`), made
-    // once for the batch (line DBID item s7wk-dl, review 1 B1).
-    let run_believed: Vec<_> = subject_source
-        .fasta_records()
-        .iter()
-        .map(FastaRecord::believed)
-        .collect();
+    // once for the batch (line DBID item s7wk-dl, review 1 B1); none where the run's reads cannot
+    // be refused (`RunRecords::refusable`), whose calls refuse by no ids.
+    let run_believed: Vec<_> = if record_hits.refusable {
+        subject_source
+            .fasta_records()
+            .iter()
+            .map(FastaRecord::believed)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let phases = if one_round {
         [false, true]
     } else {

@@ -10060,7 +10060,8 @@ impl<'a> BlastpReports<'a> {
     /// where the call's batches are its own (no `scope_records`), or its report is its batch's
     /// last (`ScopeRecords::dropped`). The one rule of the documents' query records
     /// (`blast_xml2::queries_dropped`) and of the walk that makes the report's bytes
-    /// (`CallReads::dropped`).
+    /// (`CallReads::dropped`), both where the loop of queries resets the scope (FASTA queries; not
+    /// psiblast's PSSM query of `-in_pssm` or `-in_msa`).
     fn made_after_drop(&self, ranges: &BlastpRanges<'_>) -> bool {
         self.scope_records
             .is_none_or(|scope| scope.dropped == Some(ranges.searched_base))

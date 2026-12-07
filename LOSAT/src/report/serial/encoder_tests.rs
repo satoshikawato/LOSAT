@@ -520,7 +520,7 @@ fn drop_front_removes_the_bytes_dropped_once_they_outnumber_those_held() {
 /// their lines or offsets, of one hand-on at the end. Each with bytes before the document and with
 /// none.
 #[test]
-fn encoders_drop_the_bytes_handed_on_by_an_offset() {
+fn encoders_drop_the_bytes_handed_on() {
     use crate::report::serial::asn_ber::AsnBinaryEncoder;
     use crate::report::serial::json::JsonEncoder;
 

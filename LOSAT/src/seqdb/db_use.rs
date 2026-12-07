@@ -130,13 +130,15 @@ impl HeldIdKinds {
         ti: true,
     };
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2686-2709
     /// Whether a run that looks up the ids that the sequences hold opens the id index file
-    /// `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`, `nd`, `ti`, `td`): the string index for a
-    /// string id, and for a trace id where the trace-id index is missing; the GI index for a GI;
-    /// the trace-id index for a trace id.
-    pub(super) fn open(self, ext: &str) -> bool {
+    /// `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`, `nd`, `ti`, `td`) of a volume whose
+    /// trace-id pair has both files or not (`ti_pair`): the string index for a string id, and for
+    /// a trace id where the trace-id index does not open (`ti_pair` false); the GI index for a
+    /// GI; the trace-id index for a trace id.
+    pub(super) fn open(self, ext: &str, ti_pair: bool) -> bool {
         match ext {
-            "si" | "sd" => self.string || self.ti,
+            "si" | "sd" => self.string || (self.ti && !ti_pair),
             "ni" | "nd" => self.gi,
             "ti" | "td" => self.ti,
             _ => false,
@@ -160,6 +162,12 @@ pub(super) enum IndexRead {
     /// because an earlier run's log made it). The headers are read only for a file that
     /// `-logfile` names, as for [`IndexRead::IfHeld`] ([`super::PendingRead`]).
     UnlessUnheld,
+    /// A file of the string-index pair of a version 4 volume that only a bare number asks
+    /// (`blastdbcmd -entry`, `-entry_batch` with `-get_dups`): the run looks the number up as a
+    /// GI of the database first and opens the string indexes only where that finds no OID. The
+    /// GIs are looked up only for a file that `-logfile` names ([`super::PendingRead::GiMiss`]);
+    /// a file of a complete pair counts as read until then.
+    IfGiMisses,
 }
 
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
@@ -216,6 +224,7 @@ impl CmdRequest {
             pig: false,
             oid: false,
             numeric: false,
+            numeric_label: false,
             ti_string_fallback: false,
         },
         batch_numeric: false,
@@ -310,9 +319,14 @@ pub(crate) struct DbUse {
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
     ti_list: bool,
-    /// Bare numeric `-entry` lookup that falls back to the version 4 string ISAM only when the
-    /// volume lacks a complete GI ISAM.
+    /// A bare number of `-entry` (or of `-entry_batch` with `-get_dups`), which the run looks up
+    /// as a GI of the database and, where that finds no OID, in the version 4 string ISAMs
+    /// ([`IndexRead::IfGiMisses`]).
     numeric_fallback: bool,
+    /// An `-entry` id whose version 5 key is a number though the id is not (`gi|N`,
+    /// `blastdbcmd::EntryKinds::numeric_label`): a version 5 volume looks it up as an accession of
+    /// its LMDB file where the GI lookup finds no OID.
+    numeric_label: bool,
     /// Trace-id `-entry` lookup that falls back to the version 4 string ISAM only when the volume
     /// lacks a complete TI ISAM.
     ti_fallback: bool,
@@ -370,6 +384,7 @@ impl DbUse {
         trace_index: IdLookups::None,
         ti_list: false,
         numeric_fallback: false,
+        numeric_label: false,
         ti_fallback: false,
         entry_only: false,
         entry_oid: false,
@@ -677,6 +692,7 @@ impl DbUse {
             gi_index: asked(request.entries.gi),
             trace_index: asked(request.entries.ti),
             numeric_fallback: request.entries.numeric && !batch_string,
+            numeric_label: request.entries.numeric_label,
             ti_fallback: request.entries.ti_string_fallback,
             entry_only,
             entry_oid: request.entries.oid,
@@ -763,6 +779,8 @@ impl DbUse {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1201-1209
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:161-224
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:190-196
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1190-1206
     /// Whether the run can open the id index file `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`,
     /// `nd`, `ti`, `td`) of a volume of version 5 (`version5`) or 4, where `has(ext)` tells whether
     /// the volume has the file `.<mol><ext>` as a regular file (line WQA D41).
@@ -772,7 +790,9 @@ impl DbUse {
     /// reads neither. [`IdLookups::Asked`] opens the file then; [`IdLookups::Held`] opens a file of
     /// a pair that has both files ([`IndexRead::UnlessUnheld`]: unless `-logfile` names the file
     /// and the volume's sequences hold no id of its kind) and the missing file of a half pair where
-    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). Version 5 volumes keep
+    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A bare number that
+    /// `blastdbcmd` asks (`x_GetOids`) opens the string index only where `GiToOidwFilterCheck`
+    /// finds it in no volume ([`IndexRead::IfGiMisses`]). Version 5 volumes keep
     /// string and trace ids in LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an
     /// alias `TILIST`. A tool that none of the others is opens every file.
     pub(super) fn reads_id_index(
@@ -789,11 +809,15 @@ impl DbUse {
             "si" | "sd" => {
                 let mate = if ext == "si" { "sd" } else { "si" };
                 let mut lookups = self.string_index;
-                if lookups == IdLookups::None
-                    && ((self.numeric_fallback && !(has("ni") && has("nd")))
-                        || (self.ti_fallback && !(has("ti") && has("td"))))
-                {
+                if lookups == IdLookups::None && self.ti_fallback && !(has("ti") && has("td")) {
                     lookups = IdLookups::Asked;
+                }
+                if lookups == IdLookups::None && self.numeric_fallback {
+                    return if has(mate) {
+                        IndexRead::IfGiMisses
+                    } else {
+                        IndexRead::No
+                    };
                 }
                 (mate, lookups)
             }
@@ -822,7 +846,10 @@ impl DbUse {
     /// volume's index header could not be read (`!lmdb_known`). An ordinal id (`gnl|BL_ORD_ID|N`)
     /// is an OID only in a version 4 volume: a version 5 volume looks every accession up in its
     /// LMDB file, which holds no ordinal ids (NCBI 2.17.0 seqdbimpl.cpp:1237-1239, from
-    /// blastdbcmd.cpp:203), so there it yields nothing.
+    /// blastdbcmd.cpp:203), so there it yields nothing. An id whose version 5 key is a number
+    /// (`gi|N`) is looked up there as an accession of the LMDB file where no GI index finds it
+    /// (blastdbcmd.cpp:186-197), so it can yield whatever the volume's GI index (an upper bound:
+    /// what the LMDB file holds decides).
     pub(super) fn volume_can_yield_entries(
         self,
         version5: bool,
@@ -843,7 +870,7 @@ impl DbUse {
             || self.numeric_fallback
             || self.ti_fallback;
         if version5 {
-            return asks_string_or_ti;
+            return asks_string_or_ti || self.numeric_label;
         }
         ((self.string_index == IdLookups::Asked || self.numeric_fallback || self.ti_fallback)
             && has("si")

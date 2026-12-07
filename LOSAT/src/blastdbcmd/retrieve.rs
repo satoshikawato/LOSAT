@@ -1333,6 +1333,10 @@ pub(crate) struct EntryKinds {
     /// A bare numeric id (`numeric_target`), which tries GI first and falls back to the version 4
     /// string ISAM when no GI lookup succeeds (or before GI in `-entry_batch` without `-get_dups`).
     pub(crate) numeric: bool,
+    /// An id that is no bare number but whose version 5 key (`preprocess_accession_for_v5`) is one
+    /// (`gi|N`): a version 5 volume looks it up as a GI and, where that finds no OID, as an
+    /// accession of its LMDB file (`get_oids_v5`).
+    pub(crate) numeric_label: bool,
     /// A trace id (`SeqDbIdType::Ti`), which falls back to the version 4 string ISAM when no TI
     /// ISAM exists on the volume.
     pub(crate) ti_string_fallback: bool,
@@ -1347,6 +1351,7 @@ impl EntryKinds {
         pig: true,
         oid: true,
         numeric: true,
+        numeric_label: true,
         ti_string_fallback: true,
     };
 
@@ -1357,6 +1362,7 @@ impl EntryKinds {
         self.pig |= other.pig;
         self.oid |= other.oid;
         self.numeric |= other.numeric;
+        self.numeric_label |= other.numeric_label;
         self.ti_string_fallback |= other.ti_string_fallback;
     }
 }
@@ -1372,6 +1378,7 @@ fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
     }
     if numeric_target(&preprocess_accession_for_v5(id)).is_some() {
         kinds.gi = true;
+        kinds.numeric_label = true;
     }
     if let Ok(simplified) = seqdb_simplify_accession(id) {
         match simplified.id_type {
@@ -1388,38 +1395,113 @@ fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:213-220
+/// The ids of a comma-separated `-entry` argument (`x_ProcessEntry`'s queries).
+fn entry_ids(entry: &[u8]) -> impl Iterator<Item = &[u8]> {
+    entry.split(|&byte| byte == b',')
+}
+
 /// The id kinds of a comma-separated `-entry` argument (excluding `-entry all`).
 pub(crate) fn entry_kinds(entry: &[u8]) -> EntryKinds {
     let mut kinds = EntryKinds::default();
-    for query in entry.split(|&byte| byte == b',') {
+    for query in entry_ids(entry) {
         note_entry_id(&mut kinds, query);
     }
     kinds
 }
 
+/// What the `-logfile` check can read of an `-entry_batch` file (`batch_file_ids`).
+enum BatchIds {
+    /// No such file: the run stops before any lookup.
+    Missing,
+    /// The standard input or a file that is not a regular one, which the run alone reads.
+    Unread,
+    /// The ids of its lines (`split_batch_lines`).
+    Ids(Vec<Vec<u8>>),
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:375-386
+/// The ids of the `-entry_batch` file `file` where it is a regular file on disk.
+fn batch_file_ids(file: &OsStr) -> BatchIds {
+    if file.is_empty() || file == "-" {
+        return BatchIds::Unread;
+    }
+    let path = std::path::Path::new(file);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return BatchIds::Missing;
+    };
+    if !meta.is_file() {
+        return BatchIds::Unread;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return BatchIds::Unread;
+    };
+    BatchIds::Ids(
+        split_batch_lines(&bytes)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect(),
+    )
+}
+
 /// The id kinds of an `-entry_batch` file when it is a regular file on disk; returns
 /// [`EntryKinds::ALL`] for stdin or non-regular files (read once), and empty when the path does
 /// not exist (the run stops before any lookup).
 pub(crate) fn entry_batch_kinds(file: &OsStr) -> EntryKinds {
-    if file.is_empty() || file == "-" {
-        return EntryKinds::ALL;
+    match batch_file_ids(file) {
+        BatchIds::Missing => EntryKinds::default(),
+        BatchIds::Unread => EntryKinds::ALL,
+        BatchIds::Ids(ids) => {
+            let mut kinds = EntryKinds::default();
+            for id in &ids {
+                note_entry_id(&mut kinds, id);
+            }
+            kinds
+        }
     }
-    let path = std::path::Path::new(file);
-    let Ok(meta) = std::fs::metadata(path) else {
-        return EntryKinds::default();
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-197
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1190-1206
+// No NCBI counterpart: the `-logfile` check of line WQA D41 (DECISIONS 166).
+/// Whether a bare number of `-entry` (`entry`) or of the `-entry_batch` file `batch` (which the
+/// run looks up one line at a time with `-get_dups`) is no GI that the version 4 database `name`
+/// (`seqtype`, `path`) finds, so that the run's lookup (`get_oids_v4`) goes on to the string
+/// indexes of its volumes: the run's own GI lookup of the database (`IdLookup::gi_to_oid`, every
+/// volume and the alias files' OID list). The check asks it only for a `-logfile` that names a
+/// file of a string index ([`crate::seqdb::PendingRead::GiMiss`]). A batch that only the run
+/// can read (the standard input, a file that is not a regular one), a database that does not
+/// open and a GI index that does not read count as a miss.
+pub(crate) fn bare_number_misses_gis(
+    name: &[u8],
+    seqtype: SeqType,
+    path: &crate::seqdb::SearchPath,
+    entry: Option<&OsStr>,
+    batch: Option<&OsStr>,
+) -> bool {
+    let mut numbers: Vec<i64> = entry
+        .map(|entry| {
+            entry_ids(entry.as_encoded_bytes())
+                .filter_map(numeric_target)
+                .collect()
+        })
+        .unwrap_or_default();
+    match batch.map(batch_file_ids) {
+        None | Some(BatchIds::Missing) => {}
+        Some(BatchIds::Unread) => return true,
+        Some(BatchIds::Ids(ids)) => numbers.extend(ids.iter().filter_map(|id| numeric_target(id))),
+    }
+    if numbers.is_empty() {
+        return false;
+    }
+    let Ok(db) = SeqDb::open_search_in(name, seqtype, path) else {
+        return true;
     };
-    if !meta.is_file() {
-        return EntryKinds::ALL;
-    }
-    let Ok(bytes) = std::fs::read(path) else {
-        return EntryKinds::ALL;
+    let Ok(lookup) = db.id_lookup() else {
+        return true;
     };
-    let mut kinds = EntryKinds::default();
-    for (id, _) in split_batch_lines(&bytes) {
-        note_entry_id(&mut kinds, &id);
-    }
-    kinds
+    numbers
+        .into_iter()
+        .any(|gi| !matches!(lookup.gi_to_oid(gi), Ok(Some(_))))
 }
 
 /// The retrieval in progress.

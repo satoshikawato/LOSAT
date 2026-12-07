@@ -1994,40 +1994,68 @@ pub(crate) enum PendingRead {
         /// unless the run's `-logfile` names it and the headers hold no id of its kind
         /// (`db_use::IndexRead::UnlessUnheld`).
         complete: bool,
+        /// The volume has both files of its trace-id pair, where a trace id is looked up
+        /// instead of in the string index (`db_use::HeldIdKinds::open`).
+        ti_pair: bool,
     },
     /// A file that `blastdbcmd` opens where its `-entry_batch` asks the kinds of ids that decide
     /// it (an id index, or the header and sequence files of a volume where it finds the ids):
     /// read where the run asks every kind and not where it asks none
     /// (`DbUse::has_unread_entry_batch`).
     EntryBatch { file: Vec<u8> },
+    /// The file `.<mol><ext>` of the string-index pair of a version 4 volume that `blastdbcmd`
+    /// opens where a bare number that it asks is no GI that the database (`seqtype`) finds
+    /// (`db_use::IndexRead::IfGiMisses`): the missing file of a half pair, or a file of a
+    /// complete pair (`complete`: in `DbReadPaths::files`, and out of them where the run's
+    /// `-logfile` names it and the database finds every number as a GI).
+    GiMiss {
+        file: Vec<u8>,
+        seqtype: SeqType,
+        complete: bool,
+    },
 }
 
 impl PendingRead {
-    /// Whether the file is one of `DbReadPaths::files` that the headers can take out of the
-    /// read set for a `-logfile` that names it (a file of a complete pair).
+    /// Whether the file is one of `DbReadPaths::files` that the check can take out of the read
+    /// set for a `-logfile` that names it (a file of a complete pair).
     pub(crate) fn in_files(&self) -> bool {
-        matches!(self, PendingRead::Headers { complete: true, .. })
+        matches!(
+            self,
+            PendingRead::Headers { complete: true, .. }
+                | PendingRead::GiMiss { complete: true, .. }
+        )
     }
 
     /// The file.
     pub(crate) fn file(&self) -> &[u8] {
         match self {
-            PendingRead::Headers { file, .. } | PendingRead::EntryBatch { file } => file,
+            PendingRead::Headers { file, .. }
+            | PendingRead::EntryBatch { file }
+            | PendingRead::GiMiss { file, .. } => file,
         }
     }
 
     /// Whether the run reads the file: for [`PendingRead::Headers`], whether the volume's
     /// headers hold the file's kind of id (`SeqDb::volume_held_id_kinds`); for
-    /// [`PendingRead::EntryBatch`], `with_batch()`, which reads the batch.
-    pub(crate) fn read(&self, with_batch: impl FnOnce() -> bool) -> bool {
+    /// [`PendingRead::EntryBatch`], `with_batch()`, which reads the batch; for
+    /// [`PendingRead::GiMiss`], `gi_misses(seqtype)`, which looks the run's bare numbers up as
+    /// GIs of the database (`blastdbcmd::bare_number_misses_gis`).
+    pub(crate) fn read(
+        &self,
+        with_batch: impl FnOnce() -> bool,
+        gi_misses: impl FnOnce(SeqType) -> bool,
+    ) -> bool {
         match self {
             PendingRead::Headers {
                 volume,
                 seqtype,
                 ext,
+                ti_pair,
                 ..
-            } => SeqDb::volume_held_id_kinds(volume, *seqtype).open(ext),
+            } => SeqDb::volume_held_id_kinds(volume, *seqtype, |kinds| kinds.open(ext, *ti_pair))
+                .open(ext, *ti_pair),
             PendingRead::EntryBatch { .. } => with_batch(),
+            PendingRead::GiMiss { seqtype, .. } => gi_misses(*seqtype),
         }
     }
 }
@@ -2549,6 +2577,7 @@ impl SeqDb {
                 push_mol_extensions(&mut files, volume, mol, &filtered);
             }
             for ext in ["si", "sd", "ni", "nd", "ti", "td"] {
+                let file = || [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
                 match db_use.reads_id_index(ext, version5, &has) {
                     db_use::IndexRead::No => {}
                     db_use::IndexRead::Yes => push_mol_extensions(&mut files, volume, mol, &[ext]),
@@ -2558,10 +2587,22 @@ impl SeqDb {
                             push_mol_extensions(&mut files, volume, mol, &[ext]);
                         }
                         pending.push(PendingRead::Headers {
-                            file: [volume.as_slice(), b".", mol, ext.as_bytes()].concat(),
+                            file: file(),
                             volume: volume.clone(),
                             seqtype,
                             ext,
+                            complete,
+                            ti_pair: has("ti") && has("td"),
+                        });
+                    }
+                    db_use::IndexRead::IfGiMisses => {
+                        let complete = has(ext);
+                        if complete {
+                            push_mol_extensions(&mut files, volume, mol, &[ext]);
+                        }
+                        pending.push(PendingRead::GiMiss {
+                            file: file(),
+                            seqtype,
                             complete,
                         });
                     }
@@ -2598,10 +2639,15 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
     /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
-    /// its sequences hold, and stops once all three have been seen: only for the missing file of
-    /// an id-index pair that `-logfile` names ([`PendingRead::read`]). Falls back to
+    /// its sequences hold, and stops once `enough` says that those seen decide (a held id of the
+    /// kind of the file that `-logfile` names, [`PendingRead::read`]): only for a file of an
+    /// id-index pair that `-logfile` names. Falls back to
     /// [`db_use::HeldIdKinds::ALL`] if the volume or a header cannot be read.
-    fn volume_held_id_kinds(volume: &[u8], seqtype: SeqType) -> db_use::HeldIdKinds {
+    fn volume_held_id_kinds(
+        volume: &[u8],
+        seqtype: SeqType,
+        enough: impl Fn(db_use::HeldIdKinds) -> bool,
+    ) -> db_use::HeldIdKinds {
         let base = path_of_bytes(volume);
         let Ok(vol) = volume::Volume::open(&base, seqtype) else {
             return db_use::HeldIdKinds::ALL;
@@ -2623,7 +2669,7 @@ impl SeqDb {
                     }
                 }
             }
-            if kinds.string && kinds.gi && kinds.ti {
+            if enough(kinds) {
                 break;
             }
         }

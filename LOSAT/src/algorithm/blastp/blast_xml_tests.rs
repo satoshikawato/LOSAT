@@ -110,11 +110,13 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
+            found: false,
         },
         hits: vec![MadeHit::Call {
             s_idx: 0,
             lists: std::slice::from_ref(&list),
             rows: &rows,
+            dropped: None,
         }],
         of: HeldOf::Db,
         kept: None,

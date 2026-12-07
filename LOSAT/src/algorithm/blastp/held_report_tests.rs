@@ -258,6 +258,7 @@ fn search(joins: bool) -> HeldSearch {
         masks: Vec::new(),
         result: ResultSet::Searched,
         joins,
+        found: false,
         hits: vec![hit(), hit()],
         run: Arc::new(HeldRun::of(&run(&matrix), None, (None, None))),
         of: HeldOf::Db,
@@ -305,6 +306,7 @@ fn round_bytes(kind: Xml2Kind, hits: [(XmlHit<'_>, &[PairwiseHit]); 2]) -> Vec<u
         result: ResultSet::of_batch(true),
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     document
@@ -643,8 +645,9 @@ fn a_hit_that_writes_a_made_record_reads_none_of_its_own_names() {
 // Line PS, PS15b-7 S3b3b (U7): kept records (`KeptRecords`) give a `Hit` that the calls before
 // handed on the names and length of the record that the call's walk gave it where the report is
 // made (`MadeRecord`, by place), where the report's query is dropped (NCBI's `catch` writes the
-// kept HSPs); a query that stays in the scope is refused; another place, a call's own `Hit` and a
-// `Hit` that no walk answered write as kept.
+// kept HSPs) and where it stays in the scope; a dropped query that the scope gives a database
+// sequence is refused; another place, a call's own `Hit` and a `Hit` that no walk answered write
+// as kept.
 #[test]
 fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
     let made = [holder_made(1)];
@@ -659,12 +662,23 @@ fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
     );
     let record = records.record(hit, Some(HitLoad::Loaded), Some(HeldKey::Carried(1)));
     assert_eq!(record.unwrap(), made[0].record);
-    let kept = form(&search(false), Some(HeldKey::Carried(1)));
-    assert!(kept
+    let kept = form(&search(false), Some(HeldKey::Carried(1)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (kept.names.id, kept.len),
+        (Records::holder_hit().id.to_vec(), 110)
+    );
+    let found = HeldSearch {
+        found: true,
+        ..dropped_search()
+    };
+    let refused = form(&found, Some(HeldKey::Carried(1)));
+    assert!(refused
         .err()
         .unwrap()
         .to_string()
-        .contains("stays in the scope"));
+        .contains("shows as a database sequence"));
     for key in [Some(HeldKey::Carried(0)), Some(HeldKey::Key(1)), None] {
         assert!(form(&dropped, key).unwrap().is_none());
     }

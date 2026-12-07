@@ -3378,20 +3378,6 @@ impl QueryBatches {
         self.stop = Some((warnings, error));
     }
 
-    /// The input records of the batch of the searched query `query`, by index in the run: those
-    /// that NCBI's reader added to its scope for the batch (the records that `-query_loc` drops
-    /// included).
-    pub(crate) fn input_span(&self, query: usize) -> std::ops::Range<usize> {
-        let after = self
-            .starts
-            .partition_point(|&(_, searched)| searched <= query);
-        let end = self
-            .starts
-            .get(after)
-            .map_or(self.input_done, |&(input, _)| input);
-        self.start_of(query).0..end
-    }
-
     /// The searched queries before this one that IDENTITY's reset of the composition mode warns
     /// (`reset`): the first batch's (`searched_done` with one batch or none), as NCBI resets the
     /// options that every batch reuses at the first batch; none without the reset.

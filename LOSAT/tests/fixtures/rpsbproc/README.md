@@ -522,10 +522,12 @@ edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
 
 rpsbproc converts the query's `seq-data`, or else the literals of its `ext delta`, to one-letter residues. `gap` data
 has no conversion: it gives no residues and no error, and a literal of `gap` data is skipped. The query is then read as
-one without residues whose length is its `inst.length`: its domain hits are printed, and a site or motif line, which
-reads the residues (or the translations of the bases), reads outside them. The rows below are `arch/one.asn`,
-`arch/mfirst.asn`, `arch/nt63.asn.gz` and `arch/nt67.asn.gz` with the query's `seq-data` replaced by
-`gap { type unknown }`, with NCBI's 0.5.1 bytes (each case run twice, with the same bytes):
+one without residues whose length is its `inst.length`: its domain hits are printed; a site line, which reads the
+residues (or the translations of the bases), and a protein query's motif line, which reads the residues, read outside
+them; a nucleotide query's motif line prints only positions (`TranslateAll` translates no bases: six empty
+translations). The rows below are `arch/one.asn`, `arch/mfirst.asn`, `arch/nt63.asn.gz`, `arch/nt67.asn.gz` and
+`arch/nt68.asn.gz` with the query's `seq-data` replaced by `gap { type unknown }`, with NCBI's 0.5.1 bytes (each case
+run twice, with the same bytes):
 
 - `gap_query.asn` (`-t doms`, `-t both`, `-t feats -m full -f`): the hit of `one.asn` is printed.
 - `gap_query_nohit.asn`: `gap_query.asn` without its alignment: the query is printed without domains.
@@ -536,6 +538,8 @@ reads the residues (or the translations of the bases), reads outside them. The r
 - `gap_query_sites.asn` (`mfirst.asn`, with `sites/`, `-t doms`), `nt_gap_query.asn.gz` (`nt63.asn.gz`, whose hits
   have no sites, `-t both -m rep`) and `nt_gap_query_sites.asn.gz` (`nt67.asn.gz`, `-t doms -m rep`), with `nt/` for
   the nucleotide ones: the hits are printed.
+- `nt_gap_query_motifs.asn.gz` (`nt68.asn.gz`, `-t feats -m std`, with `ntmot/` as `ntmotifmax.feats.std`: motifs
+  and no sites): the MOTIFS lines are printed.
 - `refuse_gap_query_sites` (`gap_query_sites.asn` with `-t both`) and `refuse_nt_gap_query_sites`
   (`nt_gap_query_sites.asn.gz` with `-t both -m rep`) (`refused/`): the sites' positions are outside the empty
   residues and the empty translations, where NCBI reads memory outside the string (its two runs printed different

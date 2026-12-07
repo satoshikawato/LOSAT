@@ -525,5 +525,6 @@ delta_gap_query.both	compare	-	-	-i arch/delta_gap_query.asn -d data
 gap_query_sites.doms	compare	-	data-with:sites	-i arch/gap_query_sites.asn -d sites -t doms
 nt_gap_query.both.rep	compare	-	data-with:nt	-i arch/nt_gap_query.asn -d nt -t both -m rep
 nt_gap_query_sites.doms.rep	compare	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t doms -m rep
+nt_gap_query_motifs.feats.std	compare	-	data-with:nt+ntmot	-i arch/nt_gap_query_motifs.asn -d ntmot -t feats -m std
 refuse_gap_query_sites	refuse	-	data-with:sites	-i arch/gap_query_sites.asn -d sites
 refuse_nt_gap_query_sites	refuse	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t both -m rep

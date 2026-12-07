@@ -1389,19 +1389,15 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         asked.set(asked.get() + 1);
         answer
     };
-    assert!(subject_section_asked(shared, Default::default(), || {
+    assert!(subject_section_asked(shared, false, || {
         reports_own(false)
     }));
-    assert!(!subject_section_asked(apart, Default::default(), || {
+    assert!(!subject_section_asked(apart, false, || {
         reports_own(true)
     }));
     assert_eq!(asked.get(), 0, "no find: `reports_own` is not run");
-    let mut seen = FoundShown::default();
-    seen.note_generated((0, 0), Some(record), false);
-    assert!(subject_section_asked(apart, seen.numbered_from(0), || {
-        reports_own(true)
-    }));
-    assert!(!subject_section_asked(apart, seen.numbered_from(0), || {
+    assert!(subject_section_asked(apart, true, || { reports_own(true) }));
+    assert!(!subject_section_asked(apart, true, || {
         reports_own(false)
     }));
     assert_eq!(asked.get(), 2);

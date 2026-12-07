@@ -584,20 +584,16 @@ impl<'a> TabularSubjects<'a> {
         q_idx: usize,
         s_idx: usize,
     ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
-        match *self {
-            TabularSubjects::Records { seen, .. } => {
-                if !seen.any() {
-                    return None;
-                }
-                seen.of(q_idx, u32::try_from(s_idx).ok()?)
-            }
-            TabularSubjects::Database { ordinals, seen, .. } => {
-                if !seen.any() {
-                    return None;
-                }
-                seen.of(q_idx, *ordinals.get(s_idx)?)
-            }
+        let (TabularSubjects::Records { seen, .. } | TabularSubjects::Database { seen, .. }) =
+            *self;
+        if !seen.any() {
+            return None;
         }
+        let ordinal = match *self {
+            TabularSubjects::Records { .. } => u32::try_from(s_idx).ok()?,
+            TabularSubjects::Database { ordinals, .. } => *ordinals.get(s_idx)?,
+        };
+        seen.of(q_idx, ordinal)
     }
 
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the

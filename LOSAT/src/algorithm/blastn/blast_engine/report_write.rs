@@ -166,15 +166,11 @@ pub(super) fn refuse_anchored_reports(
                     }),
             };
             let asked = match report.database_ordinals {
-                None => crate::report::query_anchored::subject_section_asked(
-                    record,
-                    Default::default(),
-                    || {
-                        reported_subjects(hit_lists, q_idx)
-                            .into_iter()
-                            .any(is_query)
-                    },
-                ),
+                None => crate::report::query_anchored::subject_section_asked(record, false, || {
+                    reported_subjects(hit_lists, q_idx)
+                        .into_iter()
+                        .any(is_query)
+                }),
                 Some(_) => {
                     own_found.is_some()
                         && reported_subjects(hit_lists, q_idx)

@@ -2244,11 +2244,9 @@ pub(super) fn refuse_unreportable(
                 }),
             };
             let asked = match database {
-                None => crate::report::query_anchored::subject_section_asked(
-                    record,
-                    Default::default(),
-                    || reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query),
-                ),
+                None => crate::report::query_anchored::subject_section_asked(record, false, || {
+                    reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)
+                }),
                 Some(_) => {
                     own_found.is_some()
                         && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)

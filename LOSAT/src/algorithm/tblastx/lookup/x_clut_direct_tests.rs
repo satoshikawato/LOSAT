@@ -3035,10 +3035,11 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
                     }
                 }),
                 ("small blocks on a spare", &|| {
-                    let spare = XFlatSpare(
-                        Mutex::new((Vec::with_capacity(backbone_size + 1), Vec::new())),
-                        Mutex::new(Vec::new()),
-                    );
+                    let spare = XFlatSpare(Mutex::new((
+                        Vec::with_capacity(backbone_size + 1),
+                        Vec::new(),
+                        Vec::new(),
+                    )));
                     let fill = XRecordFill {
                         parts,
                         spare: Some(&spare),
@@ -3234,10 +3235,11 @@ fn a_refused_growth_of_a_later_waves_hits_ends_the_build_out_of_memory() {
         std::mem::size_of_val(want.pv.as_slice())
     );
     x_refused_at("the record fill's later waves", hits, &want, &|| {
-        let spare = XFlatSpare(
-            Mutex::new((Vec::with_capacity(header.backbone_size + 1), Vec::new())),
-            Mutex::new(Vec::new()),
-        );
+        let spare = XFlatSpare(Mutex::new((
+            Vec::with_capacity(header.backbone_size + 1),
+            Vec::new(),
+            Vec::new(),
+        )));
         let fill = XRecordFill {
             parts: 1,
             spare: Some(&spare),

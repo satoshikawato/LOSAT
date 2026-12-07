@@ -207,6 +207,7 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
                     let table = match built {
                         XFlatBuild::Table(t) => t,
                         XFlatBuild::TooLarge => panic!("{name}: unexpected TooLarge"),
+                        XFlatBuild::OutOfMemory => panic!("{name}: unexpected OutOfMemory"),
                     };
                     if let Some(ref c) = next_carry {
                         if c.recorded_appends() > 0 {
@@ -339,6 +340,7 @@ fn blocks_reading_carried_records_in_place(
                 let table = match built {
                     XFlatBuild::Table(t) => t,
                     XFlatBuild::TooLarge => panic!("{what}: unexpected TooLarge"),
+                    XFlatBuild::OutOfMemory => panic!("{what}: unexpected OutOfMemory"),
                 };
                 let range = next_batch..next_batch + accepted;
                 let slice_locs: Vec<(i32, i32)> = batch_locs[range]
@@ -656,7 +658,8 @@ fn bp_build_compressed_block_rebases_carry_and_reuses_spare_and_pool() {
                     pool,
                     flat_args,
                 )
-                .expect("block build");
+                .expect("block build")
+                .expect("no refusal");
                 let range = next_batch..next_batch + built.accepted_batches;
                 let flat = match built.table {
                     XCompressedLookup::Flat(t) => t,
@@ -741,12 +744,12 @@ fn hits_room_is_kept_or_made_without_writing_a_hit() {
     let mut kept = Vec::with_capacity(1000);
     kept.extend_from_slice(&[5; 600]);
     let at = kept.as_ptr();
-    let mut room = x_room_on(kept, 900, true);
+    let mut room = x_room_on(kept, 900, true).expect("room");
     assert_eq!(room.as_ptr(), at, "a vector with room is kept");
     assert!(room.capacity() >= 1000 && poisoned(&mut room));
-    let mut grown = x_room_on(vec![5; 10], 1000, true);
+    let mut grown = x_room_on(vec![5; 10], 1000, true).expect("room");
     assert!(grown.capacity() >= 1250 && poisoned(&mut grown));
-    let mut exact = x_room_on(Vec::new(), 1000, false);
+    let mut exact = x_room_on(Vec::new(), 1000, false).expect("room");
     assert!(exact.capacity() >= 1000 && poisoned(&mut exact));
 }
 

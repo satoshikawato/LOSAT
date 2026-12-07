@@ -1300,8 +1300,12 @@ fn x_finish_compressed_block(
                 prev_pairs,
                 pass1,
             } = *ready;
+            // A build that ends with an error (out of memory, item X-wasmcell of line RG-X) gives no
+            // values, as one that gives none (`run_compressed_blocks`): the queries left are one
+            // block whose own search builds its table and raises the error there.
             let built =
-                x_bp_compressed_block_finish(pass1, &query, pool, XLookupFlat::reuse_args(pool))?;
+                x_bp_compressed_block_finish(pass1, &query, pool, XLookupFlat::reuse_args(pool))?
+                    .ok()?;
             (
                 queries_range,
                 batches,
@@ -1341,7 +1345,8 @@ fn x_finish_compressed_block(
                 carry,
                 pool,
                 XLookupFlat::reuse_args(pool),
-            )?;
+            )?
+            .ok()?;
             (
                 queries_range,
                 batches,

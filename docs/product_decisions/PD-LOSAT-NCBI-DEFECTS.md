@@ -6626,7 +6626,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   lookup gives first (or where the lookup gives none): NCBI can then show that loaded sequence for the query, which
   LOSAT does not know before the search ends (rows `db.x72c.ps.f1c_m1b.f15`, `db.x72c.ps.f1c_m1a.f15`,
   `db.x72c.dl.f1c_m1b.f15` and `db.x72c.dl.f1c_m1a.f15`; decision XT-X7-2c-16, as extended by
-  decision XT-X7-2c-17, which also closed the two gaps that the probes `x72c/r38/F1d` confirmed). The refusal reads
+  decision XT-X7-2c-17, which also closed the two gaps that the probes `x72c/r38/F1d` confirmed). The refusal reads (its
+  words: decision XT-X7-2c-20)
   `the query lcl|AB000001 has the Seq-id of the database sequence 1, which holds the id or one that the search takes as
   the same id, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ,
   and which the query's batch loads for its reports (NCBI BLAST+'s data loader gives a sequence that it has loaded for
@@ -6638,7 +6639,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   batch's reports (not each call against its own loads) and, in a run of one batch, that record, in one walk of the
   loaded sequences; it names the first query of the batch that has a holder (rows `db.x72c.dl.r38_sd.f15` and
   `db.x72c.dl.r38_sr_i0.f15`, where two queries whose Seq-ids match share one report and the refusal follows the prolog;
-  review 38 A1). With `-show_domain_hits`, NCBI's scope asks the domain
+  review 38 A1; decision XT-X7-2c-20). With `-show_domain_hits`, NCBI's scope asks the domain
   database's loader first, and nothing records its loads or the `-db` sequences that the domain reports load for the
   Seq-align ids that the domain database's loader does not give: in a run of one batch, before the search, LOSAT
   refuses a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain

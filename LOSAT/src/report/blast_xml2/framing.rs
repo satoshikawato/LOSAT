@@ -382,13 +382,14 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     /// others' reports before the warnings of their first query, `StructuredXml::start`), else
     /// with the first report or the epilog.
     started: bool,
-    /// A `-subject` run (`m_IsBl2Seq`): a report is written when the next one arrives.
+    /// Reports are held (`reports_held`: a `-subject` run, `m_IsBl2Seq`, or an iterative
+    /// program's, `m_IsIterative`): a report is written when the next one arrives.
     delayed: bool,
     pending: Vec<u8>,
     pending_made: MadeReport,
     has_pending: bool,
-    /// The held report of a `-subject` run failed with this exception (`CaughtException`): NCBI
-    /// makes it, and fails, when it writes it.
+    /// The held report (`delayed`) failed with this exception (`CaughtException`): NCBI makes it,
+    /// and fails, when it writes it.
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     /// The `Search`es of the held report (`HeldSearches`).
     held: HeldSearches,
@@ -615,8 +616,9 @@ impl<F: SideFiles> Xml2Document<F> {
     /// framing appends that report to `out`; `report` is left empty. NCBI writes the separator
     /// (`x_WriteXML2`, blast_format.cpp:2337-2342) before `s_FillBlastOutput` loads the report's
     /// subjects, and writes the report after those loads: what they post comes between the two.
-    /// The report is held (a `-subject` run's, the only one made whole: a report that is not held
-    /// is written in parts while it is made, `start_report_in_parts`) and the one held before it
+    /// The report is held (a `-subject` run's or an iterative program's, `reports_held`, the only
+    /// ones made whole: a report that is not held is written in parts while it is made,
+    /// `start_report_in_parts`) and the one held before it
     /// is written, with what `make` handed with it (`MadeReport`: its posts come when it is
     /// written, after what the call posted before). A failure of `make` returns it with the
     /// framing's bytes in `out` (the caller truncates `out`) and the document's count of reports
@@ -766,7 +768,8 @@ impl<F: SideFiles> Xml2Document<F> {
         self.files.write_file(self.written, &[])
     }
 
-    /// Whether a report is held back until the next one arrives (a `-subject` run).
+    /// Whether a report is held back until the next one arrives (`reports_held`: a `-subject`
+    /// run or an iterative program's).
     pub fn holds_back(&self) -> bool {
         self.delayed
     }
@@ -837,9 +840,10 @@ impl<F: SideFiles> Xml2Document<F> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2416
     /// The arrival of a result whose report LOSAT refuses (`refusal`). A document that writes each
-    /// report at once (a `-db` run) refuses it now (`refused`): NCBI makes the report here, after
-    /// the reports before it. A document that holds each report back (a `-subject` run): NCBI makes
-    /// the accumulated report, and crashes on it, only where it writes it (when the result of another
+    /// report at once (a `-db` run of a program that is not iterative) refuses it now (`refused`):
+    /// NCBI makes the report here, after the reports before it. A document that holds each report
+    /// back (`reports_held`: a `-subject` run or an iterative program's): NCBI makes the
+    /// accumulated report, and crashes on it, only where it writes it (when the result of another
     /// query arrives, in a later batch too, or in the epilog), so the refusal is held in the
     /// report's place and returned there (`release_held`); a run that stops before never makes it.
     /// As at a report's arrival, `out` gets the report held before it (`write_held`, with the

@@ -1,4 +1,5 @@
 use super::*;
+use crate::blast_formatter::tabular::LoaderRun;
 
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
 // not one.
@@ -386,7 +387,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[]);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default());
     let mut nucl_subject = kcd8_gi_subject();
     described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
@@ -398,7 +399,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[]);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default());
     let mut prot_subject = kcd8_gi_subject();
     described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
@@ -423,7 +424,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let mut subject = kcd8_gi_subject();
     described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());

@@ -502,7 +502,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -542,6 +542,13 @@ pub(super) fn print_object(
     // The query whose report ends the object, its error, and whether its `Query=` lines come
     // before the error.
     let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
+    // The hits that NCBI's report reads (its description table, then its alignments): without a
+    // sort the first `shown` of each query, the later ones from `unread_from` on.
+    let shown_hits = formatting
+        .counts
+        .num_descriptions
+        .max(formatting.counts.num_alignments);
+    let unread_from = if sort.sorts() { usize::MAX } else { shown_hits };
     'queries: for (q, set) in sets.iter().enumerate() {
         let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
@@ -587,6 +594,19 @@ pub(super) fn print_object(
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
+        // Under a sort, the hits that the report reads are the sorted first `shown_hits`: known
+        // before the lookups where the handles at a lookup decide its answer (without them a
+        // lookup of a hit that NCBI does not read notes nothing either way).
+        let sorted_read = if sort.sorts() && scope.keeps_handles() && !prefetched {
+            sorted_read_hits(
+                iter_set(&alignments[set.clone()], ungapped && !set.is_empty()),
+                sort,
+                translated == Some(Translated::Tblastx),
+                shown_hits,
+            )
+        } else {
+            None
+        };
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -639,7 +659,18 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             }
-            let source = subjects.index_of(inputs, &scope, id)?;
+            // NCBI's report looks up only the hits that it reads; the others' subjects come
+            // without the handles of a lookup (`Subjects::index_unread`).
+            let hit = runs.len() - usize::from(same_hit);
+            let reads = match &sorted_read {
+                Some(read) => read.get(hit).copied().unwrap_or(true),
+                None => hit < unread_from,
+            };
+            let source = if reads {
+                subjects.index_of(inputs, &scope, id)?
+            } else {
+                subjects.index_unread(inputs, &scope, id)?
+            };
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             let s_idx = if same_hit {
@@ -781,14 +812,6 @@ pub(super) fn print_object(
             stopped = Some((q, super::archive::stop_error(stop), true));
             break 'queries;
         }
-        let unread_from = if sort.sorts() {
-            usize::MAX
-        } else {
-            formatting
-                .counts
-                .num_descriptions
-                .max(formatting.counts.num_alignments)
-        };
         let ended = end.is_some();
         let hits = runs.len();
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
@@ -3648,6 +3671,90 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
     Ok(stops.iter().any(Option::is_some).then_some(stops))
 }
 
+/// The columns and the 1-based ends of the rows (query, subject) of the `AlnMap` of `ds`: what
+/// the sorts read of a Seq-align that converts (`sorted_conversions`, `sorted_read_hits`).
+fn sort_columns(
+    scratch: &mut HspScratch,
+    ds: PairDenseg,
+) -> Result<(usize, (usize, usize), (usize, usize)), &'static str> {
+    scratch.denseg.set_pair(
+        &ds.starts,
+        ds.lens.iter().copied(),
+        ds.strands,
+        ds.widths,
+        ds.first_minus,
+    );
+    let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)?;
+    let ends = |row: usize| {
+        (
+            aln.seq_start(row) as usize + 1,
+            aln.seq_stop(row) as usize + 1,
+        )
+    };
+    Ok((aln.align_lengths().0 as usize, ends(0), ends(1)))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
+/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
+/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
+/// the sorted set). `None` (every hit read) where a Seq-align does not read or convert, whose
+/// stops the planning decides as before (line RG-F3 item WKF, review R-WKF-1 H1).
+fn sorted_read_hits<'a>(
+    set: impl Iterator<Item = ReadAlign<'a>>,
+    sort: crate::report::hit_sort::ReportSort,
+    tblastx: bool,
+    shown: usize,
+) -> Option<Vec<bool>> {
+    let mut scratch = HspScratch::new();
+    let mut s_idxs: Vec<u32> = Vec::new();
+    let mut scores = Vec::new();
+    let mut previous: Option<&ParsedSeqId> = None;
+    let mut hits = 0u32;
+    for align in set {
+        let id = align.seq_id(1).ok()?;
+        if align.variant() == "disc" || align.seq_id(0).is_err() {
+            return None;
+        }
+        if previous.is_none_or(|previous| compare(previous, id) != Sic::Yes) {
+            hits += 1;
+        }
+        previous = Some(id);
+        if align.variant() == "std" && !matches!(std_range_stops(&align), Ok(None)) {
+            return None;
+        }
+        let values = align.scores().ok()?;
+        let ds = align.dense_seg(tblastx).ok()?;
+        let (length, query, subject) = sort_columns(&mut scratch, ds).ok()?;
+        s_idxs.push(hits - 1);
+        scores.push(
+            SortValues {
+                bits: values.bit_score,
+                evalue: values.evalue,
+                num_ident: values.num_ident,
+                length,
+                query,
+                subject,
+                ..SortValues::default()
+            }
+            .scores(),
+        );
+    }
+    let (groups, _) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        &s_idxs,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    )?;
+    let mut read = vec![false; hits as usize];
+    for group in groups.iter().take(shown) {
+        read[s_idxs[group[0]] as usize] = true;
+    }
+    Some(read)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1296
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
@@ -3686,24 +3793,6 @@ fn sorted_conversions(
             .map_or([false; 2], |(_, stops)| {
                 stops.each_ref().map(Option::is_some)
             });
-        // The columns and the 1-based ends of the rows of the `AlnMap` of `ds`.
-        let mut columns = |ds: PairDenseg| {
-            scratch.denseg.set_pair(
-                &ds.starts,
-                ds.lens.iter().copied(),
-                ds.strands,
-                ds.widths,
-                ds.first_minus,
-            );
-            let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)?;
-            let ends = |row: usize| {
-                (
-                    aln.seq_start(row) as usize + 1,
-                    aln.seq_stop(row) as usize + 1,
-                )
-            };
-            Ok::<_, &'static str>((aln.align_lengths().0 as usize, ends(0), ends(1)))
-        };
         let (length, query, subject, unconverted, untranslated) =
             if failed.next_if_eq(&i).is_some() | not_written.next_if_eq(&i).is_some() {
                 // The ends of a row that does not read are never read (`unread_rows`).
@@ -3729,8 +3818,8 @@ fn sorted_conversions(
                 )
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
-                let (length, query, subject) =
-                    columns(ds).map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
+                let (length, query, subject) = sort_columns(&mut scratch, ds)
+                    .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
                 (length, query, subject, false, false)
             };
         values.push(SortValues {

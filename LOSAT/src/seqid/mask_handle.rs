@@ -588,6 +588,23 @@ pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
         .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
 }
 
+/// `unpacked_accession` of the Seq-id whose handle key ([`mask_handle_key_into`]) is `key`: the
+/// tree and the accession in lower case (as the key keeps it), where the key is a text Seq-id's
+/// whose handle is not packed and that has an accession.
+pub(crate) fn unpacked_accession_of_key(key: &[u8]) -> Option<(u8, &[u8])> {
+    let (&tree, body) = key.split_first()?;
+    if !TEXT_TREES.contains(&tree) {
+        return None;
+    }
+    // `textseq_fields_key`'s plain form: `L`, the alternative, then the accession present.
+    let [b'L', _, 1, accession @ ..] = body else {
+        return None;
+    };
+    let (length, accession) = accession.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
+    accession.get(..length).map(|accession| (tree, accession))
+}
+
 /// `unpacked_accession` with the accession in its own letter case.
 fn unpacked_accession_as_given(id: &ParsedSeqId) -> Option<(u8, &[u8])> {
     let text = id.textseq()?;

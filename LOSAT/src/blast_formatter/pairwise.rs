@@ -488,50 +488,64 @@ impl<'a> JoinedBioseqs<'a> {
 /// heading for an alignment whose id `Match`es that of the alignment it showed last
 /// (`previousId`), which only the writer knows (`x_pairwise_par::QueryGroup::heading`), so for
 /// such a query the writer is given each HSP's Seq-align id (`PlannedQuery::seq_align_ids`).
-/// `keys`: the `match_keys` of the ids of the query's runs so far (ids that share none never
-/// `Match`), of each run's first and last Seq-align (`first`: the current run's first id). A run
-/// can hold ids that differ, each `Match`ing the one before it (`X`, `X.1`): its first and last
-/// ids are those that the display compares with the runs around it, unless a Seq-align between
-/// is skipped (the heading inside a run that the writer does not make, `QueryGroup::heading`).
-/// Noted once per run, not per Seq-align: a query whose subjects never repeat adds no work per
-/// HSP, and its writer is given no ids.
+/// `ids`: the query's run boundary ids so far, each run's first and, where another id, its last
+/// (`first`: the current run's first id); `keys`: their `match_keys` (ids that share none never
+/// `Match`), hashed only where the query has more than two such ids. A run can hold ids that
+/// differ, each `Match`ing the one before it (`X`, `X.1`): its first and last ids are those that
+/// the display compares with the runs around it, unless a Seq-align between is skipped (the
+/// heading inside a run that the writer does not make, `QueryGroup::heading`). Two ids are one
+/// run (no run before it to continue) or two runs of one id each, which the plan found not to
+/// `Match` (`same_hit`; `compare` is symmetric): neither needs the writer's ids. Noted once per
+/// run, not per Seq-align: a query whose subjects never repeat adds no work per HSP, and its
+/// writer is given no ids.
 #[derive(Default)]
 struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,
-    shared: bool,
+    ids: Vec<&'a ParsedSeqId>,
     first: Option<&'a ParsedSeqId>,
 }
 
 impl<'a> MatchingRuns<'a> {
     /// Notes the run that starts with the subject id `id`, where `last` is the id of the Seq-align
     /// before it (the last of the run before, `None` for the query's first run).
-    fn note(&mut self, id: &'a ParsedSeqId, last: Option<&ParsedSeqId>) {
+    fn note(&mut self, id: &'a ParsedSeqId, last: Option<&'a ParsedSeqId>) {
         self.note_last(last);
-        self.add(id);
+        self.ids.push(id);
         self.first = Some(id);
     }
 
     /// The last id of the run that ends, where it is not its first (an id equal to the first
     /// would share its own keys).
-    fn note_last(&mut self, last: Option<&ParsedSeqId>) {
-        if let Some(last) = last.filter(|&last| self.first != Some(last)) {
-            self.add(last);
+    fn note_last(&mut self, last: Option<&'a ParsedSeqId>) {
+        if let Some(last) = last.filter(|&last| {
+            self.first
+                .is_none_or(|first| !std::ptr::eq(first, last) && first != last)
+        }) {
+            self.ids.push(last);
         }
     }
 
-    fn add(&mut self, id: &ParsedSeqId) {
-        crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
-            self.shared |= !self.keys.insert(key)
-        });
-    }
-
-    /// Whether an id of the query shared a key with an earlier one (`PlannedQuery::ids_shared`),
-    /// `last` the id of its last Seq-align; the next query starts without keys.
-    fn take(&mut self, last: Option<&ParsedSeqId>) -> bool {
+    /// Whether an id of the query shares a key with an earlier one (`PlannedQuery::ids_shared`),
+    /// `last` the id of its last Seq-align; the next query starts without ids.
+    fn take(&mut self, last: Option<&'a ParsedSeqId>) -> bool {
         self.note_last(last);
-        self.keys.clear();
         self.first = None;
-        std::mem::take(&mut self.shared)
+        let (keys, ids) = (&mut self.keys, &self.ids);
+        let shared = ids.len() > 2 && {
+            let mut shared = false;
+            for &id in ids {
+                crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+                    shared |= !keys.insert(key)
+                });
+                if shared {
+                    break;
+                }
+            }
+            keys.clear();
+            shared
+        };
+        self.ids.clear();
+        shared
     }
 }
 
@@ -1632,7 +1646,10 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        pq.seq_align_ids(&mut config.seq_align_ids);
+        // (Left empty by a query whose ids are not shared, so most queries skip the call.)
+        if pq.ids_shared || !config.seq_align_ids.is_empty() {
+            pq.seq_align_ids(&mut config.seq_align_ids);
+        }
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();

@@ -59,7 +59,7 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {
         MaskEntry {
             id: self.local_id.clone(),
-            best: self.believed().map(|ids| ids.best.clone()),
+            best: self.seq_loc_believed().map(|ids| ids.best.clone()),
             frame,
             intervals,
         }

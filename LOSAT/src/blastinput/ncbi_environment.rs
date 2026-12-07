@@ -2160,6 +2160,8 @@ pub struct ApplicationStart {
     /// Registry files read by this start (or looked up by its configuration load before
     /// `-logfile` is opened): `.ncbirc` / `ncbi.ini`, `<program>.ini`, or `-conffile`.
     registry_inputs: Vec<PathBuf>,
+    /// The database search path of the run, made on first use (`search_path`).
+    search_path: std::sync::OnceLock<crate::seqdb::SearchPath>,
 }
 
 /// The configuration load of an application start.
@@ -2259,6 +2261,19 @@ impl ApplicationStart {
     /// of them (`settings_of` describes them).
     pub fn settings(&self) -> Result<ApplicationSettings, String> {
         self.settings.clone()
+    }
+
+    /// The database search path of the run (`seqdb::SearchPath::from_environment`: the current
+    /// directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` of `settings`, none where
+    /// LOSAT refuses them), made on first use and then shared: the check of `-logfile`
+    /// (`report::log_inputs`) and makeblastdb's open of the database it made
+    /// (`writedb::makeblastdb::run`) read one path, as the run changes neither its directory,
+    /// its environment nor its registry between them.
+    pub(crate) fn search_path(&self) -> &crate::seqdb::SearchPath {
+        self.search_path.get_or_init(|| {
+            let registry_blastdb = self.settings.as_ref().ok().and_then(|s| s.blastdb.as_deref());
+            crate::seqdb::SearchPath::from_environment(registry_blastdb)
+        })
     }
 
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a
@@ -2436,6 +2451,7 @@ fn application_start(
         config: Ok(ConfigLoad::Loaded(String::new())),
         settings: Err(String::new()),
         registry_inputs: Vec::new(),
+        search_path: std::sync::OnceLock::new(),
     };
     // A start whose messages LOSAT would write under a variable that it refuses is refused
     // there.

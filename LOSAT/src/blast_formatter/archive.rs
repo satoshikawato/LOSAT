@@ -55,6 +55,7 @@ use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
+use crate::report::serial::asn_types::read::Built;
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
 use crate::report::serial::asn_types::table::member;
@@ -122,17 +123,24 @@ pub(crate) fn format_archive(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
-/// Opens the typed archive reader for `archive` after guessing its encoding.
+/// Opens the typed archive reader for `archive` after guessing its encoding, with NCBI's registry
+/// of classes as blast_formatter's process has built it before it reads the archive (a new one
+/// for each reading: the run's, and `archive_databases`'s reading of its own).
 fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&mut dyn Read>> {
     let guessed = guess_encoding(archive);
+    let built = Built::starting(Names::BLAST_ARCHIVE.start);
     match guessed.encoding {
-        Ok(Encoding::Text) => Ok(ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE))),
+        Ok(Encoding::Text) => Ok(ArchiveReader::new(
+            guessed.into_text(Names::BLAST_ARCHIVE, built),
+        )),
         Ok(Encoding::Binary) => Ok(ArchiveReader::binary(
-            guessed.into_binary(Names::BLAST_ARCHIVE),
+            guessed.into_binary(Names::BLAST_ARCHIVE, built),
         )),
-        Ok(Encoding::Xml) => Ok(ArchiveReader::xml(
-            guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE),
-        )),
+        Ok(Encoding::Xml) => Ok(ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            built,
+        ))),
         Ok(Encoding::Other) => Err(invalid_archive()),
         Err(GuessStop::Exception(exception)) => Err(exception_error(&exception)),
         Err(GuessStop::Undecided(what)) => Err(Refusal::Undecided(what).into()),

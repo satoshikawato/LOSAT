@@ -9,7 +9,7 @@ use super::bioseq::{Bioseq, ParsedIds};
 use super::fasta_source::{fasta_reader_fasta, post_seq_id_warning, Warn};
 use crate::report::serial::asn_input::{Input, Names, R};
 use crate::report::serial::asn_text_reader::SliceSource;
-use crate::report::serial::asn_types::read::{ObjectStream, TypedReader};
+use crate::report::serial::asn_types::read::{Classes, NoClasses, ObjectStream, PostSink, TypedReader};
 use crate::report::serial::asn_types::seq_id::read_seq_id;
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{Post, ReadError, Value, M};
@@ -325,12 +325,14 @@ pub(crate) struct DecodedBinaryDeflines {
 // NCBI reference (598d8ae6): c++/src/objects/blastdb/blastdb.asn:32-47
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:722-733,777-808
 /// Decodes `Blast-def-line-set` from `header` through the single shared table-driven BER reader
-/// (`report::serial::asn_types`), using `names` for stream refusal wording.
-pub(crate) fn decode_binary_deflines_with_names(
+/// (`report::serial::asn_types`), using `names` for stream refusal wording, with the program's
+/// registry of classes `classes` (`read::Classes`: makeblastdb's, which its entries built).
+pub(crate) fn decode_binary_deflines_with_names<C: Classes>(
     header: &[u8],
     names: Names,
+    classes: C,
 ) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
-    let (mut decoded, posts) = ObjectStream::binary(SliceSource::new(header), names)
+    let (mut decoded, posts) = ObjectStream::binary_with(SliceSource::new(header), names, classes)
         .read_typed(named::BLAST_DEF_LINE_SET, read_defline_set);
     if let Ok(ref mut inner) = decoded {
         inner.set.utf8 = posts.iter().any(|post| matches!(post, Post::Utf8Tag(_)));
@@ -338,12 +340,15 @@ pub(crate) fn decode_binary_deflines_with_names(
     (decoded, posts)
 }
 
-/// Decodes `Blast-def-line-set` from `header` with `Names::BINARY_DEFLINES`.
+/// Decodes `Blast-def-line-set` from `header` with `Names::BINARY_DEFLINES` (makeprofiledb's, with
+/// no registry of classes).
 fn decode_binary_deflines(header: &[u8]) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
-    decode_binary_deflines_with_names(header, Names::BINARY_DEFLINES)
+    decode_binary_deflines_with_names(header, Names::BINARY_DEFLINES, NoClasses)
 }
 
-fn read_defline_set<I: Input>(r: &mut TypedReader<I>) -> R<DecodedBinaryDeflines> {
+fn read_defline_set<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+) -> R<DecodedBinaryDeflines> {
     let mut deflines = Vec::new();
     let mut null_defline = false;
     let mut null_seqids = Vec::new();
@@ -369,8 +374,8 @@ fn read_defline_set<I: Input>(r: &mut TypedReader<I>) -> R<DecodedBinaryDeflines
     })
 }
 
-fn read_defline<I: Input>(
-    r: &mut TypedReader<I>,
+fn read_defline<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
     ty: u16,
     defline_idx: usize,
     null_seqids: &mut Vec<(usize, usize)>,
@@ -400,7 +405,10 @@ fn read_defline<I: Input>(
     Ok(defline)
 }
 
-fn read_int4_list<I: Input>(r: &mut TypedReader<I>, ty: u16) -> R<Vec<i32>> {
+fn read_int4_list<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<Vec<i32>> {
     let mut values = Vec::new();
     r.list(ty, |r, element| {
         if let Some(ty) = element {

@@ -7,10 +7,11 @@
 //! of the line's folder; makeblastdb's are the `h_pointer_*` and `b_pointer_*` files of
 //! `tests/seqdb/mask_parse`).
 
-use super::read::{read_ber_document, read_document, ReadError};
+use super::read::{read_ber_document, read_document, Built, ObjectStream, ReadError};
 use super::table::{member, named};
 use super::{members, Value};
 use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_text_reader::SliceSource;
 use crate::seqid::model::{Date, ParsedSeqId, SEQ_ID_ALTERNATIVES};
 
 fn read(root: u16, text: &str) -> Result<Value, ReadError> {
@@ -25,6 +26,25 @@ fn ok(root: u16, text: &str) -> Value {
 
 fn ber(root: u16, bytes: &[u8]) -> Result<Value, ReadError> {
     let (value, posts) = read_ber_document(bytes, root, Names::TEST);
+    assert!(posts.is_empty(), "{bytes:02x?}: {posts:?}");
+    value
+}
+
+/// [`read`] by a reader that keeps NCBI's registry of classes (`Built`), whose process has built
+/// the classes of `start` before the read (`Built::starting`).
+fn read_built(root: u16, start: &[u16], text: &str) -> Result<Value, ReadError> {
+    let (value, posts) =
+        ObjectStream::text_with(SliceSource::new(text.as_bytes()), Names::TEST, Built::starting(start))
+            .read_object(root);
+    assert!(posts.is_empty(), "{text}: {posts:?}");
+    value
+}
+
+/// [`ber`] by a reader that keeps NCBI's registry of classes, started with `start`.
+fn ber_built(root: u16, start: &[u16], bytes: &[u8]) -> Result<Value, ReadError> {
+    let (value, posts) =
+        ObjectStream::binary_with(SliceSource::new(bytes), Names::TEST, Built::starting(start))
+            .read_object(root);
     assert!(posts.is_empty(), "{bytes:02x?}: {posts:?}");
     value
 }
@@ -132,89 +152,111 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
     ] {
         serial(read(named::PDB_SEQ_ID, text));
     }
-    // A value of another class: NCBI's `CSerialException` whether or not its process knows the
-    // class (psiblast and tblastn report it with their own message, `Names::own_serial_message`).
-    // Lookup is scoped to the classes reachable from the stream's root type: `Date-std` is
-    // reachable from `PDB-seq-id`, while `Object-id`, `Pssm`, `Variation-ref` are reachable from
-    // `PssmWithParameters` (not from `PDB-seq-id`); classes belonging only to other roots in the
-    // table (`Blast4-cutoff`, `Blast4-request`, `Blast-def-line-set`, `Blast-db-mask-info`) are
-    // not reached by `PssmWithParameters`, so NCBI reports `class not found`.
-    for (root, text, expected) in [
+    // A value of another class, read by a reader that keeps NCBI's registry (`Built`): NCBI's
+    // `MapType` finds the class only when its process has built it (the classes of the members,
+    // variants and elements read so far, and of the absent OPTIONAL `CRef<>` members passed, after
+    // the classes of the program's start), else "class not found"; found, the value is read as
+    // that class and the read throws "incompatible member type" after it, or the first error
+    // inside it. Under `PDB-seq-id` the reader has built `PDB-seq-id` and `Date` (the member
+    // `rel`), not `Date-std`, which a process that built it before finds.
+    for (start, text, expected) in [
         (
-            named::PDB_SEQ_ID,
+            &[][..],
+            "PDB-seq-id ::= { mol \"1ABC\", rel :Date-std { year 2026 } }",
+            "class not found: Date-std",
+        ),
+        (
+            &[named::DATE_STD][..],
             "PDB-seq-id ::= { mol \"1ABC\", rel :Date-std { year 2026 } }",
             "incompatible member type",
         ),
         (
-            named::PDB_SEQ_ID,
+            &[][..],
             "PDB-seq-id ::= { mol \"1ABC\", rel :Object-id id x }",
             "class not found: Object-id",
         ),
         (
-            named::PSSMWITHPARAMETERS,
+            &[][..],
+            "PDB-seq-id ::= { mol \"1ABC\", rel :No-such-type id 1 }",
+            "class not found: No-such-type",
+        ),
+    ] {
+        let e = serial(read_built(named::PDB_SEQ_ID, start, text));
+        assert!(e.contains(expected), "{text}: {e}");
+    }
+    // At `params` after the PSSM of psiblast and tblastn (`Names::PSSM`'s start): the reader has
+    // built `PssmWithParameters`, `Pssm`, `Object-id` (the absent `identifier` passed before
+    // `numRows`) and the classes of the absent `query`, `intermediateData` and `finalData`
+    // passed at its end; not the classes of the other roots of the table, nor `Variation-ref`
+    // (inside a `Seq-entry` that was not read).
+    for (text, expected) in [
+        (
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id id 1 }",
             "incompatible member type",
         ),
         (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Pssm { numRows 1, numColumns 1 } }",
             "incompatible member type",
         ),
         (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :No-such-type id 1 }",
             "class not found: No-such-type",
         ),
         (
-            named::PDB_SEQ_ID,
-            "PDB-seq-id ::= { mol \"1ABC\", rel :No-such-type id 1 }",
-            "class not found: No-such-type",
-        ),
-        // Classes in the table for other roots (search strategies, deflines, masks) are not
-        // reachable from `PssmWithParameters` -> "class not found" even when their body has a bad
-        // integer.
-        (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Blast4-cutoff raw-score x }",
             "class not found: Blast4-cutoff",
         ),
         (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Blast4-request ident x }",
             "class not found: Blast4-request",
         ),
         (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Blast-def-line-set { { seqid { local id x } } } }",
             "class not found: Blast-def-line-set",
         ),
         (
-            named::PSSMWITHPARAMETERS,
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Blast-db-mask-info algo-id x }",
             "class not found: Blast-db-mask-info",
         ),
-        // The first `CSerialException` inside a reachable class's value.
         (
-            named::PSSMWITHPARAMETERS,
+            "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Variation-ref { population-data { }, data unknown NULL } }",
+            "class not found: Variation-ref",
+        ),
+        // The first `CSerialException` inside a class found.
+        (
             "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id foo 1 }",
             "unexpected member",
         ),
     ] {
-        let e = serial(read(root, text));
+        let e = serial(read_built(named::PSSMWITHPARAMETERS, Names::PSSM.start, text));
         assert!(e.contains(expected), "{text}: {e}");
     }
+    // An error of another kind inside a class found (the `CUtilException` of a number in text):
+    // NCBI's, as the class's reader throws it (psiblast 2.17.0: its exception report, probe
+    // D3c-3b probe9).
+    let read = read_built(
+        named::PSSMWITHPARAMETERS,
+        Names::PSSM.start,
+        "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id id x }",
+    );
+    assert!(matches!(read, Err(ReadError::Exception(_))), "{read:?}");
     let other_date_std = other_pointer(
         "Date-std",
         &[0x30, 0x80, 0xa0, 0x80, 0x02, 0x02, 0x07, 0xea, 0, 0, 0, 0],
     );
-    let e = serial(ber(named::PDB_SEQ_ID, &pdb_ber(Some(&other_date_std))));
+    let e = serial(ber_built(named::PDB_SEQ_ID, &[], &pdb_ber(Some(&other_date_std))));
+    assert!(e.contains("class not found: Date-std"), "{e}");
+    let e = serial(ber_built(
+        named::PDB_SEQ_ID,
+        &[named::DATE_STD],
+        &pdb_ber(Some(&other_date_std)),
+    ));
     assert!(e.contains("incompatible member type"), "{e}");
     let other_outside = other_pointer("Object-id", &[0xa0, 0x80, 0x02, 0x01, 0x05, 0, 0]);
-    let e = serial(ber(named::PDB_SEQ_ID, &pdb_ber(Some(&other_outside))));
+    let e = serial(ber_built(named::PDB_SEQ_ID, &[], &pdb_ber(Some(&other_outside))));
     assert!(e.contains("class not found: Object-id"), "{e}");
-    // A read that posts (a class's `PostRead`) posts only where NCBI knows the class, and so does
-    // an error of another kind inside the value (the `CUtilException` of a number in text, which
-    // the PSSM reader does not catch): refused.
+    // A reader that keeps no registry (`NoClasses`: makeprofiledb's, the mask data's) refuses a
+    // value of another class, whatever it is.
     let refused = |result: Result<Value, ReadError>| match result {
         Err(ReadError::Unsupported(what)) => what,
         other => panic!("not refused: {other:?}"),
@@ -222,30 +264,25 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
     assert_eq!(
         refused(read(
             named::PSSMWITHPARAMETERS,
-            "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id id x }"
+            "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id id 1 }"
         )),
         "':Object-id', a value of the type Object-id where a PssmParameters belongs (line 1): \
          whether NCBI's reader reads it depends on the types its process has met before"
     );
-    assert_eq!(
-        refused(read(
-            named::PSSMWITHPARAMETERS,
-            "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Variation-ref { population-data { }, data unknown NULL } }"
-        )),
-        "':Variation-ref', a value of the type Variation-ref where a PssmParameters belongs (line 1): \
-         whether NCBI's reader reads it depends on the types its process has met before"
-    );
-    // Strategy reader (`own_serial_message` false) still refuses `:Type` even for classes outside
-    // its root on an OPTIONAL | REF member (`algorithm-options`).
-    let (res, posts) = read_document(
-        b"Blast4-request ::= { body queue-search { program \"blastp\", service \"plain\", queries seq-loc-list { }, subject database \"d\", algorithm-options :Blast-def-line-set { } } }",
-        named::BLAST4_REQUEST,
+    // The search strategy (`Names::STRATEGY`, start {}): `algorithm-options` (an OPTIONAL
+    // `CRef<>` member) has built `Blast4-parameters`, not `Blast-def-line-set`.
+    let (res, posts) = ObjectStream::text_with(
+        SliceSource::new(
+            b"Blast4-request ::= { body queue-search { program \"blastp\", service \"plain\", queries seq-loc-list { }, subject database \"d\", algorithm-options :Blast-def-line-set { } } }",
+        ),
         Names::STRATEGY,
-    );
+        Built::starting(Names::STRATEGY.start),
+    )
+    .read_object(named::BLAST4_REQUEST);
     assert!(posts.is_empty());
     assert!(
-        matches!(res, Err(ReadError::Unsupported(ref msg)) if msg.contains("':Blast-def-line-set'")),
-        "{res:?}"
+        serial(res).contains("class not found: Blast-def-line-set"),
+        "a strategy finds only the classes it built"
     );
     // `:[]`: the name's `std::string` of the largest count of bytes.
     assert_eq!(
@@ -258,12 +295,12 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
 }
 
 // Probe D3c-3b probe9 (`db.ptr.ps.params_other_outside`: `:Blast4-cutoff`) and PR #1633 R2 probe
-// (NCBI 2.17.0 psiblast and tblastn `-in_pssm` on the five `NCBI-BlastDL` types): classes that the
-// current read's root does not reach are not in NCBI's class registry during `-in_pssm` reading, so
-// NCBI throws "class not found" before reading their value (even when the value holds a bad number
-// or a byte outside visible ASCII).
+// (NCBI 2.17.0 psiblast and tblastn `-in_pssm` on the five `NCBI-BlastDL` types): classes that
+// psiblast's process has not built when it reads the PSSM are not in NCBI's registry, so NCBI
+// throws "class not found" before reading their value (even when the value holds a bad number or
+// a byte outside visible ASCII).
 #[test]
-fn other_class_lookup_is_scoped_to_the_read_root() {
+fn a_class_not_built_is_not_found() {
     for (name, body) in [
         ("Blast4-cutoff", "raw-score x"),
         (
@@ -284,14 +321,14 @@ fn other_class_lookup_is_scoped_to_the_read_root() {
         let text = format!(
             "PssmWithParameters ::= {{ pssm {{ numRows 1, numColumns 1 }}, params :{name} {body} }}"
         );
-        let e = serial(read(named::PSSMWITHPARAMETERS, &text));
+        let e = serial(read_built(named::PSSMWITHPARAMETERS, Names::PSSM.start, &text));
         assert!(
             e.contains(&format!("class not found: {name}")),
             "{text}: {e}"
         );
     }
-    // ASN.1 binary under `PssmWithParameters`: `Object-id` is reachable (`incompatible member
-    // type`), while `Blast4-cutoff` is not (`class not found`).
+    // ASN.1 binary under `PssmWithParameters`: `Object-id` is built (the absent `identifier`
+    // passed: `incompatible member type`), `Blast4-cutoff` is not (`class not found`).
     let pssm_ber = |params: &[u8]| {
         let mut out = vec![
             0x30, 0x80, // PssmWithParameters
@@ -307,11 +344,104 @@ fn other_class_lookup_is_scoped_to_the_read_root() {
         out
     };
     let obj_id = other_pointer("Object-id", &[0xa0, 0x80, 0x02, 0x01, 0x05, 0, 0]);
-    let e = serial(ber(named::PSSMWITHPARAMETERS, &pssm_ber(&obj_id)));
+    let e = serial(ber_built(
+        named::PSSMWITHPARAMETERS,
+        Names::PSSM.start,
+        &pssm_ber(&obj_id),
+    ));
     assert!(e.contains("incompatible member type"), "{e}");
     let blast4_cutoff = other_pointer("Blast4-cutoff", &[0xa1, 0x80, 0x02, 0x01, 0x05, 0, 0]);
-    let e = serial(ber(named::PSSMWITHPARAMETERS, &pssm_ber(&blast4_cutoff)));
+    let e = serial(ber_built(
+        named::PSSMWITHPARAMETERS,
+        Names::PSSM.start,
+        &pssm_ber(&blast4_cutoff),
+    ));
     assert!(e.contains("class not found: Blast4-cutoff"), "{e}");
+}
+
+// The starting sets of the programs (line WQA-AR item D60, NCBI 2.17.0 with a log of each
+// `class not found`, `fix-d60/b/sets.tsv`): psiblast's and tblastn's `-in_pssm` start with the
+// six classes of the genetic code singleton, the other programs with none.
+#[test]
+fn the_starting_sets_are_the_classes_ncbi_built_before_the_read() {
+    let found = |built: &Built| {
+        let mut names: Vec<&str> = (0..super::table::TYPES.len() as u16)
+            .map(|ty| super::type_info(ty).name())
+            .filter(|name| !name.is_empty() && built.class_named(name.as_bytes()).is_some())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    assert_eq!(
+        found(&Built::starting(Names::PSSM.start)),
+        [
+            "Genetic-code",
+            "Genetic-code-table",
+            "Seq-code-set",
+            "Seq-code-table",
+            "Seq-data",
+            "Seq-map-table"
+        ]
+    );
+    for names in [
+        Names::BIOSEQ,
+        Names::DEFLINE_HEADER,
+        Names::STRATEGY,
+        Names::BLAST_ARCHIVE,
+        Names::ARCHIVE,
+    ] {
+        assert!(names.start.is_empty(), "{}", names.document);
+        assert!(found(&Built::starting(names.start)).is_empty());
+    }
+}
+
+// P-D60b ps0 (NCBI 2.17.0 psiblast `-in_pssm` with `identifier :Name { }`, `fix-d60/b/found-b.tsv`):
+// at the identifier psiblast has built the classes of its start (`Names::PSSM`) and the reader's
+// (`PssmWithParameters`, `Pssm`, `Object-id`); each is read as that class (the types of the
+// genetic code and of the sequence codes are in the table for this), the others are not found.
+// With `BlastOutput` built (blast_formatter after an `-outfmt 5` archive, bfR2f5), `{ }` misses its
+// first member.
+#[test]
+fn a_class_of_the_start_is_read_as_that_class() {
+    let text = |name: &str| {
+        format!(
+            "PssmWithParameters ::= {{\n  pssm {{\n    isProtein TRUE,\n    identifier :{name} {{ }}\n  }}\n}}\n"
+        )
+    };
+    for (name, expected) in [
+        ("Genetic-code", "incompatible member type"),
+        ("Genetic-code-table", "incompatible member type"),
+        ("Object-id", "choice variant id expected"),
+        ("Pssm", "member numRows expected"),
+        ("PssmWithParameters", "member pssm expected"),
+        ("Seq-code-set", "incompatible member type"),
+        ("Seq-code-table", "member code expected"),
+        ("Seq-data", "choice variant id expected"),
+        ("Seq-map-table", "member from expected"),
+        ("Seq-entry", "class not found: Seq-entry"),
+        ("BlastOutput", "class not found: BlastOutput"),
+        ("Blast4-request", "class not found: Blast4-request"),
+    ] {
+        let e = serial(read_built(
+            named::PSSMWITHPARAMETERS,
+            Names::PSSM.start,
+            &text(name),
+        ));
+        assert!(e.contains(expected), "{name}: {e}");
+    }
+    let e = serial(read_built(
+        named::PSSMWITHPARAMETERS,
+        &[],
+        &text("Genetic-code-table"),
+    ));
+    assert!(e.contains("class not found: Genetic-code-table"), "{e}");
+    let e = serial(read_built(
+        named::PSSMWITHPARAMETERS,
+        &[named::BLASTOUTPUT],
+        &text("BlastOutput"),
+    ));
+    assert!(e.contains("member program expected"), "{e}");
 }
 
 // Probe D3c-3b t_inst_null, t_query_null: a mandatory member held by `CRef<>` is allocated by the

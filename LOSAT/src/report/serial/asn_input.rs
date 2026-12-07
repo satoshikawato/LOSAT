@@ -21,6 +21,7 @@ use super::asn_text_reader::{
     FILL_BUFFER_EOF, FIND_NAME, FIND_VALUE, SKIP_WHITE_SPACE_EOF, UNEXPECTED_MEMBER,
 };
 use super::asn_types::read::PostSink;
+use super::asn_types::table::named;
 use super::asn_types::Member;
 use super::encoder::StreamPosition;
 use super::object_frame::{text_frame_site, FrameKind};
@@ -169,8 +170,9 @@ pub(crate) const VECTOR_RESERVE_LENGTH_ERROR: &str = "vector::reserve";
 /// What LOSAT's own messages call the document that a reader reads, the reader, the input that a
 /// length can pass the end of, and the part of NCBI's program that allocates what a length asks
 /// for (the lexical layer's refusals, `asn_text_reader::Reader::new`, and [`reserve`]'s): the one
-/// owner of those words for each caller; and whether NCBI's program reads the objects of a file
-/// with one object stream (`one_stream`).
+/// owner of those words for each caller; whether NCBI's program reads the objects of a file with
+/// one object stream (`one_stream`); and the classes its process has built before it reads the
+/// file (`start`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Names {
     pub(crate) document: &'static str,
@@ -183,31 +185,47 @@ pub(crate) struct Names {
     /// with the line of the file), instead of a new stream for each object
     /// (`read::ObjectStream`, `Input::new_object`).
     pub(crate) one_stream: bool,
-    /// Whether the program reports every `CSerialException` of the read with a message of its own
-    /// (psiblast's and tblastn's "Unrecognized format for PSSM", `CPsiBlastArgs`), so that what
-    /// the exception says does not show (`read::TypedReader::other_type`).
-    pub(crate) own_serial_message: bool,
+    /// The classes of NCBI's registry that its process has built before it reads the file
+    /// (`read::Built::starting`), for a program that keeps the registry (`read::Classes`): what a
+    /// value of another class than the declared one (`:OtherType`) finds there. Measured with
+    /// NCBI 2.17.0 (a log of each `class not found`, line WQA-AR item D60): none for makeblastdb,
+    /// `-import_search_strategy` and blast_formatter, the genetic code singleton's for `-in_pssm`
+    /// ([`Names::PSSM`]). A reader that keeps no registry has none.
+    pub(crate) start: &'static [u16],
 }
 
 impl Names {
-    /// The PSSM file of `-in_pssm` (psiblast and tblastn).
+    // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:562
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:629-643
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3585-3632
+    /// The PSSM file of `-in_pssm` (psiblast and tblastn). Their options are made before the PSSM
+    /// is read (`CBlastAppArgs::SetOptions`), and every `CBlastOptions` makes the genetic code
+    /// singleton (`CAutomaticGenCodeSingleton`), which reads NCBI's built-in genetic code table and
+    /// converts a Seq-data with the Seq-code-set: those classes are built before the read.
     pub(crate) const PSSM: Names = Names {
         document: "PSSM",
         reader: "PSSM reader",
         input: "input",
         allocator: "NCBI's reader",
         one_stream: false,
-        own_serial_message: true,
+        start: &[
+            named::GENETIC_CODE,
+            named::GENETIC_CODE_TABLE,
+            named::SEQ_CODE_SET,
+            named::SEQ_CODE_TABLE,
+            named::SEQ_DATA,
+            named::SEQ_MAP_TABLE,
+        ],
     };
-    /// A profile file of makeprofiledb (`-in`, ASN.1 text or `-binary`). makeprofiledb prints the
-    /// exception's own text, so `:OtherType` depends on the types its process has met before.
+    /// A profile file of makeprofiledb (`-in`, ASN.1 text or `-binary`), read with no registry of
+    /// classes: `:OtherType` depends on the types its process has met before.
     pub(crate) const PROFILE: Names = Names {
         document: "profile",
         reader: "PSSM reader",
         input: "file",
         allocator: "makeprofiledb",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// Binary definition lines (`ASN1_BlastDefLine` user object) of makeprofiledb.
     pub(crate) const BINARY_DEFLINES: Names = Names {
@@ -216,7 +234,7 @@ impl Names {
         input: "binary header",
         allocator: "makeprofiledb",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// A mask data file of makeblastdb's `-mask_data`.
     pub(crate) const MASK: Names = Names {
@@ -225,7 +243,7 @@ impl Names {
         input: "file",
         allocator: "makeblastdb",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// A Seq-entry or Bioseq-set of makeblastdb's `-input_type asn1_txt` / `asn1_bin`.
     pub(crate) const BIOSEQ: Names = Names {
@@ -234,7 +252,7 @@ impl Names {
         input: "file",
         allocator: "makeblastdb",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// Binary definition lines (`ASN1_BlastDefLine`) of a Bioseq.
     pub(crate) const DEFLINE_HEADER: Names = Names {
@@ -243,7 +261,7 @@ impl Names {
         input: "header",
         allocator: "makeblastdb",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// The input of `losat rpsbproc`: `Blast4-archive` objects in ASN.1 text (`rpsbproc::archive`).
     /// NCBI's rpsbproc catches every exception of its reader, ends the input there and prints
@@ -255,7 +273,7 @@ impl Names {
         input: "input",
         allocator: "NCBI's rpsbproc",
         one_stream: false,
-        own_serial_message: true,
+        start: &[],
     };
     /// The bytes of a delayed member that a writer reads again (`CDelayBuffer::Update`). The read
     /// that kept them took them whole, so no length passes their end.
@@ -265,19 +283,19 @@ impl Names {
         input: "member's bytes",
         allocator: "NCBI's reader",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
-    /// A search strategy file of `-import_search_strategy` (`report::archive::read::import`). The
-    /// import has no message of its own for a `CSerialException`: a value of another class
-    /// (`:name`) is LOSAT's refusal (`read::TypedReader::other_type`), as in the other files that
-    /// LOSAT reads without such a message.
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:543-549
+    /// A search strategy file of `-import_search_strategy` (`report::archive::read::import`). NCBI
+    /// reports every `CSerialException` of the read as "Failed to read search strategy"; what the
+    /// reader posts before it shows.
     pub(crate) const STRATEGY: Names = Names {
         document: "search strategy",
         reader: "search strategy reader",
         input: "input",
         allocator: "NCBI's reader",
         one_stream: false,
-        own_serial_message: false,
+        start: &[],
     };
     /// A BLAST archive of blast_formatter's `-archive` (`report::archive::read`). blast_formatter
     /// reports every `CSerialException` of the read as "Invalid input format for BLAST Archive."
@@ -290,7 +308,7 @@ impl Names {
         input: "input",
         allocator: "NCBI's reader",
         one_stream: true,
-        own_serial_message: true,
+        start: &[],
     };
     /// The documents of the tests of the readers.
     #[cfg(test)]
@@ -300,7 +318,7 @@ impl Names {
         input: "input",
         allocator: "NCBI's reader",
         one_stream: false,
-        own_serial_message: true,
+        start: &[],
     };
 }
 

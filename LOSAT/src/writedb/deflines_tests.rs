@@ -1,5 +1,6 @@
 use super::*;
 use crate::report::serial::asn_types::members;
+use crate::report::serial::asn_types::read::Built;
 use crate::seqid::model::{ObjectId, TextseqId};
 
 fn parsed(defline: &[u8], ids: Vec<ParsedSeqId>, title: Option<&[u8]>) -> ParsedIds {
@@ -320,7 +321,11 @@ fn table_driven_blast_def_line_set_matches_ber_decoder() {
 
     for raw in [encoded.as_slice(), utf8_and_bad.as_slice()] {
         let ber_set = crate::seqid::ber::decode_full_set(raw).expect("valid BER");
-        let (table_res, posts) = decode_binary_deflines_with_names(raw, Names::DEFLINE_HEADER);
+        let (table_res, posts) = decode_binary_deflines_with_names(
+            raw,
+            Names::DEFLINE_HEADER,
+            Built::starting(Names::DEFLINE_HEADER.start),
+        );
         let decoded = table_res.expect("table decode ok");
         assert!(!decoded.null_defline && decoded.null_seqids.is_empty());
         let table_set = decoded.set;
@@ -345,7 +350,11 @@ fn table_driven_blast_def_line_set_matches_ber_decoder() {
 
     // Invalid BER header (`t_badhdr`: `30 80 DE AD 00 00`): exact NCBI serial exception and stack.
     let bad_hdr = [0x30, 0x80, 0xde, 0xad, 0x00, 0x00];
-    let (res, _) = decode_binary_deflines_with_names(&bad_hdr, Names::DEFLINE_HEADER);
+    let (res, _) = decode_binary_deflines_with_names(
+        &bad_hdr,
+        Names::DEFLINE_HEADER,
+        Built::starting(Names::DEFLINE_HEADER.start),
+    );
     let ReadError::Serial(err) = res.err().expect("expected CSerialException") else {
         panic!("expected CSerialException");
     };

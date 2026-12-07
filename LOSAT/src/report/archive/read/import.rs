@@ -33,7 +33,7 @@ use crate::cli::{Commands, NativeError};
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
 use crate::report::serial::asn_input::Names;
-use crate::report::serial::asn_types::read::ReadError;
+use crate::report::serial::asn_types::read::{Built, ReadError};
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::view::V;
@@ -302,13 +302,16 @@ fn no_posts(posts: &[crate::report::serial::asn_types::Post], program: &str) -> 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2258-2273
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2295-2309
 /// `ExtractBlast4Request` of the input stream: the request of a strategy file, the reply type first.
+/// Both attempts read with the one registry of classes of NCBI's process (`Built`): what the
+/// first attempt built is there for the second.
 fn extract_request<R: IoRead + Seek>(input: R, program: &str) -> Result<Value> {
+    let mut built = Built::starting(Names::STRATEGY.start);
     let guessed = guess_encoding(input);
     // The first attempt: its exceptions are caught, and the guess of an input that is not read
     // here is a failed attempt too.
     let first = match guessed.encoding {
         Ok(Encoding::Text) => {
-            let mut stream = guessed.into_text(Names::STRATEGY);
+            let mut stream = guessed.into_text(Names::STRATEGY, &mut built);
             let (read, posts) = stream.read_object(named::BLAST4_GET_SEARCH_STRATEGY_REPLY);
             match read {
                 Ok(value) => {
@@ -351,7 +354,7 @@ fn extract_request<R: IoRead + Seek>(input: R, program: &str) -> Result<Value> {
         // not read, which the import reports as its read failure.
         return Err(failed_to_read());
     }
-    let mut stream = guessed.into_text(Names::STRATEGY);
+    let mut stream = guessed.into_text(Names::STRATEGY, &mut built);
     let (read, posts) = stream.read_object(named::BLAST4_REQUEST);
     no_posts(&posts, program)?;
     read.map_err(|error| read_error(error, program))

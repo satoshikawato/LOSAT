@@ -11,7 +11,7 @@
 
 use std::io::{Read as IoRead, Seek, SeekFrom};
 
-use super::read::ObjectStream;
+use super::read::{Classes, NoClasses, ObjectStream, Post};
 use super::read_xml::{XmlInput, XmlStyle};
 use crate::ncbi_exception::NcbiException;
 use crate::report::serial::asn_ber_reader::BerReader;
@@ -97,23 +97,31 @@ impl<R: IoRead> Guessed<R> {
     }
 
     /// The text reader of the stream (a new `CObjectIStreamAsn` of the file), from where the
-    /// guess left it, whose refusals call the text by `names`.
-    pub(crate) fn into_text(self, names: Names) -> TextStream<R> {
-        ObjectStream::text(self.into_source(), names)
+    /// guess left it, whose refusals call the text by `names`, with the program's registry of
+    /// classes `classes` (`read::Classes`).
+    pub(crate) fn into_text<C: Classes>(self, names: Names, classes: C) -> TextStream<R, C> {
+        ObjectStream::text_with(self.into_source(), names, classes)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:802-804
     /// The binary reader of the stream (a new `CObjectIStreamAsnBinary` of the file), from where
-    /// the guess left it, whose refusals call the input by `names`.
-    pub(crate) fn into_binary(self, names: Names) -> BinaryStream<R> {
-        ObjectStream::binary(self.into_source(), names)
+    /// the guess left it, whose refusals call the input by `names`, with the program's registry
+    /// of classes `classes`.
+    pub(crate) fn into_binary<C: Classes>(self, names: Names, classes: C) -> BinaryStream<R, C> {
+        ObjectStream::binary_with(self.into_source(), names, classes)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:810-812
     /// The XML reader of the stream (a new `CObjectIStreamXml` of `style`), from where the guess
-    /// left it, whose refusals call the input by `names`.
-    pub(crate) fn into_xml(self, style: XmlStyle, names: Names) -> XmlStream<R> {
-        ObjectStream::xml(self.into_source(), style, names)
+    /// left it, whose refusals call the input by `names`, with the program's registry of classes
+    /// `classes`.
+    pub(crate) fn into_xml<C: Classes>(
+        self,
+        style: XmlStyle,
+        names: Names,
+        classes: C,
+    ) -> XmlStream<R, C> {
+        ObjectStream::xml_with(self.into_source(), style, names, classes)
     }
 
     /// The stream from where the guess left it: the bytes the guess took from there, and the
@@ -127,13 +135,14 @@ impl<R: IoRead> Guessed<R> {
 /// The objects of an ASN.1 text stream read in blocks, one at a time: one reader for the whole
 /// stream (`read::ObjectStream`), as NCBI keeps one object stream (its buffer goes on from one
 /// object to the next).
-pub(crate) type TextStream<R> = ObjectStream<TextInput<StreamSource<R>>>;
+pub(crate) type TextStream<R, C = NoClasses> = ObjectStream<TextInput<StreamSource<R>>, Vec<Post>, C>;
 
 /// The objects of an ASN.1 binary stream read in blocks, one at a time (`CObjectIStreamAsnBinary`).
-pub(crate) type BinaryStream<R> = ObjectStream<BerReader<StreamSource<R>>>;
+pub(crate) type BinaryStream<R, C = NoClasses> =
+    ObjectStream<BerReader<StreamSource<R>>, Vec<Post>, C>;
 
 /// The objects of an XML stream read in blocks, one at a time (`CObjectIStreamXml`).
-pub(crate) type XmlStream<R> = ObjectStream<XmlInput<StreamSource<R>>>;
+pub(crate) type XmlStream<R, C = NoClasses> = ObjectStream<XmlInput<StreamSource<R>>, Vec<Post>, C>;
 
 /// The objects of `input`, whose first bytes `first` were already taken from it, which LOSAT's
 /// refusals call by `names`.
@@ -142,7 +151,7 @@ pub(crate) fn text_stream<R: IoRead>(input: R, first: &[u8], names: Names) -> Te
     ObjectStream::text(StreamSource::new(input, first), names)
 }
 
-impl<R: IoRead> TextStream<R> {
+impl<R: IoRead, C: Classes> TextStream<R, C> {
     /// The text after what was read: the bytes the stream holds from there, then the input
     /// after them.
     pub(crate) fn into_rest(self) -> (Vec<u8>, R) {
@@ -158,7 +167,7 @@ impl<R: IoRead> TextStream<R> {
     }
 }
 
-impl<R: IoRead + Seek> TextStream<R> {
+impl<R: IoRead + Seek, C: Classes> TextStream<R, C> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2302
     /// The seek to the start that follows a failed read of a strategy reply: the input from its
     /// start, for a new guess and read; the error of an input that cannot seek (a pipe), whose

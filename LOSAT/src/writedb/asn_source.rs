@@ -20,7 +20,7 @@ use crate::report::diag_log::Posts;
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
-use crate::report::serial::asn_types::read::{ObjectStream, Post, ReadError};
+use crate::report::serial::asn_types::read::{Built, ObjectStream, Post, ReadError};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
@@ -90,27 +90,47 @@ pub(crate) enum AsnFormat {
     Binary,
 }
 
-/// Streaming reader of consecutive `Seq-entry` / `Bioseq-set` objects from one input stream.
+/// Streaming reader of consecutive `Seq-entry` / `Bioseq-set` objects from one input stream,
+/// with NCBI's registry of classes of the makeblastdb process (`Built`).
 pub(crate) enum AsnStream<'a> {
-    Text(ObjectStream<TextInput<StreamSource<&'a mut dyn Read>>>),
-    Binary(ObjectStream<BerReader<StreamSource<&'a mut dyn Read>>>),
+    Text(ObjectStream<TextInput<StreamSource<&'a mut dyn Read>>, Vec<Post>, Built>),
+    Binary(ObjectStream<BerReader<StreamSource<&'a mut dyn Read>>, Vec<Post>, Built>),
 }
 
 impl<'a> AsnStream<'a> {
-    /// Opens an ASN.1 object stream over `input` in `format`.
-    pub(crate) fn new(input: &'a mut dyn Read, format: AsnFormat) -> Self {
+    /// Opens an ASN.1 object stream over `input` in `format`, which reads with the run's registry
+    /// of classes `built` (one per process: the run's other inputs and the definition lines of
+    /// its Bioseqs go on with it, [`classes`](Self::classes), [`into_classes`](Self::into_classes)).
+    pub(crate) fn new(input: &'a mut dyn Read, format: AsnFormat, built: Built) -> Self {
         let src = StreamSource::new(input, &[]);
         match format {
             AsnFormat::Text => {
-                let mut stream = ObjectStream::text(src, Names::BIOSEQ);
+                let mut stream = ObjectStream::text_with(src, Names::BIOSEQ, built);
                 stream.track_autodef();
                 AsnStream::Text(stream)
             }
             AsnFormat::Binary => {
-                let mut stream = ObjectStream::binary(src, Names::BIOSEQ);
+                let mut stream = ObjectStream::binary_with(src, Names::BIOSEQ, built);
                 stream.track_autodef();
                 AsnStream::Binary(stream)
             }
+        }
+    }
+
+    /// The registry of classes that the stream reads with, for the run's other readers while it
+    /// is open (the definition lines of a Bioseq it read).
+    pub(crate) fn classes(&mut self) -> &mut Built {
+        match self {
+            AsnStream::Text(stream) => stream.classes_mut(),
+            AsnStream::Binary(stream) => stream.classes_mut(),
+        }
+    }
+
+    /// The registry of classes that the stream read with, for the run's readers after it.
+    pub(crate) fn into_classes(self) -> Built {
+        match self {
+            AsnStream::Text(stream) => stream.into_classes(),
+            AsnStream::Binary(stream) => stream.into_classes(),
         }
     }
 

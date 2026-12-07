@@ -532,7 +532,8 @@ impl<'a> MatchingRuns<'a> {
     }
 
     /// The last id of the run that ends, where it is not its first (an id equal to the first
-    /// would share its own keys).
+    /// would share its own keys). (Inlined: noted per run.)
+    #[inline(always)]
     fn note_last(&mut self, last: Option<&'a ParsedSeqId>) {
         if let Some(last) = last.filter(|&last| {
             self.first
@@ -4433,9 +4434,10 @@ struct HspCore<'s> {
     scores: AlnScores,
     raw_score: i32,
     sum_n: Option<i32>,
-    /// The Seq-align's scores do not read where only the alignment display reads them
-    /// (`hsp_scores`' `None`): the scores above are `UNREAD_SCORES` and the display skips the HSP.
-    unread_scores: bool,
+    /// `PairwiseEdge::NullbSkipTranslate` where the Seq-align's scores do not read where only the
+    /// alignment display reads them (`hsp_scores`' `None`): the scores above are `UNREAD_SCORES`
+    /// and the display skips the HSP; else `Normal`.
+    edge: PairwiseEdge,
     aln: AlnMap<'s>,
     length: usize,
     gaps: usize,
@@ -4461,7 +4463,7 @@ fn read_aln_row(
         .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
 }
 
-/// The scores of an HSP whose Seq-align's scores do not read (`HspCore::unread_scores`):
+/// The scores of an HSP whose Seq-align's scores do not read (`HspCore::edge`):
 /// `GetAlnScores`' starting values. Nothing reads them: NCBI's display skips the HSP.
 const UNREAD_SCORES: AlnScores = AlnScores {
     score: -1,
@@ -4589,9 +4591,9 @@ fn hsp_core<'s>(
     (table, display_only): (Option<TableSink<'_>>, &dyn Fn() -> bool),
     scratch: &'s mut HspScratch,
 ) -> std::result::Result<HspCore<'s>, ReadStop> {
-    let (scores, raw_score, sum_n, unread_scores) = match hsp_scores(align, table, display_only)? {
-        Some((scores, raw_score, sum_n)) => (scores, raw_score, sum_n, false),
-        None => (UNREAD_SCORES, -1, None, true),
+    let (scores, raw_score, sum_n, edge) = match hsp_scores(align, table, display_only)? {
+        Some((scores, raw_score, sum_n)) => (scores, raw_score, sum_n, PairwiseEdge::Normal),
+        None => (UNREAD_SCORES, -1, None, PairwiseEdge::NullbSkipTranslate),
     };
     let minus = ds.strands.contains(&Strand::Minus);
     // A translated program's rows have the widths of its search.
@@ -4753,7 +4755,7 @@ fn hsp_core<'s>(
         scores,
         raw_score,
         sum_n,
-        unread_scores,
+        edge,
         aln,
         length,
         gaps,
@@ -5408,7 +5410,7 @@ fn pairwise_hit(
         scores,
         raw_score,
         sum_n,
-        unread_scores,
+        edge,
         aln: _,
         length,
         gaps,
@@ -5475,12 +5477,8 @@ fn pairwise_hit(
         query_case,
         seqalign_num_ident: scores.num_ident,
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
-        // Scores that do not read: outfmt 0 skips the HSP in its per-HSP `try`.
-        edge: if unread_scores {
-            PairwiseEdge::NullbSkipTranslate
-        } else {
-            PairwiseEdge::Normal
-        },
+        // Scores that do not read: outfmt 0 skips the HSP in its per-HSP `try` (`HspCore::edge`).
+        edge,
     })
 }
 

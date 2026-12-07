@@ -74,7 +74,7 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    asks_name_blockers, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -959,13 +959,15 @@ fn acknowledged_text<'i>(
 /// (`ScopeBioseqs::handles`): of the query Bioseqs' ids (`AddBioseq`), the query locations' ids
 /// and the `-subject` Bioseqs' ids (line RG-F3 item WKF, probes A2sL, A2qL, G1L, K1L), and those
 /// that the BLAST database loaders keep from the archive's earlier objects (`loaders`,
-/// `LoaderRun::earlier_unpacked`).
+/// `LoaderRun::earlier_unpacked`): of the trees `trees` alone, as every later note
+/// (`UnpackedAccessions::in_trees`).
 fn start_handles(
     queries: &[QueryEntry<'_>],
     subjects: &[Bioseq<'_>],
     loaders: &LoaderRun,
+    trees: u32,
 ) -> UnpackedAccessions {
-    let mut held = loaders.earlier_unpacked();
+    let mut held = loaders.earlier_unpacked(trees);
     for query in queries {
         if let Some(bioseq) = query.bioseq() {
             held.extend(bioseq.ids().filter_map(unpacked_accession));
@@ -975,7 +977,7 @@ fn start_handles(
     for bioseq in subjects {
         held.extend(bioseq.ids().filter_map(unpacked_accession));
     }
-    UnpackedAccessions::of(held)
+    UnpackedAccessions::in_trees(trees, held)
 }
 
 /// The scope index (`id_scope::ScopeIndex`) of the ids of `bioseqs`, by position.
@@ -1016,9 +1018,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     added_handles: OnceCell<AddedHandles>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
-    /// (`relation::NameBlockers`): kept only where a data source here holds a name alone
-    /// (`ScopeIndex::holds_name_alone`), the only ids that match can find; `None` elsewhere (a
-    /// lookup there takes no borrow).
+    /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
+    /// only ids that match can find, and of those ids' trees alone
+    /// (`ScopeIndex::only_name_trees`); `None` elsewhere (a lookup there takes no borrow).
     handles: Option<RefCell<UnpackedAccessions>>,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
@@ -1150,10 +1152,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         }
         let subject_ids = scope_index(subjects.iter().copied());
-        let handles = [&query_ids, &row_ids, &subject_ids]
+        let trees = [&query_ids, &row_ids, &subject_ids]
             .iter()
-            .any(|index| index.holds_name_alone())
-            .then(|| start_handles(queries, subjects, loaders));
+            .fold(0, |trees, index| trees | index.only_name_trees());
+        let handles = (trees != 0).then(|| start_handles(queries, subjects, loaders, trees));
         let mut scope = ScopeBioseqs {
             queries,
             query_ids,
@@ -1540,13 +1542,15 @@ impl FoundKey {
     }
 
     /// The tree and upper-case accession of the handle where its id is a text Seq-id whose
-    /// handle is not packed (`mask_handle::unpacked_accession`).
-    fn unpacked_accession(&self) -> Option<(u8, Box<[u8]>)> {
-        match self.0.split_first() {
-            Some((1, key)) => crate::seqid::mask_handle::unpacked_accession_of_key(key)
-                .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice())),
-            _ => None,
-        }
+    /// handle is not packed (`mask_handle::unpacked_accession`) of one of the trees `trees` (bit
+    /// `1 << tree`).
+    fn unpacked_accession(&self, trees: u32) -> Option<(u8, Box<[u8]>)> {
+        let (1, key) = self.0.split_first()? else {
+            return None;
+        };
+        let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(key)?;
+        (trees & (1 << tree) != 0)
+            .then(|| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
     }
 }
 
@@ -1890,14 +1894,15 @@ impl LoaderRun {
     /// the ids that their lookups found), which NCBI's process keeps for the run: a later
     /// object's lookups see them from its start (`start_handles`; line RG-F3 item WKF, review
     /// R-WKF-1 H2, archives MG0 and MG2). The map's drop of a handle past its 1000 is not
-    /// modelled: LOSAT keeps every one.
-    pub(super) fn earlier_unpacked(&self) -> Vec<(u8, Box<[u8]>)> {
+    /// modelled: LOSAT keeps every one. Of the trees `trees` alone (bit `1 << tree`,
+    /// `UnpackedAccessions::in_trees`).
+    pub(super) fn earlier_unpacked(&self, trees: u32) -> Vec<(u8, Box<[u8]>)> {
         let state = self.state.borrow();
         state
             .handles
             .iter()
             .flat_map(|(keyed, _)| keyed.iter())
-            .filter_map(FoundKey::unpacked_accession)
+            .filter_map(|key| key.unpacked_accession(trees))
             .collect()
     }
 
@@ -2660,7 +2665,8 @@ impl<'db> Subjects<'db> {
     /// piece's before its loads and after the loads of the pieces before it, which register the
     /// ids of their definition lines (`ScopeBioseqs::note_load`; line RG-F3 item WKF, probe X1L).
     /// That order decides an answer only where the lookups see the handles at their moment
-    /// (`ScopeBioseqs::keeps_handles`) and a database loads; elsewhere the pieces are not taken.
+    /// (`ScopeBioseqs::keeps_handles`), a database loads and one of the pass's lookups asks the
+    /// handles (`relation::asks_name_blockers`); elsewhere the pieces are not taken.
     pub(super) fn prefetch<'i>(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2672,6 +2678,8 @@ impl<'db> Subjects<'db> {
         let mut last_seen: Option<&ParsedSeqId> = None;
         let has_known = !self.keys.is_empty();
         let pieces_decide = inputs.database.is_some() && scope.keeps_handles();
+        // Whether a lookup of the pass asks the handles (`asks_name_blockers`).
+        let mut asks = false;
         let mut every: Vec<&ParsedSeqId> = Vec::new();
         // The lookups of one piece (the order of the ids, no load between them) as the ids come,
         // where the pieces do not decide; else after the pieces are known.
@@ -2686,14 +2694,16 @@ impl<'db> Subjects<'db> {
             last_seen = Some(id);
             if (!has_known || self.known(id).is_none()) && seen.insert(id) {
                 if pieces_decide {
+                    asks = asks || asks_name_blockers(id);
                     todo.push(id);
                 } else {
                     pending.push((id, self.source_of(inputs, scope, id)?));
                 }
             }
         }
-        // Several pieces only where LOSAT knows them (`pass_pieces`); else one.
-        let pieces = pieces_decide
+        // Several pieces only where a lookup asks the handles and LOSAT knows the pieces
+        // (`pass_pieces`); else one.
+        let pieces = (pieces_decide && asks)
             .then(|| pass_pieces(&every))
             .flatten()
             .filter(|pieces| pieces.iter().any(|&piece| piece != 0));
@@ -4126,9 +4136,16 @@ pub(super) fn located_queries<'r>(
         let index = scope_index(subjects.iter().copied());
         // The handles at these lookups (line RG-F3 item WKF, probe R2s): the `-subject`
         // Bioseqs' ids and the query locations' (`start_handles`), kept where a `-subject`
-        // Bioseq has a name alone (`ScopeBioseqs::handles`).
-        let handles = index.holds_name_alone().then(|| {
-            let mut held = UnpackedAccessions::of_ids(subjects.iter().flat_map(|b| b.ids()));
+        // Bioseq has a name alone, of those names' trees (`ScopeBioseqs::handles`).
+        let trees = index.only_name_trees();
+        let handles = (trees != 0).then(|| {
+            let mut held = UnpackedAccessions::in_trees(
+                trees,
+                subjects
+                    .iter()
+                    .flat_map(|b| b.ids())
+                    .filter_map(unpacked_accession),
+            );
             held.add_ids(ids().filter_map(|id| id.ok()));
             held
         });

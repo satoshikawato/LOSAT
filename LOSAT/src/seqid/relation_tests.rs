@@ -1171,3 +1171,45 @@ fn unpacked_accessions_block_from_the_moment_of_their_first_note() {
     assert_eq!(finds(first), Some(Finds::One(0)));
     assert_eq!(finds(second), None);
 }
+
+/// `asks_name_blockers`: only a `pir` or `prf` accession alone that packs asks the handles'
+/// unpacked accessions; and `ScopeIndex::only_name_trees` names the trees of the ids added with a
+/// name and nothing else, the only trees whose accessions can block a lookup there (item WKF's
+/// cost round: the other trees' accessions are not kept, `UnpackedAccessions::in_trees`).
+#[test]
+fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_trees() {
+    for asks in ["pir|AB12|", "prf|AB12|", "pir|ab12|"] {
+        assert!(asks_name_blockers(&id(asks)), "{asks}");
+    }
+    for not in [
+        "pir|ABXY|",
+        "pir|AB12.1|",
+        "pir|AB12|NAME",
+        "pir||AB12",
+        "gb|AB12|",
+        "sp|P01234|",
+        "gi|6",
+        "lcl|AB12",
+    ] {
+        assert!(!asks_name_blockers(&id(not)), "{not}");
+    }
+    let mut index = ScopeIndex::default();
+    assert_eq!(index.only_name_trees(), 0);
+    index.add(0, &id("sp|P01234.1|NAME_HUMAN"));
+    index.add(1, &id("gb|AB000011.1|"));
+    assert_eq!(index.only_name_trees(), 0);
+    index.add(2, &id("pir||S12345"));
+    index.add(3, &id("gb||AB12"));
+    let (pir, gb) = (handle_tree(&id("pir||X")), handle_tree(&id("gb||X")));
+    assert_eq!(index.only_name_trees(), (1 << pir) | (1 << gb));
+    // A tree that the set does not keep blocks nothing: `gb|ABXY|` noted into a set of the PIR
+    // tree alone leaves `pir|AB12|` finding `gb||AB12`, as with no handle at all.
+    let mut held = crate::seqid::mask_handle::UnpackedAccessions::in_trees(1 << pir, []);
+    held.add_ids([&id("gb|ABXY|NAMEY")]);
+    let mut names = ScopeIndex::default();
+    names.add(0, &id("gb||AB12"));
+    assert_eq!(
+        names.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, held.now())),
+        Some(Finds::One(0))
+    );
+}

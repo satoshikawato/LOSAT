@@ -1073,9 +1073,9 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
         .unwrap();
     assert!(!run.state.borrow().unread);
     run.resolve_in(&database, &looked, Some(5), format).unwrap();
-    assert!(run.earlier_unpacked().is_empty());
+    assert!(run.earlier_unpacked(u32::MAX).is_empty());
     run.next_object();
-    let mut earlier = run.earlier_unpacked();
+    let mut earlier = run.earlier_unpacked(u32::MAX);
     earlier.sort();
     let mut expected = vec![
         (tree(&namex), b"AB34".to_vec().into_boxed_slice()),
@@ -1083,9 +1083,14 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     ];
     expected.sort();
     assert_eq!(earlier, expected);
+    // Of the trees asked alone (`UnpackedAccessions::in_trees`).
+    assert_eq!(
+        run.earlier_unpacked(1 << tree(&looked)),
+        [(tree(&looked), b"CD99".to_vec().into_boxed_slice())]
+    );
     // Object 2 notes a load: object 3 starts with it too; object 2 itself does not.
     run.note_load_in(&database, 4, [&namey]);
-    assert_eq!(run.earlier_unpacked().len(), 2);
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 2);
     run.next_object();
-    assert_eq!(run.earlier_unpacked().len(), 3);
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
 }

@@ -191,14 +191,9 @@ pub(crate) enum NameBlockers<'a> {
 
 impl NameBlockers<'_> {
     /// Whether NCBI's handle tree `tree` surely blocks (`Some(true)`), surely leaves open
-    /// (`Some(false)`) or may block (`None`, `Unknown`) the name match of the `pir` or `prf`
-    /// accession alone `text`: only an accession that packs is blocked.
-    fn blocks(self, tree: u8, text: &TextseqId) -> Option<bool> {
-        self.blocks_packed(tree, textseq_pack_prefix(text))
-    }
-
-    /// `blocks` of an accession whose packed prefix (`mask_handle::textseq_pack_prefix`) is
-    /// `prefix` (`None`: it does not pack).
+    /// (`Some(false)`) or may block (`None`, `Unknown`) the name match of a `pir` or `prf`
+    /// accession alone whose packed prefix (`mask_handle::textseq_pack_prefix`) is `prefix`
+    /// (`None`: it does not pack, and nothing blocks it; [`only_name_lookup`]).
     fn blocks_packed(self, tree: u8, prefix: Option<&[u8]>) -> Option<bool> {
         let Some(prefix) = prefix else {
             return Some(false);
@@ -396,9 +391,7 @@ fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: 
         keys.extend(version_keys(id).map(|(_, versioned)| versioned));
     }
     name_find_keys(id, keys);
-    if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
-        (id, &text.accession, text.version, &text.name, &text.release)
-    {
+    if let Some((accession, prefix)) = only_name_lookup(id) {
         let mut open = TEXT_TREES
             .into_iter()
             .filter(|&tree| trees & (1 << tree) != 0)
@@ -407,13 +400,35 @@ fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: 
             return;
         }
         let name = part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART]));
-        let prefix = textseq_pack_prefix(text);
         for tree in open {
             if blockers.blocks_packed(tree, prefix) != Some(true) {
                 keys.push(name_kind_key(&name, false, NameRelease::OnlyName(tree)));
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// The accession of `id` and its packed prefix (`mask_handle::textseq_pack_prefix`; `None`: it
+/// does not pack) where `id` is a `pir` or `prf` accession alone: the one lookup that finds an id
+/// by its name alone in each handle tree (`eOnlyName`), and that a tree's unpacked accessions of
+/// that prefix block ([`weak_keys_with`], [`weak_match_holds_with`]).
+fn only_name_lookup(id: &ParsedSeqId) -> Option<(&[u8], Option<&[u8]>)> {
+    let text = id.textseq()?;
+    match (id, &text.accession, text.version, &text.name, &text.release) {
+        (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) => {
+            Some((accession, textseq_pack_prefix(text)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the answer of a lookup of `id` can depend on the handles' unpacked accessions
+/// (`NameBlockers`): a `pir` or `prf` accession alone that packs ([`only_name_lookup`]). No
+/// other lookup asks them, so where no lookup of a pass is one, the order of that pass's
+/// lookups and loads decides nothing (`blast_formatter`'s prefetch pieces).
+pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
+    only_name_lookup(id).is_some_and(|(_, prefix)| prefix.is_some())
 }
 
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
@@ -476,15 +491,16 @@ pub(crate) fn weak_match_holds_with(
             return true;
         }
     }
-    matches!(reported, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-        && text.version.is_none()
-        && text.name.is_none()
-        && text.release.is_none()
-        && held.accession.is_none()
-        && held.version.is_none()
-        && held.release.is_none()
-        && same(&text.accession, &held.name)
-        && blockers.blocks(handle_tree(query), text) == Some(false)
+    only_name_lookup(reported).is_some_and(|(accession, prefix)| {
+        held.accession.is_none()
+            && held.version.is_none()
+            && held.release.is_none()
+            && held
+                .name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(accession))
+            && blockers.blocks_packed(handle_tree(query), prefix) == Some(false)
+    })
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -822,10 +838,12 @@ impl ScopeIndex {
         self.get(key).is_some()
     }
 
-    /// Whether a Bioseq with a name and no accession was added (`name_kind_bit`): the only ids
-    /// that a `pir` or `prf` accession alone can find by its name (`weak_keys_with`).
-    pub(crate) fn holds_name_alone(&self) -> bool {
-        self.name_kinds & 1 != 0
+    /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else: the
+    /// only ids that a `pir` or `prf` accession alone can find by its name (`weak_keys_with`),
+    /// so the only trees whose unpacked accessions can block a lookup here
+    /// (`mask_handle::UnpackedAccessions::in_trees`); 0 where none is.
+    pub(crate) fn only_name_trees(&self) -> u32 {
+        self.only_name_trees
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession

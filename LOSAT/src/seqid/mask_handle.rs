@@ -640,7 +640,13 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 /// [`add_ids`]: UnpackedAccessions::add_ids
 /// [`now`]: UnpackedAccessions::now
 /// [`blocks_until`]: UnpackedAccessions::blocks_until
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// A set can keep some trees alone ([`in_trees`]): a tree's accessions block only that tree's
+/// name match, which finds only an id of that tree with a name and nothing else, so a caller
+/// whose data sources hold none in a tree needs none of its accessions.
+///
+/// [`in_trees`]: UnpackedAccessions::in_trees
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UnpackedAccessions {
     /// By tree (sorted, one entry per tree): each upper-case accession with the moment of its
     /// first note. A note adds only the accessions not yet held, so that a repeated one costs a
@@ -648,29 +654,67 @@ pub(crate) struct UnpackedAccessions {
     held: Vec<(u8, BTreeMap<Box<[u8]>, u32>)>,
     /// The notes so far (`add_ids`).
     notes: u32,
+    /// The trees (bit `1 << tree`) whose accessions the set keeps ([`in_trees`]); the others'
+    /// are not held, at the start or at a note.
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    trees: u32,
 }
 
 impl UnpackedAccessions {
     /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
     pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
-        let mut set = UnpackedAccessions::default();
+        Self::in_trees(u32::MAX, held)
+    }
+
+    /// [`of`] that keeps the accessions of the trees `trees` alone (bit `1 << tree`), from
+    /// `held` and from every later note ([`add_ids`]): of the trees where the caller's data
+    /// sources hold an id with a name and nothing else (`relation::ScopeIndex::only_name_trees`),
+    /// the only trees whose accessions can block one of their lookups.
+    ///
+    /// [`of`]: UnpackedAccessions::of
+    /// [`add_ids`]: UnpackedAccessions::add_ids
+    pub(crate) fn in_trees(trees: u32, held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        let mut set = UnpackedAccessions {
+            held: Vec::new(),
+            notes: 0,
+            trees,
+        };
         for (tree, accession) in held {
-            set.tree_mut(tree).entry(accession).or_insert(0);
+            if set.keeps(tree) {
+                set.tree_mut(tree).entry(accession).or_insert(0);
+            }
         }
         set
     }
 
     /// The set of the unpacked accessions of the Seq-ids `ids`.
+    #[cfg(test)]
     pub(crate) fn of_ids<'i>(ids: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
         Self::of(ids.into_iter().filter_map(unpacked_accession))
     }
 
+    /// Whether the set keeps the accessions of the tree `tree` ([`in_trees`]).
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    pub(crate) fn keeps(&self, tree: u8) -> bool {
+        1u32.checked_shl(u32::from(tree))
+            .is_some_and(|bit| self.trees & bit != 0)
+    }
+
     /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since) at a new moment.
     /// One held already keeps the moment of its first note: a lookup at any moment since sees it.
+    /// The ids of a tree that the set does not keep add nothing (their tree is asked first).
     pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
         self.notes = self.notes.saturating_add(1);
         let moment = self.notes;
-        for (tree, accession) in ids.into_iter().filter_map(unpacked_accession_as_given) {
+        for id in ids {
+            if !self.keeps(handle_tree(id)) {
+                continue;
+            }
+            let Some((tree, accession)) = unpacked_accession_as_given(id) else {
+                continue;
+            };
             let held = self.tree_mut(tree);
             if accession.iter().any(u8::is_ascii_lowercase) {
                 held.entry(accession.to_ascii_uppercase().into_boxed_slice())

@@ -955,6 +955,38 @@ fn unpacked_accessions_keep_the_first_note_of_each_tree_and_accession() {
     );
 }
 
+/// `UnpackedAccessions::in_trees` keeps the accessions of its trees alone, from the start set and
+/// from every later note, so a lookup in another tree sees none; a note of only other trees'
+/// ids is still a moment (`now`).
+#[test]
+fn unpacked_accessions_in_trees_keep_their_trees_alone() {
+    let gb = |acc: &str, name: &str| P::Genbank(tx(acc, None, name, ""));
+    let sp = |acc: &str, name: &str| P::Swissprot(tx(acc, Some(1), name, ""));
+    let (gb_tree, sp_tree) = (handle_tree(&gb("X", "")), handle_tree(&sp("X", "")));
+    let start = [gb("ABXY", ""), sp("P01234", "NAME_HUMAN")]
+        .iter()
+        .filter_map(unpacked_accession)
+        .collect::<Vec<_>>();
+    let mut held = UnpackedAccessions::in_trees(1 << gb_tree, start.clone());
+    assert!(held.keeps(gb_tree) && !held.keeps(sp_tree));
+    assert_eq!(unpacked_entries(&held), [(gb_tree, b("ABXY"), 0)]);
+    held.add_ids(&[sp("Q99999", "NAME_MOUSE")]);
+    assert_eq!(held.now(), 1);
+    held.add_ids(&[sp("Q88888", "NAME_RAT"), gb("CDXY", "")]);
+    assert_eq!(
+        unpacked_entries(&held),
+        [(gb_tree, b("ABXY"), 0), (gb_tree, b("CDXY"), 2)]
+    );
+    assert!(!held.blocks(sp_tree, b"P") && !held.blocks(sp_tree, b"Q"));
+    assert!(held.blocks(gb_tree, b"CD"));
+    // Every tree: `of`, the same entries as `in_trees` of all.
+    assert_eq!(
+        UnpackedAccessions::of(start.clone()),
+        UnpackedAccessions::in_trees(u32::MAX, start)
+    );
+    assert!(UnpackedAccessions::of([]).keeps(sp_tree));
+}
+
 /// `unpacked_accession_of_key` reads from a handle key (`mask_handle_key_into`) the tree and
 /// accession that `unpacked_accession` gives for its id (in the key's lower case), and nothing for
 /// a packed accession, a name alone or an id of another tree.

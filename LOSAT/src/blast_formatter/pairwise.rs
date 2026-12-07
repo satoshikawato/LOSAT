@@ -4491,46 +4491,72 @@ fn display_skips(stop: &ReadStop, display_only: &dyn Fn() -> bool) -> bool {
 /// description table's scores (`ReadAlign::table_checked_scores`), whose values it takes (under a
 /// sort, where only the `seq_` scores do not read, without them: `TableSink::unread`). `None`:
 /// the scores do not read where only the alignment display reads them (`display_only`,
-/// `display_skips`); the table's values are still taken.
+/// `display_skips`); the table's values are still taken. A stop of the read goes to
+/// `stopped_scores`, out of the HSP's path.
 #[inline(always)]
 fn hsp_scores(
     align: &ReadAlign<'_>,
     table: Option<TableSink<'_>>,
     display_only: &dyn Fn() -> bool,
 ) -> std::result::Result<Option<(AlnScores, i32, Option<i32>)>, ReadStop> {
-    let read = match table {
+    let scores = match table {
         Some(sink) => {
             let mut values = TableValues::default();
             match align.table_checked_scores(&mut values) {
                 Ok(scores) => {
                     sink.take(&values);
-                    Ok(scores)
+                    scores
                 }
-                Err(stop) => match align.table_values() {
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
-                    // Only the scores do not read: the table's values are its `seq_` scores.
-                    Ok(values) if display_skips(&stop, display_only) => {
-                        sink.take(&values);
-                        return Ok(None);
-                    }
-                    Ok(_) => return Err(stop),
-                    Err(_) => match sink.unread {
-                        Some(unread) => {
-                            unread.borrow_mut().push(sink.index);
-                            align.scores()
-                        }
-                        None => return Err(stop),
-                    },
-                },
+                Err(stop) => return stopped_scores(align, table, stop, display_only),
             }
         }
-        None => align.scores(),
+        None => match align.scores() {
+            Ok(scores) => scores,
+            Err(stop) => return stopped_scores(align, None, stop, display_only),
+        },
     };
-    let scores = match read {
-        Ok(scores) => scores,
-        Err(stop) if display_skips(&stop, display_only) => return Ok(None),
-        Err(stop) => return Err(stop),
+    shown_scores(scores).map(Some)
+}
+
+/// `hsp_scores` after the scores' read (with `table`, the table's) stopped `stop`.
+#[cold]
+#[inline(never)]
+fn stopped_scores(
+    align: &ReadAlign<'_>,
+    table: Option<TableSink<'_>>,
+    stop: ReadStop,
+    display_only: &dyn Fn() -> bool,
+) -> std::result::Result<Option<(AlnScores, i32, Option<i32>)>, ReadStop> {
+    let read = match table {
+        Some(sink) => match align.table_values() {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+            // Only the scores do not read: the table's values are its `seq_` scores.
+            Ok(values) if display_skips(&stop, display_only) => {
+                sink.take(&values);
+                return Ok(None);
+            }
+            Ok(_) => return Err(stop),
+            Err(_) => match sink.unread {
+                Some(unread) => {
+                    unread.borrow_mut().push(sink.index);
+                    align.scores()
+                }
+                None => return Err(stop),
+            },
+        },
+        None => Err(stop),
     };
+    match read {
+        Ok(scores) => shown_scores(scores).map(Some),
+        Err(stop) if display_skips(&stop, display_only) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// `hsp_scores`' read `scores`: refused with a `use_this_gi` score, else with the raw score and
+/// the `sum_n` as `int`s.
+#[inline(always)]
+fn shown_scores(scores: AlnScores) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
     if scores.use_this_gi {
         return Err(ReadStop::Unsupported(
             "a Seq-align with a use_this_gi score, whose GIs NCBI BLAST+ chooses the definition \
@@ -4544,7 +4570,7 @@ fn hsp_scores(
         ),
         _ => None,
     };
-    Ok(Some((scores, raw_score, sum_n)))
+    Ok((scores, raw_score, sum_n))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862

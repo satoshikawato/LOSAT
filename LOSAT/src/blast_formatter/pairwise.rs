@@ -387,7 +387,7 @@ impl PlannedQuery<'_> {
     /// equal ids once, by the index of its first Seq-align, which is its HSP's index in the
     /// query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
-    #[inline]
+    #[inline(always)]
     fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
         if !self.ids_shared {
             if !out.is_empty() {
@@ -543,25 +543,30 @@ impl<'a> MatchingRuns<'a> {
     }
 
     /// Whether an id of the query shares a key with an earlier one (`PlannedQuery::ids_shared`),
-    /// `last` the id of its last Seq-align; the next query starts without ids.
+    /// `last` the id of its last Seq-align; the next query starts without ids. (Inlined: most
+    /// queries have one or two ids.)
+    #[inline(always)]
     fn take(&mut self, last: Option<&'a ParsedSeqId>) -> bool {
         self.note_last(last);
         self.first = None;
-        let (keys, ids) = (&mut self.keys, &self.ids);
-        let shared = ids.len() > 2 && {
-            let mut shared = false;
-            for &id in ids {
-                crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
-                    shared |= !keys.insert(key)
-                });
-                if shared {
-                    break;
-                }
-            }
-            keys.clear();
-            shared
-        };
+        let shared = self.ids.len() > 2 && self.keys_shared();
         self.ids.clear();
+        shared
+    }
+
+    /// Whether two of `ids` share a key.
+    #[inline(never)]
+    fn keys_shared(&mut self) -> bool {
+        let (keys, mut shared) = (&mut self.keys, false);
+        for &id in &self.ids {
+            crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+                shared |= !keys.insert(key)
+            });
+            if shared {
+                break;
+            }
+        }
+        keys.clear();
         shared
     }
 }

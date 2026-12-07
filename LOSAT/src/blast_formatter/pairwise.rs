@@ -4808,10 +4808,10 @@ fn sorted_first_global(
 /// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
 /// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
 /// the query rows; `-sorthsps 4`: the subject rows), the scores (`GetAlnScores`) of the HSPs a
-/// comparator compares by them (`SortValues::unread_scores`) and, under `-sorthits 3` where the
-/// description table runs, the `seq_` scores of the first Seq-align of each hit it compares
-/// (where the first of these reads that fails is of such scores, the run is refused:
-/// `sorted_table_scores_refusal`), in its own order of calls; then the
+/// comparator compares by them (`SortValues::unread_scores`) and, under `-sorthits 3`, the
+/// `seq_` scores of the first Seq-align of each hit it compares (where the first of these reads
+/// that fails is of such scores, the run is refused: `sorted_table_scores_refusal`), in its own
+/// order of calls; then the
 /// description table reads the scores of a hit's first HSP, both rows' ranges of each HSP, then
 /// converts each and reads its scores, hit by hit
 /// among its first `num_descriptions` hits (none of a hit whose first Seq-align after the sort

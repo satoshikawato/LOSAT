@@ -2372,6 +2372,9 @@ pw0_d64_pi_int_sh3	-archive in/d64_pi_int.asn -sorthits 3
 pw0_d64_pi_int_sh3_nd0	-archive in/d64_pi_int.asn -sorthits 3 -num_descriptions 0
 qa1_d64_pi_int_sh3	-archive in/d64_pi_int.asn -outfmt 1 -sorthits 3
 refused_d64_ev1st_s1_sh3_nd0	-archive in/d43_ev1st_s1.asn -sorthits 3 -num_descriptions 0
+# Rows pw0_d64_ps_pi_sh3 and qa1_d64_ps_pi_sh3 (line WQA item D64, review r2 M1, ad-WQA-55, 2026-12-08): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (two runs identical; the bytes of the review's probe). in/ps_pi.asn (web-qa-20261119/fix-d63/rv2/mk_ps_pi.py) = in/ps.asn with an integer `seq_percent_identity` on the first Seq-align of each subject, rising in the archive's order (10 to 35 in round 1, 40 to 70 in round 2). blast_formatter sorts each round of a psiblast archive as any other report (CBlastFormat::PrintOneResultSet): -sorthits 3 orders the subjects by those scores, the reverse of the archive's order, in the description table and the alignments (pw0) and in the query-anchored rows (qa1), where LOSAT ordered them by the identities it computed.
+pw0_d64_ps_pi_sh3	-archive in/ps_pi.asn -sorthits 3
+qa1_d64_ps_pi_sh3	-archive in/ps_pi.asn -outfmt 1 -sorthits 3
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

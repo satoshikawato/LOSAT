@@ -130,6 +130,7 @@ pub(crate) fn run_pair(
     let shown = report::ShownSubjects::Fasta {
         path: label,
         parsed: &no_parsed,
+        seen: Default::default(),
     };
     // The run's decision for a matrix name that NCBI's XML does not know
     // (`blast_xml::xml_matrix_failure`): none, as ABI v1 writes outfmt 0, 6 and 7 (`v1_outfmt`);

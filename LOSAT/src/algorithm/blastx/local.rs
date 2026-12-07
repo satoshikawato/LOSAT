@@ -210,6 +210,8 @@ fn search_records(
     let shown = ShownSubjects::Fasta {
         path: subject_path,
         parsed: &records_parsed,
+        // LOSAT Web's ids never find a subject record as a query (`api::input`).
+        seen: Default::default(),
     };
     // The errors of a `-subject` search (`native::run_inner`).
     let search_error = |error: anyhow::Error| -> anyhow::Error {
@@ -386,6 +388,8 @@ fn scan_xml_titles(
         holds_back,
         xml_matrix.is_none(),
         query_scopes,
+        // LOSAT Web's ids never find a subject record as a query (`api::input`).
+        None,
         &mut |deliver| {
             reader_batches(
                 query_records,

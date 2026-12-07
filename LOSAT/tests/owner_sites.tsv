@@ -429,7 +429,7 @@ scope	LOSAT/src/algorithm/blastx/database.rs	lookup	13	12	#1868 BLASTX ReportedS
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
-scope	LOSAT/src/algorithm/blastx/native.rs	lookup	16	15	#1855 `scopes.numbered_from(queries_before)` in rpstblastn's rps_scope_reads (NCBI rpsblast_local.cpp:374-386): the batch's query scopes for its outfmt 5 XML cuts, numbered as the three listed calls of its reports number them, which run after these lines are written; feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	22	15	feature/rg-xt-x76 (X7-6 step 6): SubjectRecords::resolve (SubjectFinds::resolve at QueryScopes::of_query, the batch's scope at its first query, kept only where SubjectFinds::finds holds one) runs only in a batch whose read met a -subject record with another query's id (IdScope::differs); check_subject_finds returns at once where the batch has no find (SubjectFinds::finds) and otherwise checks each reported pair (QueryScopes::span_of, SubjectFinds::named) as check_batch_found_queries checks a database's sequences, and the batch's -subject arm numbers the batch's scopes once for that check and its reports (QueryScopes::numbered_from) and its FoundShown for the reports (FoundShown::numbered_from), as the -db arm numbers them (NCBI c++/src/objmgr/data_source.cpp:1439-1471; c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `scopes.numbered_from(queries_before)` in rpstblastn's rps_scope_reads (NCBI rpsblast_local.cpp:374-386): the batch's query scopes for its outfmt 5 XML cuts, numbered as the three listed calls of its reports number them, which run after these lines are written; feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/native/batch_views.rs	lookup	4	0	#1870 repeated query id lookup and pre-applied run_batches views check in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
@@ -437,7 +437,7 @@ scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/report.rs	lookup	5	5	
 scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	3	1	feature/rg-xt-x76 (X7-6 step 6): the tabular report's subject values and its per-row seen read FoundFrom::of for a -subject record that the scope finds as a query, as the -db arm reads ReportedSubjects::seen_of for a database's sequence (NCBI tabular.cpp:474-507,836-866; c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/common/database.rs	lookup	19	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297); wip/rg-kb12i-20261205 (line RG-KB item 12i): other_bioseq finds another sequence's Bioseq by scope_finds, the handle match of the scope (c++/src/objmgr/data_source.cpp:1439-1471), not Compare
 scope	LOSAT/src/algorithm/common/database.rs	query_refusal	11	10	feature/rg-xt-x72c (X7-2c, round fixF12c): refuse_id_of_a_held_query, the refusal of a sequence of psiblast's or deltablast's held XML2/JSON report whose Seq-align id a query of the batch that makes the report holds: refuse_id_of_a_query's text with that batch named, both made by id_of_a_query_refusal (c++/src/algo/blast/format/blast_format.cpp:2376-2394, c++/src/algo/blast/format/blastxml2_format.cpp:411-416)
@@ -450,7 +450,7 @@ scope	LOSAT/src/algorithm/tblastn/database.rs	lookup	15	15
 scope	LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	7	
 scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	19	14	feature/rg-xt-x76 (X7-6 step 6): resolve_subject_finds (#[cold]; SubjectFinds::resolve at QueryScopes::of_query, the batch's scope at its first query, kept only where SubjectFinds::finds holds one) runs only in a batch whose read met a -subject record with another query's id (IdScope::differs); SubjectFound::check checks each reported pair of a batch with a find (QueryScopes::span_of, SubjectFinds::named) as the -db path checks a database's sequences; the -subject reports take the run's FoundShown numbered from its first query (FoundShown::numbered_from), as the -db reports do (NCBI c++/src/objmgr/data_source.cpp:1439-1471; c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	3	

@@ -218,12 +218,12 @@ pub(super) fn write_tblastn_tabular(
         _ => Vec::new(),
     };
     let subjects = match tab.shown {
-        ShownSubjects::Fasta { parsed, .. } => TabularSubjects::Records {
+        ShownSubjects::Fasta { parsed, seen, .. } => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed,
             records: tab.subject_records,
-            seen: Default::default(),
+            seen: *seen,
         },
         ShownSubjects::Database {
             reported,

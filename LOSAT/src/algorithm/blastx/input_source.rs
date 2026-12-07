@@ -281,21 +281,35 @@ impl QueryStreamSettings {
     }
 
     /// A stream of the query file for a read before the search: its ids go to a copy of the
-    /// search's (`IdScope::copy`), so that it stops at the record the search refuses (a query
-    /// with the id of a subject) and the search reads its records into its ids as before.
+    /// search's (`IdScope::copy`), so that the search reads its records into its ids as before.
     /// `keep_defline` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
         keep_defline: bool,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
+        self.stream_in_copy(file, keep_defline).0
+    }
+
+    /// `stream_before_search`, with the copy of the search's ids that its records go to: the
+    /// read before the search finds the `-subject` records in it as the search does
+    /// (`native::SubjectRecords::resolve`), so that it stops at the batch whose find the search
+    /// refuses (line RG-XT item X7-6).
+    pub(crate) fn stream_in_copy(
+        &self,
+        file: impl Into<crate::blastinput::input_files::InputFile>,
+        keep_defline: bool,
+    ) -> (
+        QueryStream<crate::blastinput::input_files::InputFile>,
+        Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    ) {
         let mut stream = self.stream(file, keep_defline);
-        stream.source.set_id_scope(
-            self.id_scope
-                .as_deref()
-                .map(|scope| std::sync::Arc::new(scope.copy())),
-        );
-        stream
+        let copy = self
+            .id_scope
+            .as_deref()
+            .map(|scope| std::sync::Arc::new(scope.copy()));
+        stream.source.set_id_scope(copy.clone());
+        (stream, copy)
     }
 }
 

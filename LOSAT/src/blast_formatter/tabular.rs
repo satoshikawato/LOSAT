@@ -2535,9 +2535,11 @@ pub(super) struct Subjects<'db> {
     /// `GetBioseqLength`), by subject index.
     pub(super) facts: Vec<(bool, i64)>,
     /// The moment of the handles (`ScopeBioseqs::handles_now`) right after the first `index_of`
-    /// of each subject, by subject index, where the handles are kept: what a later lookup of that
-    /// row's sequence sees (`looked_at`).
-    looked: Vec<Option<u32>>,
+    /// of each subject whose lookups can ask the handles (`display_asks`), where the handles are
+    /// kept: what a later lookup of that row's sequence sees (`looked_at`). By subject index
+    /// (sorted: an entry is added at the subject's admission, `subject_index`); no entry for the
+    /// other subjects, whose lookups see the same at any moment.
+    looked: Vec<(usize, Option<u32>)>,
     /// The Seq-align subject ids that `index_unread` found, each with its subject index: ids of
     /// hits that NCBI's report never looks up. A read of one (`index_of`) looks it up anew.
     unread_at: FxHashMap<ParsedSeqId, usize>,
@@ -2582,11 +2584,14 @@ impl<'db> Subjects<'db> {
                 self.admit(inputs, scope, id, source, false)?
             }
         };
-        if let Some(now) = scope.handles_now() {
-            if self.looked.len() <= index {
-                self.looked.resize(index + 1, None);
+        if let Ok(at) = self
+            .looked
+            .binary_search_by_key(&index, |&(s_idx, _)| s_idx)
+        {
+            let moment = &mut self.looked[at].1;
+            if moment.is_none() {
+                *moment = scope.handles_now();
             }
-            self.looked[index].get_or_insert(now);
         }
         Ok(index)
     }
@@ -2649,9 +2654,14 @@ impl<'db> Subjects<'db> {
     /// The moment of the handles right after the first lookup and load of the subject `s_idx` by
     /// a row (`index_of`; after the prefetch's loads where it runs), at which NCBI's description
     /// line of that sequence looks its display id up (`ScopeBioseqs::display_holding`); `None`
-    /// where the handles are not kept or no row looked it up (a lookup then sees them now).
+    /// where the handles are not kept, no row looked it up or no lookup of it asks the handles
+    /// (`display_asks`; a lookup then sees them now, with the same answer).
     pub(super) fn looked_at(&self, s_idx: usize) -> Option<u32> {
-        self.looked.get(s_idx).copied().flatten()
+        let at = self
+            .looked
+            .binary_search_by_key(&s_idx, |&(at, _)| at)
+            .ok()?;
+        self.looked[at].1
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1115
@@ -2665,46 +2675,45 @@ impl<'db> Subjects<'db> {
     /// piece's before its loads and after the loads of the pieces before it, which register the
     /// ids of their definition lines (`ScopeBioseqs::note_load`; line RG-F3 item WKF, probe X1L).
     /// That order decides an answer only where the lookups see the handles at their moment
-    /// (`ScopeBioseqs::keeps_handles`), a database loads and one of the pass's lookups asks the
+    /// (`ScopeBioseqs::keeps_handles`), a database loads and an id of the pass asks the
     /// handles (`relation::asks_name_blockers`); elsewhere the pieces are not taken.
     pub(super) fn prefetch<'i>(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
-        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+        ids: &[&'i ParsedSeqId],
     ) -> Result<()> {
-        let mut todo: Vec<&ParsedSeqId> = Vec::new();
         let mut seen: FxHashSet<&ParsedSeqId> = FxHashSet::default();
         let mut last_seen: Option<&ParsedSeqId> = None;
         let has_known = !self.keys.is_empty();
-        let pieces_decide = inputs.database.is_some() && scope.keeps_handles();
-        // Whether a lookup of the pass asks the handles (`asks_name_blockers`).
-        let mut asks = false;
-        let mut every: Vec<&ParsedSeqId> = Vec::new();
+        // Whether the pieces can decide: an id of the pass asks the handles
+        // (`asks_name_blockers`; the lookups of the ids known before make none, which takes the
+        // pieces where they did not need to, with the same answers).
+        let pieces_decide = inputs.database.is_some()
+            && scope.keeps_handles()
+            && ids.iter().any(|id| asks_name_blockers(id));
+        // The ids to look up after the pieces are known, where they decide.
+        let mut todo: Vec<&ParsedSeqId> = Vec::new();
         // The lookups of one piece (the order of the ids, no load between them) as the ids come,
         // where the pieces do not decide; else after the pieces are known.
         let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
-        for id in ids {
-            if pieces_decide {
-                every.push(id);
-            }
+        for &id in ids {
             if last_seen == Some(id) {
                 continue;
             }
             last_seen = Some(id);
             if (!has_known || self.known(id).is_none()) && seen.insert(id) {
                 if pieces_decide {
-                    asks = asks || asks_name_blockers(id);
                     todo.push(id);
                 } else {
                     pending.push((id, self.source_of(inputs, scope, id)?));
                 }
             }
         }
-        // Several pieces only where a lookup asks the handles and LOSAT knows the pieces
-        // (`pass_pieces`); else one.
-        let pieces = (pieces_decide && asks)
-            .then(|| pass_pieces(&every))
+        // Several pieces only where they can decide and LOSAT knows them (`pass_pieces`); else
+        // one.
+        let pieces = pieces_decide
+            .then(|| pass_pieces(ids))
             .flatten()
             .filter(|pieces| pieces.iter().any(|&piece| piece != 0));
         pending.reserve(todo.len());
@@ -2718,8 +2727,7 @@ impl<'db> Subjects<'db> {
                 }
             }
             Some(pieces) => {
-                let by_id: FxHashMap<&ParsedSeqId, u32> =
-                    every.iter().copied().zip(pieces).collect();
+                let by_id: FxHashMap<&ParsedSeqId, u32> = ids.iter().copied().zip(pieces).collect();
                 let piece_of: Vec<u32> = todo.iter().map(|id| by_id[id]).collect();
                 let mut by_piece: Vec<usize> = (0..todo.len()).collect();
                 by_piece.sort_by_key(|&at| piece_of[at]);
@@ -2871,6 +2879,9 @@ impl<'db> Subjects<'db> {
             }
             Note::Load | Note::Noted => Self::note(inputs, scope, &source, note),
         }
+        if scope.keeps_handles() && display_asks(&source) {
+            self.looked.push((self.sources.len(), None));
+        }
         self.by_sequence.insert(sequence, self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
@@ -2943,6 +2954,24 @@ pub(super) fn load_located(
         ));
     }
     Ok(())
+}
+
+/// Whether a lookup of the display id of the subject `source` (`ScopeBioseqs::display_holding`,
+/// an id of its definition lines) can ask the handles (`relation::asks_name_blockers`), so that
+/// its answer can depend on its moment (`Subjects::looked_at`): a parsed database sequence with
+/// such an id. Asked of every id of its lines, not only of the display id.
+fn display_asks(source: &SubjectSource) -> bool {
+    matches!(
+        source,
+        SubjectSource::Database {
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } if subject
+            .deflines()
+            .iter()
+            .flat_map(|line| line.ids.iter())
+            .any(asks_name_blockers)
+    )
 }
 
 /// Whether the subject `source` is a nucleotide sequence and its length (`GetSequenceType`,
@@ -5105,7 +5134,7 @@ pub(super) fn prefetch_object<'db, 'r>(
             return Ok(false);
         }
     }
-    subjects.prefetch(inputs, scope, ids)?;
+    subjects.prefetch(inputs, scope, &ids)?;
     if let Some(made) = made {
         prefetch_maps(sets, alignments, subjects, inputs, scope, made)?;
     }

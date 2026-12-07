@@ -1094,3 +1094,42 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     run.next_object();
     assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
 }
+
+/// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
+/// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
+/// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the
+/// same at any moment (line RG-F3 item WKF's cost round: no per-subject moment in archive M1).
+#[test]
+fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let source = |lines: &[&[&str]]| SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: lines
+                    .iter()
+                    .map(|ids| BlastDefline {
+                        ids: ids.iter().map(|text| id(text)).collect(),
+                        ..BlastDefline::default()
+                    })
+                    .collect(),
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    assert!(display_asks(&source(&[&["pir|AB12|"]])));
+    assert!(display_asks(&source(&[&["gb|X12345.1|"], &["prf|AB12|"]])));
+    assert!(!display_asks(&source(&[&["sp|P10001.1|N1_HUMAN"]])));
+    assert!(!display_asks(&source(&[
+        &["pir||S12345"],
+        &["pir|AB12.1|"]
+    ])));
+    assert!(!display_asks(&SubjectSource::Bioseq(0)));
+}

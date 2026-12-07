@@ -146,31 +146,35 @@ pub(super) fn refuse_anchored_reports(
     // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
     // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,
     // `anchored::AnchoredSequences`); asked only where the scope finds some reported sequence
-    // (`found`, the records of those sequences).
-    let own_found = report
-        .database_ordinals
-        .and(rows)
-        .filter(|_| !found.is_empty());
+    // (`found`, the records of those sequences). A `-subject` record likewise where the scope
+    // finds a query for it (line RG-XT item X7-6), else where it is the query's record.
+    let own_found = rows.filter(|_| !found.is_empty());
     if let Some(view) = anchored_view {
         for (q_idx, record) in report.queries.iter().enumerate() {
-            let is_query = |s_idx: u32| match own_found {
-                Some(rows) => rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own),
-                None => report
+            let is_query = |s_idx: u32| match (report.database_ordinals, own_found) {
+                (Some(_), Some(rows)) => rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own),
+                _ => report
                     .subjects
                     .records()
                     .get(s_idx as usize)
                     .is_some_and(|subject| {
                         crate::report::query_anchored::subject_is_query_record(
-                            record, subject, None,
+                            record,
+                            subject,
+                            own_found.and_then(|rows| rows.found_at(q_idx, s_idx)),
                         )
                     }),
             };
             let asked = match report.database_ordinals {
-                None => crate::report::query_anchored::subject_section_asked(record, false, || {
-                    reported_subjects(hit_lists, q_idx)
-                        .into_iter()
-                        .any(is_query)
-                }),
+                None => crate::report::query_anchored::subject_section_asked(
+                    record,
+                    own_found.is_some(),
+                    || {
+                        reported_subjects(hit_lists, q_idx)
+                            .into_iter()
+                            .any(is_query)
+                    },
+                ),
                 Some(_) => {
                     own_found.is_some()
                         && reported_subjects(hit_lists, q_idx)
@@ -235,16 +239,18 @@ fn query_rows<'h>(
 /// (`report::query_bioseq::FoundFrom::of`, `pairwise::found_record`), or the sequence's own with
 /// the title of the query that its display id names (`FoundFrom::described_query`,
 /// `pairwise::described_record`; not where its letters are another sequence's,
-/// `SubjectLetters::held`). Empty for a subject set and where the scope finds none.
+/// `SubjectLetters::held`). Empty where the scope finds none. A subject set's records are numbered
+/// by subject index (line RG-XT item X7-6).
 pub(super) fn found_records(
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
 ) -> Vec<crate::report::pairwise::FoundRecord> {
     // A run whose scope finds and describes no reported sequence walks no hit list.
     let seen = report.database_seen;
-    let Some(ordinals) = report.database_ordinals.filter(|_| seen.shows_any()) else {
+    if !seen.shows_any() {
         return Vec::new();
-    };
+    }
+    let ordinals = report.database_ordinals;
     let mut records = Vec::new();
     for hsp_list in hit_lists
         .iter()
@@ -255,8 +261,12 @@ pub(super) fn found_records(
             continue;
         };
         let (q_idx, rank) = (hsp.q_idx as usize, hsp.s_idx as usize);
-        let Some(&ordinal) = ordinals.get(rank) else {
-            continue;
+        let ordinal = match ordinals {
+            Some(ordinals) => match ordinals.get(rank) {
+                Some(&ordinal) => ordinal,
+                None => continue,
+            },
+            None => hsp.s_idx,
         };
         let record = match seen.shown_query(q_idx, ordinal) {
             None => continue,
@@ -418,6 +428,17 @@ pub(super) fn write_sam(
                 Some(records) => SubjectLetters::new(records, None),
                 None => report.subjects,
             };
+            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6), by
+            // subject index; an ordinary run asks nothing.
+            let found_of = |q_idx: usize, s_idx: usize| {
+                report.database_seen.of(q_idx, u32::try_from(s_idx).ok()?)
+            };
+            let found_none = |_: usize, _: usize| None;
+            let found: &dyn Fn(usize, usize) -> Option<_> = if report.database_seen.any() {
+                &found_of
+            } else {
+                &found_none
+            };
             sam::add_blastn_sam(
                 target.document,
                 report.ungapped,
@@ -438,7 +459,7 @@ pub(super) fn write_sam(
                                 .length(s_idx, report.subjects.len(s_idx))
                         },
                     },
-                    SamFinds { of: &|_, _| None },
+                    SamFinds { of: found },
                 ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
@@ -599,7 +620,12 @@ pub(super) fn write_structured_xml(
             records: subject_records,
             length: &record_length,
             protein: false,
-            found: Default::default(),
+            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
+            // numbered by subject index; none in an ordinary run.
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: report.database_seen,
+                protein: false,
+            },
         },
     };
     // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on

@@ -159,7 +159,9 @@ impl<'a> Rows<'a> {
         ordinals: Option<&'a [u32]>,
     ) -> Self {
         Self {
-            found: ordinals.map_or_else(Default::default, |ordinals| (seen, ordinals)),
+            // A subject set's records are numbered by subject index (`ordinals` `None`; line
+            // RG-XT item X7-6).
+            found: (seen, ordinals),
             ..self
         }
     }
@@ -330,9 +332,13 @@ pub(crate) struct Rows<'a> {
     subject_names: crate::report::record::SubjectNames<'a>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
     ungapped: bool,
-    /// The query Bioseqs that NCBI's scope finds for the reported sequences of a database search
-    /// and their ordinal ids by rank (`Rows::with_found`; the default finds none).
-    found: (crate::report::query_bioseq::FoundFrom<'a>, &'a [u32]),
+    /// The query Bioseqs that NCBI's scope finds for the reported sequences and, of a database
+    /// search, their ordinal ids by rank (`None`: a subject set's, by subject index; line RG-XT
+    /// item X7-6) (`Rows::with_found`; the default finds none).
+    found: (
+        crate::report::query_bioseq::FoundFrom<'a>,
+        Option<&'a [u32]>,
+    ),
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
@@ -372,7 +378,11 @@ impl Rows<'_> {
         s_idx: u32,
     ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
         let (seen, ordinals) = self.found;
-        seen.of_with_own(q_idx, *ordinals.get(s_idx as usize)?)
+        let ordinal = match ordinals {
+            Some(ordinals) => *ordinals.get(s_idx as usize)?,
+            None => s_idx,
+        };
+        seen.of_with_own(q_idx, ordinal)
     }
 
     /// The half-open subject mask ranges `[start, end)` that the rows of the HSPs `hsps` (one

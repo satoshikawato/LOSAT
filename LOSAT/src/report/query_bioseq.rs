@@ -732,13 +732,6 @@ pub(crate) enum FoundWriter<'s> {
     /// reported or not: NCBI writes there the found query's Bioseq in the subject's place (line
     /// RG-XT item X7-6, probe p812), which LOSAT does not write, so such a find by the query's own
     /// or weak id is refused (`query_batch::SubjectFinds::resolve`) and a display find is written.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the programs construct it in their steps of line RG-XT item X7-6"
-        )
-    )]
     SubjectArchive,
 }
 
@@ -1633,13 +1626,6 @@ pub(crate) enum Named<'a> {
     /// A `-subject` record, which a query and it share the Seq-id `id` of (the matching id of the
     /// query that the scope finds, `query_batch::SubjectFinds::named`): every refusal is
     /// `id_scope::subject_find_refusal` (line RG-XT item X7-6).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the programs construct it in their steps of line RG-XT item X7-6"
-        )
-    )]
     Record(&'a crate::seqid::ParsedSeqId),
 }
 

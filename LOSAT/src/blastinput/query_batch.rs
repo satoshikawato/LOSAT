@@ -1156,13 +1156,6 @@ pub(crate) struct SubjectFinds {
     named: Vec<crate::seqid::ParsedSeqId>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the programs use it in their steps of line RG-XT item X7-6"
-    )
-)]
 impl SubjectFinds {
     /// The finds of the `-subject` records `subjects` (their subject indices, ascending, and their
     /// records, `ParsedSubject::of_record`) read in the scope `scope`, against the queries of the

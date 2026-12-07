@@ -1512,8 +1512,8 @@ impl<S: AsnSource> Reader<S> {
     ) -> Result<Option<usize>> {
         let (pos, more) = self.next_element_at(self.pos, &mut members.block_start)?;
         if !more {
-            self.pos = pos;
             if members.frame.next < built.passed(members.frame.of) {
+                self.pos = pos;
                 self.trailing_members(&members.frame, built)?;
             }
             self.pos = self.expect_at(pos, b'}')?;
@@ -1524,7 +1524,7 @@ impl<S: AsnSource> Reader<S> {
         let MemberId::Name(id) = id else {
             return Err(self.not_supported("a member or variant named by its tag"));
         };
-        let text = self.bytes(id);
+        let text = self.bytes(id.clone());
         let Some(index) = members
             .frame
             .names
@@ -1534,17 +1534,33 @@ impl<S: AsnSource> Reader<S> {
             let message = format!("unexpected member {}", String::from_utf8_lossy(text));
             return Err(self.error(message));
         };
-        if index < members.frame.next {
-            let message = format!("member {} out of order", String::from_utf8_lossy(text));
-            return Err(self.error(message));
-        }
         if index != members.frame.next {
-            self.missing_members(&members.frame, index, built)?;
+            self.member_not_next(&members.frame, index, id, built)?;
         }
         members.frame.next = index + 1;
         #[cfg(debug_assertions)]
         built.shadow_resolve(members.frame.value_type());
         Ok(Some(index))
+    }
+
+    /// [`next_member`](Self::next_member) of the member `index` (its name at `id`) where it is
+    /// not the one after the last member read: before it, the member is out of order (an error);
+    /// after it, the members between are passed (`missing_members`).
+    #[cold]
+    #[inline(never)]
+    fn member_not_next(
+        &mut self,
+        frame: &Frame<'_>,
+        index: usize,
+        id: Range<usize>,
+        built: &mut Built,
+    ) -> Result<()> {
+        if index < frame.next {
+            let text = self.bytes(id);
+            let message = format!("member {} out of order", String::from_utf8_lossy(text));
+            return Err(self.error(message));
+        }
+        self.missing_members(frame, index, built)
     }
 
     /// [`missing_members`](Self::missing_members) after the last member read at the end of the

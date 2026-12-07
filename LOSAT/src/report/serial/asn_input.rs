@@ -729,6 +729,18 @@ impl<S: AsnSource> TextInput<S> {
         }
     }
 
+    /// Whether [`read_pointer_type`](Input::read_pointer_type) reads `This` here: the byte after
+    /// the white space starts none of `NULL`, `@n` and `:Type`, so the value of the declared type
+    /// follows and nothing is taken. False leaves the position at that byte, where
+    /// `read_pointer_type` reads the same byte again; an error is the one it reports.
+    #[inline]
+    pub(crate) fn pointer_is_value(&mut self) -> R<bool> {
+        match self.r.skip_white_space() {
+            Ok(c) => Ok(!matches!(c, b'N' | b'@' | b':')),
+            Err(e) => Err(self.fail(e)),
+        }
+    }
+
     /// `ThrowError` with `fFormatError` and a message, of the text stream at `site`.
     #[cold]
     #[inline(never)]

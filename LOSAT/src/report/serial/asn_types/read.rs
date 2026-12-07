@@ -446,8 +446,27 @@ impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
     /// below the object's root `root` and the steps to the pointer (`steps`, made only for
     /// them, `read_typed_member`): `@n` is NCBI's error, and a value of another type is read as
     /// NCBI reads it, or refused (`TypedReader::other_type`).
+    /// The value itself, the form of nearly every pointer, is told by the byte that its reader
+    /// checks first anyway (`TextInput::pointer_is_value`); the other forms are read apart.
     #[inline]
     pub(crate) fn pointer(
+        &mut self,
+        declared: u16,
+        root: u16,
+        steps: impl FnOnce() -> Vec<StackStep<'static>>,
+    ) -> std::result::Result<bool, ReadError> {
+        match self.reader.inp.pointer_is_value() {
+            Ok(true) => Ok(true),
+            Ok(false) => self.pointer_forms(declared, root, steps),
+            Err(fail) => Err(ReadError::from(fail)),
+        }
+    }
+
+    /// [`pointer`](Self::pointer) at a byte that may start `NULL`, `@n` or `:Type`
+    /// (`ReadPointerType`).
+    #[cold]
+    #[inline(never)]
+    fn pointer_forms(
         &mut self,
         declared: u16,
         root: u16,

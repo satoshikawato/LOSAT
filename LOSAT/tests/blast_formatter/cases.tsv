@@ -2746,3 +2746,27 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows from bsrc_18_subj_n_srcx on (2026-12-07): archives whose -subject Bioseq, or the query Bioseq that a subject id finds (with or without -db), carries a BioSource or an Org-ref of its own. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, each the Bioseq that the subject id finds edited (Subject_1 of a -subject archive, else the first query): in/bsrc_subj_n_srcx.asn from in/bn.asn (title removed; a BioSource of genome mitochondrion with strain X1), in/bsrc_subj_p_mag.asn, in/bsrc_subj_p_srcx.asn and in/bsrc_subj_p_org.asn from in/bp_subject.asn (a BioSource with a metagenome-source; title removed and the BioSource of bsrc_subj_n_srcx; an Org-ref descriptor), in/bsrc_qas_n_src.asn and in/bsrc_qas_n_mag.asn from in/self_subj.asn (a BioSource of Homo sapiens; one with a metagenome-source), in/bsrc_qasdb_p_src.asn from in/self_lcl_db.asn (title removed; a BioSource of Homo sapiens). NCBI's organism report reads a taxid only from a Blast-def-line, so it never reads a Bioseq's own BioSource or Org-ref (LOSAT refused those rows); the pairwise, XML and tabular titles are GenerateDefline of the whole Bioseq, which reads its BioSource (LOSAT showed the title descriptor).
+bsrc_18_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18
+bsrc_18h_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18 -html
+bsrc_18_subj_p_org	-archive in/bsrc_subj_p_org.asn -outfmt 18
+bsrc_18h_subj_p_org	-archive in/bsrc_subj_p_org.asn -outfmt 18 -html
+bsrc_18_qas_n_src	-archive in/bsrc_qas_n_src.asn -outfmt 18
+bsrc_18h_qas_n_src	-archive in/bsrc_qas_n_src.asn -outfmt 18 -html
+bsrc_18_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 18
+bsrc_18h_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 18 -html
+bsrc_0_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 0
+bsrc_0_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt 0
+bsrc_0_subj_p_srcx	-archive in/bsrc_subj_p_srcx.asn -outfmt 0
+bsrc_0_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt 0
+bsrc_0_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 0
+bsrc_0_subj_p_mag_pd	-archive in/bsrc_subj_p_mag.asn -outfmt 0 -parse_deflines
+bsrc_5_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 5
+bsrc_5_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt 5
+bsrc_5_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt 5
+bsrc_5_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 5
+bsrc_6t_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_subj_p_srcx	-archive in/bsrc_subj_p_srcx.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt '6 qseqid sseqid stitle salltitles'

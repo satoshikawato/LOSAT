@@ -2763,11 +2763,12 @@ fn validate_object_hits<'r>(
         let mut q_found: Vec<bool> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-            // A translated section (BLASTX, TBLASTN, TBLASTX) with a Seq-align whose query id
-            // names another sequence than its block's query (`hsp_queries`: another query's row
-            // or a subject's): NCBI's `CAlnMix` identifies each row by its Seq-id, while LOSAT's
-            // translated sections read every HSP on the block query's row (`*_section_hsps`,
-            // `refuse_anchored_aborts`). Only a made-up archive has one: NCBI BLAST+'s searches
+            // A translated section (BLASTX, RPSTBLASTN, read as BLASTX's: `Translated::of`;
+            // TBLASTN, TBLASTX) with a Seq-align whose query id names another sequence than its
+            // block's query (`hsp_queries`: another query's row or a subject's): NCBI's `CAlnMix`
+            // identifies each row by its Seq-id, while LOSAT's translated sections read every HSP
+            // on the block query's row (`*_section_hsps`, `refuse_anchored_aborts`). Only a
+            // made-up archive has one: NCBI BLAST+'s searches
             // write the block's own location id, and the cut of the results per query
             // (`Results::alignment_sets`) keeps in a block only query ids that `CSeq_id::Compare`
             // finds equal to its first, as is the location's id: an id without version and
@@ -2776,8 +2777,9 @@ fn validate_object_hits<'r>(
             // made-up input refused, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
             if translated.is_some() && pq.hsp_queries.iter().any(|&query| query != SeqKey::Query) {
                 return Err(refused(
-                    "a blastx, tblastn or tblastx Seq-align in the query-anchored output formats \
-                     whose query Seq-id names another sequence than its block's query",
+                    "a blastx, rpstblastn, tblastn or tblastx Seq-align in the query-anchored \
+                     output formats whose query Seq-id names another sequence than its block's \
+                     query",
                 ));
             }
             // A section with a sequence on both rows (`query_anchored::merge_stop`).

@@ -287,9 +287,9 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
 }
 
 #[test]
-fn matching_runs_pair_each_run_with_the_earlier_runs_whose_ids_match() {
+fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     // CSeq_id::Match of text ids: `X` (no version) matches `X.1` and `X.2`, which do not match
-    // each other; a gi matches no text id.
+    // each other but share their key; a gi matches no text id.
     let text = |version: Option<i32>| {
         ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
             name: None,
@@ -298,23 +298,49 @@ fn matching_runs_pair_each_run_with_the_earlier_runs_whose_ids_match() {
             version,
         })
     };
-    let ids = [
-        text(Some(1)),
-        ParsedSeqId::Gi(5),
-        text(Some(2)),
-        ParsedSeqId::Gi(6),
-        text(None),
-        ParsedSeqId::Gi(5),
-    ];
     let mut matching = MatchingRuns::default();
-    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
-    for (run, id) in ids.iter().enumerate() {
-        matching.note(run, id, &refs[..run]);
+    // Runs of distinct ids: nothing shared.
+    for id in [text(Some(1)), ParsedSeqId::Gi(5), ParsedSeqId::Gi(6)] {
+        matching.note(&id, None);
     }
-    assert_eq!(matching.take(), vec![(4, 0), (4, 2), (5, 1)]);
-    // The next query starts without the keys of this one's runs.
-    matching.note(0, &ids[1], &[]);
-    assert_eq!(matching.take(), Vec::new());
+    assert!(!matching.take());
+    // A later run of `X.2` after one of `X.1`: shared (the writer compares them).
+    matching.note(&text(Some(1)), None);
+    matching.note(&ParsedSeqId::Gi(5), None);
+    matching.note(&text(Some(2)), None);
+    assert!(matching.take());
+    // The next query starts without the keys of this one's runs; a run's Seq-aligns of one id
+    // add its keys once.
+    let x = text(Some(1));
+    matching.note(&x, None);
+    matching.note(&x, Some(&x));
+    assert!(!matching.take());
+}
+
+#[test]
+fn seq_align_ids_match_compares_each_hsp_s_own_id() {
+    // NCBI's display compares each alignment's id with that of the alignment it showed last:
+    // stretches of HSPs by their first index (`PairwiseConfig::seq_align_ids`).
+    let text = |version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(b"X".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let config = crate::report::pairwise::PairwiseConfig {
+        seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
+        ..Default::default()
+    };
+    // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`.
+    assert!(config.seq_align_ids_match(0, 1));
+    assert!(config.seq_align_ids_match(1, 2));
+    assert!(config.seq_align_ids_match(2, 5));
+    assert!(!config.seq_align_ids_match(1, 3));
+    assert!(!config.seq_align_ids_match(5, 0));
+    // No ids (every search, and a query whose ids cannot match): no HSP continues another.
+    assert!(!crate::report::pairwise::PairwiseConfig::default().seq_align_ids_match(0, 0));
 }
 
 #[test]

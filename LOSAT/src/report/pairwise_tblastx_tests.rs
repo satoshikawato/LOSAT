@@ -1579,7 +1579,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         unconverted: None,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
-        same_subject_ids: Vec::new(),
+        seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];

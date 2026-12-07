@@ -1581,7 +1581,7 @@ pub(super) fn write_pairwise(
         unconverted: None,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
-        same_subject_ids: Vec::new(),
+        seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`

@@ -81,10 +81,15 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
-    /// The pairs of the query's subjects (`s_idx`; the later one first, in increasing order) whose
-    /// Seq-align ids `Match`: `blast_formatter`'s later, non-adjacent runs of a subject of an
-    /// archive, each its own subject (`subject_ids_match`). Empty for every search.
-    pub(crate) same_subject_ids: Vec<(u32, u32)>,
+    /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
+    /// entry the id of the HSPs from its index to the next entry's, in increasing order
+    /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
+    /// `Match`es that of the alignment it showed last (`x_pairwise_par::QueryGroup::heading`'s
+    /// `continued`): `blast_formatter` gives them for a query where a run of its Seq-aligns has
+    /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of
+    /// an archive, each its own subject). Empty for its other queries and for every search,
+    /// where no subject continues another.
+    pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -129,19 +134,25 @@ impl Default for PairwiseConfig {
             unconverted: None,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
-            same_subject_ids: Vec::new(),
+            seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
     }
 }
 
 impl PairwiseConfig {
-    /// Whether the Seq-align ids of the query's subjects `a` and `b` `Match`
-    /// (`same_subject_ids`; `CSeq_id::Match` is symmetric).
-    pub(crate) fn subject_ids_match(&self, a: u32, b: u32) -> bool {
-        self.same_subject_ids
-            .binary_search(&(a.max(b), a.min(b)))
-            .is_ok()
+    /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
+    /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
+    /// has none.
+    pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
+        use crate::seqid::defline_set::{compare, Sic};
+        let id = |hsp: HspIndex| {
+            let after = self
+                .seq_align_ids
+                .partition_point(|&(first, _)| first as usize <= hsp);
+            after.checked_sub(1).map(|at| &self.seq_align_ids[at].1)
+        };
+        matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -1209,11 +1220,13 @@ enum SubjectHeading<'a> {
 impl SubjectHeading<'_> {
     /// How many headings NCBI starts for the subject (`QueryGroup::heading`): none where its
     /// load throws (`DatabaseHeading::Skipped`), one for each alignment where the heading's title
-    /// cannot be made (NCBI's line in place of each alignment), else one.
-    fn starts(self, protein: bool) -> super::x_pairwise_par::HeadingStarts {
+    /// cannot be made or where the `-html` registry's read throws (`html_throws`: each heading's
+    /// id links read it, `html_ids::id_url`; NCBI's line in place of each alignment), else one.
+    fn starts(self, protein: bool, html_throws: bool) -> super::x_pairwise_par::HeadingStarts {
         use super::x_pairwise_par::HeadingStarts;
         let throws = match self {
             SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
+            _ if html_throws => true,
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }
@@ -1351,10 +1364,10 @@ fn group_heading<'g>(
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
-/// (`QueryGroup::heading` with `heading_of`), made only then. A subject whose Seq-align id
-/// `Match`es that of the subject whose alignment the display showed last
-/// (`config.same_subject_ids`, `QueryGroup::heading`) has no heading: its HSPs are written as
-/// those after a heading (`write_continued_subject_part`).
+/// (`QueryGroup::heading` with `heading_of`), made only then. A subject whose first shown HSP's
+/// Seq-align id `Match`es that of the alignment the display showed last (`config.seq_align_ids`,
+/// `QueryGroup::heading`) has no heading: its HSPs are written as those after a heading
+/// (`write_continued_subject_part`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1370,18 +1383,22 @@ fn write_subject_part<'h, W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
+    let html_throws = config
+        .html
+        .as_ref()
+        .is_some_and(|report| report.links.registry.throws());
     let heading = |s_idx| {
         group.heading(
             s_idx,
-            |a, b| config.subject_ids_match(a, b),
-            |subject| heading_of(subject).starts(protein),
+            |a, b| config.seq_align_ids_match(a, b),
+            |subject| heading_of(subject).starts(protein, html_throws),
         )
     };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
-    if !config.same_subject_ids.is_empty() && heading(s_idx).continued {
+    if !config.seq_align_ids.is_empty() && heading(s_idx).continued {
         let skip_id = heading_of(s_idx).skip_id(records, oids, s_idx);
         return write_continued_subject_part(
             writer, probe, &skip_id, hits, indices, part, write_hsp,

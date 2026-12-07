@@ -190,24 +190,29 @@ impl<'h> QueryGroup<'h> {
     /// Subject `s_idx`'s alignment heading in NCBI's display. `rank`: NCBI's `m_cur_align`, the
     /// `blast_rank` of its `-html` links, from 1 for each query: `x_PrintDefLine` counts each
     /// heading it starts (`starts`): once for a subject, once for each alignment of a subject
-    /// whose heading throws (its title cannot be made; NCBI tries again at each alignment, as
-    /// `write_hsps_or_skips` notes), and never for a subject whose load throws (the display's
-    /// load of the alignment's subject fails before the heading is started; line RG T4a2 review
-    /// N1), nor for its HSPs skipped before the display (`PairwiseHit::skips_pairwise_hsp`, which
-    /// throw in the same `try` before `x_PrintDefLine`). `continued`: the display asks for no
-    /// heading where the alignment's Seq-align id `Match`es `previousId` (`same_ids(a, b)`, of
-    /// two subjects), the id of the alignment it showed last: set after each alignment it shows
-    /// and kept over the alignments it skips, the subjects whose load or heading throws among
-    /// them, so a later run of one subject of an archive continues the alignments of its earlier
-    /// one (`blast_formatter`; a continued subject neither starts a heading nor counts one). Made
-    /// once, at the first call (`-html` headings, and the subjects of a query whose ids
-    /// `Match`). A heading that the registry fails (`-html`) throws in every subject, so it shows
-    /// no rank; it is taken as made here, as `starts` takes it (also for `continued`). The ids
-    /// compared are those of the subjects' first Seq-aligns (`blast_formatter`'s runs).
+    /// whose heading throws (its title cannot be made, or with `-html` the registry's read; NCBI
+    /// tries again at each alignment, as `write_hsps_or_skips` notes), and never for a subject
+    /// whose load throws (the display's load of the alignment's subject fails before the heading
+    /// is started; line RG T4a2 review N1), nor for its HSPs skipped before the display
+    /// (`PairwiseHit::skips_pairwise_hsp`, which throw in the same `try` before
+    /// `x_PrintDefLine`). `continued`: the display asks for no heading where the alignment's
+    /// Seq-align id `Match`es `previousId`, the id of the alignment it showed last
+    /// (`same_ids(a, b)`, of two HSPs by their index in the query's hits): set after each
+    /// alignment it shows and kept over the alignments it skips, those whose load, row or
+    /// heading throws, so a later run of one subject of an archive continues the alignments of
+    /// an earlier one (`blast_formatter`; a continued subject neither starts a heading nor counts
+    /// one). The alignment asked is the subject's first shown HSP, `previousId` the last shown
+    /// HSP of the subjects before it (of a subject whose heading was made or that continued);
+    /// the subject's later HSPs follow its first (`### New finding` of line WQA F-D63L4: a
+    /// heading inside one subject's HSPs, where an HSP between two is skipped and their ids do
+    /// not `Match`, is not made). Where every heading throws (`starts` is `EachAlignment`, also
+    /// for each subject where the `-html` registry's read throws), no alignment shows one, so
+    /// `previousId` stays unset and no subject continues another. Made once, at the first call
+    /// (`-html` headings, and the subjects of a query whose ids may `Match`).
     pub(crate) fn heading(
         &self,
         s_idx: u32,
-        same_ids: impl Fn(u32, u32) -> bool,
+        same_ids: impl Fn(HspIndex, HspIndex) -> bool,
         starts: impl Fn(u32) -> HeadingStarts,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
@@ -217,20 +222,28 @@ impl<'h> QueryGroup<'h> {
                 .map(|&subject| {
                     let rank = started + 1;
                     let starts = starts(subject);
-                    let shown_hsps = self.subject_hits[&subject]
+                    let mut shown = self.subject_hits[&subject]
                         .iter()
-                        .filter(|hit| !hit.skips_pairwise_hsp())
-                        .count();
+                        .zip(&self.subject_hit_indices[&subject])
+                        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
+                        .map(|(_, &index)| index);
+                    let first = shown.next();
+                    let (shown_hsps, last) = shown.fold(
+                        (usize::from(first.is_some()), first),
+                        |(count, _), index| (count + 1, Some(index)),
+                    );
                     let continued = starts != HeadingStarts::Never
-                        && shown_last.is_some_and(|last| same_ids(last, subject));
+                        && first
+                            .zip(shown_last)
+                            .is_some_and(|(first, last)| same_ids(last, first));
                     started += match starts {
                         _ if continued || shown_hsps == 0 => 0,
                         HeadingStarts::Once => 1,
                         HeadingStarts::EachAlignment => shown_hsps,
                         HeadingStarts::Never => 0,
                     };
-                    if shown_hsps > 0 && (continued || starts == HeadingStarts::Once) {
-                        shown_last = Some(subject);
+                    if continued || starts == HeadingStarts::Once {
+                        shown_last = last.or(shown_last);
                     }
                     (subject, HeadingPlace { rank, continued })
                 })

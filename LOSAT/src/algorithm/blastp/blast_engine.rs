@@ -7350,7 +7350,7 @@ fn refuse_rounds_join(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
-/// query of the run's searched queries `searched` with other contents
+/// query of the run's input records `input` with other contents
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports): `None` where no read met such a
 /// record (`IdScope::differs`, an ordinary run) or no batch is searched. The `-subject` scope is
 /// the run's (`QueryScopeSpan::Run`), and the run reads its queries before it searches: a refused
@@ -7360,7 +7360,7 @@ fn refuse_rounds_join(
 fn resolve_subject_finds(
     args: &ResolvedBlastpArgs,
     subjects: &[FastaRecord],
-    searched: &[FastaRecord],
+    input: &[FastaRecord],
     outputs: &ReportOutputs<'_>,
     batches: &mut crate::blastinput::query_batch::QueryBatches,
 ) -> Option<Arc<crate::blastinput::query_batch::SubjectFinds>> {
@@ -7375,7 +7375,7 @@ fn resolve_subject_finds(
         args.show_gis,
     );
     batches
-        .resolve_run_finds(scope, &parsed, searched, &writers, args.app.name())
+        .resolve_run_finds(scope, &parsed, input, &writers, args.app.name())
         .map(Arc::new)
 }
 
@@ -7642,7 +7642,7 @@ fn search(
         args.subject_finds = resolve_subject_finds(
             &args,
             &subjects.records,
-            &searched_queries,
+            query_records,
             outputs,
             &mut batches,
         );

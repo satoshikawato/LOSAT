@@ -1810,7 +1810,7 @@ impl SubjectFound {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
-/// query of the run's searched queries `searched` with other contents
+/// query of the run's input records `input` with other contents
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
 /// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
@@ -1821,7 +1821,7 @@ impl SubjectFound {
 fn resolve_subject_finds(
     args: &TblastnArgs,
     subjects: &[FastaRecord],
-    searched: &[FastaRecord],
+    input: &[FastaRecord],
     outputs: &ReportOutputs<'_>,
     batches: &mut QueryBatches,
 ) -> Option<SubjectFound> {
@@ -1835,7 +1835,7 @@ fn resolve_subject_finds(
             .map(|record| (record.believed(), record.title.as_slice())),
         args.show_gis,
     );
-    let finds = batches.resolve_run_finds(scope, &parsed, searched, &writers, "TBLASTN")?;
+    let finds = batches.resolve_run_finds(scope, &parsed, input, &writers, "TBLASTN")?;
     Some(SubjectFound { finds, parsed })
 }
 
@@ -2543,7 +2543,7 @@ fn search(
     // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
     // the run where the read's refusal did (`resolve_subject_finds`).
     let subject_found = match database {
-        None => resolve_subject_finds(args, subjects, &searched_queries, outputs, &mut batches),
+        None => resolve_subject_finds(args, subjects, input_records, outputs, &mut batches),
         Some(_) => None,
     };
     // Where the run's XML failure for its matrix name takes a refusal (`ScopeRefusal::xml_takes`),

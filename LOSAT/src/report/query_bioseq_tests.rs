@@ -4802,9 +4802,16 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         let scope = IdScope::new();
         let subject_record = believed(subject_ids);
         scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
-        // The queries, separated by a space.
+        // The queries, separated by a space; those after a ` / ` are a later batch's.
+        let first = query_ids
+            .split(" / ")
+            .next()
+            .unwrap_or_default()
+            .split(' ')
+            .count();
         let queries: Vec<_> = query_ids
             .split(' ')
+            .filter(|ids| *ids != "/")
             .map(|ids| (believed(ids), &b"query"[..], 3))
             .collect();
         for (query, ..) in &queries {
@@ -4824,6 +4831,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         SubjectFinds::resolve(
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
+            first..queries.len(),
             [(4, &reported)],
             &record,
             &writers,
@@ -4859,10 +4867,16 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         );
     }
     // A weak find (an accession without a version) names the query's id; several queries found
-    // name the record's (`check` then refuses them, as a database sequence's).
+    // name the first query read that the scope finds as the record, as the read's refusal did
+    // (`check` then refuses them, as a database sequence's; review R-a of #1991, F2).
     let weak = ("gb|KCW91004|", "gb|KCW91004.1|");
     let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
-    for (pair, named) in [(weak, "gb|KCW91004.1|"), (several, "gb|KCW91004|")] {
+    let reversed = ("gb|KCW91004|", "gb|KCW91004.2| gb|KCW91004.1|");
+    for (pair, named) in [
+        (weak, "gb|KCW91004.1|"),
+        (several, "gb|KCW91004.1|"),
+        (reversed, "gb|KCW91004.2|"),
+    ] {
         assert_eq!(
             resolve(pair, vec![FoundWriter::Table(None)], blastp),
             Ok((vec![4], Some(id(named)), None)),
@@ -4909,5 +4923,25 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     assert_eq!(
         resolve(display, vec![FoundWriter::Anchored], blastp),
         Ok((vec![4], Some(id("lcl|kcd8")), None))
+    );
+    // A query of a later batch than the run's first is refused, own or display, in a report that
+    // writes finds; a find of the first batch's query stays (review R-b of #1991, FINDING 1).
+    for (pair, named) in [
+        (("lcl|kco1", "lcl|qa / lcl|kco1"), "lcl|kco1"),
+        (("gi|91008|lcl|kcd8", "lcl|qa / lcl|kcd8"), "lcl|kcd8"),
+    ] {
+        assert_eq!(
+            resolve(pair, vec![FoundWriter::Table(None)], blastp),
+            Err(words(named, "BLASTP")),
+            "{pair:?}"
+        );
+    }
+    assert_eq!(
+        resolve(
+            ("lcl|kco1", "lcl|kco1 / lcl|qa"),
+            vec![FoundWriter::Table(None)],
+            blastp
+        ),
+        Ok((vec![4], Some(id("lcl|kco1")), None))
     );
 }

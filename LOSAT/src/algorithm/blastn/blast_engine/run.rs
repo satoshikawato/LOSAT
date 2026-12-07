@@ -9162,7 +9162,7 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// The `-subject` records (`records`, their reports' parsed records made once in `parsed`) that
 /// NCBI's scope finds as a query of the run read so far with other contents
 /// (`query_batch::SubjectFinds::resolve`, against the batch's scope at its first searched query
-/// `start`; `record`: the searched query of each number of that scope), for the run's reports.
+/// `start`; `record`: the input record of each number of that scope), for the run's reports.
 /// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
@@ -9191,6 +9191,7 @@ fn resolve_subject_finds<'r>(
     crate::blastinput::query_batch::SubjectFinds::resolve(
         scope,
         scopes.of_query(start),
+        scopes.read_items(),
         parsed
             .iter()
             .enumerate()
@@ -9766,13 +9767,13 @@ fn run_in_pool(
             query_scopes.as_ref(),
             args.id_scope.as_deref().filter(|scope| scope.differs()),
         ) {
-            let searched = batch_records.searched();
+            // The scope's numbers are the run's input records, skipped ones too (review R-b of
+            // #1991, FINDING 3).
+            let input = batch_records.input();
             let record = |item: usize| {
-                let record = match (item.checked_sub(start), &queries) {
-                    (Some(at), _) => searched.get(at)?,
-                    (None, x_query_stream::Queries::Records { searched: run, .. }) => {
-                        run.get(item)?
-                    }
+                let record = match (item.checked_sub(input_start), &queries) {
+                    (Some(at), _) => input.get(at)?,
+                    (None, x_query_stream::Queries::Records { input: run, .. }) => run.get(item)?,
                     (None, _) => return None,
                 };
                 Some(crate::report::query_bioseq::QueryRecordRef::of(record))

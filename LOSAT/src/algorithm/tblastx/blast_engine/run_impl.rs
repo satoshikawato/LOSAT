@@ -3941,6 +3941,7 @@ fn resolve_subject_finds(
     crate::blastinput::query_batch::SubjectFinds::resolve(
         scope,
         scopes.of_query(start),
+        scopes.read_items(),
         parsed
             .iter()
             .enumerate()

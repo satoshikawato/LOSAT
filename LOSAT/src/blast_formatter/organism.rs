@@ -338,6 +338,7 @@ pub(super) fn print_object(
         db.is_some(),
         false,
         inputs.formats(),
+        None,
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {

@@ -485,6 +485,7 @@ fn shown_sources(
         inputs.database.is_some(),
         false,
         inputs.formats(),
+        Some(&shown_subjects(planned, sources.len(), psi_task)),
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(sources.len());
     for (at, source) in sources.iter_mut().enumerate() {
@@ -1757,6 +1758,27 @@ fn identify_row_sequences(
             })
             .collect();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+/// The subjects, by subject index of the object's `sources` sources, whose titles the report may
+/// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
+/// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
+/// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
+fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
+    let mut shown = vec![false; sources];
+    for pq in planned {
+        let reported = if every_hit {
+            pq.hits
+        } else {
+            pq.hits.min(pq.unread_from)
+        };
+        for &at in pq.runs[..reported].iter().chain(&pq.runs[pq.hits..]) {
+            shown[at as usize] = true;
+        }
+    }
+    shown
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126

@@ -514,8 +514,9 @@ struct LoneBioseq<'a> {
     inst: &'a Value,
     /// The shape of its `inst` (`BioseqShape::of_parts`).
     shape: BioseqShape,
-    /// Whether it has annotations.
-    annotated: bool,
+    /// Whether its annotations hold a feature that the TSE feature index records
+    /// (`asn_defline::annots_record_features`).
+    features: bool,
     /// Whether NCBI's `CSeqMap` of it is made of its letters alone, which reach no other Bioseq
     /// and throw nothing (`TseFeatureIndex::record_bioseq`): a `seq-data`, a length, no `ext`,
     /// and a repr other than `seg`, `ref`, `map` and `delta`, whose titles read the map
@@ -527,7 +528,7 @@ impl<'a> LoneBioseq<'a> {
     /// What `lone_bioseq_titles` reads of the Bioseq `bio`, whose `inst` the reader has set: its
     /// members and those of its `inst`, each read in one pass.
     fn of(bio: &'a Value) -> Self {
-        let (mut descr, mut inst, mut annotated): (&[Value], Option<&Value>, bool) =
+        let (mut descr, mut inst, mut features): (&[Value], Option<&Value>, bool) =
             (&[], None, false);
         if let Value::Sequence(members) = bio {
             for (position, value) in members {
@@ -539,7 +540,9 @@ impl<'a> LoneBioseq<'a> {
                 } else if position == member::bioseq::INST.index() {
                     inst = Some(value);
                 } else if position == member::bioseq::ANNOT.index() {
-                    annotated = !matches!(value, Value::List(items) if items.is_empty());
+                    if let Value::List(annots) = value {
+                        features = crate::writedb::asn_defline::annots_record_features(annots);
+                    }
                 }
             }
         }
@@ -581,7 +584,7 @@ impl<'a> LoneBioseq<'a> {
                 repr,
                 length.and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
             ),
-            annotated,
+            features,
             map_of_letters,
         }
     }
@@ -589,11 +592,13 @@ impl<'a> LoneBioseq<'a> {
     /// Whether the TSE feature index of the Bioseq `bio` as a Seq-entry of its own
     /// (`lone_entry`) can answer its titles otherwise than no index does: makeblastdb builds it
     /// (`bioseq_needs_feature_index`), and the Bioseq has an `AutodefOptions` descriptor
-    /// (`has_autodef`: the index's capture makes the AutoDef title), annotations (every other
-    /// title query of the index reads the features of the TSE: those of the Bioseq alone here),
-    /// or a sequence map other than its letters (`map_of_letters`).
+    /// (`has_autodef`: the index's capture makes the AutoDef title), a feature that the index
+    /// records (`features`: every other title query of the index reads the recorded features of
+    /// the TSE, those of the Bioseq alone here, and the Seq-ids that other annotations add only
+    /// to find the Bioseq of such a feature's location), or a sequence map other than its letters
+    /// (`map_of_letters`).
     fn index_answers(&self, bio: &Value, has_autodef: bool) -> bool {
-        (has_autodef || self.annotated || !self.map_of_letters)
+        (has_autodef || self.features || !self.map_of_letters)
             && bioseq_needs_feature_index(bio, false)
     }
 }

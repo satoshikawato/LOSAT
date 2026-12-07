@@ -2850,8 +2850,8 @@ pub(super) struct BioseqRecords {
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
     /// The titles that NCBI's formatters generate of each Bioseq (`bioseq_titles`), by subject
-    /// index (`None` for a database subject, and for a Bioseq whose titles LOSAT does not make:
-    /// `title_refusals`).
+    /// index (`None` for a database subject, for a Bioseq whose titles LOSAT does not make:
+    /// `title_refusals`, and for one whose titles the report does not read: `of`'s `titled`).
     pub(super) titles: Vec<Option<Arc<BioseqTitles>>>,
     /// The Bioseqs whose titles LOSAT does not make (`bioseq_titles`), in subject order (none, and
     /// no allocation, where it makes every title): the report that uses a title refuses its
@@ -2976,8 +2976,11 @@ impl BioseqRecords {
     /// Bioseq with a BioSource or an Org-ref of its own is refused: NCBI shows that taxid, which
     /// LOSAT does not read (the organism report reads a taxid only from a Blast-def-line,
     /// taxFormat.cpp:959-964). Those of the sets around a query Bioseq are not read: NCBI's scope
-    /// holds each query Bioseq alone (`Queries::bioseqs`). Each Bioseq's titles are
-    /// `bioseq_titles`.
+    /// holds each query Bioseq alone (`Queries::bioseqs`). The titles (`bioseq_titles`) are made
+    /// of the Bioseqs whose titles the report may read (`titled`, by subject index; `None` for
+    /// every one), as NCBI makes a title only where its report reads it: the others have none
+    /// (`titles`), no refusal (`title_refusals`) and, for one local id, its replaced text as its
+    /// id, which the rows never print.
     pub(super) fn of(
         sources: &[SubjectSource],
         scope: &ScopeBioseqs<'_, '_>,
@@ -2985,6 +2988,7 @@ impl BioseqRecords {
         database: bool,
         reads_taxid: bool,
         formats: FormatsName,
+        titled: Option<&[bool]>,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
         let mut records = BioseqRecords {
@@ -3029,7 +3033,9 @@ impl BioseqRecords {
             // A title that LOSAT does not make is refused where the report uses it
             // (`title_refusals`).
             let index = records.titles.len();
-            let titles = bioseq_titles(bioseq).map(Arc::new);
+            let titles = titled
+                .is_none_or(|titled| titled[index])
+                .then(|| bioseq_titles(bioseq).map(Arc::new));
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let locals = ids
@@ -3062,20 +3068,22 @@ impl BioseqRecords {
                     );
                     let mut subject_id = false;
                     let id = crate::report::defline::listed_subject_id(replaced, || {
-                        titles.as_ref().map_or_else(
-                            |_| {
+                        let empty = Defline {
+                            text: Vec::new(),
+                            reads_past_end: false,
+                        };
+                        match &titles {
+                            Some(Ok(titles)) => titles.get(false),
+                            Some(Err(_)) => {
                                 subject_id = true;
-                                Ok(Defline {
-                                    text: Vec::new(),
-                                    reads_past_end: false,
-                                })
-                            },
-                            |titles| titles.get(false),
-                        )
+                                Ok(empty)
+                            }
+                            None => Ok(empty),
+                        }
                     })
                     .ok()
                     .map(Arc::from);
-                    if let Err(&what) = titles.as_ref() {
+                    if let Some(Err(&what)) = titles.as_ref() {
                         records.title_refusals.push(TitleRefusal {
                             at: index,
                             what,
@@ -3108,7 +3116,7 @@ impl BioseqRecords {
                         subject: form(parse_local),
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
-                    if let Err(&what) = titles.as_ref() {
+                    if let Some(Err(&what)) = titles.as_ref() {
                         records.title_refusals.push(TitleRefusal {
                             at: index,
                             what,
@@ -3118,8 +3126,8 @@ impl BioseqRecords {
                     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
                     let subject = ParsedSubject::of_record(&believed, title);
                     records.parsed.push(Some(Arc::new(match &titles {
-                        Ok(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
-                        Err(_) => subject,
+                        Some(Ok(titles)) => subject.with_bioseq_titles(Arc::clone(titles)),
+                        Some(Err(_)) | None => subject,
                     })));
                     records.ids.push(None);
                     records
@@ -3127,7 +3135,7 @@ impl BioseqRecords {
                         .push(FastaRecord::new(String::new(), title, b""));
                 }
             }
-            records.titles.push(titles.ok());
+            records.titles.push(titles.and_then(Result::ok));
             records.lengths.push(length);
         }
         let lengths = records.lengths.clone();
@@ -3528,6 +3536,7 @@ pub(super) fn print_object(
             prefetched_subjects,
         )?;
     }
+    // The rows read the titles of the subjects that they print (`subject_entries`).
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
@@ -3535,6 +3544,7 @@ pub(super) fn print_object(
         inputs.database.is_some(),
         spec.needs().taxonomy,
         inputs.formats(),
+        Some(&printed),
     )?;
     let db = inputs.database.map(|(_, db)| db);
     let entries = subject_entries(db, &spec, &subjects.sources, &records, &printed)?;

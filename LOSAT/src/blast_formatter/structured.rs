@@ -1997,10 +1997,10 @@ fn build_subject_names(
     Ok((names_out, lengths_out, taxdb_notes))
 }
 
-/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. A title that
-/// LOSAT does not make (`tabular::bioseq_titles`) is refused where the report writes a `Hit` of
-/// the subject (`written`), whose title NCBI makes there; the names of a subject without one are
-/// never read.
+/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
+/// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
+/// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
+/// there; the names of a subject without a `Hit` are never read, and are not made.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
@@ -2009,15 +2009,15 @@ fn bioseq_subject_names(
     protein: bool,
     written: bool,
 ) -> Result<(SubjectNames, i32)> {
+    let len = bioseq.length().unwrap_or(0) as i32;
+    if !written {
+        return Ok((SubjectNames::of_unloaded(Vec::new()), len));
+    }
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
-    let len = bioseq.length().unwrap_or(0) as i32;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-    let titles = match super::tabular::bioseq_titles(bioseq) {
-        Ok(titles) => titles,
-        Err(what) if written => return Err(refused(&format!("a subject Bioseq {what}"))),
-        Err(_) => return Ok((SubjectNames::of_unloaded(Vec::new()), len)),
-    };
+    let titles = super::tabular::bioseq_titles(bioseq)
+        .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(&Arc::new(titles)), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`

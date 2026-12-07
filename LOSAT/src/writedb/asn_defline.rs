@@ -753,6 +753,62 @@ const RNA_TYPE_MRNA: i32 = 2;
 /// The keys of the imported features a CDS may name as its parent (`MrnaFeature`).
 const SEGMENT_KEYS: [&[u8]; 4] = [b"C_region", b"V_segment", b"D_segment", b"J_segment"];
 
+/// Whether a feature of the data `fchoice` (its value `fval`) is one a CDS may name as its parent
+/// by Feat-id (`MrnaFeature`): an imported key of an immunoglobulin segment (`segment`), or an RNA
+/// of type mRNA.
+fn parent_kind(fchoice: usize, fval: &Value) -> (bool, bool) {
+    let segment = fchoice == member::seqfeatdata::IMP.index()
+        && matches!(
+            fval.member(member::imp_feat::KEY.index()),
+            Some(Value::Str(k)) if SEGMENT_KEYS.contains(&k.as_slice())
+        );
+    let mrna = fchoice == member::seqfeatdata::RNA.index()
+        && matches!(
+            fval.member(member::rna_ref::TYPE.index()),
+            Some(Value::Enum(RNA_TYPE_MRNA))
+        );
+    (segment, mrna)
+}
+
+/// Whether `TseFeatureIndex::extract_feature` records a feature of the data `fchoice` (its value
+/// `fval`), which a title may read: a parent a CDS may name (`parent_kind`), a Prot-ref, a gene, a
+/// CDS or a BioSource. Of every other feature it notes the Seq-ids alone.
+fn recorded_kind(fchoice: usize, fval: &Value) -> bool {
+    let (segment, mrna) = parent_kind(fchoice, fval);
+    segment || mrna || feature_kind(fchoice)
+}
+
+/// Whether a feature of the data `fchoice` is a Prot-ref, a gene, a CDS or a BioSource, which
+/// `TseFeatureIndex::extract_feature` records with its location.
+fn feature_kind(fchoice: usize) -> bool {
+    fchoice == member::seqfeatdata::PROT.index()
+        || fchoice == member::seqfeatdata::GENE.index()
+        || fchoice == member::seqfeatdata::CDREGION.index()
+        || fchoice == member::seqfeatdata::BIOSRC.index()
+}
+
+/// Whether the Seq-annots `annots` of a Bioseq hold a feature that the TSE feature index records
+/// (`recorded_kind`), in a feature table: no other annotation adds to the index but Seq-ids
+/// (`TseFeatureIndex::scan_annots`), which a title reads only to find the Bioseq of a recorded
+/// feature's location or of a sequence map's piece.
+pub(crate) fn annots_record_features(annots: &[Value]) -> bool {
+    annots.iter().any(|annot| {
+        match annot
+            .member(member::seq_annot::DATA.index())
+            .and_then(as_choice)
+        {
+            Some((choice, feats)) if choice == member::seq_annot::data::FTABLE.index() => {
+                as_list(feats).unwrap_or_default().iter().any(|feat| {
+                    feat.member(member::seq_feat::DATA.index())
+                        .and_then(as_choice)
+                        .is_some_and(|(fchoice, fval)| recorded_kind(fchoice, fval))
+                })
+            }
+            _ => false,
+        }
+    })
+}
+
 /// The feature whose gene `overlap_gene` picks: a CDS, or the parent it names. Its address names
 /// the feature in the keys of the order ties.
 struct PickChild<'a> {
@@ -2183,18 +2239,8 @@ impl TseFeatureIndex {
         // (another RNA type, another imported key) leaves the gene to the overlap.
         // NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1138-1157
         // NCBI reference (598d8ae6): c++/src/objects/seqfeat/SeqFeatData.cpp:311-327
-        let segment = fchoice == member::seqfeatdata::IMP.index()
-            && matches!(
-                fval.member(member::imp_feat::KEY.index()),
-                Some(Value::Str(k)) if SEGMENT_KEYS.contains(&k.as_slice())
-            );
-        if segment
-            || (fchoice == member::seqfeatdata::RNA.index()
-                && matches!(
-                    fval.member(member::rna_ref::TYPE.index()),
-                    Some(Value::Enum(RNA_TYPE_MRNA))
-                ))
-        {
+        let (segment, mrna) = parent_kind(fchoice, fval);
+        if segment || mrna {
             let loc = feat
                 .member(member::seq_feat::LOCATION.index())
                 .map(|l| extract_loc(l, &mut self.interner))
@@ -2242,11 +2288,7 @@ impl TseFeatureIndex {
                 trans_splicing,
             });
         }
-        if fchoice != member::seqfeatdata::PROT.index()
-            && fchoice != member::seqfeatdata::GENE.index()
-            && fchoice != member::seqfeatdata::CDREGION.index()
-            && fchoice != member::seqfeatdata::BIOSRC.index()
-        {
+        if !feature_kind(fchoice) {
             return;
         }
         let seq_order = self.next_order;

@@ -4838,46 +4838,70 @@ fn write_description_table<W: Write>(
     if described.is_empty() {
         return writeln!(writer);
     }
-    // A row: the subject, its bits and E-value, its total, its `sum_n` and its columns, or the
-    // refusal of a given row's column that NCBI cannot write (`SortColumnValues::given`; returned
-    // below, before the header, in the order of NCBI's writes).
-    type Columns = Option<Result<SortColumnValues, SortColumnRefusal>>;
-    let rows: Vec<(u32, (f64, f64), f64, i64, Columns)> = described
+    // A row of HSPs: the subject, its shown HSP, its total, its `sum_n` and its columns. A given
+    // row (`GivenRows::of_subject`) keeps only its subject: each pass reads its values from its
+    // scores (`row_values`), so that a row stays this size.
+    type Row<'h> = (
+        u32,
+        Option<&'h PairwiseHit>,
+        f64,
+        i32,
+        Option<SortColumnValues>,
+    );
+    let rows: Vec<Row<'_>> = described
         .iter()
         .filter_map(|s_idx| {
             let hits = subject_hits.get(s_idx)?;
             let first = *hits.first()?;
-            if let Some(values) = given.of_subject(*s_idx) {
-                return Some((
-                    *s_idx,
-                    (values.bit_score, values.evalue),
-                    values.total_bit_score,
-                    if values.sum_n == -1 { 1 } else { values.sum_n },
-                    columns.map(|_| SortColumnValues::given(values)),
-                ));
+            if given.of_subject(*s_idx).is_some() {
+                return Some((*s_idx, None, 0.0, 0, None));
             }
             let best = shown_hsp(hits);
             let sum_n = first.sum_n.filter(|&num| num > 1).unwrap_or(1);
             Some((
                 *s_idx,
-                table_scores(best),
+                best,
                 hits.iter()
                     .fold(0.0, |total, hit| total + hit.hit.bit_score),
-                i64::from(sum_n),
-                columns.map(|columns| Ok(SortColumnValues::of(hits, best, columns))),
+                sum_n,
+                columns.map(|columns| SortColumnValues::of(hits, best, columns)),
             ))
         })
         .collect();
+    // A row's bits and E-value, its total, its `sum_n` and its columns, or the refusal of a given
+    // row's column that NCBI cannot write (`SortColumnValues::given`; returned below, before the
+    // header, in the order of NCBI's writes).
+    type Columns = Option<Result<SortColumnValues, SortColumnRefusal>>;
+    let row_values =
+        |&(s_idx, best, total, sum_n, values): &Row<'_>| -> ((f64, f64), f64, i64, Columns) {
+            match given.of_subject(s_idx) {
+                Some(scores) => (
+                    (scores.bit_score, scores.evalue),
+                    scores.total_bit_score,
+                    if scores.sum_n == -1 { 1 } else { scores.sum_n },
+                    columns.map(|_| SortColumnValues::given(scores)),
+                ),
+                None => (table_scores(best), total, i64::from(sum_n), values.map(Ok)),
+            }
+        };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1059
     let mut max_score = ncbi_k_bits().len();
     let mut max_evalue = "Value".len();
     let mut max_total = "Total".len();
     let mut max_sum_n = 1;
-    for (index, (_, (bits, evalue), total, sum_n, values)) in rows.iter().enumerate() {
-        max_score = max_score.max(format_bitscore_ncbi(*bits).len());
-        max_evalue = max_evalue.max(format_evalue_ncbi(*evalue).len());
-        max_sum_n = max_sum_n.max(sum_n.to_string().len());
-        let total_len = format_total_bitscore_ncbi(*total).len();
+    for (index, row) in rows.iter().enumerate() {
+        let ((bits, evalue), total, sum_n, values) = row_values(row);
+        max_score = max_score.max(format_bitscore_ncbi(bits).len());
+        max_evalue = max_evalue.max(format_evalue_ncbi(evalue).len());
+        // The length of `sum_n.to_string()`, without the string.
+        max_sum_n = max_sum_n.max(
+            usize::from(sum_n < 0)
+                + sum_n
+                    .unsigned_abs()
+                    .checked_ilog10()
+                    .map_or(1, |log| log as usize + 1),
+        );
+        let total_len = format_total_bitscore_ncbi(total).len();
         if index + 1 == rows.len() && last_row_counted {
             if max_total < total_len {
                 max_score = total_len;
@@ -4937,17 +4961,19 @@ fn write_description_table<W: Write>(
     writeln!(writer)?;
     // Where the `-html` rows end the run (`HtmlRows::end`).
     let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
-    for (index, (s_idx, (bits, evalue), total, sum_n, values)) in rows.iter().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
+        let s_idx = row.0;
+        let ((bits, evalue), total, sum_n, values) = row_values(row);
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
         // Each line loads its subject (`x_GetDeflineInfo` of `x_DisplayDeflineTableBody`) after
         // the lines before it are written (`QueryWarnings::subject_read`).
-        place.load(*s_idx, writer)?;
+        place.load(s_idx, writer)?;
         super::x_pairwise_par::end_here(end, index)?;
-        let bits = format_bitscore_ncbi(*bits);
+        let bits = format_bitscore_ncbi(bits);
         write_description_row_start(
             writer,
-            &label_of(*s_idx),
-            (*s_idx, index + 1),
+            &label_of(s_idx),
+            (s_idx, index + 1),
             &bits,
             max_score,
             html,
@@ -4959,12 +4985,12 @@ fn write_description_table<W: Write>(
             write!(
                 writer,
                 "   {:<max_total$}",
-                format_total_bitscore_ncbi(*total)
+                format_total_bitscore_ncbi(total)
             )?;
             let coverage = format!("{}%", values.percent_coverage);
             write!(writer, "  {coverage:<5}")?;
         }
-        write!(writer, "  {:<max_evalue$}", format_evalue_ncbi(*evalue))?;
+        write!(writer, "  {:<max_evalue$}", format_evalue_ncbi(evalue))?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:961-965
         if show_sum_n {
             write!(writer, "  {sum_n:<max_sum_n$}")?;
@@ -5070,7 +5096,9 @@ impl<'a> GivenRows<'a> {
         }
     }
 
-    /// The values of subject `s_idx`'s row where its first HSP gives them.
+    /// The values of subject `s_idx`'s row where its first HSP gives them (read in each pass of
+    /// the table, `write_description_table`: none without values).
+    #[inline]
     fn of_subject(&self, s_idx: u32) -> Option<&'a super::serial::seqalign_read::TableValues> {
         if self.values.is_empty() {
             return None;

@@ -3975,9 +3975,9 @@ struct TableSink<'c> {
 }
 
 impl TableSink<'_> {
-    fn take(self, values: TableValues) {
+    fn take(self, values: &TableValues) {
         if values.hsp_num != 0 {
-            self.given.borrow_mut().push((self.index, values));
+            self.given.borrow_mut().push((self.index, *values));
         }
     }
 }
@@ -4053,20 +4053,23 @@ fn hsp_scores(
     table: Option<TableSink<'_>>,
 ) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
     let scores = match table {
-        Some(sink) => match align.table_checked_scores() {
-            Ok((scores, values)) => {
-                sink.take(values);
-                scores
-            }
-            Err(stop) => match sink.unread {
-                Some(unread) if align.table_values().is_err() => {
-                    let scores = align.scores()?;
-                    unread.borrow_mut().push(sink.index);
+        Some(sink) => {
+            let mut values = TableValues::default();
+            match align.table_checked_scores(&mut values) {
+                Ok(scores) => {
+                    sink.take(&values);
                     scores
                 }
-                _ => return Err(stop),
-            },
-        },
+                Err(stop) => match sink.unread {
+                    Some(unread) if align.table_values().is_err() => {
+                        let scores = align.scores()?;
+                        unread.borrow_mut().push(sink.index);
+                        scores
+                    }
+                    _ => return Err(stop),
+                },
+            }
+        }
         None => align.scores()?,
     };
     if scores.use_this_gi {
@@ -4646,7 +4649,7 @@ fn unconverted_hit(
     // and where they give an `hspNum` none of its other scores (where the `seq_` scores of a
     // run's first do not read, `table_end` ended the report and `sorted_conversions` refused it).
     if let (Some(sink), Ok(table)) = (context.table, align.table_values()) {
-        sink.take(table);
+        sink.take(&table);
     }
     let values = match values {
         Some(v) => *v,

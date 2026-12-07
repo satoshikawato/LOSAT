@@ -339,7 +339,11 @@ fn the_table_checked_scores_read_the_description_table_s_scores_too() {
     let read = |text: &str| {
         let align = value(text);
         let set = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
-        (set[0].scores().is_ok(), set[0].table_checked_scores())
+        let mut values = TableValues::default();
+        let table = set[0]
+            .table_checked_scores(&mut values)
+            .map(|scores| (scores, values));
+        (set[0].scores().is_ok(), table)
     };
     let with = |scores: &str| DENSEG.replacen("score { ", &format!("score {{ {scores}, "), 1);
     let kind = |(plain, table): (bool, Result<(AlnScores, TableValues), ReadStop>)| match table {

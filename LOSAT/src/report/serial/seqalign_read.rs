@@ -418,12 +418,13 @@ impl<'a> ReadAlign<'a> {
     /// [`Self::scores`] of the first Seq-align of a subject's run whose description table is
     /// checked later (`print_object`'s deferred `table_end`): each list that
     /// [`Self::table_hsp_num`] reads is also read as it reads it (`table_scores`), in the same
-    /// pass, so that the error of either read ends here; with the table's values it reads
-    /// ([`TableValues`]).
-    pub(crate) fn table_checked_scores(&self) -> Result<(AlnScores, TableValues), ReadStop> {
-        let mut table = TableValues::default();
-        let scores = self.scores_of::<true>(&mut table)?;
-        Ok((scores, table))
+    /// pass, so that the error of either read ends here; the table's values it reads go into
+    /// `table` (a [`TableValues::default`]).
+    pub(crate) fn table_checked_scores(
+        &self,
+        table: &mut TableValues,
+    ) -> Result<AlnScores, ReadStop> {
+        self.scores_of::<true>(table)
     }
 
     /// [`Self::scores`]; with `TABLE`, the scores that `table_scores` reads too, of the own list

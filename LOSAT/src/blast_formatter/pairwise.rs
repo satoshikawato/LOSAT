@@ -476,7 +476,7 @@ fn shown_sources(
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
-        &mut subjects.sources,
+        &subjects.sources,
         scope,
         inputs.believe,
         inputs.database.is_some(),

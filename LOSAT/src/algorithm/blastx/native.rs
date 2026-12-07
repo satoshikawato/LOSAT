@@ -1065,15 +1065,17 @@ fn run_inner(
                 .map_err(refused)
             }
             _ => {
+                // The batch's query scopes, numbered once for the check and the reports.
+                let held_scopes = query_scopes.borrow();
+                let numbered_scopes = held_scopes
+                    .as_ref()
+                    .map(|scopes| scopes.numbered_from(queries_before));
                 let found = check_subject_finds(
                     &subject_finds,
                     &records_parsed.subjects,
                     results,
                     queries,
-                    query_scopes
-                        .borrow()
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(queries_before)),
+                    numbered_scopes,
                     &options,
                 )
                 .inspect_err(drop_held)?;
@@ -1089,10 +1091,7 @@ fn run_inner(
                     stops,
                     xml2.borrow_mut().as_mut(),
                     xml_failing,
-                    query_scopes
-                        .borrow()
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(queries_before)),
+                    numbered_scopes,
                     pool,
                 )
                 .map_err(refused)

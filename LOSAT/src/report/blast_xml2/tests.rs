@@ -2445,7 +2445,7 @@ fn a_joined_result_is_made_in_the_held_reports_buffer() {
             ..result
         };
         let (out, posts) = joined_document(kind, &[invalid_query(&first), joined]);
-        let expected = [alone[..end].as_bytes(), comma.as_bytes(), &held[start..]].concat();
+        let expected = [&alone.as_bytes()[..end], comma.as_bytes(), &held[start..]].concat();
         assert_eq!(out, expected, "{kind:?} {message:?}");
         // The held report's lines before the joined `Search`: those of the first `Search`.
         let shift = alone[start..end].matches('\n').count();

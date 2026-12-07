@@ -248,6 +248,7 @@ fn plan_of(
         run_ids: Vec::new(),
         ids_shared: false,
         table_unchecked: false,
+        sort_unchecked: false,
         table_rows: 0,
         sorted_table: false,
         seq_scores: Vec::new(),

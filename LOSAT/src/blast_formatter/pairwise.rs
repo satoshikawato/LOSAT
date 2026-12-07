@@ -335,6 +335,13 @@ struct PlannedQuery<'a> {
     /// segments and scores, the first of each run that the table reads with its scores,
     /// `ReadAlign::table_checked_scores`; any stop or error replays `table_end`).
     table_unchecked: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+    /// Under a sort, whether the plan did not ask `sorted_conversions` (no Seq-align of the query
+    /// fails a read that the plan finds) and so has not read the Seq-aligns' scores
+    /// (`GetAlnScores`), which the sort and its table read there and the alignment display skips
+    /// on: `check_deferred` reads them before any later stop or error takes effect, and
+    /// `validate_object_hits`, which reads each, fails on one that stops.
+    sort_unchecked: bool,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
     /// Without a sort, the runs (`s_idx` below it) whose row the description table takes from
     /// the scores of their first Seq-align where those give it an `hspNum` (`TableValues`, read
@@ -379,11 +386,20 @@ impl PlannedQuery<'_> {
     /// run's id can `Match` one of an earlier run (`ids_shared`), else none: each stretch of
     /// equal ids once, by the index of its first Seq-align, which is its HSP's index in the
     /// query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
+    /// (Most queries share no ids: their call leaves `out` empty, inlined.)
+    #[inline]
     fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        out.clear();
         if !self.ids_shared {
+            if !out.is_empty() {
+                out.clear();
+            }
             return;
         }
+        self.shared_seq_align_ids(out);
+    }
+
+    fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
+        out.clear();
         for (at, align) in (0u32..).zip(&self.aligns) {
             // Read in the plan (a Seq-align whose ids do not read ends the query before it).
             let Ok(id) = align.seq_id(1) else {
@@ -904,6 +920,13 @@ pub(super) fn print_object(
     // before the error.
     let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
     let num_descriptions = formatting.counts.num_descriptions;
+    let tblastx = translated == Some(Translated::Tblastx);
+    let deferred = (
+        num_descriptions,
+        sort,
+        tblastx,
+        formatting.counts.num_alignments,
+    );
     'queries: for (q, set) in sets.iter().enumerate() {
         let sources_before = subjects.sources.len();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
@@ -942,10 +965,8 @@ pub(super) fn print_object(
         // this query (`0..until`) before an error or stop in this query takes effect.
         macro_rules! catch_up_tables {
             ($until:expr) => {{
-                if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
-                    subjects.sources.truncate(planned[q_stop].sources_before);
-                    planned.truncate(q_stop);
-                    stopped = Some((q_stop, end, true));
+                let sources = (&mut subjects.sources, sources_before);
+                if check_deferred(&mut planned, sources, &mut stopped, deferred)? == Some(true) {
                     break 'queries;
                 }
                 if table_steps {
@@ -1004,10 +1025,6 @@ pub(super) fn print_object(
         // Under a sort, the Seq-aligns whose conversion LOSAT does not write: refused only where
         // the sort or the report reaches that conversion (`sorted_conversions`).
         let mut sorted_unsupported: Vec<(usize, &'static str)> = Vec::new();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
-        // Under a sort, whether the scores of a Seq-align stop (`GetAlnScores`): the sort and the
-        // table read them where `sorted_conversions` says, the alignment display skips the HSP.
-        let mut sorted_unread_scores = false;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
         // Under `-sorthits 3`, whether the `seq_` scores of a Seq-align do not read: the sort reads
         // those of the first Seq-align of each hit it compares (`sorted_conversions`).
@@ -1084,7 +1101,7 @@ pub(super) fn print_object(
                         (&aligns, &align_s_idx),
                         runs.len() - 1,
                         formatting.counts.num_alignments,
-                        translated == Some(Translated::Tblastx),
+                        tblastx,
                         &mut placeholders,
                     );
                 }
@@ -1148,7 +1165,7 @@ pub(super) fn print_object(
             if let Err(error) = plan_std_align(
                 &align,
                 (align_s_idx.len(), s_idx),
-                (sort, view, translated == Some(Translated::Tblastx)),
+                (sort, view, tblastx),
                 (num_descriptions, formatting.counts.num_alignments),
                 (&mut unconverted, &mut range_failed, &mut end),
                 (
@@ -1160,19 +1177,8 @@ pub(super) fn print_object(
                 catch_up_tables!(s_idx);
                 return Err(error);
             }
-            if sort.sorts() && !sorted_unread_scores {
-                sorted_unread_scores = matches!(align.scores(), Err(ReadStop::Stop(_)));
-            }
             if sort.hits == Some(3) {
-                match align.table_values() {
-                    Ok(table) => {
-                        let seq = seq_scores(table);
-                        if seq != [-1.0; 2] {
-                            seq_table.push((u32::try_from(aligns.len()).unwrap_or(u32::MAX), seq));
-                        }
-                    }
-                    Err(_) => sorted_unread_table = true,
-                }
+                sorted_unread_table |= !note_seq_scores(&align, aligns.len(), &mut seq_table);
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
@@ -1216,14 +1222,15 @@ pub(super) fn print_object(
                     (&sorted_failures, &range_failures),
                     &sorted_unsupported,
                     sort,
-                    translated == Some(Translated::Tblastx),
+                    tblastx,
                 ) == Some(false));
-        if sorted_unread_scores
-            || sorted_unread_table
+        // Under a sort the scores of the Seq-aligns are read later where nothing else asks the
+        // sort's reads here (`PlannedQuery::sort_unchecked`).
+        let sort_checked = sorted_unread_table
             || !sorted_failures.is_empty()
             || !range_failures.is_empty()
-            || !sorted_unsupported.is_empty()
-        {
+            || !sorted_unsupported.is_empty();
+        if sort_checked {
             // The earlier queries' deferred tables come first (under a sort, the table of this
             // query is the sort's and `sorted_conversions`').
             catch_up_tables!(0);
@@ -1232,7 +1239,7 @@ pub(super) fn print_object(
                 (&sorted_failures, &range_failures),
                 &sorted_unsupported,
                 sort,
-                translated == Some(Translated::Tblastx),
+                tblastx,
                 (
                     if sorted_table { num_descriptions } else { 0 },
                     formatting.counts.num_alignments,
@@ -1264,7 +1271,7 @@ pub(super) fn print_object(
                     (&aligns, &align_s_idx),
                     runs.len() - 1,
                     formatting.counts.num_alignments,
-                    translated == Some(Translated::Tblastx),
+                    tblastx,
                     &mut placeholders,
                 );
             }
@@ -1298,6 +1305,7 @@ pub(super) fn print_object(
             run_ids,
             ids_shared: matching.take(previous.map(|(last, _)| last)),
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
+            sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
             seq_scores: seq_table,
@@ -1405,13 +1413,11 @@ pub(super) fn print_object(
         match validated {
             Ok(ready) => break ready,
             Err(error) => {
-                if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
-                    subjects.sources.truncate(planned[q_stop].sources_before);
-                    planned.truncate(q_stop);
-                    stopped = Some((q_stop, end, true));
-                    continue;
+                // The sources of the last query that remains are all its own (`usize::MAX`).
+                let sources = (&mut subjects.sources, usize::MAX);
+                if check_deferred(&mut planned, sources, &mut stopped, deferred)?.is_none() {
+                    return Err(error);
                 }
-                return Err(error);
             }
         }
     };
@@ -1657,10 +1663,7 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        // (Left empty by a query whose ids are not shared, so most queries skip the call.)
-        if pq.ids_shared || !config.seq_align_ids.is_empty() {
-            pq.seq_align_ids(&mut config.seq_align_ids);
-        }
+        pq.seq_align_ids(&mut config.seq_align_ids);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -2726,8 +2729,6 @@ fn validate_object_hits<'r>(
     for (q, pq) in planned.iter().enumerate() {
         table_unused.borrow_mut().clear();
         table_unread.borrow_mut().clear();
-        // The first Seq-align of the run of the Seq-align below.
-        let mut run_first = 0;
         for (i, ((align, &s_idx), &row)) in pq
             .aligns
             .iter()
@@ -2735,9 +2736,6 @@ fn validate_object_hits<'r>(
             .zip(&pq.rows)
             .enumerate()
         {
-            if i > 0 && pq.align_s_idx[i - 1] != s_idx {
-                run_first = i;
-            }
             // The Seq-aligns from the first that does not convert are never converted, or those
             // of `placeholders` (under a sort, or of a run past `-num_alignments`).
             if pq.never_converted(i).is_some() {
@@ -2773,9 +2771,16 @@ fn validate_object_hits<'r>(
             // under a sort, the reads of the sort and of its table are `sorted_conversions`';
             // without one, the table reads them in a run among its rows whose first Seq-align
             // gives no `hspNum` (`table_reads`; their stop ends the report there, `table_end`).
+            // Under a sort, a query whose scores the plan has not read (`sort_unchecked`) fails
+            // on a stop of them: `check_deferred` reads them then, as the plan does. The
+            // first Seq-align of the run (`align_s_idx` does not decrease) is found where asked.
             let display_only = || {
-                report_sort.sorts()
-                    || s_idx as usize >= pq.table_rows
+                if report_sort.sorts() {
+                    return !(pq.sort_unchecked
+                        && matches!(align.scores(), Err(ReadStop::Stop(_))));
+                }
+                let run_first = pq.align_s_idx.partition_point(|&at| at < s_idx);
+                s_idx as usize >= pq.table_rows
                     || matches!(pq.aligns[run_first].table_hsp_num(), Ok(n) if n != 0)
             };
             // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
@@ -3249,6 +3254,19 @@ fn table_reads(run: &[ReadAlign<'_>]) -> std::result::Result<bool, ReadStop> {
     Ok(true)
 }
 
+/// Notes the `seq_` scores of the Seq-align `align` at index `at` of its query where it carries
+/// them (not -1; `PlannedQuery::seq_scores`): false where they do not read.
+fn note_seq_scores(align: &ReadAlign<'_>, at: usize, out: &mut Vec<(u32, [f64; 2])>) -> bool {
+    let Ok(table) = align.table_values() else {
+        return false;
+    };
+    let seq = seq_scores(table);
+    if seq != [-1.0; 2] {
+        out.push((u32::try_from(at).unwrap_or(u32::MAX), seq));
+    }
+    true
+}
+
 /// The `seq_evalue` and `seq_percent_identity` of `table` (`SortValues::seq_scores`).
 fn seq_scores(table: TableValues) -> [f64; 2] {
     [table.evalue, table.percent_identity]
@@ -3326,6 +3344,82 @@ fn sorted_unread_refusal(
         return Err(sorted_table_scores_refusal());
     }
     Ok(())
+}
+
+/// The deferred checks of the planned queries that an error or a stop waits for, in NCBI's order:
+/// their description tables (`check_planned_tables`), then under a sort their Seq-aligns' scores
+/// (`sorted_conversions`). `sources_end`: where the sources of the last planned query end (its
+/// own stop keeps them, as the plan's does). `Some(true)`: the report now ends at a query
+/// (`stopped`, `planned` and the sources cut there); `Some(false)`: placeholders were added;
+/// `None`: nothing changed.
+fn check_deferred(
+    planned: &mut Vec<PlannedQuery<'_>>,
+    (sources, sources_end): (&mut Vec<SubjectSource>, usize),
+    stopped: &mut Option<(usize, anyhow::Error, bool)>,
+    (num_descriptions, sort, tblastx, num_alignments): (
+        usize,
+        crate::report::hit_sort::ReportSort,
+        bool,
+        usize,
+    ),
+) -> Result<Option<bool>> {
+    if let Some((q_stop, end)) = check_planned_tables(planned, num_descriptions)? {
+        sources.truncate(planned[q_stop].sources_before);
+        planned.truncate(q_stop);
+        *stopped = Some((q_stop, end, true));
+        return Ok(Some(true));
+    }
+    let mut changed = None;
+    for q in 0..planned.len() {
+        let pq = &mut planned[q];
+        if !std::mem::take(&mut pq.sort_unchecked)
+            || !(pq.aligns.iter()).any(|align| matches!(align.scores(), Err(ReadStop::Stop(_))))
+        {
+            continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+        // The sort and its table read the scores where `sorted_conversions` says (as the plan
+        // asks it where a Seq-align fails another read), the alignment display skips the HSP.
+        let sorted = sorted_conversions(
+            (&pq.aligns, &pq.align_s_idx),
+            (&[], &[]),
+            &[],
+            sort,
+            tblastx,
+            (
+                if pq.sorted_table { num_descriptions } else { 0 },
+                num_alignments,
+            ),
+        )?;
+        let end = match sorted {
+            SortedConversions::Never(sorted) => {
+                pq.placeholders = sorted;
+                changed = Some(false);
+                continue;
+            }
+            SortedConversions::Display {
+                at,
+                exception,
+                placeholders,
+            } => {
+                pq.end = Some(Box::new((at, exception)));
+                pq.placeholders = placeholders;
+                None
+            }
+            SortedConversions::Stop(stop) => Some((q, super::archive::stop_error(stop), true)),
+        };
+        // The report ends at this query, after its alignments' display or with the sort's stop
+        // after its `Query=` lines: no later query's report, nor its sources.
+        sources.truncate(
+            planned
+                .get(q + 1)
+                .map_or(sources_end, |next| next.sources_before),
+        );
+        planned.truncate(if end.is_some() { q } else { q + 1 });
+        *stopped = end;
+        return Ok(Some(true));
+    }
+    Ok(changed)
 }
 
 /// Replays `table_end` on any earlier planned queries whose description-table check was deferred.

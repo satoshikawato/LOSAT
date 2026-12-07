@@ -13,9 +13,9 @@
   no id index for the kinds of id they ask, as the run does not open these files there.
 - `makeblastdb` and `makeprofiledb`: `-logfile` naming the alias file of `-out`, `index.alx` of its
   folder, or an alias file or volume that these name, is now refused with exit status 1, as the
-  build looks these files up (and reads them) before it writes its database. makeblastdb looks up a
-  relative `-out` in the current folder only, makeprofiledb along the database search path, as
-  NCBI BLAST+ 2.17.0's do.
+  build looks these files up (and reads them) before it writes its database. For a relative `-out`
+  these are the files in the current folder for makeblastdb and along the database search path for
+  makeprofiledb, where NCBI BLAST+ 2.17.0's programs look for them.
 - `blastn -filtering_db`: the repeat search of the filter database looks up no id index, as NCBI's
   does (it opens no `.Xsi`, `.Xsd`, `.Xni`, `.Xnd`, `.Xti` or `.Xtd` file of it), so a `-logfile`
   naming one of these files of that database is not refused for it, and a filter database with one

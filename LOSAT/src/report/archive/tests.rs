@@ -306,6 +306,124 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+fn hold_test_handle() -> ArchiveHandle {
+    ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    )
+}
+
+/// A search with several formats writes its queries' posts once, with its first format; where
+/// that is not the archive (the handle muted), the archive saves each query's posts that a run
+/// of the archive alone saves where it reaches the query (`ArchiveHandle::at_query`), each once,
+/// in the archive of the query's own batch. The first format's own posts (`Posts::first_format`:
+/// its prefetch, its result warnings) are not held, a cerr text stays unsaved, what a muted
+/// format writes outside a query's posts stays the other format's, and the end of the formats
+/// drops the posts of the queries that the archive did not reach (`SearchFormats`).
+#[test]
+fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
+    use crate::report::diag_log::Posts;
+    let handle = hold_test_handle();
+    let mut seen: Vec<u8> = Vec::new();
+    let formats = handle.formats();
+    // The first format, muted: the posts of queries 0 and 1 (batch 1) and 2 (batch 2), each with
+    // a post of its own after them, a text after the last query, and a post of its own report.
+    handle.set_muted(true);
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        for (query, text) in [(0, &b"q0 line\n"[..]), (1, b"q1 line\n"), (2, b"q2 line\n")] {
+            let mut posts = Posts::of_lines(text.to_vec());
+            posts.first_format_lines(b"own result\n");
+            handle.at_query(query, || {
+                let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+                diagnostics.cerr(b"c\n").unwrap();
+                posts.write(&mut tee, Some(&handle)).unwrap();
+            });
+        }
+        handle.at_query(3, || tee.write_all(b"after\n").unwrap());
+        tee.write_all(b"own\n").unwrap();
+    }
+    assert!(handle.take_messages().is_empty());
+    // The archive (unmuted) of batch 1 (queries 0 and 1), then of batch 2 (query 2).
+    handle.set_muted(false);
+    handle.at_query(0, || ());
+    handle.at_query(1, || ());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (WARNING, b"q0 line".to_vec()),
+            (WARNING, b"q1 line".to_vec())
+        ]
+    );
+    // A query reached again saves nothing again.
+    handle.at_query(1, || ());
+    assert!(handle.take_messages().is_empty());
+    handle.at_query(2, || ());
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q2 line".to_vec())]);
+    // The end of the formats: unmuted, and the posts after the archive's last query dropped.
+    handle.set_muted(true);
+    formats.end();
+    assert!(!handle.with_state(|state| state.muted));
+    assert!(handle.with_state(|state| state.held.is_empty()));
+    assert!(handle.take_messages().is_empty());
+    assert_eq!(
+        seen,
+        b"c\nq0 line\nown result\nc\nq1 line\nown result\nc\nq2 line\nown result\nafter\nown\n"
+    );
+    // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
+    let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
+    posts.first_format_lines(b"own result\n");
+    let mut sink = std::io::sink();
+    let mut tee = DiagTee::new(&mut sink, handle.clone());
+    handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (WARNING, b"q4 line".to_vec()),
+            (WARNING, b"own result".to_vec())
+        ]
+    );
+}
+
+/// Where an error returns before the end of the formats (`SearchFormats` dropped), the posts held
+/// for the archive that it did not reach are dropped, in every program alike: the archive alone
+/// saves a query's posts only where it reaches the query; and what is written after is the
+/// archive's again, as after the end of the formats (`SearchFormats::end`).
+#[test]
+fn an_error_before_the_end_of_the_formats_drops_the_posts_held_for_the_archive() {
+    use crate::report::diag_log::Posts;
+    let handle = hold_test_handle();
+    let mut seen: Vec<u8> = Vec::new();
+    {
+        let _formats = handle.formats();
+        handle.set_muted(true);
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        for query in 0..2 {
+            let posts = Posts::of_lines(format!("q{query} line\n").into_bytes());
+            handle.at_query(query, || posts.write(&mut tee, Some(&handle)).unwrap());
+        }
+        // The archive reaches query 0, then a later format (muted) fails the call.
+        handle.set_muted(false);
+        handle.at_query(0, || ());
+        assert_eq!(handle.take_messages(), vec![(WARNING, b"q0 line".to_vec())]);
+        handle.set_muted(true);
+    }
+    assert!(handle
+        .with_state(|state| { !state.muted && state.held.is_empty() && state.holding.is_none() }));
+    // A later archive of the same handle saves none of them.
+    handle.at_query(1, || ());
+    assert!(handle.take_messages().is_empty());
+    assert_eq!(seen, b"q0 line\nq1 line\n");
+}
+
 /// Line RG-F3 item TAG-D (review R-TAGD-1 H1, deltablast row `db.device.dl.apost.close2.11`): a
 /// post saved without being written again (`ArchiveHandle::post`: deltablast's 802.4 of a PSSM
 /// round whose `Close` alone failed) holds the words that standard error showed for it, NCBI's

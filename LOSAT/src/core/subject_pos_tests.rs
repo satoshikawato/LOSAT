@@ -126,8 +126,10 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // SubjectRecord, keeps dev's 48, its `length` from `u32` fills a padding, and its `key`, a SamKey
 // of 24 bytes, is dev's); XmlHit 96 unchanged (its length fills a padding); Segments 72 -> 96 (the
 // side list `wide` of its starts, once per scratch; the starts keep dev's 4 bytes each in its
-// `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 -> 152
-// (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
+// `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 equals dev, and so does the
+// `anyhow::Result` of its pooled read (`XPooledBlock`, the blastp redo's read of each subject):
+// the error takes a niche of the block, so that read returns it with no copy through a
+// temporary; XChecked 24 -> 32 (once per search).
 // The query-anchored reports (outfmt 1-4) keep dev's 32-bit tables: a subject position is stored
 // as its own `u32` value, or, at 2^32 - 2 or more, as `NARROW_ESCAPE` with its value in a side
 // list that every ordinary input leaves empty (`narrow` and `WidePositions`). Segment stays
@@ -157,7 +159,8 @@ fn widened_types_have_the_measured_sizes() {
     assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 96);
     assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 20);
     assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 12);
-    assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 152);
+    assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 136);
+    assert_eq!(size_of::<anyhow::Result<crate::seqdb::XPooledBlock>>(), 136);
     assert_eq!(
         size_of::<crate::algorithm::common::database::XChecked>(),
         32

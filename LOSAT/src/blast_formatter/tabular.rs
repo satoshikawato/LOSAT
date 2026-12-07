@@ -3126,7 +3126,9 @@ pub(super) fn print_object(
     let iteration = round?;
 
     let mut letters = LetterCache::new(inputs.formats());
-    let mut buffers = RowBuffers::default();
+    // The pre-pass's vectors, which its rows are done with: one Dense-seg and one set of map
+    // buffers live through the print loop, not a stale second of each.
+    let mut buffers = std::mem::take(&mut checks.buffers);
     let last = plans.len().saturating_sub(1);
     for (q, plan) in plans.iter().enumerate() {
         post_warning(sink);

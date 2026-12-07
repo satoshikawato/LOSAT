@@ -264,9 +264,14 @@ pub(crate) struct Frame {
     ty: u16,
     /// The member or variant (`SetTopMemberId`) of a member or variant frame.
     member: Option<&'static Member>,
-    /// A `Seq-table` class frame's `num-rows` once read (the object's `GetNum_rows()`, an `int`:
-    /// the member's Int4 storage).
-    num_rows: Option<i32>,
+    /// An integer of the frame's value that a later read of it asks, once read; it leaves with
+    /// the frame. A `Seq-table` class frame's `num-rows` (the object's `GetNum_rows()`, an `int`:
+    /// the member's Int4 storage; `hooks::pre_read_variant`), and, in a BLAST archive read that
+    /// keeps no values, what the reading of a subject row's positions reads that such a read
+    /// holds nowhere else: a Dense-seg's, Dense-diag's or Std-seg's class frame's `dim` (Int4
+    /// storage, `TypedReader::holds_dim`) and a Std-seg's member frame's count of its locations
+    /// read (`TypedReader::count_place`).
+    held: Option<i32>,
 }
 
 impl Frame {
@@ -283,9 +288,9 @@ impl Frame {
         }
     }
 
-    /// A `Seq-table` class frame's `num-rows`, once read.
+    /// A `Seq-table` class frame's `num-rows`, once read (`held`).
     pub(super) fn num_rows(&self) -> Option<i32> {
-        self.num_rows
+        self.held
     }
 
     /// The type the frame names (`Object type= `): the named, class and choice frames' type, the
@@ -606,8 +611,8 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// Whether the values read are kept: not in a value that a hand grammar does not use
     /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
     /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
-    /// its errors and its frames are the same; in a BLAST archive it holds what the reading of a
-    /// subject row's positions reads (`holds_rows_member`, `holds_places`).
+    /// its errors and its frames are the same; in a BLAST archive its frames hold what the reading
+    /// of a subject row's positions reads (`holds_dim`, `count_place`).
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
     unkept: Vec<u8>,
@@ -723,17 +728,21 @@ impl Open {
     }
 
     /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
-    /// before its rows (DEFAULT 2), is absent or 2. The `dim` is held where the values are not
-    /// kept too (`rows_member`, `TypedReader::holds_rows_member`).
-    fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)]) -> bool {
-        let Open::Sequence { base, held, .. } = *self else {
+    /// before its rows (DEFAULT 2), is absent or 2. The `dim` is kept in `held_members`, or,
+    /// where the values are not kept, held in the SEQUENCE's class frame (`frames`, below its
+    /// member frame: `TypedReader::holds_dim`).
+    fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)], frames: &[Frame]) -> bool {
+        let Open::Sequence {
+            base, held, depth, ..
+        } = *self
+        else {
             return false;
         };
         match held_members[base..held.0]
             .iter()
             .find(|(at, _)| usize::from(*at) == dim.index())
         {
-            None => true,
+            None => frames[depth - 2].held.is_none_or(|dim| dim == 2),
             Some((_, value)) => matches!(value, Value::Int(2)),
         }
     }
@@ -743,15 +752,22 @@ impl Open {
         matches!(held, Some(Open::List { .. }))
     }
 
-    /// The place of the element that `held`, the innermost open list, is reading (the elements
-    /// before it are kept in `held_elements` from `base`: a BLAST archive's are, or a place for
-    /// each where the values are not kept, `TypedReader::holds_places`), or `None` for anything
-    /// else.
-    fn element(held: Option<&Open>, held_elements: &[Value]) -> Option<usize> {
-        match held {
-            Some(Open::List { base, .. }) => Some(held_elements.len() - *base),
-            _ => None,
-        }
+    /// The place of the element that `list`, the innermost open list, held by this SEQUENCE's
+    /// member, is reading, or `None` where `list` is not a list. The elements before it are kept
+    /// in `held_elements` from the list's `base`, or, where the values are not kept, counted in
+    /// this SEQUENCE's member frame (`frames`: a BLAST archive's Std-seg locations,
+    /// `TypedReader::count_place`; none counted before the first).
+    fn element(
+        &self,
+        list: Option<&Open>,
+        held_elements: &[Value],
+        frames: &[Frame],
+    ) -> Option<usize> {
+        let (Some(Open::List { base, .. }), Open::Sequence { depth, .. }) = (list, self) else {
+            return None;
+        };
+        let counted = frames[depth - 1].held;
+        Some(counted.map_or(held_elements.len() - base, |count| count as usize))
     }
 }
 
@@ -802,15 +818,25 @@ fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
 /// every other INTEGER pays nothing for it.
 #[cold]
 #[inline(never)]
-fn wide_interval(open: &[Open], held_members: &[(u16, Value)], held_elements: &[Value]) -> bool {
+fn wide_interval(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+    held_elements: &[Value],
+) -> bool {
     use super::table::member::{seq_align::segs, seq_interval, seq_loc, std_seg};
     let mut cursor = open.len();
     let subject_row = prev_held(open, &mut cursor).is_some_and(|interval| {
         interval.reads(seq_interval::FROM) || interval.reads(seq_interval::TO)
     }) && Open::is_variant(prev_held(open, &mut cursor), seq_loc::INT)
-        && Open::element(prev_held(open, &mut cursor), held_elements) == Some(1)
-        && prev_held(open, &mut cursor)
-            .is_some_and(|seg| seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM, held_members))
+        && {
+            let locations = prev_held(open, &mut cursor);
+            prev_held(open, &mut cursor).is_some_and(|seg| {
+                seg.reads(std_seg::LOC)
+                    && seg.element(locations, held_elements, frames) == Some(1)
+                    && seg.two_rows(std_seg::DIM, held_members, frames)
+            })
+        }
         && Open::is_list(prev_held(open, &mut cursor))
         && Open::is_variant(prev_held(open, &mut cursor), segs::STD);
     subject_row && in_archive_alignments(open, cursor)
@@ -821,8 +847,13 @@ fn wide_interval(open: &[Open], held_members: &[(u16, Value)], held_elements: &[
 /// Dense-diag (row `index`) of a Seq-align of a BLAST archive's results (`walk_position_rows`).
 #[cold]
 #[inline(never)]
-fn wide_start(open: &[Open], held_members: &[(u16, Value)], index: usize) -> bool {
-    match walk_position_rows(open, held_members) {
+fn wide_start(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+    index: usize,
+) -> bool {
+    match walk_position_rows(open, frames, held_members) {
         PositionRows::DenseSeg => index % 2 == 1,
         PositionRows::DenseDiag => index == 1,
         PositionRows::Other => false,
@@ -844,12 +875,16 @@ fn widened(starts: &mut Vec<i32>, value: i64) -> Vec<i64> {
 /// by the values being read (`open`, innermost first): a Dense-seg's or a Dense-diag's starts in
 /// a Seq-align of two rows (the `dim` read before them, DEFAULT 2, is 2: `Open::two_rows`). Any
 /// other list is `PositionRows::Other`, read as NCBI's storage.
-fn walk_position_rows(open: &[Open], held_members: &[(u16, Value)]) -> PositionRows {
+fn walk_position_rows(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+) -> PositionRows {
     use super::table::member::{dense_diag, dense_seg, seq_align::segs};
     let mut cursor = open.len();
     let rows = match prev_held(open, &mut cursor) {
         Some(starts) if starts.reads(dense_seg::STARTS) => {
-            if !starts.two_rows(dense_seg::DIM, held_members)
+            if !starts.two_rows(dense_seg::DIM, held_members, frames)
                 || !Open::is_variant(prev_held(open, &mut cursor), segs::DENSEG)
             {
                 return PositionRows::Other;
@@ -857,7 +892,7 @@ fn walk_position_rows(open: &[Open], held_members: &[(u16, Value)]) -> PositionR
             PositionRows::DenseSeg
         }
         Some(starts) if starts.reads(dense_diag::STARTS) => {
-            if !starts.two_rows(dense_diag::DIM, held_members)
+            if !starts.two_rows(dense_diag::DIM, held_members, frames)
                 || !Open::is_list(prev_held(open, &mut cursor))
                 || !Open::is_variant(prev_held(open, &mut cursor), segs::DENDIAG)
             {
@@ -874,23 +909,33 @@ fn walk_position_rows(open: &[Open], held_members: &[(u16, Value)]) -> PositionR
     }
 }
 
-/// Whether the member at `reading` of the SEQUENCE `ty` is one that the reading of a subject
-/// row's positions reads (`Open::two_rows`): the `dim` of a Dense-seg, a Dense-diag or a Std-seg.
+/// Whether the SEQUENCE `ty` is one whose `dim`, its first member, the reading of a subject
+/// row's positions reads (`Open::two_rows`): a Dense-seg, a Dense-diag or a Std-seg.
 #[inline(always)]
-fn rows_member(ty: u16, reading: usize) -> bool {
+fn rows_type(ty: u16) -> bool {
     use super::table::member::{dense_diag, dense_seg, std_seg};
     [dense_seg::DIM, dense_diag::DIM, std_seg::DIM]
         .into_iter()
-        .any(|dim| dim.of == ty && dim.index() == reading)
+        .any(|dim| dim.of == ty)
 }
 
-/// Whether the list being read, held by the value on top of `open`, is a Std-seg's locations,
-/// whose places `wide_interval` reads (`Open::element`: the subject row's is the second).
+// The `dim` of each type of `rows_type` is its first member (`TypedReader::holds_dim`).
+const _: () = {
+    use super::table::member::{dense_diag, dense_seg, std_seg};
+    assert!(dense_seg::DIM.at == 0 && dense_diag::DIM.at == 0 && std_seg::DIM.at == 0);
+};
+
+/// The member frame (its place in the frames) of the Std-seg whose locations are the list
+/// being read, held by the value on top of `open`, whose places `wide_interval` reads
+/// (`Open::element`: the subject row's is the second); `None` for any other list.
 #[inline(never)]
-fn std_seg_locations(open: &[Open]) -> bool {
+fn std_seg_locations(open: &[Open]) -> Option<usize> {
     use super::table::member::std_seg;
     let mut cursor = open.len();
-    prev_held(open, &mut cursor).is_some_and(|seg| seg.reads(std_seg::LOC))
+    match prev_held(open, &mut cursor) {
+        Some(seg @ Open::Sequence { depth, .. }) if seg.reads(std_seg::LOC) => Some(depth - 1),
+        _ => None,
+    }
 }
 
 /// What the reader does next: read a value of a type (`skip`), or give a value read to the one
@@ -1022,7 +1067,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             end: FrameEnd::Stream,
             ty,
             member: None,
-            num_rows: None,
+            held: None,
         });
         self.inp.frame_pushed(kind, ty, self.frames.len());
     }
@@ -1664,35 +1709,46 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if ty == super::table::named::SEQ_TABLE && members[reading].name() == "num-rows" {
                 let at = self.frames.len() - 2;
                 if let Value::Int(rows) = &value {
-                    self.frames[at].num_rows = Some(*rows as i32);
+                    self.frames[at].held = Some(*rows as i32);
                 }
             }
-            if self.keep || self.holds_rows_member(ty, reading) {
+            if self.keep {
                 self.held_members.push((reading as u16, value));
+            } else if self.holds_dim(ty, reading) {
+                if let Value::Int(dim) = value {
+                    let at = self.frames.len() - 2;
+                    self.frames[at].held = Some(dim as i32);
+                }
             }
         }
         Ok(())
     }
 
     /// Whether a read that keeps no values (`keep`) holds the member at `reading` of the
-    /// SEQUENCE `ty` read: a `dim` that the reading of a subject row's positions reads
-    /// (`rows_member`), in a BLAST archive, the only root under which it is asked
+    /// SEQUENCE `ty` read, in the SEQUENCE's class frame, below the member's (`Frame::held`,
+    /// which leaves with it): a `dim` that the reading of a subject row's positions reads
+    /// (`rows_type`), in a BLAST archive, the only root under which it is asked
     /// (`position_past`, `read_integer`), so that the read takes and refuses the positions that
-    /// a read that keeps the values does. It ends with its SEQUENCE (`next_member`).
+    /// a read that keeps the values does.
     #[inline(always)]
-    fn holds_rows_member(&self, ty: u16, reading: usize) -> bool {
-        self.root == super::table::named::BLAST4_ARCHIVE && rows_member(ty, reading)
+    fn holds_dim(&self, ty: u16, reading: usize) -> bool {
+        reading == 0 && rows_type(ty) && self.root == super::table::named::BLAST4_ARCHIVE
     }
 
-    /// Whether a read that keeps no values (`keep`) holds a place (`Value::Null`) for each
-    /// element, of the type `element`, of the list being read: a Std-seg's locations
-    /// (`std_seg_locations`) in a BLAST archive, as `holds_rows_member`. They end with the list
-    /// (`next_element`).
+    /// Counts, in a read that keeps no values (`keep`), an element, of the type `element`, of
+    /// the list being read where it is one of a Std-seg's locations (`std_seg_locations`) in a
+    /// BLAST archive, as `holds_dim`: in the Std-seg's member frame (`Frame::held`, which leaves
+    /// with it), whose count `Open::element` reads.
     #[inline(always)]
-    fn holds_places(&self, element: u16) -> bool {
-        element == super::table::named::SEQ_LOC
+    fn count_place(&mut self, element: u16) {
+        if element == super::table::named::SEQ_LOC
             && self.root == super::table::named::BLAST4_ARCHIVE
-            && std_seg_locations(&self.open)
+        {
+            if let Some(at) = std_seg_locations(&self.open) {
+                let count = &mut self.frames[at].held;
+                *count = Some(count.map_or(1, |count| count.saturating_add(1)));
+            }
+        }
     }
 
     /// The value of the variant `index` of the CHOICE being read: the ends of the variant and
@@ -1710,7 +1766,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     }
 
     /// The value of an element, of the type `element`, of the SEQUENCE OF or SET OF being read:
-    /// `EndArrayElement`, and the value kept in `held_elements` (or its place, `holds_places`).
+    /// `EndArrayElement`, and the value kept in `held_elements` (or counted, `count_place`).
     #[inline(always)]
     fn element_read(&mut self, element: u16, refs: bool, skip: bool, value: Value) -> R<()> {
         self.inp.end_element()?;
@@ -1718,8 +1774,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if self.keep {
                 self.null_element |= refs && matches!(value, Value::Null);
                 self.held_elements.push(value);
-            } else if self.holds_places(element) {
-                self.held_elements.push(Value::Null);
+            } else {
+                self.count_place(element);
             }
         }
         Ok(())
@@ -1870,10 +1926,6 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         self.inp.end_class()?;
         self.drop_frame();
-        // What a read that keeps no values held ends with the SEQUENCE (`holds_rows_member`).
-        if !self.keep {
-            self.held_members.truncate(base);
-        }
         Ok(Step::Done(Value::Sequence(
             self.held_members.split_off(base),
         )))
@@ -1990,8 +2042,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Null {
                 if !skip {
                     self.null_element = true;
-                    if self.keep || self.holds_places(element) {
+                    if self.keep {
                         self.held_elements.push(Value::Null);
+                    } else {
+                        self.count_place(element);
                     }
                 }
                 self.inp.end_element()?;
@@ -2019,10 +2073,6 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             self.element_read(element, refs, skip, value)?;
         }
         self.end_list(element)?;
-        // The places that a read that keeps no values held end with the list (`holds_places`).
-        if !self.keep {
-            self.held_elements.truncate(base);
-        }
         Ok(Step::Done(Value::List(self.held_elements.split_off(base))))
     }
 
@@ -2159,7 +2209,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     fn position_past(&mut self, n: i64, mark: usize, index: usize, signed: bool) -> R<i64> {
         if n >= 0
             && self.root == named::BLAST4_ARCHIVE
-            && wide_start(&self.open, &self.held_members, index)
+            && wide_start(&self.open, &self.frames, &self.held_members, index)
         {
             return Ok(n);
         }
@@ -2284,12 +2334,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             Storage::Int4 | Storage::Position => i64::from(self.inp.read_i32()?),
             Storage::Uint4 => i64::from(self.inp.read_u32()?),
             Storage::UnsignedPosition => {
-                let (open, held, root) = (
+                let (open, frames, held, root) = (
                     &self.open,
+                    &self.frames,
                     (&self.held_members, &self.held_elements),
                     self.root,
                 );
-                let wide = || root == named::BLAST4_ARCHIVE && wide_interval(open, held.0, held.1);
+                let wide =
+                    || root == named::BLAST4_ARCHIVE && wide_interval(open, frames, held.0, held.1);
                 self.inp.read_unsigned_position(wide)?
             }
             Storage::Int8 => self.inp.read_i64()?,

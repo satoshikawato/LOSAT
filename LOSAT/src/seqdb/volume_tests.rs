@@ -26,7 +26,6 @@ fn seq_data_keeps_the_stored_bits_of_ncbi2na_and_clears_them_for_ncbi4na() {
         amb_offsets: vec![2, 4, 14],
         stopped_at_negative: false,
         amb_error: None,
-        checked_length: None,
     };
     assert_eq!(
         block.nucleotide_seq_data(0).unwrap(),
@@ -1726,49 +1725,59 @@ fn a_short_sequence_places_its_entries_as_a_long_one_would() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1833-1838
 /// The stored length that places a block's ambiguity entries (D-LS-AMB): its letters' one, 0
-/// for letters of no byte (NCBI's negative length: every offset is its `Int4`), and the checked
-/// length of a block that holds the ambiguity data only (`x_nucleotide_check_offsets`), which
-/// reads a run at base 2^31 + 8 of a sequence of 2^31 + 100 bases where the letters would.
+/// for letters of no byte (NCBI's negative length: every offset is its `Int4`, so `Na8` skips a
+/// run stored at base 2^31 + 8). A block that holds the ambiguity data only
+/// (`x_nucleotide_check_offsets`) has letters of no byte: it places the entries of a sequence of
+/// 2^31 - 1 bases or fewer, the only ones the check returns, where its letters would.
 #[test]
-fn a_block_of_ambiguity_data_only_places_entries_by_its_checked_length() {
+fn a_block_of_ambiguity_data_only_places_entries_as_its_letters_would() {
     use super::stored_bases;
     assert_eq!(stored_bases(&[]), 0);
     assert_eq!(stored_bases(&[0x1B, 0xBD]), 5);
     assert_eq!(stored_bases(&[0x1B, 0x1B, 0xBC]), 8);
-    const P31: u32 = 1 << 31;
-    let mut words = vec![0x8000_0000 | 4];
-    words.extend(new_entry(15, 6, 10));
-    words.extend(new_entry(3, 4, (P31 + 8) as i32));
-    let data: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
-    let block = |checked_length| SequenceBlock {
-        seqtype: SeqType::Nucleotide,
-        first_ordinal: 0,
-        first_oid: 0,
-        path: std::path::PathBuf::from("test.nsq"),
-        seq_offsets: vec![0, data.len() as u32],
-        amb_offsets: vec![0],
-        data: data.clone(),
-        data_start: 0,
-        stopped_at_negative: false,
-        amb_error: None,
-        checked_length,
+    let block = |letters: &[u8], words: &[u32]| {
+        let mut data = letters.to_vec();
+        data.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        SequenceBlock {
+            seqtype: SeqType::Nucleotide,
+            first_ordinal: 0,
+            first_oid: 0,
+            path: std::path::PathBuf::from("test.nsq"),
+            seq_offsets: vec![0, data.len() as u32],
+            amb_offsets: vec![letters.len() as u32],
+            data,
+            data_start: 0,
+            stopped_at_negative: false,
+            amb_error: None,
+        }
     };
     let run = |offset, length, ncbi4na| AmbiguityRun {
         offset,
         length,
         ncbi4na,
     };
-    let long = u64::from(P31) + 100;
+    // Two runs inside 8 bases: the same runs with the letters and without them.
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 3, 2));
+    words.extend(new_entry(3, 2, 6));
+    for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+        let runs = vec![run(2, 3, 15), run(6, 2, 3)];
+        let letters = block(&[0x1B, 0x1B, 0xBC], &words);
+        assert_eq!(letters.ambiguity_runs(0, rebuild, 8).unwrap(), runs);
+        assert_eq!(
+            block(&[], &words).ambiguity_runs(0, rebuild, 8).unwrap(),
+            runs
+        );
+    }
+    // Letters of no byte: the entry stored at 2^31 + 8 is NCBI's negative offset, which `Na8`
+    // skips.
+    const P31: u32 = 1 << 31;
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 6, 10));
+    words.extend(new_entry(3, 4, (P31 + 8) as i32));
     assert_eq!(
-        block(Some(long))
-            .ambiguity_runs(0, RebuildDna::Na8, long as usize)
-            .unwrap(),
-        vec![run(10, 6, 15), run(P31 + 8, 4, 3)]
-    );
-    // Letters of no byte: the entry is NCBI's negative offset, which `Na8` skips.
-    assert_eq!(
-        block(None)
-            .ambiguity_runs(0, RebuildDna::Na8, long as usize)
+        block(&[], &words)
+            .ambiguity_runs(0, RebuildDna::Na8, P31 as usize + 100)
             .unwrap(),
         vec![run(10, 6, 15)]
     );
@@ -1956,7 +1965,6 @@ fn protein_between_sentinels_keeps_the_read_buffer() {
         amb_offsets: vec![4],
         stopped_at_negative: false,
         amb_error: None,
-        checked_length: None,
     };
     assert_eq!(
         block(vec![3, 4, 5, 9]).x_into_protein_between(0),

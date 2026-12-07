@@ -1002,3 +1002,23 @@ fn long_single_line_visible_string_stays_bounded_and_matches_slice() {
     assert_eq!(t_res.unwrap_err(), s_res.unwrap_err());
     assert_eq!(r.pos, rs.pos);
 }
+
+// NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
+// `PDB-seq-id.rel` is a `CRef<Date>`: NCBI's reader asks for `Date` where it reads the member,
+// before the pointer (`GetPointedType`), so `rel NULL` builds the class `Date` as a `Date` given
+// there does (`Reader::date_pointer`). The holder of the `Seq-id` asks for its type
+// (`Built::resolve`).
+#[test]
+fn a_null_pdb_release_date_builds_the_class_date() {
+    for rel in ["NULL", "std { year 2026 }", ":Date str \"2026\""] {
+        let text = format!("pdb {{ mol \"1ABC\", rel {rel} }}");
+        let mut r = Reader::new(SliceSource::new(text.as_bytes()), "text", "test");
+        let mut built = Built::default();
+        built.resolve(asn_types::table::named::SEQ_ID);
+        let mut other = None;
+        r.seq_id(&Frame::ROOT, &mut Noted, &mut built, &mut other)
+            .unwrap();
+        assert!(other.is_none(), "rel {rel}");
+        assert!(built.class_named(b"Date").is_some(), "rel {rel}");
+    }
+}

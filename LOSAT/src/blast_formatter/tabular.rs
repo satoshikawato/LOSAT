@@ -2639,13 +2639,15 @@ fn source_facts(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:834-844
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:166-196, 246-255
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:834-878
 /// The refusal of a table row (outfmt 6, 7, 10) of a subject that no Bioseq holds
-/// ([`SubjectSource::NoBioseq`]): NCBI's table follows the null Bioseq handle of its Seq-align id
-/// and stops with an exception whose trace changes from run to run (exit 255); its other formats
-/// write the subject.
-pub(super) const NO_BIOSEQ_ROW: &str = "a table row of a local or SRA subject Seq-id that \
-     neither the request nor the database holds, where NCBI BLAST+ follows a null pointer";
+/// ([`SubjectSource::NoBioseq`]): NCBI's table keeps no Seq-id of the subject for its accession
+/// fields (`sacc`, `saccver`, the default table's second field), whose best choice of no Seq-id it
+/// follows as a null pointer, an exception whose trace changes from run to run (exit 255); its
+/// other formats write the subject.
+pub(super) const NO_BIOSEQ_ROW: &str = "a row of a local or SRA subject Seq-id that neither the \
+     request nor the database holds (NCBI BLAST+ follows a null pointer at its accession)";
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
@@ -3070,9 +3072,7 @@ fn subject_entries<'d>(
                     }
                 }
             }
-            (SubjectSource::NoBioseq(_), _) => {
-                return Err(Refusal::Undecided(NO_BIOSEQ_ROW).into());
-            }
+            (SubjectSource::NoBioseq(_), _) => return Err(refused(NO_BIOSEQ_ROW)),
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
                 let replaced = records.replaced[index].as_ref();
                 let shown = replaced
@@ -3652,9 +3652,7 @@ pub(super) fn print_object(
                     SubjectSource::Bioseq(at) | SubjectSource::Query(at) => {
                         failed_record_title(*at, records.records[stop.subject].shown_id())
                     }
-                    SubjectSource::NoBioseq(_) => {
-                        return Err(Refusal::Undecided(NO_BIOSEQ_ROW).into());
-                    }
+                    SubjectSource::NoBioseq(_) => return Err(refused(NO_BIOSEQ_ROW)),
                 };
                 return Err(row_stop_refusal(stop, describe, PROGRAM));
             }

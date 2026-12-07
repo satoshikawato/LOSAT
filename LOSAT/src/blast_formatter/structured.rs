@@ -990,10 +990,11 @@ impl Document {
         let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
-        // The Seq-align subject ids that NCBI's scope gets no Bioseq for and asks no server for
-        // (`SubjectSource::NoBioseq`: neither the request nor the database holds them), in FASTA
-        // form: the `Hit` of each is the `catch`'s (`SubjectNames::of_unloaded`), named after the
-        // object's subjects.
+        // The Seq-align subject ids that NCBI's scope gets no Bioseq for, in FASTA form: those of
+        // an object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`;
+        // NCBI's offline bytes, also where it asks a server first) and those that a database
+        // lacks and NCBI asks no server for (`SubjectSource::NoBioseq`). The `Hit` of each is the
+        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
@@ -1012,6 +1013,7 @@ impl Document {
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
         let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
             matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
         };
@@ -1052,9 +1054,9 @@ impl Document {
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                         // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
                         if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() {
+                            if inputs.database.is_none() && !unheld(sid) {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
-                                if source != first && !no_bioseq(&subjects, source) {
+                                if source != first {
                                     group.own.push((group.aligns.len(), source));
                                 }
                             }
@@ -1063,8 +1065,16 @@ impl Document {
                         group.rows.push(row);
                     }
                 } else {
-                    let source = subjects.index_of(&inputs, &scope, sid)?;
-                    let subject = if no_bioseq(&subjects, source) {
+                    let source = if unheld(sid) {
+                        None
+                    } else {
+                        Some(subjects.index_of(&inputs, &scope, sid)?)
+                    };
+                    let subject = if let Some(source) =
+                        source.filter(|&source| !no_bioseq(&subjects, source))
+                    {
+                        HitSubject::Source(source)
+                    } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);
@@ -1072,8 +1082,6 @@ impl Document {
                             unscoped.push(fasta_id);
                             unscoped.len() - 1
                         }))
-                    } else {
-                        HitSubject::Source(source)
                     };
                     groups.push(HitGroup {
                         subject,

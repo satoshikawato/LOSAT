@@ -64,12 +64,16 @@ fn the_texts_are_losat_s() {
          LOSAT's BLAST_FORMATTER"
     );
     // A table row of a local or SRA Seq-id that nothing holds: NCBI's table follows a null
-    // pointer (its other formats write the subject as an empty Bioseq handle).
+    // pointer at its accession (its other formats write the subject as an empty Bioseq handle).
     assert_eq!(
-        Refusal::Undecided(crate::blast_formatter::tabular::NO_BIOSEQ_ROW).reason(),
-        "a BLAST archive on which NCBI BLAST+ has no defined result (a table row of a local or \
-         SRA subject Seq-id that neither the request nor the database holds, where NCBI BLAST+ \
-         follows a null pointer) is not supported by LOSAT's BLAST_FORMATTER"
+        Refusal::NotCovered {
+            format: TABULAR_FORMATS,
+            what: crate::blast_formatter::tabular::NO_BIOSEQ_ROW.to_string(),
+        }
+        .reason(),
+        "the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a row of a local \
+         or SRA subject Seq-id that neither the request nor the database holds (NCBI BLAST+ \
+         follows a null pointer at its accession) are not supported by LOSAT's BLAST_FORMATTER"
     );
     // A refusal travels as an error to `catch_all`, which writes its reason.
     let error: anyhow::Error = Refusal::FatalMessage.into();

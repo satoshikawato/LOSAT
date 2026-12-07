@@ -2173,6 +2173,11 @@ fn validate_object_hits<'r>(
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
             let source = &sources[source_at];
+            // A subject that no Bioseq holds: its scores alone are read (`no_bioseq_hit`).
+            if matches!(source, SubjectSource::NoBioseq(_)) {
+                hsp_scores(align).map_err(read_stop)?;
+                continue;
+            }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2001-2009
@@ -2204,7 +2209,7 @@ fn validate_object_hits<'r>(
             match *source {
                 SubjectSource::Bioseq(at) => check_read((1, at))?,
                 SubjectSource::Query(at) => check_read((0, at))?,
-                // No letters: its alignments are skipped (`build_query_hits`).
+                // Read for its scores alone above.
                 SubjectSource::NoBioseq(_) => {}
                 SubjectSource::Database { ordinal, .. } => {
                     if let (Some((from, to)), Some(db)) = (range, db) {
@@ -2421,6 +2426,10 @@ fn build_query_hits<'r>(
             out.push(unconverted_hit(align, q_idx, s_idx, &context, values));
             continue;
         }
+        if matches!(source, SubjectSource::NoBioseq(_)) {
+            out.push(no_bioseq_hit(align, q_idx, s_idx, &context).map_err(read_stop)?);
+            continue;
+        }
         let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
             Ok(ds) => ds,
             Err(ReadStop::Stop(Stop::Exception(_))) if rank as usize >= pq.unread_from => {
@@ -2442,11 +2451,7 @@ fn build_query_hits<'r>(
             out.push(hit);
             continue;
         }
-        // A subject that no Bioseq holds has no letters: NCBI skips its alignments
-        // (`report::pairwise::DatabaseHeading::loaded`).
-        let hit = if (rank as usize) < align_s_idx_end
-            && !matches!(source, SubjectSource::NoBioseq(_))
-        {
+        let hit = if (rank as usize) < align_s_idx_end {
             let range = row_extent(&ds, 1);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
@@ -3925,6 +3930,52 @@ fn unconverted_hit(
     placeholder.edge = PairwiseEdge::unconverted(values.untranslated);
     placeholder.seqalign_num_ident = values.num_ident;
     placeholder
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
+/// The hit of a Seq-align whose subject no Bioseq holds (`SubjectSource::NoBioseq`): NCBI's
+/// display skips each of its HSPs before it converts the Seq-align
+/// (`report::pairwise::DatabaseHeading::loaded`) and its query-anchored display leaves them out
+/// (`report::pairwise::finds_no_bioseq`), so the report reads its Seq-align scores alone (the
+/// description line), not its rows.
+fn no_bioseq_hit(
+    align: &ReadAlign<'_>,
+    q_idx: u32,
+    s_idx: u32,
+    context: &HitContext<'_>,
+) -> std::result::Result<PairwiseHit, ReadStop> {
+    let (scores, raw_score, sum_n) = hsp_scores(align)?;
+    let mut hit = PairwiseHit::from(Hit {
+        identity: 0.0,
+        length: 0,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 0,
+        q_end: 0,
+        s_start: 0,
+        s_end: 0,
+        e_value: scores.evalue,
+        bit_score: scores.bit_score,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: context.query_length,
+        q_idx,
+        s_idx,
+        raw_score,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 0,
+    });
+    hit.subject_length = Some(context.subject_length);
+    hit.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
+    hit.comp_adjust_method = u8::try_from(scores.comp_adjustment_method).ok();
+    hit.sum_n = sum_n;
+    hit.seqalign_num_ident = scores.num_ident;
+    Ok(hit)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848

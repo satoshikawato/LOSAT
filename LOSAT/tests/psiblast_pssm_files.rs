@@ -1669,3 +1669,354 @@ fn a_pssm_text_that_fails_before_its_null_element_ends_with_the_write_fault() {
     );
     assert_eq!(names(&dir), ["f.asn", "s.asn"]);
 }
+
+/// The XML PSSM `tests/fixtures/pssm/<base>` with each `(from, to)` of `edits` made (each `from`
+/// once in it), written into `dir` as `name`: the inputs of the probes of B-D48b2 (line WQA D48,
+/// 2026-12-07; `fix-d48/probe-d48b2/mkin.sh` makes the same bytes).
+#[cfg(target_os = "linux")]
+fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> PathBuf {
+    let mut text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/pssm")
+            .join(base),
+    )
+    .unwrap();
+    for (from, to) in edits {
+        assert_eq!(text.matches(from).count(), 1, "{base}: {from}");
+        text = text.replace(from, to);
+    }
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join(name);
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+/// One score of 40000 (outside BLAST_SCORE_MIN..BLAST_SCORE_MAX), a query Seq-inst of repr
+/// `virtual`, a query Seq-inst of length 0, a GenBank query Seq-id without an accession or a name,
+/// a query without its title whose annotations hold a `prot` feature (`om/` x02's), a nucleotide
+/// query (mol `dna`), its Seq-data in iupacna, and no Seq-data: the edits of the B-D48b2 probes.
+#[cfg(target_os = "linux")]
+mod b2 {
+    pub const SCORE_40000: (&str, &str) = (
+        "<PssmFinalData_scores_E>6</PssmFinalData_scores_E>",
+        "<PssmFinalData_scores_E>40000</PssmFinalData_scores_E>",
+    );
+    pub const VIRTUAL: (&str, &str) = (
+        "<Seq-inst_repr value=\"raw\"/>",
+        "<Seq-inst_repr value=\"virtual\"/>",
+    );
+    pub const LENGTH_0: (&str, &str) = (
+        "<Seq-inst_length>1</Seq-inst_length>",
+        "<Seq-inst_length>0</Seq-inst_length>",
+    );
+    pub const GENBANK_EMPTY: (&str, &str) = (
+        "<Seq-id_local>\n                    <Object-id>\n                      <Object-id_str>Query_1</Object-id_str>\n                    </Object-id>\n                  </Seq-id_local>",
+        "<Seq-id_genbank><Textseq-id/></Seq-id_genbank>",
+    );
+    pub const NO_TITLE: (&str, &str) = (
+        "\n                  <Seqdesc>\n                    <Seqdesc_title>rnd random</Seqdesc_title>\n                  </Seqdesc>",
+        "",
+    );
+    pub const PROT_FEATURE: (&str, &str) = (
+        "</Bioseq_inst>",
+        "</Bioseq_inst>\n              <Bioseq_annot><Seq-annot><Seq-annot_data><Seq-annot_data_ftable><Seq-feat><Seq-feat_data><SeqFeatData><SeqFeatData_prot><Prot-ref><Prot-ref_name><Prot-ref_name_E>myprot</Prot-ref_name_E></Prot-ref_name></Prot-ref></SeqFeatData_prot></SeqFeatData></Seq-feat_data><Seq-feat_location><Seq-loc><Seq-loc_whole><Seq-id><Seq-id_local><Object-id><Object-id_str>Query_1</Object-id_str></Object-id></Seq-id_local></Seq-id></Seq-loc_whole></Seq-loc></Seq-feat_location></Seq-feat></Seq-annot_data_ftable></Seq-annot_data></Seq-annot></Bioseq_annot>",
+    );
+    pub const DNA: (&str, &str) = (
+        "<Seq-inst_mol value=\"aa\"/>",
+        "<Seq-inst_mol value=\"dna\"/>",
+    );
+    pub const IUPACNA: (&str, &str) = (
+        "<Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>",
+        "<Seq-data_iupacna>\n                        <IUPACna>A</IUPACna>\n                      </Seq-data_iupacna>",
+    );
+    pub const NO_DATA: (&str, &str) = (
+        "                  <Seq-inst_seq-data>\n                    <Seq-data>\n                      <Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>\n                    </Seq-data>\n                  </Seq-inst_seq-data>\n",
+        "",
+    );
+}
+
+// NCBI 2.17.0 (probes a.T, b13.T, b14.R, b10.T, d22.T of B-D48b2, line WQA D48, 2026-12-07; review
+// r3 rows (a), (b), (d)): `-export_search_strategy s.asn -out_pssm p.asn -out_ascii_pssm a.txt` of
+// the PSSM whose request NCBI's stream throws in (`ps9_xml_dl_ovf.xml`, `ps9_xml_dl_ovf_ratios.xml`)
+// with a value that LOSAT refuses after the request or after round 1's files (a score outside
+// BLAST_SCORE_MIN..BLAST_SCORE_MAX, a Seq-inst that is not a raw protein, a Seq-inst length 0 of
+// a PSSM of frequency ratios only, a GenBank Seq-id without an accession or a name) or in the
+// XML report (a query without a title whose annotations hold a feature, `-outfmt 5`): the request
+// throws first and the run ends with NCBI's exception, status 255, after the prolog (none for
+// `-outfmt 5`) and the request's bytes before the throw, with no round file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_query_value_ends_with_ncbis_exception_where_the_request_throws() {
+    let (base, dir, home) = scratch("b2_throws");
+    let inputs = base.join("in");
+    let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
+    let prolog = ncbi_out("db.xml.ps.dl_ovf.strat");
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        &'a [(&'a str, &'a str)],
+        &'a [&'a str],
+        &'a [u8],
+        &'a str,
+    );
+    let rows: [Row<'_>; 5] = [
+        (
+            "s40.xml",
+            "ps9_xml_dl_ovf.xml",
+            &[b2::SCORE_40000],
+            &[],
+            &prolog,
+            "db.xml.ps.dl_ovf.strat.asn",
+        ),
+        (
+            "virtual.xml",
+            "ps9_xml_dl_ovf.xml",
+            &[b2::VIRTUAL],
+            &[],
+            &prolog,
+            "db.xml.ps.dl_ovf.strat.asn",
+        ),
+        (
+            "length0.xml",
+            "ps9_xml_dl_ovf_ratios.xml",
+            &[b2::LENGTH_0],
+            &[],
+            &prolog,
+            "db.xml.ps.dl_ovf.strat.asn",
+        ),
+        (
+            "gb.xml",
+            "ps9_xml_dl_ovf.xml",
+            &[b2::GENBANK_EMPTY],
+            &[],
+            &prolog,
+            "db.xml.ps.b2_gb.strat.asn",
+        ),
+        (
+            "annot.xml",
+            "ps9_xml_dl_ovf.xml",
+            &[b2::NO_TITLE, b2::PROT_FEATURE],
+            &["-outfmt", "5"],
+            b"",
+            "db.xml.ps.b2_annot.strat.asn",
+        ),
+    ];
+    for (name, pssm, edits, args, out, request) in rows {
+        let input = pssm_variant(&inputs, name, pssm, edits);
+        std::fs::remove_file(&file).ok();
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja", "-in_pssm", path(&input)])
+            .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+            .args(["-out_pssm", path(&asn), "-out_ascii_pssm", path(&ascii)])
+            .args(args)
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(255),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, out, "{name}");
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), ncbi_file(request), "{name}");
+        assert_eq!(names(&dir), ["s.asn"], "{name}");
+    }
+}
+
+// NCBI 2.17.0 (probes m1.na.asn, m1.nodata.asn, m1.std.asn, m1.std.ascii of B-D48b2, line WQA D48,
+// 2026-12-07; review r3 M1, row (f)): a nucleotide query (Seq-inst mol `dna`) of a PSSM with
+// scores, its Seq-data in ncbistdaa, in iupacna or absent. `CPsiBlastImpl` reads no query value of
+// a PSSM with scores (psiblast_impl.cpp:59-68), so NCBI writes the request and round 1's
+// `-out_pssm` (and `-out_ascii_pssm`, whose letters ncbistdaa gives), then its query set-up stops
+// the run with the engine error, status 3 (blast_setup_cxx.cpp:485-652).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_nucleotide_pssm_query_writes_round_1s_files_before_ncbis_set_up_error() {
+    let (base, dir, home) = scratch("b2_dna");
+    let inputs = base.join("in");
+    let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
+    let rows: [(&str, &[(&str, &str)], bool); 4] = [
+        ("na", &[b2::DNA, b2::IUPACNA], false),
+        ("nodata", &[b2::DNA, b2::NO_DATA], false),
+        ("std", &[b2::DNA], false),
+        ("std", &[b2::DNA], true),
+    ];
+    for (name, edits, with_ascii) in rows {
+        let input = pssm_variant(
+            &inputs,
+            &format!("{name}.xml"),
+            "ps9_xml_dl_base.xml",
+            edits,
+        );
+        for stale in [&file, &asn, &ascii] {
+            std::fs::remove_file(stale).ok();
+        }
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-db", "tests/db_search/paja", "-in_pssm", path(&input)])
+            .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+            .args(["-out_pssm", path(&asn)]);
+        if with_ascii {
+            command.args(["-out_ascii_pssm", path(&ascii)]);
+        }
+        let output = command.output().expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{name} {with_ascii}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{name}");
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_file("db.xml.ps.b2_m1.err")),
+            "{name} {with_ascii}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            ncbi_file(&format!("db.xml.ps.b2_m1_{name}.strat.asn")),
+            "{name} {with_ascii}"
+        );
+        assert_eq!(
+            std::fs::read(&asn).unwrap(),
+            ncbi_file(&format!("db.xml.ps.b2_m1_{name}.outpssm.asn")),
+            "{name} {with_ascii}"
+        );
+        if with_ascii {
+            assert_eq!(
+                std::fs::read(&ascii).unwrap(),
+                ncbi_file("db.xml.ps.b2_base.outascii.txt")
+            );
+            assert_eq!(names(&dir), ["a.txt", "p.asn", "s.asn"]);
+        } else {
+            assert_eq!(names(&dir), ["p.asn", "s.asn"], "{name}");
+        }
+    }
+}
+
+// NCBI 2.17.0 (probes a.W, b10.W, g.pfull, g.afull of B-D48b2, line WQA D48, 2026-12-07; review r3
+// rows (a), (b), (g)): the twins of the first two rows of
+// `a_refused_query_value_ends_with_ncbis_exception_where_the_request_throws` whose request NCBI
+// writes whole (`ps9_xml_dl_base.xml`, one score 40000 or a GenBank Seq-id without an accession or
+// a name). NCBI writes the request and round 1's `-out_pssm` and `-out_ascii_pssm`, then searches
+// (status 0; the Seq-id: "Failed to resolve SeqId: gb||" at the report, status 255); LOSAT writes
+// the same files and ends with its refusal there, status 1. A `-out_pssm` on `/dev/full` fails at
+// its `Close` only: NCBI's chain of four posts comes first, then NCBI's search, LOSAT's refusal;
+// an `-out_ascii_pssm` on `/dev/full` posts nothing in either run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_score_or_id_comes_after_round_1s_files_and_their_posts() {
+    let (base, dir, home) = scratch("b2_twins");
+    let inputs = base.join("in");
+    let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
+    let s40 = pssm_variant(
+        &inputs,
+        "s40.xml",
+        "ps9_xml_dl_base.xml",
+        &[b2::SCORE_40000],
+    );
+    let gb = pssm_variant(
+        &inputs,
+        "gb.xml",
+        "ps9_xml_dl_base.xml",
+        &[b2::GENBANK_EMPTY],
+    );
+    let score = "Error: a PSSM score of 40000, outside BLAST_SCORE_MIN..BLAST_SCORE_MAX (-32768..32767, one letter's score range in NCBI BLAST+), is not supported by LOSAT's PSIBLAST\n";
+    let id = "Error: a PSSM query whose Seq-id has neither an accession nor a name (NCBI's run then depends on the database and the report: a database error, 'Failed to resolve SeqId' or the query 'Unknown') is not supported by LOSAT's PSIBLAST\n";
+    let posts = ncbi_file("db.xml.ps.b2_s40.pfull.err");
+    let chain = &posts[..posts.windows(9).position(|w| w == b"Warning: ").unwrap()];
+    let close_posts = [
+        temp_support::expected_losat_bytes(chain.to_vec()),
+        score.as_bytes().to_vec(),
+    ]
+    .concat();
+    type Row<'a> = (&'a Path, &'a str, &'a str, Vec<u8>, &'a str, &'a [&'a str]);
+    let rows: [Row<'_>; 4] = [
+        (
+            &s40,
+            path(&asn),
+            path(&ascii),
+            score.into(),
+            "b2_s40",
+            &["a.txt", "p.asn", "s.asn"],
+        ),
+        (
+            &gb,
+            path(&asn),
+            path(&ascii),
+            id.into(),
+            "b2_gb_twin",
+            &["a.txt", "p.asn", "s.asn"],
+        ),
+        (
+            &s40,
+            "/dev/full",
+            path(&ascii),
+            close_posts,
+            "b2_s40",
+            &["a.txt", "s.asn"],
+        ),
+        (
+            &s40,
+            path(&asn),
+            "/dev/full",
+            score.into(),
+            "b2_s40",
+            &["p.asn", "s.asn"],
+        ),
+    ];
+    for (input, out_pssm, out_ascii, err, request, files) in rows {
+        for stale in [&file, &asn, &ascii] {
+            std::fs::remove_file(stale).ok();
+        }
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja", "-in_pssm", path(input)])
+            .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+            .args(["-out_pssm", out_pssm, "-out_ascii_pssm", out_ascii])
+            .output()
+            .expect("run LOSAT CLI");
+        let row = format!("{} {out_pssm} {out_ascii}", path(input));
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{row}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{row}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&err),
+            "{row}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            ncbi_file(&format!("db.xml.ps.{request}.strat.asn")),
+            "{row}"
+        );
+        if out_pssm != "/dev/full" {
+            assert_eq!(
+                std::fs::read(&asn).unwrap(),
+                ncbi_file(&format!("db.xml.ps.{request}.outpssm.asn")),
+                "{row}"
+            );
+        }
+        if out_ascii != "/dev/full" {
+            let ascii_file = if request == "b2_s40" {
+                "db.xml.ps.b2_s40.outascii.txt"
+            } else {
+                "db.xml.ps.b2_base.outascii.txt"
+            };
+            assert_eq!(
+                std::fs::read(&ascii).unwrap(),
+                ncbi_file(ascii_file),
+                "{row}"
+            );
+        }
+        assert_eq!(names(&dir), files, "{row}");
+    }
+}

@@ -252,3 +252,105 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
         ncbi_file("db.xml.tbn.dl_id7_unscaled.strat.asn")
     );
 }
+
+/// The XML PSSM `tests/fixtures/pssm/<base>` with each `(from, to)` of `edits` made (each `from`
+/// once in it), written into `dir` as `name`: the inputs of the probes of B-D48b2 (line WQA D48,
+/// 2026-12-07; `fix-d48/probe-d48b2/mkin.sh` makes the same bytes; `psiblast_pssm_files.rs` has
+/// the same helper).
+#[cfg(target_os = "linux")]
+fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> std::path::PathBuf {
+    let mut text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/pssm")
+            .join(base),
+    )
+    .unwrap();
+    for (from, to) in edits {
+        assert_eq!(text.matches(from).count(), 1, "{base}: {from}");
+        text = text.replace(from, to);
+    }
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join(name);
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+/// A query Seq-inst of repr `virtual`, a nucleotide query (mol `dna`) and its Seq-data in iupacna:
+/// edits of the B-D48b2 probes (those of `psiblast_pssm_files.rs`'s `mod b2`).
+#[cfg(target_os = "linux")]
+mod b2 {
+    pub const VIRTUAL: (&str, &str) = (
+        "<Seq-inst_repr value=\"raw\"/>",
+        "<Seq-inst_repr value=\"virtual\"/>",
+    );
+    pub const DNA: (&str, &str) = (
+        "<Seq-inst_mol value=\"aa\"/>",
+        "<Seq-inst_mol value=\"dna\"/>",
+    );
+    pub const IUPACNA: (&str, &str) = (
+        "<Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>",
+        "<Seq-data_iupacna>\n                        <IUPACna>A</IUPACna>\n                      </Seq-data_iupacna>",
+    );
+}
+
+// NCBI 2.17.0 (probes c.T, m1.tbn.na of B-D48b2, line WQA D48, 2026-12-07; review r3 rows (c),
+// (f)): tblastn's `-export_search_strategy` of an XML PSSM with scores. A query Seq-inst of repr
+// `virtual` in the PSSM whose request NCBI's stream throws in (`ps9_xml_dl_ovf.xml`): the request
+// throws first, and the run ends as row `db.xml.tbn.dl_ovf.strat` does (NCBI's exception, status
+// 255, after the prolog and the request's bytes before the throw). A nucleotide query (mol `dna`,
+// Seq-data iupacna) of `ps9_xml_dl_base.xml`: NCBI writes the whole request, then its query set-up
+// stops the run with the engine error "Nucleotide Bioseq specified in program which expects
+// protein query", status 3 (blast_setup_cxx.cpp:485-652).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops() {
+    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_b2");
+    let file = dir.join("s.asn");
+    let inputs = dir.join("in");
+    let rows: [(&str, &str, &[(&str, &str)], i32, &str, &str); 2] = [
+        (
+            "virtual.xml",
+            "ps9_xml_dl_ovf.xml",
+            &[b2::VIRTUAL],
+            255,
+            "db.xml.tbn.dl_ovf.strat.err",
+            "db.xml.ps.dl_ovf.strat.asn",
+        ),
+        (
+            "na.xml",
+            "ps9_xml_dl_base.xml",
+            &[b2::DNA, b2::IUPACNA],
+            3,
+            "db.xml.ps.b2_m1.err",
+            "db.xml.tbn.b2_m1_na.strat.asn",
+        ),
+    ];
+    for (name, pssm, edits, status, err, request) in rows {
+        let input = pssm_variant(&inputs, name, pssm, edits);
+        std::fs::remove_file(&file).ok();
+        let output = losat_tblastn()
+            .args(["-db", "tests/db_search/tslice"])
+            .args(["-in_pssm", input.to_str().unwrap()])
+            .args(["-num_threads", "1", "-export_search_strategy"])
+            .arg(&file)
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out")),
+            "{name}"
+        );
+        assert_eq!(
+            output.stderr,
+            temp_support::expected_losat_bytes(ncbi_file(err)),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), ncbi_file(request), "{name}");
+    }
+}

@@ -311,10 +311,11 @@ impl TblastnArgs {
         use crate::blastinput::seq_range;
         let mut args = self;
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
-        // run.
+        // run. A query that the scope finds a `-subject` record by is resolved once the queries
+        // are read (`resolve_subject_finds`, line RG-XT item X7-6), not refused at its read.
         args.id_scope = args
             .parse_deflines
-            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
+            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(true)));
         // NCBI's score block looks for the file of an ungapped search's `-matrix` that its tables
         // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`); the search
         // refuses it there (`args::check_search_limits`).
@@ -1717,6 +1718,214 @@ fn scope_of_batch(
     crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
+/// `-subject` under `-parse_deflines`: the records that NCBI's scope finds as a query with other
+/// contents (`resolve_subject_finds`), which the reports of the batches check
+/// (`SubjectFound::check`; line RG-XT item X7-6).
+struct SubjectFound {
+    finds: crate::blastinput::query_batch::SubjectFinds,
+    /// The records whose ids `-parse_deflines` read, by subject index (`ShownSubjects::Fasta`'s
+    /// `parsed`).
+    parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
+}
+
+impl SubjectFound {
+    /// LOSAT's refusal of a found record that the batch of the searched queries `range` (of
+    /// `queries`, the scopes `scopes`) reports in its results `batch_results`
+    /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
+    /// in `query_bioseqs` for the run's reports of `outfmts` (`-query_loc`: `ranged`).
+    fn check<O: AsRef<[u8]>>(
+        &self,
+        range: std::ops::Range<usize>,
+        queries: &[FastaRecord],
+        batch_results: &[super::stage_d_results::KappaResultHitList],
+        (scopes, outfmts, ranged): (
+            Option<&crate::blastinput::query_batch::QueryScopes>,
+            impl IntoIterator<Item = O>,
+            bool,
+        ),
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+    ) -> Result<()> {
+        use crate::report::query_bioseq::{check, Named, QueryRecordRef, ReportedHsps, SeenRun};
+        let Some(scopes) = scopes else {
+            return Ok(());
+        };
+        // The batch's searched queries (`range`), the scope's span.
+        let record = |query: usize| {
+            Some(QueryRecordRef::of(
+                queries.get(query).filter(|_| query < range.end)?,
+            ))
+        };
+        let formats = super::stage_e_report::found_formats(outfmts);
+        let writers = super::stage_e_report::subject_found_writers(&formats);
+        let run = SeenRun {
+            shows: writers.shows_shown() && !ranged,
+            known: range.start..match scopes.span_of(range.start).end {
+                usize::MAX => usize::MAX,
+                _ => range.end,
+            },
+            record: &record,
+            protein: true,
+            writers: Some(&writers),
+            taxdb: false,
+            // No record is loaded.
+            loads_found: false,
+            load_texts: false,
+            // A protein query is never compared with the nucleotide sequence.
+            found: crate::report::query_bioseq::NOT_COMPARED,
+        };
+        let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
+        for (index, hitlist) in batch_results.iter().enumerate() {
+            for list in hitlist.lists() {
+                let Ok(ordinal) = u32::try_from(list.oid) else {
+                    continue;
+                };
+                let Some(named) = self.finds.named(ordinal) else {
+                    continue;
+                };
+                let Some(subject) = self.parsed.get(ordinal as usize).and_then(Option::as_deref)
+                else {
+                    continue;
+                };
+                check(
+                    query_bioseqs,
+                    subject,
+                    Named::Record(named),
+                    (range.start + index, ordinal),
+                    &ReportedHsps {
+                        num_ident: 1,
+                        ranges: &Vec::<std::ops::Range<usize>>::new,
+                        minus: list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0),
+                    },
+                    &batch_queries,
+                    &run,
+                    "TBLASTN",
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
+/// query of the run's searched queries `searched` with other contents
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
+/// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
+/// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
+/// before it searches: a refused find stops the run at the batch of its found query, as the read's
+/// refusal of the record did there, after the reports of the batches before
+/// (`stop_at_refused_batch`), which write the other records' finds (line RG-XT item X7-6).
+#[cold]
+#[inline(never)]
+fn resolve_subject_finds(
+    args: &TblastnArgs,
+    subjects: &[FastaRecord],
+    searched: &[FastaRecord],
+    outputs: &ReportOutputs<'_>,
+    batches: &mut QueryBatches,
+) -> Option<SubjectFound> {
+    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let &first = batches.starts.first()?;
+    let scopes = batches.query_scopes.as_ref()?;
+    let formats =
+        super::stage_e_report::found_formats(outputs.formats.iter().map(|format| format.outfmt));
+    let writers = super::stage_e_report::subject_found_writers(&formats);
+    let parsed = crate::report::db_subject::parsed_records(
+        subjects
+            .iter()
+            .map(|record| (record.believed(), record.title.as_slice())),
+        args.show_gis,
+    );
+    // `SubjectFinds::resolve` asks `record` for the found query of the record it judges (its
+    // searched query, `judged`) as it judges it, and stops at the record it refuses (`last`): a
+    // refused record is left out and the rest resolved again, so that the stop is the earliest
+    // refused find's batch, and the batches before it write the records found in them. The two
+    // cells rely on `resolve` judging the records in order and stopping at the one it refuses.
+    let judged = std::cell::Cell::new(None::<usize>);
+    let record = |query: usize| {
+        judged.set(Some(query));
+        Some(crate::report::query_bioseq::QueryRecordRef::of(
+            searched.get(query)?,
+        ))
+    };
+    let mut refused: Vec<u32> = Vec::new();
+    let mut stop: Option<(usize, anyhow::Error)> = None;
+    let finds = loop {
+        let last = std::cell::Cell::new(None::<u32>);
+        let resolved = crate::blastinput::query_batch::SubjectFinds::resolve(
+            scope,
+            scopes.of_query(first.1),
+            parsed
+                .iter()
+                .enumerate()
+                .filter_map(|(index, subject)| {
+                    Some((u32::try_from(index).ok()?, subject.as_deref()?))
+                })
+                .filter(|(index, _)| !refused.contains(index))
+                .inspect(|&(index, _)| {
+                    last.set(Some(index));
+                    judged.set(None);
+                }),
+            &record,
+            &writers,
+            "TBLASTN",
+        );
+        match resolved {
+            Ok(finds) => break finds,
+            Err(error) => {
+                // A find of several queries or of none numbered stops at the first batch.
+                let query = judged.get().unwrap_or(first.1);
+                if stop.as_ref().is_none_or(|&(at, _)| query < at) {
+                    stop = Some((query, error));
+                }
+                let in_first = stop.as_ref().is_some_and(|&(at, _)| {
+                    batches
+                        .starts
+                        .partition_point(|&(_, searched)| searched <= at)
+                        <= 1
+                });
+                match last.get() {
+                    // No batch is reported before the stop: no find is read.
+                    Some(index) if !in_first => refused.push(index),
+                    _ => break Default::default(),
+                }
+            }
+        }
+    };
+    if let Some((query, error)) = stop {
+        stop_at_refused_batch(batches, query, error);
+    }
+    (!finds.finds().is_empty()).then_some(SubjectFound { finds, parsed })
+}
+
+/// Stops the run `batches` at the batch of its searched query `query` with `error`, LOSAT's
+/// refusal of a `-subject` record that the scope finds as that query (`resolve_subject_finds`):
+/// the state that the read's refusal of the record left, which the run's query reading stopped
+/// at that batch (the batch's reader messages go with it, the batches after it are not read). A
+/// query past the batches that the run searches changes nothing (an earlier stop holds).
+fn stop_at_refused_batch(batches: &mut QueryBatches, query: usize, error: anyhow::Error) {
+    if query >= batches.searched_done || batches.starts.is_empty() {
+        return;
+    }
+    let batch = batches
+        .starts
+        .partition_point(|&(_, searched)| searched <= query)
+        .saturating_sub(1);
+    let start = batches.starts[batch];
+    let warnings = batches
+        .warnings
+        .get_mut(start.1)
+        .map(std::mem::take)
+        .unwrap_or_default();
+    batches.starts.truncate(batch);
+    batches.xml_refusals.retain(|&(at, _)| at < batch);
+    batches.input_done = start.0;
+    batches.searched_done = start.1;
+    batches.stop_batch = None;
+    batches.scope_refusal = false;
+    batches.stop = Some((warnings, error));
+}
+
 /// The check of line RG item X7 in a TBLASTN database search: what every batch's check reads.
 struct FoundCheck<'a, 'f> {
     database: &'a TblastnDatabase,
@@ -2414,6 +2623,13 @@ fn search(
             outputs,
         ),
     );
+    // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
+    // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
+    // the run where the read's refusal did (`resolve_subject_finds`).
+    let subject_found = match database {
+        None => resolve_subject_finds(args, subjects, &searched_queries, outputs, &mut batches),
+        Some(_) => None,
+    };
     // Where the run's XML failure for its matrix name takes a refusal (`ScopeRefusal::xml_takes`),
     // a batch whose set-up passes is searched (`QueryBatches::resolve_refusals`).
     batches.resolve_refusals(args.strategy.is_some(), |start, first| {
@@ -2853,6 +3069,24 @@ fn search(
                     found.check(batch, queries, &batch_results, &mut query_bioseqs)?
                 {
                     found_refusal.get_or_insert((range.clone(), refusal));
+                }
+            } else if let Some(found) = subject_found.as_ref() {
+                // `-subject`: LOSAT's refusal of a record that the scope finds as a query (line
+                // RG-XT item X7-6) stops the run at the batch, as the read's refusal of the record
+                // did: after the reports of the batches before, with the batch's reader messages.
+                if let Err(error) = found.check(
+                    range.clone(),
+                    queries,
+                    &batch_results,
+                    (
+                        batches.query_scopes.as_ref(),
+                        outputs.formats.iter().map(|format| format.outfmt),
+                        resolved.query_range.is_some(),
+                    ),
+                    &mut query_bioseqs,
+                ) {
+                    failed = Some((range, error));
+                    break;
                 }
             }
             results.append(&mut batch_results);
@@ -3432,8 +3666,11 @@ fn search(
             is_html: args.html,
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
-        // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-        let records_parsed = if args.parse_deflines && reported.is_none() {
+        // The records of a subject set whose ids `-parse_deflines` read, by subject index (read
+        // already where the scope finds a record as a query, `resolve_subject_finds`).
+        let records_parsed = if let Some(found) = subject_found {
+            found.parsed
+        } else if args.parse_deflines && reported.is_none() {
             crate::report::db_subject::parsed_records(
                 subjects
                     .iter()
@@ -3475,6 +3712,7 @@ fn search(
                 ShownSubjects::Fasta {
                     path: subject_path.expect("a search of -subject has its path"),
                     parsed: &records_parsed,
+                    seen: query_bioseqs.numbered_from(0),
                 },
             ),
         };

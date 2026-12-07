@@ -85,30 +85,6 @@ fn run_with(
     extra: &[&str],
 ) -> (i32, Vec<u8>, String) {
     let dir = temp_dir(tag);
-    run_in(
-        &dir,
-        program,
-        query_letters,
-        subject_letters,
-        queries,
-        subjects,
-        outfmt,
-        extra,
-    )
-}
-
-/// `run_with` in the directory `dir` (the same files for every call).
-#[allow(clippy::too_many_arguments)]
-fn run_in(
-    dir: &std::path::Path,
-    program: &str,
-    query_letters: &str,
-    subject_letters: &str,
-    queries: &[&str],
-    subjects: &[&str],
-    outfmt: &str,
-    extra: &[&str],
-) -> (i32, Vec<u8>, String) {
     let write = |name: &str, deflines: &[&str], letters: &str| {
         let path = dir.join(format!("{program}.{name}"));
         let text: String = deflines
@@ -195,13 +171,15 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
 }
 
 // BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as
-// NCBI's reports write it (line RG-XT item X7-6); BLASTX and TBLASTN, where NCBI stops with
-// `eBadAlignment` (the query and the record are of two molecule types), refuse it. The written
-// cases of a record found by its own id are the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`;
-// a generated id (`Subject_1`, `Query_1`) and a found query after another query have no row, so
-// their first line here is NCBI BLAST+ 2.17.0's on these records (local oracle, 2026-12-08).
+// NCBI's reports write it (line RG-XT item X7-6): the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`
+// (a record found by its own id, the case `title` below), `db.x76.{blastn,blastp,tblastx}.qeqs.f6`
+// and `db.x76.{blastn,blastp,tblastx}.gen.f6` (the cases `qeqs` and `gen`, on these records) hold
+// NCBI's bytes, and the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
+// `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` those of BLASTP's query-anchored
+// writer, which formats 1 to 4 share. BLASTX and TBLASTN, where NCBI stops with `eBadAlignment`
+// (the query and the record are of two molecule types), refuse it.
 #[test]
-fn a_query_and_a_subject_with_one_id_are_written_or_refused_by_the_program() {
+fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
     let mappers = &PROGRAMS[2..4];
     // Other titles, or other letters: another record.
     refused_by(
@@ -229,58 +207,6 @@ fn a_query_and_a_subject_with_one_id_are_written_or_refused_by_the_program() {
         "6",
         "a query and a subject record have the Seq-id lcl|Subject_1",
     );
-    for (tag, queries, subjects, first) in [
-        (
-            "qeqs",
-            &["q1 a", "same1 b"][..],
-            &["s1 x", "lcl|same1 y"][..],
-            "q1\tsame1\t",
-        ),
-        ("gen", &["Subject_1 a"], &[""], "Subject_1\ta\t"),
-    ] {
-        for (program, query_letters, subject_letters) in [PROGRAMS[0], PROGRAMS[1], PROGRAMS[4]] {
-            let (status, stdout, stderr) = run(
-                tag,
-                program,
-                query_letters,
-                subject_letters,
-                queries,
-                subjects,
-                "6",
-            );
-            assert_eq!((status, stderr.as_str()), (0, ""), "{program} {tag}");
-            assert!(stdout.starts_with(first.as_bytes()), "{program} {tag}");
-        }
-    }
-}
-
-// BLASTP's query-anchored formats write a query with a subject's id as NCBI does (line RG-XT item
-// X7-6): the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
-// `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` hold NCBI's bytes; format 4, which
-// has no row, wrote NCBI BLAST+ 2.17.0's bytes on these records after the prolog's first line
-// (local oracle, 2026-12-08).
-#[test]
-fn blastp_formats_0_to_4_write_a_query_with_a_subject_s_id() {
-    let dir = temp_dir("anchored");
-    let prolog = concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n");
-    for outfmt in ["0", "1", "2", "3", "4"] {
-        let (status, stdout, stderr) = run_in(
-            &dir,
-            "blastp",
-            PROTEIN,
-            PROTEIN,
-            &["same1 a"],
-            &["same1 b"],
-            outfmt,
-            &[],
-        );
-        assert_eq!((status, stderr.as_str()), (0, ""), "outfmt {outfmt}");
-        assert!(stdout.starts_with(prolog.as_bytes()), "outfmt {outfmt}");
-        assert!(
-            stdout.windows(7).any(|window| window == b"Query= "),
-            "outfmt {outfmt}"
-        );
-    }
 }
 
 // NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,

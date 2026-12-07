@@ -1272,7 +1272,7 @@ impl<F: SideFiles> Xml2Document<F> {
 /// document's start, outfmt 15's separator): its own buffer becomes the output, with those bytes
 /// moved in front of it, so no second buffer of the report is made, and `report` keeps the
 /// output's buffer.
-pub(super) fn take_report(out: &mut Vec<u8>, report: &mut Vec<u8>) {
+fn take_report(out: &mut Vec<u8>, report: &mut Vec<u8>) {
     if out.len() > report.len() {
         out.extend_from_slice(report);
         report.clear();

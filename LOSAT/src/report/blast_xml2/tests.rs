@@ -738,6 +738,55 @@ fn a_delayed_document_writes_one_report_late_and_drops_the_last_on_a_failure() {
     assert_eq!(out, b"{\n\"BlastOutput2\": [\n{1}\n,\n{2}\n,\n{3}\n]\n}\n");
 }
 
+/// The held report that the epilog writes goes into the output from its own buffer
+/// (`framing::take_report`): where the output holds fewer bytes than the report (the caller has
+/// written what it held: nothing, or outfmt 15's separator, is there), the report's buffer becomes
+/// the output's, those bytes moved in front of the report, and no second buffer of the report is
+/// made; else the report is copied after the output's bytes. The bytes are the same.
+#[test]
+fn the_epilog_writes_the_held_report_from_its_own_buffer() {
+    let report16: &[u8] = b"\n<BlastOutput2>b</BlastOutput2>\n";
+    let (one, two): (&[u8], &[u8]) = (b"{1}\n", b"{2}\n");
+    for (kind, reports, end) in [
+        (
+            Xml2Kind::Single16,
+            vec![report16],
+            [report16, framing::TAIL16].concat(),
+        ),
+        (
+            Xml2Kind::Single15,
+            vec![one, two],
+            [&b",\n"[..], two, framing::TAIL15].concat(),
+        ),
+    ] {
+        for written in [true, false] {
+            let mut doc = Xml2Document::new(kind, true);
+            let mut out = Vec::new();
+            for report in &reports {
+                put(&mut doc, report, &mut out).unwrap();
+            }
+            // The caller writes the output's bytes (and empties it), or keeps them.
+            if written {
+                out.clear();
+            }
+            let before = out.clone();
+            let held = doc.held_report().expect("a held report").report;
+            // The buffer that a report is made in grows by doubling: room for what follows it.
+            held.reserve(16);
+            let buffer = held.as_ptr();
+            doc.epilog(&mut out).unwrap();
+            assert_eq!(out, [&before[..], &end[..]].concat(), "{kind:?} {written}");
+            if written {
+                assert_eq!(
+                    out.as_ptr(),
+                    buffer,
+                    "{kind:?}: the report's buffer is the output"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_report_that_is_never_written_is_not_made_and_writes_the_one_held_before() {
     // The last query of a `-subject` run that stops (`StructuredXml::unwritten`): its report is
@@ -853,6 +902,8 @@ fn a_writer_hands_the_sizes_of_its_buffers_on_and_writes_the_bytes_of_one() {
         let mut out = second.take_out();
         assert!(out.is_empty() && out.capacity() >= capacity, "{kind:?}");
         second.finish(&mut out).unwrap();
+        // No report is made after the document's end: the report buffer is freed there.
+        assert_eq!(second.buffer_sizes().report, 0, "{kind:?}");
         // The bytes of the one writer of the run.
         let mut whole = Xml2Writer::new(kind, params(target));
         let mut expected = Vec::new();

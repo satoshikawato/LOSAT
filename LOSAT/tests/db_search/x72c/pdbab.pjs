@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pdbab",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pdbab",
+  "number-of-letters": 43,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T22:04:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49548,
+  "bytes-to-cache": 150,
+  "files": [
+    "pdbab.pdb",
+    "pdbab.phr",
+    "pdbab.pin",
+    "pdbab.pog",
+    "pdbab.pos",
+    "pdbab.pot",
+    "pdbab.psq",
+    "pdbab.ptf",
+    "pdbab.pto"
+  ]
+}

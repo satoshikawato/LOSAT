@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "ab_lcl",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "ab_lcl.faa",
+  "number-of-letters": 38,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T18:23:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49538,
+  "bytes-to-cache": 145,
+  "files": [
+    "ab_lcl.pdb",
+    "ab_lcl.phr",
+    "ab_lcl.pin",
+    "ab_lcl.pog",
+    "ab_lcl.pos",
+    "ab_lcl.pot",
+    "ab_lcl.psq",
+    "ab_lcl.ptf",
+    "ab_lcl.pto"
+  ]
+}

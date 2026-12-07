@@ -39,7 +39,7 @@ fn reads(rows: &[(&'static str, IndexRead)], want: IndexRead) -> Vec<&'static st
 // `TILIST`).
 #[test]
 fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
-    use IndexRead::{IfHeld, No, UnlessUnheld, Yes};
+    use IndexRead::{IfGiMisses, IfHeld, No, UnlessUnheld, Yes};
     let search = use_of("blastp", &[]);
     let complete = ["si", "sd", "ni", "nd", "ti", "td"];
     assert_eq!(
@@ -82,14 +82,23 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let gi = use_of("blastdbcmd", &[("entry", Some("gi|1001"))]);
     assert_eq!(reads(&id_reads(gi, false, &complete), Yes), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(gi, true, &["ni"]), Yes), ["nd"]);
-    // A bare number looks GIs up, and the string index where the GI pair is not complete.
+    // A bare number looks GIs up, and the string index where the database finds it as no GI
+    // (DECISIONS 166): decided later, for a `-logfile` that names a file of a string pair, the
+    // missing file of a half pair as well as a file of a complete pair.
     let number = use_of("blastdbcmd", &[("entry", Some("1001"))]);
-    assert_eq!(
-        reads(&id_reads(number, false, &complete), Yes),
-        ["ni", "nd"]
-    );
+    let rows = id_reads(number, false, &complete);
+    assert_eq!(reads(&rows, Yes), ["ni", "nd"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si", "sd"]);
     let rows = id_reads(number, false, &["si", "sd", "nd"]);
-    assert_eq!(reads(&rows, Yes), ["si", "sd", "ni"]);
+    assert_eq!(reads(&rows, Yes), ["ni"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si", "sd"]);
+    let rows = id_reads(number, false, &["sd", "ni", "nd"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si"]);
+    assert_eq!(reads(&rows, No), ["sd", "ti", "td"]);
+    assert_eq!(
+        reads(&id_reads(number, true, &complete), IfGiMisses),
+        Vec::<&str>::new()
+    );
     // A trace id looks the trace-id index up, and the string index where that pair is not
     // complete; a version 5 volume opens neither for it.
     let ti = use_of("blastdbcmd", &[("entry", Some("gnl|ti|7"))]);
@@ -125,18 +134,26 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
 #[test]
 fn the_held_kinds_open_the_indexes_of_their_ids() {
     let only = |string, gi, ti| HeldIdKinds { string, gi, ti };
-    let opened = |kinds: HeldIdKinds| -> Vec<&str> {
+    let opened_with = |kinds: HeldIdKinds, ti_pair: bool| -> Vec<&str> {
         ["si", "sd", "ni", "nd", "ti", "td"]
             .into_iter()
-            .filter(|ext| kinds.open(ext))
+            .filter(|ext| kinds.open(ext, ti_pair))
             .collect()
     };
+    let opened = |kinds| opened_with(kinds, false);
     assert_eq!(opened(only(true, false, false)), ["si", "sd"]);
     assert_eq!(opened(only(false, true, false)), ["ni", "nd"]);
-    // A trace id is looked up in the string index too where the trace-id index is missing.
+    // A trace id is looked up in the string index too where the trace-id index is missing, and
+    // in the trace-id index alone where its pair is complete (review r1a L1).
     assert_eq!(opened(only(false, false, true)), ["si", "sd", "ti", "td"]);
+    assert_eq!(opened_with(only(false, false, true), true), ["ti", "td"]);
+    assert_eq!(
+        opened_with(only(true, false, true), true),
+        ["si", "sd", "ti", "td"]
+    );
     assert_eq!(opened(HeldIdKinds::default()), Vec::<&str>::new());
     assert_eq!(opened(HeldIdKinds::ALL).len(), 6);
+    assert_eq!(opened_with(HeldIdKinds::ALL, true).len(), 6);
 }
 
 // Line WQA D41 step 2 (plan point 3): the use of `-entry_batch FILE` does not read the file: its
@@ -171,7 +188,8 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
         Vec::<&str>::new()
     );
     // A bare number in a batch looks the string index up before the GI index (but with
-    // `-get_dups`).
+    // `-get_dups`, where it looks one line at a time as `-entry` does, the string index only
+    // where the database finds the number as no GI: DECISIONS 166).
     let number = crate::blastdbcmd::entry_kinds(b"1001");
     let read = batch.with_entry_batch(number);
     assert_eq!(
@@ -181,10 +199,9 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     let mut dups = batch;
     dups.note_option("get_dups", None);
     let read = dups.with_entry_batch(number);
-    assert_eq!(
-        reads(&id_reads(read.resolved(), false, &complete), Yes),
-        ["ni", "nd"]
-    );
+    let rows = id_reads(read.resolved(), false, &complete);
+    assert_eq!(reads(&rows, Yes), ["ni", "nd"]);
+    assert_eq!(reads(&rows, IndexRead::IfGiMisses), ["si", "sd"]);
     // The standard input.
     let stdin = use_of("blastdbcmd", &[("entry_batch", Some("-"))]);
     assert!(!stdin.has_unread_entry_batch());
@@ -209,6 +226,13 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     assert!(yields(gi, false, true, &["ni", "nd"]));
     assert!(!yields(gi, false, true, &["nd", "si", "sd"]));
     assert!(yields(gi, false, false, &[]), "index header unread");
+    // Version 5 looks `gi|N` up as the accession `N` of its LMDB file where no GI index finds
+    // it (review r1a L4); a version 4 volume has no such fallback.
+    assert!(
+        yields(gi, true, true, &[]),
+        "version 5: `N` in the LMDB file"
+    );
+    assert!(!yields(gi, false, true, &[]));
     let accession = use_of("blastdbcmd", &[("entry", Some("n3"))]);
     assert!(yields(accession, false, true, &["si", "sd"]));
     assert!(!yields(accession, false, true, &["si"]));

@@ -1240,7 +1240,8 @@ pub(crate) fn database_files(
                 let relative = relative_of(pending.file());
                 match &mut pending {
                     super::PendingRead::Headers { file, .. }
-                    | super::PendingRead::EntryBatch { file } => *file = relative,
+                    | super::PendingRead::EntryBatch { file }
+                    | super::PendingRead::GiMiss { file, .. } => *file = relative,
                 }
                 pending
             })
@@ -1265,9 +1266,11 @@ pub(crate) fn database_files(
 /// `pending` files that the run's `-logfile` (`log`, its name as the argv gives it) may name (the
 /// same last path component, which the run's own check of the name then compares in full) and
 /// that the run reads ([`super::PendingRead::read`]; an `-entry_batch` that LOSAT Web does not
-/// read counts every kind): a run without such a `-logfile` reads no header for them (line WQA
-/// D41). A file of a complete id-index pair (`PendingRead::in_files`) is among the files already
-/// and leaves them where the `-logfile` names it and the run does not read it.
+/// read counts every kind, and a bare number counts as no GI): a run without such a `-logfile`
+/// reads no header for them (line WQA D41). A file of a complete id-index pair
+/// (`PendingRead::in_files`) is among the files already and leaves them only where the
+/// `-logfile` names that file (the same path from the working directory, normalized) and the run
+/// does not read it.
 pub(crate) fn database_lookup_files(
     dbname: &[u8],
     seqtype: SeqType,
@@ -1288,19 +1291,22 @@ pub(crate) fn database_lookup_files(
             None => path,
         }
     };
-    if let Some(log) = log.map(last_component) {
+    if let Some(log) = log {
+        let cwd = fix_delimiters(SearchPath::from_environment(blastdb).cwd_bytes());
+        let full = |path: &[u8]| normalize_path(&combine_path(&cwd, &fix_delimiters(path)));
+        let (log_name, log_full) = (last_component(log), full(log));
         let mut added = Vec::new();
         let mut dropped = std::collections::HashSet::new();
         for read in pending
             .iter()
-            .filter(|read| last_component(read.file()) == log)
+            .filter(|read| last_component(read.file()) == log_name)
         {
-            match (read.in_files(), read.read(|| true)) {
-                (false, true) => added.push(read.file().to_vec()),
-                (true, false) => {
+            if read.in_files() {
+                if full(read.file()) == log_full && !read.read(|| true, |_| true) {
                     dropped.insert(read.file());
                 }
-                _ => {}
+            } else if read.read(|| true, |_| true) {
+                added.push(read.file().to_vec());
             }
         }
         looked_up.retain(|file| !dropped.contains(file.as_slice()));

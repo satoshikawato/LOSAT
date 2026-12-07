@@ -70,8 +70,11 @@ pub(crate) struct RunInputs {
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
     /// The file of `blastdbcmd -entry_batch`, which the check reads only where `-logfile` names a
-    /// file that its ids decide (`seqdb::PendingRead::EntryBatch`).
+    /// file that its ids decide (`seqdb::PendingRead::EntryBatch`, `seqdb::PendingRead::GiMiss`).
     entry_batch: Option<OsString>,
+    /// The ids of `blastdbcmd -entry`, whose bare numbers the check looks up as GIs only where
+    /// `-logfile` names a file of a string index (`seqdb::PendingRead::GiMiss`).
+    entry: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
     /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
@@ -142,6 +145,7 @@ impl RunInputs {
             dbtype: None,
             db_use,
             entry_batch: None,
+            entry: None,
             new_alias: None,
             output_dbs: Vec::new(),
             walk: None,
@@ -342,6 +346,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         }
         if program == "blastdbcmd" {
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
+            inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
     }
     inputs.reading = Some(reading);
@@ -969,7 +974,8 @@ impl DirWalk {
             && walk.dbs.iter().any(|db| {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
                 let seqtypes = seqtype_slice(db.seqtype);
-                database_reads_named(&name, seqtypes, search_path, db_use, candidates, None).0
+                let entry = EntryArgs::default();
+                database_reads_named(&name, seqtypes, search_path, db_use, candidates, entry).0
             })
     }
 }
@@ -1390,10 +1396,13 @@ fn matches_any_input(
                 .map(|db| (db.name.as_os_str(), db.seqtypes, db.db_use)),
         );
     let mut volumes_of: Vec<(&OsStr, Vec<Vec<u8>>)> = Vec::new();
-    let entry_batch = inputs.entry_batch.as_deref();
+    let entry = EntryArgs {
+        entry: inputs.entry.as_deref(),
+        batch: inputs.entry_batch.as_deref(),
+    };
     for (db, seqtypes, db_use) in databases {
         let (named, volumes) =
-            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry_batch);
+            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry);
         if named {
             return true;
         }
@@ -1437,20 +1446,30 @@ fn db_seqtypes(program: &str, dbtype: Option<SeqType>) -> &'static [SeqType] {
     }
 }
 
+/// The ids that a `blastdbcmd` run looks up: its `-entry` (`entry`) and the file of its
+/// `-entry_batch` (`batch`), which the check reads only where `-logfile` names a file that they
+/// decide (`seqdb::PendingRead`).
+#[derive(Clone, Copy, Default)]
+struct EntryArgs<'a> {
+    entry: Option<&'a OsStr>,
+    batch: Option<&'a OsStr>,
+}
+
 /// Whether one of `candidates` (the files of `-logfile`) names a file that reading BLAST database
 /// `db_name` checks or opens (`SeqDb::read_paths`) for each of `seqtypes` that the run tries, in
 /// the order and with the rule of `SeqDb::open_guessing`, and the volumes of the type that opens:
 /// `(named, volumes)`. A database that does not resolve gives the files that its resolution
 /// checked, which `-logfile` would create and the run then read. A file that the run reads only
-/// if its volume's headers or its `-entry_batch` (`entry_batch`) say so (`seqdb::PendingRead`,
-/// line WQA D41) is decided, and those read, only where a candidate names it.
+/// if its volume's headers, its `-entry_batch` or the GIs of its bare numbers (`entry`) say so
+/// (`seqdb::PendingRead`, line WQA D41) is decided, and those read, only where a candidate names
+/// it.
 fn database_reads_named(
     db_name: &OsStr,
     seqtypes: &[SeqType],
     search_path: &SearchPath,
     db_use: DbUse,
     candidates: &[PathBuf],
-    entry_batch: Option<&OsStr>,
+    entry: EntryArgs<'_>,
 ) -> (bool, Vec<Vec<u8>>) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
     let mut files = Vec::new();
@@ -1480,14 +1499,33 @@ fn database_reads_named(
             .iter()
             .filter(|read| matches_bytes_path(candidates, read.file()))
             .any(|read| {
-                read.read(|| {
-                    let kinds = entry_batch.map_or(
-                        crate::blastdbcmd::EntryKinds::ALL,
-                        crate::blastdbcmd::entry_batch_kinds,
-                    );
-                    let exact = db_use.with_entry_batch(kinds);
-                    database_reads_named(db_name, seqtypes, search_path, exact, candidates, None).0
-                })
+                read.read(
+                    || {
+                        let kinds = entry.batch.map_or(
+                            crate::blastdbcmd::EntryKinds::ALL,
+                            crate::blastdbcmd::entry_batch_kinds,
+                        );
+                        let exact = db_use.with_entry_batch(kinds);
+                        database_reads_named(
+                            db_name,
+                            seqtypes,
+                            search_path,
+                            exact,
+                            candidates,
+                            entry,
+                        )
+                        .0
+                    },
+                    |seqtype| {
+                        crate::blastdbcmd::bare_number_misses_gis(
+                            db_bytes.as_ref(),
+                            seqtype,
+                            search_path,
+                            entry.entry,
+                            entry.batch,
+                        )
+                    },
+                )
             });
     (named, volumes)
 }

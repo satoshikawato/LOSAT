@@ -698,20 +698,28 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
         }
     }
     // The headers hold GIs: the GI pair stays whichever of its files `-logfile` names.
-    for log in [&b"db.nni"[..], b"db.nnd", b"o/db.nni"] {
-        assert_eq!(files("n4", Some(log)), all, "n4 {log:?}");
+    for ext in ["nni", "nnd"] {
+        let log = [base, b"/n4/db.", ext.as_bytes()].concat();
+        assert_eq!(files("n4", Some(log.as_slice())), all, "n4 {ext}");
     }
     // No GI in the headers: a `-logfile` naming a file of the GI pair does not count it; the
     // string pair (held) stays.
+    let nni = [base, b"/nogi4/db.nni"].concat();
     assert_eq!(
-        files("nogi4", Some(b"db.nni")),
+        files("nogi4", Some(nni.as_slice())),
         ["db.nnd", "db.nsd", "db.nsi"]
     );
+    let nnd = [base, b"/nogi4/./db.nnd"].concat();
     assert_eq!(
-        files("nogi4", Some(b"x/db.nnd")),
+        files("nogi4", Some(nnd.as_slice())),
         ["db.nni", "db.nsd", "db.nsi"]
     );
     assert_eq!(files("nogi4", Some(b"db.nsi")), all);
+    // Only the file that `-logfile` names leaves: one of the same name elsewhere leaves none
+    // (review r1a L2).
+    for log in [&b"db.nni"[..], b"x/db.nnd", b"nogi4/db.nni"] {
+        assert_eq!(files("nogi4", Some(log)), all, "nogi4 {log:?}");
+    }
 }
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
@@ -1170,14 +1178,14 @@ fn each_tool_reads_what_its_options_ask_for() {
             "v.nni", "v.nnd", "v.nti", "v.ntd", "v.ntf", "v.nto", "v.not",
         ],
     );
+    // A bare number reads the string pair where the database finds it as no GI: a complete pair
+    // counts as read until a `-logfile` names one of its files (DECISIONS 166).
     check(
         "blastdbcmd",
         "-entry 1001",
         "v",
-        &["v.nni", "v.nnd"],
-        &[
-            "v.nsi", "v.nsd", "v.nti", "v.ntd", "v.ntf", "v.nto", "v.not",
-        ],
+        &["v.nni", "v.nnd", "v.nsi", "v.nsd"],
+        &["v.nti", "v.ntd", "v.ntf", "v.nto", "v.not"],
     );
     check(
         "blastdbcmd",

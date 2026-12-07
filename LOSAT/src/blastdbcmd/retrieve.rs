@@ -1627,7 +1627,7 @@ impl Run<'_, '_, '_> {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:213-257
     /// `-entry a,b,...`: whether an entry was not found.
     fn entry(&mut self, entry: &[u8], config: &Config) -> Result<bool, Stop> {
-        let queries: Vec<&[u8]> = entry.split(|&byte| byte == b',').collect();
+        let queries: Vec<&[u8]> = entry_ids(entry).collect();
         let mut err_found = 0;
         for query in &queries {
             match self.get_oids(query)? {

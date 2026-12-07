@@ -1405,6 +1405,59 @@ fn blastdbcmd_entry_batch_refuses_the_indexes_of_its_ids() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Line WQA D41 review r1a H1 (DECISIONS 166): `blastdbcmd` looks a bare number of `-entry` (and
+// of `-entry_batch` with `-get_dups`) up as a GI of the database and, where that finds no OID, in
+// the string indexes of its version 4 volumes (blastdbcmd.cpp:190-196). A `-logfile` that names a
+// file of the string pair, of a complete pair or the missing file of a half pair, is refused
+// exactly where a number misses; the GI index is read in every case. g4 holds the GIs 101-105,
+// 108, 110, 111, 113 and 115-118.
+#[test]
+fn blastdbcmd_bare_numbers_refuse_the_string_index_where_a_gi_misses() {
+    let dir = fresh_dir("d41-gi-miss");
+    let g4 = idlist_fixtures().join("g4");
+    let db = |ext: &str| idlist_fixtures().join(format!("g4.{ext}"));
+    for (entry, misses) in [
+        ("101", false),
+        ("101,113", false),
+        ("99999", true),
+        ("101,99999", true),
+        ("106", true),
+    ] {
+        let words = db_words(&g4, &["-entry", entry]);
+        for ext in ["psi", "psd"] {
+            assert_eq!(
+                refused("blastdbcmd", &words, &db(ext)),
+                misses,
+                "-entry {entry}: {ext}"
+            );
+        }
+        assert!(refused("blastdbcmd", &words, &db("pni")), "-entry {entry}");
+    }
+    let batch = dir.join("ids.txt");
+    let batch_words = db_words(&g4, &["-entry_batch", batch.to_str().unwrap(), "-get_dups"]);
+    for (ids, misses) in [("101\n", false), ("101\n99999\n", true)] {
+        std::fs::write(&batch, ids).unwrap();
+        assert_eq!(
+            refused("blastdbcmd", &batch_words, &db("psi")),
+            misses,
+            "{ids:?}"
+        );
+    }
+    // A half string pair (no `.psi`): the log would complete it where a number misses.
+    for ext in ["pin", "phr", "psq", "pni", "pnd", "psd", "pog"] {
+        std::fs::copy(db(ext), dir.join(format!("h.{ext}"))).unwrap();
+    }
+    for (entry, misses) in [("101", false), ("99999", true)] {
+        let words = db_words(&dir.join("h"), &["-entry", entry]);
+        assert_eq!(
+            refused("blastdbcmd", &words, &dir.join("h.psi")),
+            misses,
+            "half pair, -entry {entry}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 review r2 (M3): a version 5 volume opens the LMDB file that its index file names,
 // which is the database's for a volume of a database that makeblastdb split (`-max_file_sz`):
 // `-db big.00` opens `big.ndb`, not `big.00.ndb`.

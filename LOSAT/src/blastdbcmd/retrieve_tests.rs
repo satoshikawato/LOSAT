@@ -222,10 +222,18 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
         pig: false,
         oid,
         numeric,
+        numeric_label: false,
         ti_string_fallback: ti,
     };
     let rows: [(&[u8], EntryKinds); 7] = [
-        (b"gi|1001", kinds(false, true, false, false, false)),
+        // A version 5 volume looks `gi|1001` up as the accession `1001` too (review r1a L4).
+        (
+            b"gi|1001",
+            EntryKinds {
+                numeric_label: true,
+                ..kinds(false, true, false, false, false)
+            },
+        ),
         (b"1001", kinds(false, true, false, false, true)),
         (b"gnl|ti|7", kinds(false, false, true, false, false)),
         (b"gnl|BL_ORD_ID|3", kinds(false, false, false, true, false)),

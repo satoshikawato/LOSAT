@@ -3749,27 +3749,14 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// The length of the letters that `subject_letters` reads for subject `s_idx`: a subject's
-    /// row read at the width 3 over Dense-seg ranges in units of 1 (a section that mixes widths,
-    /// line RG-F3 item L2Q: a BLASTN section with a protein query row) can read past the
-    /// subject's end, where NCBI's minus-strand read wraps and gives none
-    /// (`row_letters::seq_string_range`); a row that lies in its sequence reads the same letters
-    /// with it or without it.
-    fn subject_size(&self, _q_idx: usize, s_idx: u32) -> Option<u32> {
-        self.subject_read(s_idx, |read| {
-            u32::try_from(match read {
-                SubjectRead::Letters(letters) => letters.len(),
-                SubjectRead::Nucleotide(_, _, ambiguity) => ambiguity.length(),
-            })
-            .ok()
-        })
-    }
-
-    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// The length of the Bioseq that NCBI's scope finds for the subject (`SourceShown::length`:
     /// a database sequence's, a `-subject` Bioseq's or a query Bioseq's, whose vector the
     /// subject's rows read): a row past its end reads what `GetSeqString` reads of it, nothing
-    /// on the minus strand, as outfmt 0's rows do (`RowSequence::size`).
+    /// on the minus strand, as outfmt 0's rows do (`RowSequence::size`). It is the length of the
+    /// letters that `subject_letters` reads (`subject_read`): a subject's row read at the width 3
+    /// over Dense-seg ranges in units of 1 (a section that mixes widths, line RG-F3 item L2Q: a
+    /// BLASTN section with a protein query row) can read past the subject's end, where NCBI's
+    /// minus-strand read wraps and gives none (`row_letters::seq_string_range`).
     fn subject_size(&self, _q_idx: usize, s_idx: u32) -> Option<u32> {
         let at = self.q_runs[s_idx as usize] as usize;
         Some(u32::try_from(self.shown[at].length).unwrap_or(u32::MAX))

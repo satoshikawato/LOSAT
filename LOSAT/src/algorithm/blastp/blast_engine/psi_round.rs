@@ -751,6 +751,7 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
+        run_batches: Some(batches),
         scope_records: Some(scope_records),
         strategy_next: None,
         call_requests: None,
@@ -1289,6 +1290,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
+            run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
                 dropped: scope_records.dropped.filter(|_| !self.followed),
                 ..scope_records
@@ -1313,23 +1315,24 @@ impl DomainCall<'_> {
 /// The scope records of a deltablast round-1 call (`ScopeRecords::dropped`), one answer for its
 /// prefetch's walk (whether the report that the call holds at its end is made after NCBI drops
 /// the batch, `db_subject::CallReads::dropped`) and for its report. With rounds, a batch of
-/// several queries ends with its first query's later rounds where that query's round 1 has
-/// alignments (`first_has_alignments`, its round's outcome; `run_queries`), whose query
-/// `scope_records` names; else with its last query's round 1 (`last_query`). No other round 1 is
-/// the batch's last report: the next round 1 makes the report of the one before in the batch's
-/// scope. `first_has_alignments` is `None` before the first query's outcome is made (that
-/// query's own call, not the last report either way). `alone`: one round or one query, whose
-/// `scope_records` hold the answer.
-fn round_one_scope(
-    scope_records: super::ScopeRecords<'_>,
-    (alone, last_query): (bool, usize),
+/// several queries (`batch_queries`, of the run's `batches`) ends with its first query's later
+/// rounds where that query's round 1 has alignments (`first_has_alignments`, its round's outcome;
+/// `run_queries`), whose query `scope_records` names; those rounds join the report of the round
+/// 1s of the batch's trailing joined run where `QueryBatches::rounds_join`, else the batch's last
+/// report holds those round 1s (`QueryBatches::rounds_dropped_run`). No other round 1 is in the
+/// batch's last report: the next round 1 makes the report of the one before in the batch's scope.
+/// `first_has_alignments` is `None` before the first query's outcome is made (that query's own
+/// call). `alone`: one round or one query, whose `scope_records` hold the answer.
+fn round_one_scope<'r>(
+    scope_records: super::ScopeRecords<'r>,
+    (batches, alone, batch_queries): (&QueryBatches, bool, std::ops::Range<usize>),
     first_has_alignments: Option<bool>,
-) -> super::ScopeRecords<'_> {
+) -> super::ScopeRecords<'r> {
     super::ScopeRecords {
-        dropped: match first_has_alignments {
-            _ if alone => scope_records.dropped,
-            Some(false) => Some(last_query),
-            _ => None,
+        dropped: if alone {
+            scope_records.dropped
+        } else {
+            batches.rounds_dropped_run(batch_queries, first_has_alignments)
         },
         ..scope_records
     }
@@ -1753,7 +1756,7 @@ fn search_delta_batch(
                 searched_queries,
                 round_one_scope(
                     scope_records,
-                    (one_round || alone, batch_queries.end - 1),
+                    (batches, one_round || alone, batch_queries.clone()),
                     first_has_alignments,
                 ),
                 Some(xml2_carries),
@@ -1882,7 +1885,7 @@ fn search_delta_batch(
         let record = std::slice::from_ref(&searched_queries[call.query]);
         let round_scope = round_one_scope(
             scope_records,
-            (one_round || alone, batch_queries.end - 1),
+            (batches, one_round || alone, batch_queries.clone()),
             outcomes
                 .first()
                 .map(|outcome: &RoundOutcome| outcome.has_alignments),
@@ -2051,14 +2054,15 @@ fn run_queries(
             start: input_start,
             end: input_end,
             in_pssm: args.psi_search.as_deref(),
-            // The query of the batch's last report: the batch's last query (psiblast's batches are
-            // of one query); with rounds, the first query's, whose later rounds (below) end a
-            // deltablast batch of several queries where its round 1 has alignments (else
-            // `search_delta_batch` names the last query's round 1).
+            // The queries of the batch's last report: the batch's trailing joined run
+            // (`QueryBatches::dropped_run`; psiblast's batches are of one query); with rounds, the
+            // first query's, whose later rounds (below) end a deltablast batch of several queries
+            // where its round 1 has alignments (`search_delta_batch` names the run of the round
+            // 1s, also where the later rounds join their report, `QueryBatches::rounds_join`).
             dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
-                batch_queries.start
+                crate::blastinput::query_batch::DroppedRun::one(batch_queries.start)
             } else {
-                batch_queries.end - 1
+                batches.dropped_run(batch_queries.clone())
             }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
@@ -2267,9 +2271,13 @@ fn run_queries(
                             .filter(|_| cdd_query.is_none())
                             .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
-                        // batch's last query before deltablast's round 2 in a batch of several.
+                        // batch's last query before deltablast's round 2 in a batch of several,
+                        // whose report round 2 joins where `QueryBatches::rounds_join`.
                         io.follows_query = round > 1
-                            && !(delta.is_some() && round == 2 && batch_queries.len() > 1);
+                            && !(delta.is_some()
+                                && round == 2
+                                && batch_queries.len() > 1
+                                && !batches.rounds_join(batch_queries.clone()));
                         // The library's records of the round (`FormatObserver::round_begin`):
                         // the call's hit list and HSP numbers are the round's.
                         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -2440,8 +2448,18 @@ fn run_queries(
             strategy.note_searched(batch_queries.clone(), searched)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+        // The batch's end, after its last call has handed on its loads: the one check of its
+        // dropped queries' Seq-ids against them (`BlastpDatabase::refuse_dropped_loads`), whose
+        // reports NCBI makes after this, then the scope's reset.
         if let Some(database) = subject_source.database() {
+            database.refuse_dropped_loads(
+                &args.dropped_queries,
+                batches.searched_span(first_query),
+                Vec::new,
+                true,
+            )?;
             database.reset_scope();
         }
     }

@@ -113,3 +113,5 @@ not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
+not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
+not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c

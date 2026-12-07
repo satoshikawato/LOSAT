@@ -342,7 +342,9 @@ fn for_each_batch(
                 if !intervals.is_empty() {
                     results_masks.push(MaskEntry {
                         id: records[offset].local_id.clone(),
-                        best: records[offset].believed().map(|ids| ids.best.clone()),
+                        best: records[offset]
+                            .seq_loc_believed()
+                            .map(|ids| ids.best.clone()),
                         frame: Frame::NotSet,
                         intervals,
                     });

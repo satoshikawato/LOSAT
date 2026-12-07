@@ -421,8 +421,10 @@ struct QueryResidues {
 /// letters of either case and neither `*` nor `-`; `ncbieaa` knows the 26 capital letters, `*`
 /// (25) and `-` (the gap code 0, a residue the search reads); `ncbistdaa` is its own code. The
 /// code of a letter is its capital's place in `NCBISTDAA_TO_AMINOACID` (the tables give every
-/// letter that code). No residues when the data is missing or of another coding (refused before,
-/// `psi_search_and_object`).
+/// letter that code). ncbi8aa's codes are read as NCBIstdaa's (`SeqData::ncbi8aa`): NCBI's query
+/// set-up stops at that coding (`query_error`), but psiblast's ASCII PSSM converts them and reads
+/// them by the Seq-inst's length. No residues when the data is missing or of another coding
+/// (refused before, `psi_search_and_object`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:530-571
 /// The reports read the Bioseq's letters through its `CSeqVector` in Iupac coding (alnvec.cpp:
@@ -445,13 +447,17 @@ fn query_residues(seq_data: Option<&SeqData>) -> QueryResidues {
             residues.invalid.push(position);
         }
     };
+    let push_codes = |residues: &mut QueryResidues, codes: &[u8]| {
+        residues.letters.reserve(codes.len());
+        for (position, &code) in codes.iter().enumerate() {
+            let letter = NCBISTDAA_TO_AMINOACID.get(usize::from(code)).copied();
+            push(residues, position, letter);
+        }
+    };
     match seq_data {
-        Some(SeqData::Ncbistdaa(codes)) => {
-            residues.letters.reserve(codes.len());
-            for (position, &code) in codes.iter().enumerate() {
-                let letter = NCBISTDAA_TO_AMINOACID.get(usize::from(code)).copied();
-                push(&mut residues, position, letter);
-            }
+        Some(SeqData::Ncbistdaa(codes)) => push_codes(&mut residues, codes),
+        Some(data @ SeqData::Other(_)) => {
+            push_codes(&mut residues, data.ncbi8aa().unwrap_or_default());
         }
         Some(SeqData::Iupacaa(text)) => {
             residues.letters.reserve(text.len());
@@ -470,10 +476,7 @@ fn query_residues(seq_data: Option<&SeqData>) -> QueryResidues {
                 push(&mut residues, position, letter);
             }
         }
-        Some(
-            SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_),
-        )
-        | None => {}
+        Some(SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_)) | None => {}
     }
     residues
 }

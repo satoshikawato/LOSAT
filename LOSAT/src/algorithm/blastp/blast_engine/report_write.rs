@@ -112,6 +112,9 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// Whether the first format's held database reports make their lookups where NCBI makes each
+    /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
+    pub(super) held_reads: bool,
     pub(super) engine_counts: &'a EngineCounts,
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
@@ -477,6 +480,7 @@ fn write_xml_of<const PHI: bool>(
         rps_multi_volume,
         xml_matrix_failure,
         xml_only_xml2,
+        held_reads,
         ..
     } = *view;
     // The XML2 and JSON documents of outfmt 15 and 16 (`blast_xml2`) take the path
@@ -543,6 +547,11 @@ fn write_xml_of<const PHI: bool>(
                 if let Some(warnings) = warnings.as_mut() {
                     for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
                         warnings.before_query(query, &mut std::io::sink())?;
+                    }
+                    // The warnings after the last query's report, before the epilog
+                    // (`blast_xml::write_blastp_xml`).
+                    if failing.is_none() {
+                        warnings.after_last_query(query_records.len(), &mut std::io::sink())?;
                     }
                 }
                 if failing.is_some()
@@ -662,7 +671,8 @@ fn write_xml_of<const PHI: bool>(
         crate::algorithm::common::database::TaxdbNotes,
     ) = match (xml2_kind, listed_titles.as_ref(), database) {
         (Some(_), Some(titles), Some(database)) => {
-            titles.read_taxids(database, hit_lists, hit_loads)?
+            // A held report's lookups are made at its arrival (`held_reads`).
+            titles.read_taxids(database, hit_lists, hit_loads, !held_reads)?
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), Default::default()),
     };
@@ -775,6 +785,14 @@ fn write_xml_of<const PHI: bool>(
         searched: xml_searched,
         program: formatter_app.name(),
         program_type: formatter_app.program_type(),
+        // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
+        held_hits: xml2_kind.is_some()
+            && database.is_some()
+            && crate::report::blast_xml2::reports_held(
+                false,
+                args.xml2_program_type()
+                    .is_some_and(crate::report::record::ProgramType::is_iterative),
+            ),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -862,7 +880,13 @@ fn write_xml_of<const PHI: bool>(
             // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
             // document of the calls before it and hands its state on (`Xml2Carries`).
             if let Some(carries) = reports.xml2_carries {
-                document.document_mut().resume(carries.take(format_index));
+                let mut carry = carries.xml2.take(format_index);
+                // The report that the calls before held fails where a `Hit` of it threw at this
+                // call's arrival (`HitLoads::held_failure`).
+                if let Some(exception) = hit_loads.held_failure() {
+                    carry.fail_held(exception.clone());
+                }
+                document.document_mut().resume(carry);
             }
             blast_xml::write_blastp_xml(
                 &xml,
@@ -873,7 +897,9 @@ fn write_xml_of<const PHI: bool>(
                 warnings.as_mut(),
             )?;
             if let Some(carries) = reports.xml2_carries {
-                carries.put(format_index, document.document_mut().take_carry());
+                carries
+                    .xml2
+                    .put(format_index, document.document_mut().take_carry());
             }
         }
     }
@@ -1110,7 +1136,8 @@ pub(super) fn xml2_query_dropped(
 /// The call's queries as `blastp_xml2_run` reads them: whether they are FASTA queries (a psiblast
 /// round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm` and `-in_msa`; a later
 /// round searches a PSSM of either, `PsiRoundIo::fasta_query`), and whether the call's report is
-/// made after NCBI drops its batch, where it is in the batch's last report (`ScopeRecords::dropped`).
+/// made after NCBI drops its batch, where it is in the batch's last report
+/// (`BlastpReports::made_after_drop`).
 pub(super) fn xml2_call_queries(
     args: &ResolvedBlastpArgs,
     reports: &BlastpReports<'_>,
@@ -1119,12 +1146,7 @@ pub(super) fn xml2_call_queries(
     let fasta_queries = reports
         .psi_round
         .map_or(args.psi_search.is_none(), |io| io.fasta_query);
-    let last_of_batch = reports.scope_records.is_none_or(|scope| {
-        scope
-            .dropped
-            .is_some_and(|run| run.contains(ranges.searched_base))
-    });
-    (fasta_queries, last_of_batch)
+    (fasta_queries, reports.made_after_drop(ranges))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562
@@ -1140,7 +1162,10 @@ pub(super) fn write_xml2_round_end(
         crate::report::blast_xml2::Xml2Kind,
         crate::report::blast_xml2::Xml2Run,
     ),
-    carry: crate::report::blast_xml2::Xml2Carry,
+    (carry, arrival): (
+        crate::report::blast_xml2::Xml2Carry,
+        Option<&crate::report::blast_xml2::HeldArrival>,
+    ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<()> {
@@ -1152,6 +1177,8 @@ pub(super) fn write_xml2_round_end(
         side_sink.as_ref(),
     );
     document.document_mut().resume(carry);
+    // NCBI makes the held report at the epilog (`Xml2Document::arrive`).
+    document.document_mut().arrive(arrival);
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     let mut buf = Vec::new();
     let written = crate::report::blast_xml::StructuredXml::finish(&mut document, &mut buf);

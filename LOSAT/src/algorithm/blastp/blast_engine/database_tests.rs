@@ -2598,3 +2598,35 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
         assert!(!shown(&pq_pz, text, false).unwrap(), "{text}");
     }
 }
+
+#[test]
+fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
+    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
+    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
+    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
+    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
+    use crate::report::db_subject::{HeldKey, HeldMade, HitLoads};
+    let database = open("prot_v4");
+    let made = |hits: Vec<HeldKey>| {
+        HitLoads::making(vec![HeldMade {
+            at: 0,
+            hits,
+            thrown: Some(0),
+        }])
+    };
+    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
+    let error = database
+        .check_held_in(&[], &carried_first, Some("DELTABLAST"))
+        .expect_err("a carried Hit that throws first is refused");
+    let words = error.to_string();
+    assert!(
+        words.contains("-show_domain_hits")
+            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
+        "{words}"
+    );
+    assert!(database.check_held_in(&[], &carried_first, None).is_ok());
+    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
+    assert!(database
+        .check_held_in(&[], &own_first, Some("DELTABLAST"))
+        .is_ok());
+}

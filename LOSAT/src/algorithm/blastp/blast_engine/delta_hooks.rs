@@ -362,6 +362,11 @@ impl DeltaRun {
         {
             return None;
         }
+        self.opened_side()
+    }
+
+    /// The domain search's side, where the run's first query opened it (`side`).
+    pub(super) fn opened_side(&self) -> Option<Arc<DomainSide>> {
         self.side
             .lock()
             .expect("deltablast's domain database")
@@ -863,6 +868,7 @@ impl DomainSide {
                 query_input: &query_input,
                 subject_placements: &seq_range::Placements::default(),
                 x_ordinal_base: 0,
+                shared_batch: None,
                 searched_base: 0,
                 split_search_spaces: None,
             },

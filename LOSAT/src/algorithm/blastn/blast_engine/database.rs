@@ -738,7 +738,7 @@ impl BlastnDatabase {
             ordinals,
             &reported,
             parsed,
-            self.program,
+            (self.program, true),
         )
     }
 

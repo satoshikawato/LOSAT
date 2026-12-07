@@ -66,7 +66,7 @@
 //! every row (the Web adapter; `algorithm::blastn::blast_engine::run`,
 //! `algorithm::tblastx::blast_engine::run_impl::rows_up_front`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, OnceLock};
 
@@ -114,7 +114,8 @@ pub(crate) enum HeadingStarts {
     Once,
     /// One for each alignment: the heading's title cannot be made, so each alignment tries it.
     EachAlignment,
-    /// None: the subject's load throws before its heading is started.
+    /// None: the subject's load throws before its heading is started, or its alignments follow
+    /// one of its Seq-align id (`QueryGroup::continues`).
     Never,
 }
 
@@ -130,6 +131,9 @@ pub(crate) struct QueryGroup<'h> {
     /// The rank of each subject's alignment heading (`heading_rank`), made at the first `-html`
     /// heading of the query.
     heading_ranks: std::sync::OnceLock<HashMap<u32, usize>>,
+    /// The subjects whose alignments follow an alignment of their Seq-align id without a heading
+    /// (`continues`), made at the query's first alignment.
+    continued: std::sync::OnceLock<HashSet<u32>>,
 }
 
 impl<'h> QueryGroup<'h> {
@@ -173,7 +177,42 @@ impl<'h> QueryGroup<'h> {
             subject_hit_indices,
             subject_titles,
             heading_ranks: std::sync::OnceLock::new(),
+            continued: std::sync::OnceLock::new(),
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+    /// Whether NCBI's display shows subject `s_idx`'s alignments without a heading: the Seq-align
+    /// id of its first alignment matches the subject id of the last alignment shown before it
+    /// (`previousId`, which NCBI sets only after an alignment is shown: the `catch` of an alignment
+    /// whose load throws or whose subject the scope does not give `continue`s before it). Only such
+    /// subjects lie between two hits of one id in the input order (`PlannedQuery::runs` of
+    /// `blast_formatter`), else a sort puts two hits of one id next to each other.
+    /// `id_of(subject)`: `None` for a subject none of whose alignments NCBI shows (its heading
+    /// `HeadingStarts::Never`), else the Seq-align id of its alignments where LOSAT has it parsed
+    /// (`Some(None)` matches no other). Made once, at the first call.
+    pub(crate) fn continues<'i>(
+        &self,
+        s_idx: u32,
+        id_of: impl Fn(u32) -> Option<Option<&'i crate::seqid::ParsedSeqId>>,
+    ) -> bool {
+        let continued = self.continued.get_or_init(|| {
+            let mut continued = HashSet::new();
+            let mut previous: Option<&crate::seqid::ParsedSeqId> = None;
+            for &subject in &self.subject_order {
+                let Some(id) = id_of(subject) else {
+                    continue;
+                };
+                if previous.zip(id).is_some_and(|(previous, id)| {
+                    crate::report::db_subject::joined_in_reports(previous, id)
+                }) {
+                    continued.insert(subject);
+                }
+                previous = id;
+            }
+            continued
+        });
+        continued.contains(&s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1955-1981, 2307

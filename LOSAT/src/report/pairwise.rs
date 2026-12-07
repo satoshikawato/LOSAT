@@ -1307,7 +1307,6 @@ fn group_heading<'g>(
     thrown: bool,
     s_idx: u32,
 ) -> SubjectHeading<'g> {
-    let title = &group.subject_titles[&s_idx];
     match parsed_subject(parsed, s_idx) {
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
@@ -1315,10 +1314,11 @@ fn group_heading<'g>(
             group.own_hsps(s_idx),
             thrown,
         )),
-        None if database => {
-            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
-        }
-        None => SubjectHeading::Record(title),
+        None if database => SubjectHeading::Database(DatabaseHeading::Title(
+            &group.subject_titles[&s_idx],
+            stored_source(sources, s_idx),
+        )),
+        None => SubjectHeading::Record(&group.subject_titles[&s_idx]),
     }
 }
 
@@ -1327,7 +1327,8 @@ fn group_heading<'g>(
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
-/// (`QueryGroup::heading_rank` with `heading_of`), made only then.
+/// (`QueryGroup::heading_rank` with `heading_of`), made only then. A subject whose alignments
+/// follow one of its Seq-align id has no heading (`QueryGroup::continues`, `write_continued_part`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1337,23 +1338,49 @@ fn write_subject_part<'h, W: Write>(
     part: std::ops::Range<usize>,
     protein: bool,
     html: Option<&super::html_ids::HtmlReport>,
-    records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    records: &'h [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
     heading_of: impl Fn(u32) -> SubjectHeading<'h>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    let posts = std::cell::RefCell::new(Vec::new());
-    let html = html.map(|report| HtmlHeading {
-        report,
-        s_idx,
-        rank: group.heading_rank(s_idx, |subject| heading_of(subject).starts(protein)),
-        posts: &posts,
-    });
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1972-1975
+    // The Seq-align id that NCBI's display compares with the last shown alignment's: none shown
+    // of a subject whose load throws or whose scope gets no Bioseq (`DatabaseHeading::loaded`).
+    let id_of = |subject: u32| match heading_of(subject) {
+        SubjectHeading::Database(DatabaseHeading::Skipped(_)) => None,
+        SubjectHeading::Database(DatabaseHeading::Parsed(parsed, _)) => {
+            Some(Some(parsed.alignment_id()))
+        }
+        SubjectHeading::Database(DatabaseHeading::Title(..)) => Some(None),
+        SubjectHeading::Record(_) => Some(
+            records
+                .get(subject as usize)
+                .and_then(Option::as_deref)
+                .map(crate::report::db_subject::ParsedSubject::alignment_id),
+        ),
+    };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
+    if group.continues(s_idx, &id_of) {
+        let skip_id = || heading_of(s_idx).skip_id(records, oids, s_idx);
+        return write_continued_part(writer, probe, skip_id, hits, indices, part, write_hsp);
+    }
+    let posts = std::cell::RefCell::new(Vec::new());
+    let html = html.map(|report| HtmlHeading {
+        report,
+        s_idx,
+        rank: group.heading_rank(s_idx, |subject| {
+            if group.continues(subject, &id_of) {
+                super::x_pairwise_par::HeadingStarts::Never
+            } else {
+                heading_of(subject).starts(protein)
+            }
+        }),
+        posts: &posts,
+    });
     match heading_of(s_idx) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
             writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
@@ -1364,6 +1391,37 @@ fn write_subject_part<'h, W: Write>(
             write_hsp,
         ),
     }
+}
+
+/// The alignments of the HSPs `part` of a subject that NCBI's display shows without a heading
+/// (`QueryGroup::continues`: `previousId` matches, showalign.cpp:1972-1975): each by `write_hsp`,
+/// or NCBI's line in place of one that it skips before the heading (`skip_id`,
+/// `PairwiseHit::skips_pairwise_hsp`, as `write_subject_with_skips`).
+fn write_continued_part<W: Write>(
+    writer: &mut W,
+    mut probe: Option<&mut FormatProbe<'_>>,
+    skip_id: impl Fn() -> Vec<u8>,
+    hits: &[&PairwiseHit],
+    hsp_indices: &[HspIndex],
+    part: std::ops::Range<usize>,
+    mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
+) -> io::Result<()> {
+    for (hit, &hsp_index) in hits[part.clone()].iter().zip(&hsp_indices[part]) {
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.begin(hsp_index);
+        }
+        if hit.skips_pairwise_hsp() {
+            write_skipped_alignment(writer, &skip_id())?;
+        } else {
+            write_hsp(writer, hit, hsp_index)?;
+        }
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.end(hsp_index);
+        }
+    }
+    Ok(())
 }
 
 /// One subject's alignments in a BLASTP, PSIBLAST, or PHI-BLAST pairwise report

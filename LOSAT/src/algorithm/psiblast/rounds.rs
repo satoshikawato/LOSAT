@@ -307,6 +307,12 @@ pub(crate) struct PsiRoundIo {
     /// that report. Not deltablast's round 2 after round 1 of a batch of several queries, which
     /// ends with the batch's last query's result.
     pub(crate) follows_query: bool,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+    /// deltablast's `-show_domain_hits`: the result reported before this call's is its query's
+    /// domain section (`follows_query` too), whose arrival made the `-db` report held before it
+    /// (the section's `Hit`s are the domain database's): this call's walk makes that report at its
+    /// arrival, after the batch's prefetch as the section's arrival was with one round.
+    pub(crate) follows_section: bool,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

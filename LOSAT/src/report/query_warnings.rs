@@ -26,6 +26,9 @@ pub struct QueryWarnings<'a> {
     /// The texts of the subjects that the reports read one by one (`with_subject_reads`), and
     /// how many of them are written.
     reads: Option<ReadCursor<'a>>,
+    /// The texts of the loads of the held database reports' `Hit`s where NCBI makes each report
+    /// (`with_held_arrivals`), for the first format's writer, as `reads`.
+    held: &'a [crate::report::blast_xml2::HeldArrival],
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
@@ -1364,6 +1367,25 @@ impl<'a> QueryWarnings<'a> {
         self
     }
 
+    /// These warnings with the model's texts of the loads of the held database reports' `Hit`s
+    /// (`blast_xml2::HeldArrival`, by the arrival where NCBI makes each report), which the first
+    /// format's writer posts there (`blast_xml2::Xml2Document::arrive`), as it writes the texts
+    /// of the reads (`with_subject_reads`).
+    pub fn with_held_arrivals(
+        mut self,
+        held: &'a [crate::report::blast_xml2::HeldArrival],
+    ) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// The model's texts of the loads of the held report that NCBI makes at the arrival of the
+    /// call's report `at` (the number of the call's reports: its epilog), if this format posts
+    /// them (`with_held_arrivals`).
+    pub fn held_arrival(&self, at: usize) -> Option<&'a crate::report::blast_xml2::HeldArrival> {
+        self.held.iter().find(|arrival| arrival.at == at)
+    }
+
     /// Whether the reports of query `query` read a subject that writes a text (a writer that
     /// formats into buffers marks its reads only then, `subject_read`).
     pub fn reads_with_texts(&self, query: usize) -> bool {
@@ -1431,6 +1453,7 @@ impl<'a> QueryWarnings<'a> {
             archive,
             sink,
             reads: None,
+            held: &[],
             later: None,
             html_posts: None,
             report: 0,
@@ -1619,6 +1642,9 @@ impl<'a> QueryWarnings<'a> {
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
+        // The texts of the reads that the reports before did not place are the first format's
+        // own (a run of the archive alone reads no subject one by one): written before the hold
+        // of the query's posts (`ArchiveHandle::at_query`).
         let placed = before_report(
             self.reads.as_mut(),
             self.before.get(index),
@@ -1626,21 +1652,33 @@ impl<'a> QueryWarnings<'a> {
             report,
             &mut *self.sink,
         )?;
-        if let Some(posts) = placed {
+        let archive = self.archive;
+        let sink = &mut *self.sink;
+        let write = || -> io::Result<()> {
+            let Some(posts) = placed else {
+                return Ok(());
+            };
             // Flush `report` once before the first non-empty diagnostic byte written to
-            // `self.sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
+            // `sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
             // replaced-byte posts, and strategy write-failure diagnostics flush `report` before
             // writing, while a silent `Post::Request` leaves `report` unflushed (NCBI's
             // `SaveSearchStrategy` does not flush `cout`).
             let mut tied = TiedDiagnostics {
                 report,
-                sink: &mut *self.sink,
+                sink,
                 flushed: false,
             };
-            posts.write(&mut tied, self.archive)?;
+            posts.write(&mut tied, archive)?;
             if tied.flushed {
                 tied.sink.flush()?;
             }
+            Ok(())
+        };
+        // The BLAST archive's handle saves the query's posts where a run of the archive alone
+        // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
+        match archive {
+            Some(archive) => archive.at_query(index, write)?,
+            None => write()?,
         }
         // The query's result warnings of a format after a structured first one (`with_later`).
         if let Some((posts, receiver)) = self.later.as_mut() {
@@ -1763,21 +1801,39 @@ fn before_report(
 /// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
 /// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
 /// of the batch whose search makes it) come after the request's posts and before the rest.
+/// NCBI's posts of the titles that each batch's Seq-aligns read (`titles`, the same way;
+/// `common::database::batch_title_posts`) come after its first read of a UTF8String header and
+/// before its prefetch's posts. A call with the BLAST archive beside other formats posts them
+/// where every format writes the Seq-aligns as they are
+/// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
+/// they are not the first format's own, and are held for the archive like the reader's
+/// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
+/// `TitleReads::Prefetched`, are of a call of one format only.)
+/// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
+/// result warnings, the texts of the first format's reads one by one) are the first format's own
+/// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
+    titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
     // A batch's search start after its request, its first read of a UTF8String header after
-    // both, and its prefetch after all (a stable sort keeps the order of each list).
+    // both, its Seq-aligns' title reads after those, and its prefetch after all (a stable sort
+    // keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
         .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
-        .chain(prefetches)
+        .chain(titles)
+        .chain(prefetches.into_iter().map(|(first, prefetch)| {
+            let mut posts = Posts::new();
+            posts.first_format(&prefetch);
+            (first, posts)
+        }))
         .collect();
     requests.sort_by_key(|&(first, _)| first);
     let mut requests = requests.into_iter().peekable();
@@ -1785,16 +1841,13 @@ pub fn query_posts(
         .into_iter()
         .enumerate()
         .map(|(query, mut lines)| {
-            let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) else {
-                return Posts::of_lines(lines);
-            };
+            // The query's own warnings, after the reader's messages, are the first format's.
             let rest = lines.split_off(reader(query).min(lines.len()));
             let mut posts = Posts::of_lines(lines);
-            posts.append(&request);
             while let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) {
                 posts.append(&request);
             }
-            posts.lines(&rest);
+            posts.first_format_lines(&rest);
             posts
         })
         .collect();

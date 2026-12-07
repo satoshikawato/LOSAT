@@ -1,3 +1,8 @@
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use super::super::tests::x_refusing;
 use super::*;
 
 struct XorShift(u64);
@@ -1609,4 +1614,378 @@ fn a_worker_record_takes_a_kept_block_with_no_advice_and_maps_a_new_one_unlocked
         "a new first block is advised once, with seg_pool unlocked"
     );
     drop((on_kept, on_new));
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). Builds the blocks of `batch_locs`
+// under `k_most` as the search does, on a pool of `parts` threads, with the starts' room from a
+// spare made on this thread and each block's table given back to it (the search gives a searched
+// block's vectors back, `x_bp_lookup_spare`). From block `refused_from` on, the allocator refuses
+// the flat builders' allocations of at least `limit` bytes (`X_TEST_REFUSED_BYTES`; one part when
+// `refused_from > 0`: the pool's one thread is this closure's). Each block's table is checked
+// against `want` (its batches and table); returns the blocks built, the block that ended out of
+// memory, and whether a block handed a carry on. A block never ends `TooLarge`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[allow(clippy::too_many_arguments)]
+fn x_block_chain_refused(
+    what: &str,
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    k_most: usize,
+    parts: usize,
+    refused_from: usize,
+    limit: usize,
+    want: &[(std::ops::Range<usize>, usize, XFlatCompressedLookup)],
+) -> (usize, Option<usize>, bool) {
+    assert!(
+        parts == 1 || refused_from == 0,
+        "{what}: per-block limits need one part"
+    );
+    let header = XHeader::new(word_size).expect("word size");
+    let spare = XFlatSpare(Mutex::new((
+        Vec::with_capacity(header.backbone_size + 1),
+        Vec::new(),
+        Vec::new(),
+    )));
+    let from_start = if refused_from == 0 { limit } else { usize::MAX };
+    x_refusing(from_start, false, parts, || {
+        let (mut next_batch, mut max_batch, mut built) = (0usize, 0usize, 0usize);
+        let (mut carry, mut carried): (Option<XBlockCarry<16>>, bool) = (None, false);
+        while next_batch < batch_locs.len() {
+            if built == refused_from {
+                X_TEST_REFUSED_BYTES.set(limit);
+            }
+            let fill = XRecordFill {
+                parts,
+                spare: Some(&spare),
+                ..XRecordFill::default()
+            };
+            let (outcome, accepted, next_max, next_carry) = x_buckets_block_with::<_, 16, 8>(
+                matrix,
+                word_size,
+                threshold,
+                query,
+                &batch_locs[next_batch..],
+                max_batch,
+                carry.take(),
+                fill,
+                Some(k_most),
+                None,
+            )
+            .expect("word size");
+            let mut table = match outcome {
+                XFlatBuild::Table(table) => table,
+                XFlatBuild::OutOfMemory => return (built, Some(built), carried),
+                XFlatBuild::TooLarge => panic!("{what}: block {built} too large"),
+            };
+            let (range, _, fresh) = &want[built];
+            assert_eq!(
+                next_batch..next_batch + accepted,
+                *range,
+                "{what}: block {built}"
+            );
+            flat_table_eq(&table, fresh, &format!("{what}: block {built}"));
+            *spare.0.lock().unwrap_or_else(PoisonError::into_inner) = (
+                std::mem::take(&mut table.starts),
+                std::mem::take(&mut table.hits),
+                std::mem::take(&mut table.pv),
+            );
+            carried |= next_carry.is_some();
+            (next_batch, max_batch, carry) = (next_batch + accepted, next_max, next_carry);
+            built += 1;
+        }
+        (built, None, carried)
+    })
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). Where the allocator refuses an
+// allocation of the in-build block chain (`x_buckets_block_with`: Pass 1's records and word
+// starts, batch 0 and Case A, Case B that fits and that overflows, the carry into the next block,
+// its finish in one wave at word size 5 and in waves at 6; its hits and PV), the block ends
+// `OutOfMemory`: no panic, never `TooLarge`, and the blocks before it are the blocks and tables of
+// the chain without a refusal. At each limit from 4 bytes to 64 MiB, from block 0 (at 1 and 3
+// parts) and from blocks 1 and 2 (one part: their refusals meet a carry in and the recycled spare),
+// the chain ends out of memory or is the whole chain; at 4 bytes from block 0, out of memory there;
+// with no limit the whole chain, with a carry. Some refusal ends a later block.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_allocation_ends_the_block_chain_out_of_memory() {
+    let cases = [
+        (
+            "word5-b62",
+            5usize,
+            1500i32,
+            &[0usize, 120, 140, 0, 160, 110, 150, 90, 130][..],
+            0x1234_5678_9abc_def0u64,
+        ),
+        (
+            "word6-b62",
+            6usize,
+            1600i32,
+            &[130usize, 0, 150, 140, 120, 160, 110][..],
+            0x3456_789a_bcde_f012u64,
+        ),
+    ];
+    let matrix = ScoringMatrix::Blosum62;
+    let mut later_refused = 0usize;
+    for (name, word_size, threshold, batch_lens, seed) in cases {
+        let (query, locs, batch_ends) = make_query_and_batches(seed, batch_lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let total: usize = batch_words(matrix, word_size, threshold, &query, &batch_locs)
+            .iter()
+            .sum();
+        let k_most = (total / 4).max(1);
+        let want = build_blocks(
+            name,
+            matrix,
+            word_size,
+            threshold,
+            &query,
+            &batch_locs,
+            Some(k_most),
+            1,
+        );
+        assert!(want.len() >= 2, "{name}: blocks {}", want.len());
+        for (parts, refused_from) in [(1, 0), (3, 0), (1, 1), (1, 2)] {
+            for limit in (1..=13).map(|k| 1usize << (2 * k)).chain([usize::MAX]) {
+                let what = format!(
+                    "{name}, {parts} parts, refused from block {refused_from} at {limit} bytes"
+                );
+                let (built, refused_at, carried) = x_block_chain_refused(
+                    &what,
+                    matrix,
+                    word_size,
+                    threshold,
+                    &query,
+                    &batch_locs,
+                    k_most,
+                    parts,
+                    refused_from,
+                    limit,
+                    &want,
+                );
+                match refused_at {
+                    None => assert_eq!(built, want.len(), "{what}"),
+                    Some(at) => {
+                        assert_ne!(limit, usize::MAX, "{what}: out of memory");
+                        assert!(at >= refused_from, "{what}: out of memory at block {at}");
+                        later_refused += usize::from(at > 0);
+                    }
+                }
+                if limit == 4 && refused_from == 0 {
+                    assert_eq!(refused_at, Some(0), "{what}");
+                }
+                if limit == usize::MAX {
+                    assert!(carried, "{what}: no carry");
+                }
+            }
+        }
+    }
+    assert!(later_refused > 0, "no refusal ended a later block");
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). The block builder's (one part)
+// outcome where the allocator refuses its allocations of at least `limit` bytes and builds as
+// with an allocator other than 64-bit glibc's (`X_TEST_UNMAPPED`): out of memory, and one byte
+// above it `want`, so that the refused allocation is of exactly `limit` bytes and every other one
+// of the build is smaller (made infallible, that allocation leaves the table).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_block_refused_at(
+    what: &str,
+    limit: usize,
+    want: &XFlatCompressedLookup,
+    build: &(dyn Fn() -> XFlatBuild + Sync),
+) {
+    for (limit, refused) in [(limit, true), (limit + 1, false)] {
+        let what = format!("{what}, limit {limit}");
+        match (x_refusing(limit, true, 1, build), refused) {
+            (XFlatBuild::OutOfMemory, true) => {}
+            (XFlatBuild::Table(built), false) => flat_table_eq(&built, want, &what),
+            (XFlatBuild::Table(_), true) => panic!("{what}: a table"),
+            (XFlatBuild::OutOfMemory, false) => panic!("{what}: out of memory"),
+            (XFlatBuild::TooLarge, _) => panic!("{what}: too large"),
+        }
+    }
+}
+
+// No NCBI counterpart: the query of the growth tests: one batch of `len` letters, or two of `len`
+// (`two`), and the fresh table of all its letters (`x_buckets_with`, blocks of 64 entries).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_growth_block(
+    word_size: usize,
+    threshold: i32,
+    len: usize,
+    two: bool,
+) -> (Vec<u8>, Vec<Vec<(i32, i32)>>, XFlatCompressedLookup) {
+    let lens = if two { vec![len, len] } else { vec![len] };
+    let (query, locs, batch_ends) = make_query_and_batches(0x5bd1_e995_7f4a_7c15, &lens);
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let want = unwrap_bucket_flat(
+        x_buckets_with::<_, 64, 8>(
+            ScoringMatrix::Blosum62,
+            word_size,
+            threshold,
+            &query,
+            &locs,
+            XRecordFill::default(),
+            None,
+        ),
+        "fresh",
+    );
+    (query, batch_locs, want)
+}
+
+// No NCBI counterpart: one block of all of `batch_locs` (no limit to its words), one part, its
+// vectors from `spare`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_one_block(
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    spare: &XFlatSpare,
+) -> XFlatBuild {
+    let fill = XRecordFill {
+        parts: 1,
+        spare: Some(spare),
+        ..XRecordFill::default()
+    };
+    let (built, accepted, _, carry) = x_buckets_block_with::<_, 64, 8>(
+        ScoringMatrix::Blosum62,
+        word_size,
+        threshold,
+        query,
+        batch_locs,
+        0,
+        None,
+        fill,
+        None,
+        None,
+    )
+    .expect("word size");
+    assert!(carry.is_none(), "one block: a carry");
+    if let XFlatBuild::Table(_) = built {
+        assert_eq!(accepted, batch_locs.len(), "one block of every batch");
+    }
+    built
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). A block in one wave (word size 5)
+// takes its hits' room (`x_room_on`, with a spare `n + n / 4` entries) after Pass 1; where the
+// allocator refuses it, the block ends out of memory. The limit is that room's size: its starts
+// come from a spare, and its PV and records (blocks of 64 entries, offsets' appends of 8 bytes)
+// are smaller (the asserts).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_hits_room_of_a_block_in_one_wave_ends_it_out_of_memory() {
+    let (query, batch_locs, want) = x_growth_block(5, 1500, 300, true);
+    let header = XHeader::new(5).expect("word size 5");
+    let total = want.hits.len();
+    let room = std::mem::size_of::<i32>() * (total + total / 4);
+    let pv = std::mem::size_of::<u32>() * ((header.backbone_size >> PV_ARRAY_BTS) + 1);
+    assert!(pv < room, "PV {pv} bytes, the room {room}");
+    assert!(16 * query.len() < room, "offsets' appends: the room {room}");
+    x_block_refused_at("a block's hits room in one wave", room, &want, &|| {
+        let spare = XFlatSpare(Mutex::new((
+            Vec::with_capacity(header.backbone_size + 1),
+            Vec::new(),
+            Vec::new(),
+        )));
+        x_one_block(5, 1500, &query, &batch_locs, &spare)
+    });
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). A block in waves (word size 6)
+// with no hits to reuse takes wave 0's hits and grows them by each later wave's
+// (`x_finish_block_waves`, exact); where the allocator refuses the last growth, to every hit, the
+// block ends out of memory. Wave 0's hits and the PV are smaller (the asserts).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_growth_of_a_blocks_later_wave_hits_ends_it_out_of_memory() {
+    let (query, batch_locs, want) = x_growth_block(6, 1600, 300, true);
+    let header = XHeader::new(6).expect("word size 6");
+    let wave0 = x_bucket_wave(0, x_wave_letters(&header, X_WAVE_CELLS), &header);
+    assert!(
+        (want.starts[wave0.cells.end] as usize) < want.hits.len(),
+        "hits past wave 0"
+    );
+    let hits = std::mem::size_of_val(want.hits.as_slice());
+    assert!(
+        std::mem::size_of_val(want.pv.as_slice()) < hits,
+        "PV {} bytes, the hits {hits}",
+        std::mem::size_of_val(want.pv.as_slice())
+    );
+    x_block_refused_at("a block's later waves", hits, &want, &|| {
+        let spare = XFlatSpare(Mutex::new((
+            Vec::with_capacity(header.backbone_size + 1),
+            Vec::new(),
+            Vec::new(),
+        )));
+        x_one_block(6, 1600, &query, &batch_locs, &spare)
+    });
+}
+
+// No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). Batch 0 of a block in waves records
+// each offset's word start (`x_record_uncapped_runs`, 16 bytes each, grown as `Vec::push` grows);
+// where the allocator refuses the last growth, the run stops and the block ends out of memory.
+// The starts, hits and PV come from a spare with room for them, and the records (blocks of 64
+// entries; their list, 24 bytes a block; the offsets' appends, 8 bytes each) are smaller (the
+// asserts), so that the limit is the starts' last growth: the next power of two of the offsets
+// with a word.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_growth_of_batch_0s_word_starts_ends_the_block_out_of_memory() {
+    let (query, batch_locs, want) = x_growth_block(6, 1600, 2000, false);
+    let header = XHeader::new(6).expect("word size 6");
+    let scores = ScoringMatrix::Blosum62
+        .score_matrix(header.alphabet)
+        .expect("matrix");
+    let info = CompressedNeighborInfo::new(&scores, header.alphabet);
+    let words = XWords::new(&header, 1600, &scores, &info);
+    let mut word_starts = 0usize;
+    x_for_each_offset(6, &query, &batch_locs[0], |offset, word| {
+        word_starts += usize::from(words.word_start(word, offset).is_some());
+        true
+    });
+    assert!(word_starts > 4, "word starts {word_starts}");
+    let growth = std::mem::size_of::<XWordStart>() * word_starts.next_power_of_two();
+    let total = want.hits.len();
+    assert!(
+        48 * total.div_ceil(64) < growth,
+        "the records' list, the starts' growth {growth}"
+    );
+    x_block_refused_at("batch 0's word starts", growth, &want, &|| {
+        let spare = XFlatSpare(Mutex::new((
+            Vec::with_capacity(header.backbone_size + 1),
+            Vec::with_capacity(total),
+            Vec::with_capacity(want.pv.len()),
+        )));
+        x_one_block(6, 1600, &query, &batch_locs, &spare)
+    });
 }

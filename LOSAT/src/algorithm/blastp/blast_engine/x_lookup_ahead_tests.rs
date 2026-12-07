@@ -1182,6 +1182,10 @@ fn blocks_closed_in_the_build_hold_the_values_each_block_builds_itself() {
 // out-of-memory error after the blocks before it: no block is searched without its values (the
 // queries left as one block whose own build may take the reference builder). Limits 4^1..4^13
 // bytes; without a refusal the blocks tile the queries.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 #[test]
 fn a_refused_block_build_ends_the_block_search_out_of_memory() {
     use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_TEST_REFUSED_BYTES;

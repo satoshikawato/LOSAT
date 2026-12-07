@@ -2965,7 +2965,7 @@ fn segment_pool_gives_records_their_blocks_with_no_advice_and_advises_segments_o
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn x_refusing<R: Send>(
+pub(super) fn x_refusing<R: Send>(
     limit: usize,
     unmapped: bool,
     threads: usize,
@@ -3258,6 +3258,44 @@ fn a_refused_growth_of_a_later_waves_hits_ends_the_build_out_of_memory() {
             XBucketBuild::Declined => panic!("the record fill declines this query"),
         }
     });
+}
+
+// Item X-wasmcell of line RG-X (3a merge): where the allocator refuses the room that the main
+// thread makes for the next block's hits (`x_ensure_hits_room`, the two-phase build ahead), the
+// table keeps no room and nothing panics: the build asks for its room and meets its own refusal
+// (`x_room_on`). One byte above the room's size, the table holds it. Made infallible, the room is
+// there at its refused size.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_room_for_the_next_blocks_hits_is_left_empty() {
+    let (query, segments) = x_growth_query();
+    let mut table = flat_table(x_try_build_flat_in_chunks(
+        5,
+        1100,
+        &query,
+        &segments,
+        X_COUNT_CHUNK,
+        0,
+    ));
+    let next_hits = 1000;
+    let room = std::mem::size_of::<i32>() * (next_hits + next_hits / 4);
+    for (limit, kept) in [(room, false), (room + 1, true)] {
+        table.hits = Vec::new();
+        {
+            let _refusing = XRefusingHere::new(limit, false);
+            x_ensure_hits_room(&mut table, next_hits);
+        }
+        assert_eq!(
+            table.hits.capacity() >= next_hits,
+            kept,
+            "limit {limit}: room {}",
+            table.hits.capacity()
+        );
+        assert!(table.hits.is_empty(), "limit {limit}: room only");
+    }
 }
 
 /// Refuses the flat builders' allocations made on this thread of at least `limit` bytes

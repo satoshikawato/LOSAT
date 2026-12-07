@@ -128,11 +128,11 @@
 //! batch's report. The table is a function of the batch's queries and the options only, so building
 //! it earlier, beside the previous block's search, gives the same table. Scheduling only.
 
+use crate::cli::NativeError;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use crate::cli::NativeError;
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::cell::Cell;
 #[cfg(all(

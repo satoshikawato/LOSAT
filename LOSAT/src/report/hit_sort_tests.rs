@@ -641,3 +641,62 @@ fn sort_reads_unread_ranges_in_ncbis_call_order() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1458
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1622
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+/// The first HSP whose scores do not read (`HspScores::unread_scores`) that a comparator reads by
+/// `GetAlnScores` (`FailedRead::AlnScores`), where NCBI BLAST+ 2.17.0 throws (line WQA item D63:
+/// `-sorthits 1` and `-sorthsps 1` on an archive whose Seq-align has an integer bit_score end
+/// with an invalid archive after the query's `Query=` block): the sorts by score and by percent
+/// identity read every HSP they compare, the hit sort by query coverage the first HSPs of hits
+/// of equal coverage, the HSP sorts by start the HSPs of equal starts; an HSP that no comparison
+/// reaches is not read.
+#[test]
+fn sorts_read_unread_scores_where_ncbi_reads_them() {
+    let unread = |mut hsp: HspScores| {
+        hsp.unread_scores = true;
+        hsp
+    };
+    let a = hsp(50.0, 1e-5, 10, 20, (0, 19), 0);
+    let b = hsp(40.0, 1e-4, 12, 20, (20, 39), 20);
+    let c = hsp(30.0, 1e-3, 15, 30, (40, 69), 40);
+    // One HSP per hit; the second hit's does not read. By query coverage the first two hits
+    // (20 letters each) tie and read their first HSPs' E-values.
+    let hits = vec![vec![a], vec![unread(b)], vec![c]];
+    for hit_sort in [1, 2, 3, 4] {
+        assert_eq!(
+            sorted(by(Some(hit_sort), None), false, &hits).unconverted_read,
+            Some((1, 0, FailedRead::AlnScores))
+        );
+    }
+    let covered = vec![vec![a], vec![unread(c)]];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &covered).unconverted_read,
+        None
+    );
+    // Two HSPs of one hit; the second does not read. The sorts by start read the E-values of
+    // equal starts only.
+    let same_start = hsp(40.0, 1e-4, 12, 20, (0, 19), 0);
+    for hsp_sort in [1, 2, 3, 4] {
+        let reads = matches!(hsp_sort, 1 | 3);
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &[vec![a, unread(b)]]).unconverted_read,
+            reads.then_some((0, 1, FailedRead::AlnScores))
+        );
+        assert_eq!(
+            sorted(
+                by(None, Some(hsp_sort)),
+                false,
+                &[vec![a, unread(same_start)]]
+            )
+            .unconverted_read,
+            Some((0, 1, FailedRead::AlnScores))
+        );
+        // One HSP per hit: the HSP sorts compare nothing.
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &hits).unconverted_read,
+            None
+        );
+    }
+}

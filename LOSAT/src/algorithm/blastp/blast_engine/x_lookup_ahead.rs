@@ -828,6 +828,29 @@ pub(super) struct XCompressedBlockBuilt {
     pub(super) next_state: XCompressedBlockState,
 }
 
+// No NCBI counterpart: the allocator's refusal of a block's build (item X-wasmcell of line RG-X).
+/// A refused build of a compressed-table block (`x_finish_compressed_block`): the error (out of
+/// memory) and the state that the block's own build starts from again (`state`): the window that
+/// Phase 1 made (its query frames, Karlin blocks, locations and batches) and the state's
+/// `next_batch`, `max_batch_words` and pair table, without the records carried into the window
+/// from the block before it, which that build enumerates again from the window's locations (they
+/// hold the carried batch whole, `x_split_window_after_block`). Nothing is kept for it beside a
+/// build that the allocator does not refuse: the build's own vectors become the state.
+struct XRefusedBuild {
+    error: NativeError,
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        expect(
+            dead_code,
+            reason = "read only by run_compressed_block's build ahead (used only with `parallel` threads)"
+        )
+    )]
+    state: XCompressedBlockState,
+}
+
 // No NCBI counterpart: exclusive query-offset end of each batch in `query` (monotonically
 // non-decreasing, matching `contexts[batch.searched.end].frame_base` or `query.len()`).
 fn x_batch_offset_ends(
@@ -952,6 +975,8 @@ struct XCompressedBlockPass1Ready {
     locations: Vec<(i32, i32)>,
     contexts: Vec<QueryContext>,
     next_batch: usize,
+    /// The state's `max_batch_words` that Phase 1 started from (`XRefusedBuild`).
+    max_batch_words: usize,
     prev_pairs: Option<Arc<XPairTable>>,
     pass1: XCompressedBlockPass1,
 }
@@ -1081,6 +1106,7 @@ fn x_prepare_topped_up_window(
                 locations: win.locations,
                 contexts: win.contexts,
                 next_batch: new_nb,
+                max_batch_words,
                 prev_pairs,
                 pass1,
             },
@@ -1176,6 +1202,7 @@ fn x_prepare_compressed_block(
                     locations: win.locations,
                     contexts: win.contexts,
                     next_batch: state.next_batch,
+                    max_batch_words: state.max_batch_words,
                     prev_pairs,
                     pass1,
                 },
@@ -1254,6 +1281,7 @@ fn x_prepare_compressed_block(
                 locations,
                 contexts,
                 next_batch: state.next_batch,
+                max_batch_words: state.max_batch_words,
                 prev_pairs,
                 pass1,
             },
@@ -1280,24 +1308,14 @@ fn x_prepare_compressed_block(
 /// recycled from the preceding block's table after its preliminary scan) and splits any remaining
 /// window into `next_state`. `None`: no values (the queries left are one block that builds its own
 /// table); `Some(Err)`: the allocator refused the build (out of memory, item X-wasmcell of line
-/// RG-X), which ends the run as the refusal of a block's own build does.
+/// RG-X), with the state that the block's own build starts from again (`XRefusedBuild`).
 fn x_finish_compressed_block(
     prepared: XPreparedCompressedBlock,
     args: &ResolvedBlastpArgs,
     searched_queries: &[FastaRecord],
     pool: &SearchPool<'_>,
-) -> Option<Result<XCompressedBlockBuilt, NativeError>> {
-    let (
-        queries_range,
-        batches,
-        query_frames,
-        query,
-        locations,
-        contexts,
-        next_batch,
-        prev_pairs,
-        built,
-    ) = match prepared {
+) -> Option<Result<XCompressedBlockBuilt, XRefusedBuild>> {
+    let (window, next_batch, max_batch_words, prev_pairs, built) = match prepared {
         XPreparedCompressedBlock::Pass1(ready) => {
             let XCompressedBlockPass1Ready {
                 queries_range,
@@ -1307,29 +1325,22 @@ fn x_finish_compressed_block(
                 locations,
                 contexts,
                 next_batch,
+                max_batch_words,
                 prev_pairs,
                 pass1,
             } = *ready;
-            let built = match x_bp_compressed_block_finish(
-                pass1,
-                &query,
-                pool,
-                XLookupFlat::reuse_args(pool),
-            )? {
-                Ok(built) => built,
-                Err(error) => return Some(Err(error)),
-            };
-            (
+            let built =
+                x_bp_compressed_block_finish(pass1, &query, pool, XLookupFlat::reuse_args(pool))?;
+            let window = XCompressedWindow {
                 queries_range,
                 batches,
                 query_frames,
                 query,
                 locations,
                 contexts,
-                next_batch,
-                prev_pairs,
-                built,
-            )
+                carry: None,
+            };
+            (window, next_batch, max_batch_words, prev_pairs, built)
         }
         XPreparedCompressedBlock::Fallback(fb) => {
             let XCompressedBlockFallback {
@@ -1347,7 +1358,7 @@ fn x_finish_compressed_block(
             let scaled_threshold =
                 crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold);
             let batch_ends = x_batch_offset_ends(&batches, &contexts, query.len());
-            let built = match x_bp_build_compressed_block(
+            let built = x_bp_build_compressed_block(
                 args.scoring.matrix,
                 args.word_size,
                 scaled_threshold,
@@ -1358,23 +1369,42 @@ fn x_finish_compressed_block(
                 carry,
                 pool,
                 XLookupFlat::reuse_args(pool),
-            )? {
-                Ok(built) => built,
-                Err(error) => return Some(Err(error)),
-            };
-            (
+            )?;
+            let window = XCompressedWindow {
                 queries_range,
                 batches,
                 query_frames,
                 query,
                 locations,
                 contexts,
-                next_batch,
-                prev_pairs,
-                built,
-            )
+                carry: None,
+            };
+            (window, next_batch, max_batch_words, prev_pairs, built)
         }
     };
+    let built = match built {
+        Ok(built) => built,
+        Err(error) => {
+            return Some(Err(XRefusedBuild {
+                error,
+                state: XCompressedBlockState {
+                    active: Some(window),
+                    next_batch,
+                    max_batch_words,
+                    _pairs: prev_pairs,
+                },
+            }));
+        }
+    };
+    let XCompressedWindow {
+        queries_range,
+        batches,
+        query_frames,
+        query,
+        locations,
+        contexts,
+        ..
+    } = window;
     let table = match built.table {
         XCompressedLookup::Flat(flat) => {
             crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", true);
@@ -1418,7 +1448,8 @@ fn x_finish_compressed_block(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
 /// Builds the next compressed-table block inline from `state` (`XCompressedBlockState`), closing
 /// inside the 4 B record fill with zero pre-count and carrying over any recorded appends past the
-/// cut for the following block (`None` and `Some(Err)` as `x_finish_compressed_block`'s).
+/// cut for the following block (`None` as `x_finish_compressed_block`'s; `Some(Err)`: the allocator
+/// refused the build, which ends the run out of memory).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_build_next_compressed_block(
     args: &ResolvedBlastpArgs,
@@ -1437,6 +1468,7 @@ pub(super) fn x_build_next_compressed_block(
         state,
     )?;
     x_finish_compressed_block(prepared, args, searched_queries, pool)
+        .map(|built| built.map_err(|refused| refused.error))
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the block loop's side of the switch (module header): whether it
@@ -1684,9 +1716,13 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             }
             match x_take_built(built) {
                 Some(Ok(next_built)) => return (result, Some(Ok(next_built))),
-                // The allocator refused the next block's build: the run ends out of memory once
-                // this block is done, where that block's own build would end it.
-                Some(Err(error)) => return (result.and(Err(error.into())), None),
+                // The allocator refused the build ahead of the next block, which ran beside this
+                // block's search and its table: as item SC2d's rule for a refused build ahead, the
+                // next block builds its table itself once this block is done and its table is
+                // given back (the block loop, `x_build_next_compressed_block`), from the state that
+                // the refused build gave back (`XRefusedBuild`); only the refusal of that build
+                // ends the run out of memory.
+                Some(Err(refused)) => return (result, Some(Err(refused.state))),
                 None => {}
             }
             let fallback = pending_state
@@ -1781,8 +1817,8 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             };
             let current = match built {
                 Some(Ok(current)) => current,
-                // The allocator refused the block's build (out of memory): the run ends here, as
-                // where the block's own build is refused.
+                // The allocator refused the block's own build (also the one after a refused build
+                // ahead, `run_compressed_block`): the run ends here out of memory.
                 Some(Err(error)) => return Err(error.into()),
                 None => {
                     // A build that gave no values: the queries left are one block whose own search

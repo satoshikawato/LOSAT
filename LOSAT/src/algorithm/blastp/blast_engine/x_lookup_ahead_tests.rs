@@ -1181,7 +1181,9 @@ fn blocks_closed_in_the_build_hold_the_values_each_block_builds_itself() {
 // search: from the start, or once block 0 is searched) ends the block search with the
 // out-of-memory error after the blocks before it: no block is searched without its values (the
 // queries left as one block whose own build may take the reference builder). Limits 4^1..4^13
-// bytes; without a refusal the blocks tile the queries.
+// bytes; without a refusal the blocks tile the queries. A one-thread search builds each block
+// itself (no build ahead); a refused build ahead:
+// `a_refused_build_ahead_leaves_the_block_to_build_its_own_table`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1251,6 +1253,236 @@ fn a_refused_block_build_ends_the_block_search_out_of_memory() {
         refusals.iter().all(|&count| count > 0),
         "no refusal reached: {refusals:?}"
     );
+}
+
+/// A copy of `table` (`XFlatCompressedLookup` has no `Clone`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_flat_copy(table: &XFlatCompressedLookup) -> XFlatCompressedLookup {
+    XFlatCompressedLookup {
+        word_length: table.word_length,
+        compressed_alphabet_size: table.compressed_alphabet_size,
+        reciprocal_alphabet_size: table.reciprocal_alphabet_size,
+        longest_chain: table.longest_chain,
+        pv: table.pv.clone(),
+        pv_array_bts: table.pv_array_bts,
+        scaled_compress_table_u8: table.scaled_compress_table_u8,
+        starts: table.starts.clone(),
+        hits: table.hits.clone(),
+    }
+}
+
+// Item X-wasmcell of line RG-X (review REV3AM finding 1): the allocator's refusal of a build ahead
+// does not end the block search; as item SC2d's rule for a refused build ahead, the block builds
+// its table itself once the block before it is done, and only the refusal of that build ends the
+// search out of memory. On a pool of three threads, each block's search runs the build
+// ahead of the next block on its own thread while the pool's two other threads are held (Phase 1
+// where this thread takes it, `rayon::yield_local`, then Phase 2 likewise), with the refusal
+// (`X_TEST_REFUSED_BYTES`, 4^1..4^13 bytes) set on this thread for Phase 1 alone or for both
+// phases: the search ends with the blocks and the values (tables and contexts) of the search
+// without a refusal, in which every block after the first is built ahead, and some limit refuses
+// a build ahead (its block is then not counted as built ahead). With the refusal left on this
+// thread after the build ahead of block 1 (so the block's own build meets it too), the search ends
+// so or with the out-of-memory error after block 0, and some limit ends it. blastp-fast at a
+// threshold of 14 (the queries of
+// `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`), with no letter bound and
+// with blocks of 7,000 letters: the builds ahead start from a window that carries records of the
+// block before it, from a window that is topped up and from a new window, which the blocks' own
+// builds one after the other show.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_TEST_REFUSED_BYTES;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Armed {
+        Nothing,
+        Pass1,
+        BothPhases,
+        AndOwnBuild,
+    }
+    type XValues = (
+        std::ops::Range<usize>,
+        XFlatCompressedLookup,
+        Vec<QueryContext>,
+    );
+    let (threads, batch_size) = (3, 3000);
+    let records = protein_records_with_split(0xd1b5_4a32_d192_ed03, 150);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    let mut args = test_args_of("blastp-fast", None);
+    args.threshold = 14.0;
+    let out_of_memory = crate::cli::NativeError::out_of_memory().to_string();
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let pool = pool.x_with_ext(&subjects);
+        // Where the builds after the first start: a window carrying records, a window topped up,
+        // a new window.
+        let mut starts_seen = [false; 3];
+        for block_letters in [usize::MAX, 7_000] {
+            let mut own_blocks = Vec::new();
+            let mut state = XCompressedBlockState::default();
+            loop {
+                let built = x_build_next_compressed_block(
+                    &args,
+                    &records,
+                    &all_batches,
+                    block_letters,
+                    &pool,
+                    state,
+                )
+                .expect("the block's values")
+                .expect("no refusal");
+                own_blocks.push(built.block_range);
+                state = built.next_state;
+                if !state.has_more(&all_batches) {
+                    break;
+                }
+                match &state.active {
+                    Some(window) => {
+                        let letters: usize = records[window.queries_range.clone()]
+                            .iter()
+                            .map(|record| record.seq().len())
+                            .sum();
+                        starts_seen[0] |= window.carry.is_some();
+                        starts_seen[1] |=
+                            letters < block_letters && state.next_batch < all_batches.len();
+                    }
+                    None => starts_seen[2] = true,
+                }
+            }
+            // The block search with the refusal `armed` at `limit` bytes: its outcome, whether
+            // each block searched was built ahead, and (with no values to match, `want` empty)
+            // each block's values.
+            let search = |limit: usize, armed: Armed, want: &[XValues]| {
+                let what = format!("{block_letters} letters, {armed:?} at {limit} bytes");
+                let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
+                assert!(
+                    ahead.acts,
+                    "{what}: no build ahead (LOSAT_X_BPLKPAHEAD, LOSAT_X_BPFFILL, LOSAT_X_BPCLUT \
+                     or LOSAT_X_BPLKPFLAT is set to 0)"
+                );
+                let mut built_ahead: Vec<bool> = Vec::new();
+                let mut values: Vec<XValues> = Vec::new();
+                let result = ahead.run_compressed_blocks(
+                    None,
+                    &records,
+                    &all_batches,
+                    block_letters,
+                    |index, block, is_last, mut x_block| {
+                        let what = format!("{what}, block {index} ({block:?})");
+                        let built = x_block
+                            .take_prebuilt(&records[block.clone()])
+                            .unwrap_or_else(|| panic!("{what}: without its values"));
+                        let BlastpRuntimeLookup::CompressedFlat(table) = &built.table else {
+                            panic!("{what}: not a flat table");
+                        };
+                        if want.is_empty() {
+                            values.push((
+                                block.clone(),
+                                x_flat_copy(table),
+                                built.contexts.clone(),
+                            ));
+                        } else {
+                            let (range, want_table, want_contexts) =
+                                want.get(index).unwrap_or_else(|| {
+                                    panic!("{what}: more blocks than {}", want.len())
+                                });
+                            assert_eq!(&block, range, "{what}");
+                            if !x_same_flat_tables(table, want_table) {
+                                x_assert_same_flat_tables_as("refused:", table, want_table);
+                                panic!("{what}: the tables differ");
+                            }
+                            if !x_same_contexts(&built.contexts, want_contexts) {
+                                x_assert_same_contexts_as(
+                                    "refused:",
+                                    &built.contexts,
+                                    want_contexts,
+                                );
+                                panic!("{what}: the contexts differ");
+                            }
+                        }
+                        built_ahead.push(x_block.counted_prebuilt);
+                        if is_last {
+                            let _ = x_block.after_prelim(built.table);
+                            return Ok(());
+                        }
+                        let release = x_hold_other_threads(threads);
+                        let _release = XEndedOnDrop(&release);
+                        if armed != Armed::Nothing {
+                            X_TEST_REFUSED_BYTES.set(limit);
+                        }
+                        x_block.lookup_ready(&built.table);
+                        let ran = rayon::yield_local();
+                        assert!(
+                            matches!(ran, Some(rayon::Yield::Executed)),
+                            "{what}: Phase 1 did not run here ({ran:?})"
+                        );
+                        if armed == Armed::Pass1 {
+                            X_TEST_REFUSED_BYTES.set(usize::MAX);
+                        }
+                        let _ = x_block.after_prelim(built.table);
+                        let ran = rayon::yield_local();
+                        assert!(
+                            matches!(ran, Some(rayon::Yield::Executed)),
+                            "{what}: Phase 2 did not run here ({ran:?})"
+                        );
+                        if armed != Armed::AndOwnBuild {
+                            X_TEST_REFUSED_BYTES.set(usize::MAX);
+                        }
+                        Ok(())
+                    },
+                );
+                X_TEST_REFUSED_BYTES.set(usize::MAX);
+                (result, built_ahead, values)
+            };
+            let (result, built_ahead, want) = search(usize::MAX, Armed::Nothing, &[]);
+            result.expect("the block search without a refusal");
+            let blocks: Vec<std::ops::Range<usize>> =
+                want.iter().map(|(block, ..)| block.clone()).collect();
+            assert_eq!(blocks, own_blocks, "{block_letters} letters");
+            assert!(
+                blocks.len() >= 2 && !built_ahead[0] && built_ahead[1..].iter().all(|&a| a),
+                "{block_letters} letters: built ahead {built_ahead:?}"
+            );
+            for armed in [Armed::Pass1, Armed::BothPhases, Armed::AndOwnBuild] {
+                let mut reached = 0usize;
+                for limit in (1..=13).map(|k| 4usize.pow(k)) {
+                    let what = format!("{block_letters} letters, {armed:?} at {limit} bytes");
+                    let (result, built_ahead, _) = search(limit, armed, &want);
+                    match result {
+                        Ok(()) => {
+                            assert_eq!(built_ahead.len(), want.len(), "{what}");
+                            if armed != Armed::AndOwnBuild
+                                && built_ahead[1..].iter().any(|&ahead| !ahead)
+                            {
+                                reached += 1;
+                            }
+                        }
+                        Err(error) => {
+                            assert_eq!(armed, Armed::AndOwnBuild, "{what}: {error}");
+                            assert_eq!(error.to_string(), out_of_memory, "{what}");
+                            assert!(!built_ahead.is_empty(), "{what}: {built_ahead:?}");
+                            reached += 1;
+                        }
+                    }
+                }
+                assert!(
+                    reached > 0,
+                    "{block_letters} letters, {armed:?}: no refusal reached"
+                );
+            }
+        }
+        assert_eq!(
+            starts_seen, [true; 3],
+            "builds ahead from [a window carrying records, a window topped up, a new window]"
+        );
+        Ok(())
+    })
+    .expect("pool");
 }
 
 /// Holds the pool's threads but this one (`threads` in all) in tasks that wait until the returned

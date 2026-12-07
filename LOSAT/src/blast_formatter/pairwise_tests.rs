@@ -330,7 +330,8 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     assert!(!matching.take());
     // A run `gb||NAME`, `gb|X.1|NAME`, `gb||NAME` and a later run `gb|X.1`: only the run's inner
     // id `Match`es the later one (by accession; its neighbours by name), which the display
-    // compares where the run's last alignment is skipped or `-sorthsps` shows the inner one last.
+    // compares where the run's last alignment is skipped or `-sorthsps` or `-sorthits 1` shows the
+    // inner one last.
     let (name, x1_name) = (
         text(Some(b"NAME"), None, None),
         text(Some(b"NAME"), Some(b"X"), Some(1)),

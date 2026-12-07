@@ -511,13 +511,14 @@ impl<'a> JoinedBioseqs<'a> {
 /// where the query has more than two such ids. So every id of a run is noted, also one between
 /// its first and last: the display compares a run's first and last SHOWN alignments with the runs
 /// around it, which are inner ones where an alignment at the run's edge is skipped or `-sorthsps`
-/// orders the run's HSPs (`gb||NAME`, `gb|X.1|NAME`, `gb||NAME`: only the inner one `Match`es a
-/// later run's `gb|X.1`). Two ids are one run (no run before it to continue) or two runs of one id
-/// each, which the plan found not to `Match` (`same_hit`; `compare` is symmetric): neither needs
-/// the writer's ids. More ids that share a key give the writer ids it may not need (also an id
-/// noted twice in one run, `X`, `X.1`, `X`), never too few. A run of one id adds no work per
-/// Seq-align but the equality test against the one before it, and a query whose subjects never
-/// repeat gives its writer no ids.
+/// or `-sorthits 1` (which also order a subject's alignments by score) orders the run's HSPs
+/// (`gb||NAME`, `gb|X.1|NAME`, `gb||NAME`: only the inner one `Match`es a later run's `gb|X.1`).
+/// Two ids are one run (no run before it to continue) or two runs of one id each, which the plan
+/// found not to `Match` (`same_hit`; `compare` is symmetric): neither needs the writer's ids. More
+/// ids that share a key give the writer ids it may not need (also an id noted twice in one run,
+/// `X`, `X.1`, `X`), never too few. A run of one id adds no work per Seq-align but the equality
+/// test against the one before it, and a query whose subjects never repeat gives its writer no
+/// ids.
 #[derive(Default)]
 struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,

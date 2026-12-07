@@ -47,15 +47,16 @@ fn be_i32(bytes: &[u8]) -> i32 {
 impl NumericIsam {
     /// Opens both files of a volume's GI ISAM only when both exist as regular files, avoiding a
     /// read-open of a lone `.nni`/`.pni` (such as a newly created `-logfile`) when its `.nnd`/`.pnd`
-    /// is absent, while preserving NCBI's silent catch on any open error.
+    /// is absent, while preserving NCBI's silent catch on any open error. Each file's existence is
+    /// tested once (`isam::index_exists`; `DbFile::open_existing` opens it without a second test).
     fn open_gi_files(base: &Path, seqtype: SeqType) -> Option<(DbFile, DbFile)> {
         let index_path = with_extension(base, seqtype, "ni");
         let data_path = with_extension(base, seqtype, "nd");
         if !super::isam::index_exists(&index_path, &data_path) {
             return None;
         }
-        let index = DbFile::open(&index_path).ok()?;
-        let data = DbFile::open(&data_path).ok()?;
+        let index = DbFile::open_existing(&index_path).ok()?;
+        let data = DbFile::open_existing(&data_path).ok()?;
         Some((index, data))
     }
 

@@ -984,14 +984,7 @@ fn build_database_with_log(
         // take different seconds.
         let randomize = args.randomize.then_some(now.unix_seconds as u32);
         copy_input_databases(
-            &mut db,
-            &names,
-            &user_path,
-            is_protein,
-            search,
-            randomize,
-            err,
-            &mut cerr,
+            &mut db, &names, &user_path, is_protein, search, randomize, err, &mut cerr,
         )
     } else if names.is_empty() {
         let what = if asn_format.is_some() {
@@ -1546,8 +1539,9 @@ fn add_fasta(
 // process's standard output with no buffer of Rust's (`cli::standard_output`). The buffer
 // writes a line where NCBI's does, a write that fails loses what the buffer held, and the
 // stream writes nothing after it (`badbit`; line RG item KC-11b-2).
-/// Runs `losat makeblastdb` with the settings of its application start and returns the exit code.
-pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
+/// Runs `losat makeblastdb` with the settings of its application start and the database search
+/// path of that start (`ApplicationStart::search_path`) and returns the exit code.
+pub fn run(args: &MakedbArgs, settings: &ApplicationSettings, search: &SearchPath) -> i32 {
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     let mut device = crate::cli::standard_output();
@@ -1557,9 +1551,11 @@ pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
     ));
     let mut err = stderr.lock();
     let now = LocalTime::now();
-    let status = run_with(
+    let status = run_with_env(
         args,
+        MakedbEnv::from_env(&|name| std::env::var_os(name)),
         settings,
+        search,
         now.as_ref(),
         Platform::host(),
         &mut stdin.lock(),
@@ -1625,7 +1621,7 @@ impl Write for CoutLog<'_> {
     }
 }
 
-/// The registry entry `[BLAST] BLASTDB` of `settings` that `run_with` takes (its bytes): `None`
+/// The registry entry `[BLAST] BLASTDB` of `settings` that the build reads (its bytes): `None`
 /// when the registry has no such entry (`ApplicationSettings::blastdb`).
 pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&[u8]> {
     settings.blastdb.as_deref()
@@ -1658,10 +1654,43 @@ pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&[u8]> 
 // nothing, exit status 1). LOSAT reads `-logfile` as an option of makeblastdb
 // only, not anywhere in the command line as NCBI's application does (for example
 // as the value of `-title`).
-/// One run with the application settings `settings` (the registry entry `[BLAST] BLASTDB`,
-/// `registry_blastdb`) and the given time, platform and streams: the build, then the error message
-/// and the exit code of a failed build. With `-logfile` the log and the messages go where
-/// makeblastdb sends them instead of `out` and `err`.
+/// One run with makeblastdb's own environment `env` ([`MakedbEnv`], explicit so tests can cover
+/// both environment variables without mutating process environment), the application settings
+/// `settings` (the registry entry `[BLAST] BLASTDB`, `registry_blastdb`), the run's database search
+/// path `search` (`Steps::Build`) and the given time, platform and streams: the build, then the
+/// error message and the exit code of a failed build. With `-logfile` the log and the messages go
+/// where makeblastdb sends them instead of `out` and `err`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_with_env(
+    args: &MakedbArgs,
+    env: MakedbEnv,
+    settings: &ApplicationSettings,
+    search: &SearchPath,
+    now: Option<&LocalTime>,
+    platform: Platform,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    run_in(
+        args,
+        Steps::Build {
+            env,
+            now,
+            platform,
+            search,
+        },
+        settings,
+        (stdin, out, err),
+        &OpenFiles::disk(),
+    )
+}
+
+/// [`run_with_env`] with makeblastdb's own environment of this process and the search path of
+/// this process with the registry entry `[BLAST] BLASTDB` of `settings` (`registry_blastdb`): the
+/// tests' entry, where a run of the command line or of the library takes its application start's
+/// (`ApplicationStart::search_path`).
+#[cfg(test)]
 pub(crate) fn run_with(
     args: &MakedbArgs,
     settings: &ApplicationSettings,
@@ -1675,33 +1704,12 @@ pub(crate) fn run_with(
         args,
         MakedbEnv::from_env(&|name| std::env::var_os(name)),
         settings,
+        &SearchPath::from_environment(registry_blastdb(settings)),
         now,
         platform,
         stdin,
         out,
         err,
-    )
-}
-
-/// [`run_with`] with explicit [`MakedbEnv`] flags (so tests can cover both environment variables
-/// without mutating process environment).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_with_env(
-    args: &MakedbArgs,
-    env: MakedbEnv,
-    settings: &ApplicationSettings,
-    now: Option<&LocalTime>,
-    platform: Platform,
-    stdin: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    run_in(
-        args,
-        Steps::Build { env, now, platform },
-        settings,
-        (stdin, out, err),
-        &OpenFiles::disk(),
     )
 }
 
@@ -1713,11 +1721,15 @@ pub(crate) fn run_with_env(
 /// build takes before the log's opening is the check's too (line NP WW4f, review R0's N2).
 pub(crate) enum Steps<'a> {
     /// The build, with makeblastdb's own environment, the local time for the database's date
-    /// (`None` where the platform has no clock) and the platform whose makeblastdb the files follow.
+    /// (`None` where the platform has no clock), the platform whose makeblastdb the files follow
+    /// and the database search path of the run (the current directory, `BLASTDB` and the registry
+    /// entry `[BLAST] BLASTDB`: `ApplicationStart::search_path`, which the check of `-logfile`
+    /// reads too), where the build opens its input databases and the database it made.
     Build {
         env: MakedbEnv,
         now: Option<&'a LocalTime>,
         platform: Platform,
+        search: &'a SearchPath,
     },
     /// LOSAT Web's check, with the diagnostics' target of its start.
     Check { target: &'a DiagTarget },

@@ -1511,7 +1511,7 @@ impl DiagTarget {
 
     /// Writes `text` where the diagnostics go (`place`; `stderr` for `cerr`). A shared reference is
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
-    /// target (`writedb::makeblastdb::run_with`). A failed write to the file of `-logfile` is
+    /// target (`writedb::makeblastdb::run_with_env`). A failed write to the file of `-logfile` is
     /// noted (`write_to_file`); one to `stderr` is dropped.
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
         match self.place() {
@@ -2271,7 +2271,11 @@ impl ApplicationStart {
     /// its environment nor its registry between them.
     pub(crate) fn search_path(&self) -> &crate::seqdb::SearchPath {
         self.search_path.get_or_init(|| {
-            let registry_blastdb = self.settings.as_ref().ok().and_then(|s| s.blastdb.as_deref());
+            let registry_blastdb = self
+                .settings
+                .as_ref()
+                .ok()
+                .and_then(|s| s.blastdb.as_deref());
             crate::seqdb::SearchPath::from_environment(registry_blastdb)
         })
     }

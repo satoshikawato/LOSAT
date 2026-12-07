@@ -1799,6 +1799,50 @@ fn makeblastdb_and_makeprofiledb_output_alias_and_group_alias_are_refused() {
     assert!(refused("makeprofiledb", &mp_words, &dir.join("mp.pal")));
     assert!(!refused("makeprofiledb", &mp_words, &dir.join("mp.nal")));
     assert!(!refused("makeprofiledb", &mp_words, &dir.join("other.log")));
+    // `DeleteBlastDb` of both tools looks for the group alias file of the directory first
+    // (NCBI 2.17.0, strace of makeprofiledb: `index.alx` before `mp.pal`): a log made at
+    // `index.alx` is found as a group alias file.
+    assert!(refused("makeprofiledb", &mp_words, &dir.join("index.alx")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// NCBI 2.17.0 `makeprofiledb -in l.lst -dbtype rps -out 'my db'` (strace): `DeleteBlastDb`
+// resolves the name split at the space, looks for `my.pal` and `my.pin` in the current directory
+// and stops there (rc 0). A volume that a nested alias file names is looked for in the current
+// directory as well (`x.pin` for `inner.pal` with `DBLIST in/x`).
+#[test]
+fn makeprofiledb_output_name_is_resolved_like_a_database_name() {
+    let dir = fresh_dir("output-db-split");
+    let cwd = std::env::current_dir().unwrap();
+    let list = dir.join("l.lst");
+    std::fs::write(&list, b"a.smp\n").unwrap();
+    let words = |out: &std::path::Path| -> Vec<OsString> {
+        vec![
+            "-in".into(),
+            list.clone().into_os_string(),
+            "-out".into(),
+            out.as_os_str().to_os_string(),
+            "-dbtype".into(),
+            "rps".into(),
+        ]
+    };
+    let spaced = words(std::path::Path::new("my db"));
+    for name in ["my.pal", "my.pin", "index.alx"] {
+        assert!(refused("makeprofiledb", &spaced, &cwd.join(name)), "{name}");
+    }
+    for name in ["my db.pal", "my db.pin", "db.pal"] {
+        assert!(
+            !refused("makeprofiledb", &spaced, &cwd.join(name)),
+            "{name}"
+        );
+    }
+    std::fs::write(dir.join("mp.pal"), "TITLE t\nDBLIST inner\n").unwrap();
+    std::fs::write(dir.join("inner.pal"), "TITLE i\nDBLIST in/x\n").unwrap();
+    let nested = words(&dir.join("mp"));
+    for name in ["mp.pal", "inner.pal"] {
+        assert!(refused("makeprofiledb", &nested, &dir.join(name)), "{name}");
+    }
+    assert!(refused("makeprofiledb", &nested, &cwd.join("x.pin")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

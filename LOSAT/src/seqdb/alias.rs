@@ -1602,41 +1602,23 @@ pub(crate) fn find_volume_paths(
     Ok((tree.volumes, alias_files.into_iter().collect()))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
-/// The paths that resolving an output database path `db_base` checks or reads during
-/// `delete_blast_db` (`makeblastdb`, `makeprofiledb`) and, when `opens_after_build` is true
-/// (`makeblastdb`), during its post-build `locate_one_name_metadata` open: the target alias file
-/// (`<db_base>.nal`/`.pal`), any existing nested alias files and `index.alx` encountered while
-/// removing an existing database at `db_base`, and the directory's `index.alx` checked after a
-/// build creates the new volume.
+/// The paths that `DeleteBlastDb` (`makeblastdb`, `makeprofiledb`) checks or reads for the output
+/// database name `db_base`: `CSeqDB::FindVolumePaths` resolves it as any database name is
+/// resolved (`resolve_in_recording`: the name split at spaces and double quotes, the group alias
+/// file `index.alx` of its directory looked for first, then its alias file and index file in the
+/// directories of `search`, the alias files and volumes it names, the volume of the same base
+/// name in the current directory), and ignores the error of a name that does not resolve. The
+/// files are recorded up to that error, as NCBI looks for them.
 pub(crate) fn output_db_read_paths(
     db_base: &[u8],
     seqtype: SeqType,
-    opens_after_build: bool,
+    search: &SearchPath,
 ) -> Vec<Vec<u8>> {
-    let db_base = fix_delimiters(db_base);
     let mut recorded = Vec::new();
-    let mut resolver = Resolver {
-        seqtype,
-        recurse: Vec::new(),
-        local_dir: None,
-        search: None,
-        record: Some(&mut recorded),
-        display_dir: None,
-        written: None,
-    };
-    let alias_path = resolver.alias_path(&db_base);
-    let index_path = resolver.index_path(&db_base);
-    resolver.record_path(&alias_path);
-    if exists(&alias_path) || exists(&index_path) {
-        let mut root = AliasNode::default();
-        let _ = resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true);
-    }
-    if opens_after_build {
-        let aset_path = combine_path(dir_name(&db_base), GROUP_ALIAS_FILE);
-        resolver.record_path(&path_of_bytes(&aset_path));
-    }
+    let _ = resolve_in_recording(db_base, seqtype, search, Some(&mut recorded), None);
     recorded
 }
 

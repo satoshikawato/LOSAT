@@ -74,10 +74,10 @@ pub(crate) struct RunInputs {
     entry_batch: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
-    /// Output database paths (`(db_base, seqtype, opens_after_build)`) whose existing alias files
-    /// or directory group alias file `delete_blast_db` (`makeblastdb`, `makeprofiledb`) and
-    /// `makeblastdb`'s post-build metadata open check.
-    output_dbs: Vec<(Vec<u8>, SeqType, bool)>,
+    /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
+    /// `makeprofiledb`) looks for or reads: the directory's group alias file, the alias file,
+    /// the index file and what an existing alias file names.
+    output_dbs: Vec<(Vec<u8>, SeqType)>,
     /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
     pub(crate) walk: Option<DirWalk>,
     /// The reading of the run's arguments that the check made (`None` where the check read none:
@@ -478,7 +478,7 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
                 && !dbname.contains(&b' ')
                 && !same_as_blastdb_in
             {
-                inputs.output_dbs.push((dbname.into_owned(), seqtype, true));
+                inputs.output_dbs.push((dbname.into_owned(), seqtype));
             }
         }
     }
@@ -853,7 +853,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             if !bytes.is_empty() {
                 inputs
                     .output_dbs
-                    .push((bytes.into_owned(), SeqType::Protein, false));
+                    .push((bytes.into_owned(), SeqType::Protein));
             }
         }
     }
@@ -1364,20 +1364,20 @@ fn matches_any_input(
     {
         return false;
     }
-    for (db_base, seqtype, opens_after_build) in &inputs.output_dbs {
-        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, *opens_after_build)
-            .iter()
-            .any(|file| matches_bytes_path(candidates, file))
-        {
-            return true;
-        }
-    }
     // Made where a file of a database is looked for along it: a walk whose run opens none of the
     // databases it finds (`-list_outfmt %f`) reads no file there.
     let search_path = LazyCell::new(|| {
         let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
         SearchPath::from_environment(registry_blastdb.as_deref())
     });
+    for (db_base, seqtype) in &inputs.output_dbs {
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, &search_path)
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+        {
+            return true;
+        }
+    }
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs
         .databases

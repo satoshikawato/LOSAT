@@ -387,3 +387,65 @@ on the compare rows below (2026-11-26), run as above:
   and `na` taking `Gene-ref.desc`, and `not-set`/`other` printing `Nucleotide` while taking `Prot-ref.name`.
 - `refuse_annot_null.asn` (`refuse_annot_null.doms`) and `refuse_ftable_null.asn` (`refuse_ftable_null.doms`) are
   title-less queries whose `annot` or `ftable` reaches `NULL` before a matching feature (refused).
+
+## Type prefixes and `NULL` pointers in the archive's grammar
+
+NCBI's text ASN.1 reader takes, where the grammar holds a pointer, `NULL` or a value with a `:Type` prefix. The prefix
+may name the declared type or another one. A value of another type is read as that type when NCBI's process has built
+that class by then (a class of a value read before in the run, the type of a member or variant read or skipped, the
+type of the elements of a named list read or skipped, even empty, or the type of an absent OPTIONAL reference member passed,
+before it): its posts (803.7 for a bad byte) are made, and the archive's reading ends there. Another type ends the
+reading without a message. The rows below are `arch/one.asn` edited; NCBI's official 0.5.1 binary and Bioconda's
+0.5.1 gave the same bytes on the compare rows, run as above:
+
+- `first_level_type_prefixes.asn`: `:Type` prefixes with the declared types (`:Seq-entry`, `:Seq-id`, `:Seqdesc`,
+  `:User-field`, ...).
+- `first_level_optional_nulls.asn`: `NULL` for optional members (`descr NULL`, `format-options NULL`, `id NULL`).
+- `first_level_ignored_list_nulls.asn`: `NULL` elements in lists the reader skips (`descr { NULL }`, `data { NULL }`,
+  `program-options { NULL }`, a `NULL` archive element).
+- `first_level_bad_type_stop.asn`: a second archive whose `seq-set` element is `:Bioseq seq { ... }`; NCBI's reading
+  ends there without a message, after the first archive's query.
+- `first_level_type_bad_char.asn`: a `:Seqdesc` title with a 0x01 byte (803.7).
+- `first_level_other_type_seq_id.asn` and `first_level_other_type_seq_descr.asn`: a `descr` element given as
+  `:Seq-id local str` and as `:Seq-descr { title ... }`, each string with a 0x01 byte. NCBI posts 803.7 with the path of
+  the value read as that type and drops the element (no queries processed).
+- `first_level_other_type_absent_member.asn`: a `descr` element given as `:Dbtag` with a 0x01 byte. No `Dbtag` was read
+  before it, but the `Bioseq-set` that holds the query passed its absent `coll` (an OPTIONAL `Dbtag` reference), which
+  builds the class: NCBI posts 803.7.
+- `first_level_other_type_read_before.asn` and `first_level_other_type_not_built.asn`: `:Score` with a 0x01 byte as a
+  `descr` element of a second archive, after a first archive whose alignment holds scores (NCBI posts 803.7 after the
+  first archive's report), and as one of the first archive (no `Score` read yet: the reading ends without a message).
+- `first_level_other_type_present_member.asn` and `first_level_other_type_absent_list.asn`: `:Seq-loc` with a 0x01 byte
+  as a `descr` element of a second archive, after a first archive whose alignment has an empty `bounds` (a list of
+  `Seq-loc`; NCBI posts 803.7), and after one whose alignment has none (an absent list builds nothing: no message).
+- `first_level_other_type_skipped.asn` and `first_level_other_type_skipped_unknown.asn`: in a `pub` descriptor, an author
+  list whose `names` NCBI skips holds `:Dbtag` with a 0x01 byte (the skip posts 803.7 and goes on) and `:Nope` (the
+  reading ends without a message).
+- `first_level_other_type_named_list.asn`: `:Seq-align` with a 0x01 byte as a `descr` element of a second archive,
+  after a first archive whose `alignments` is empty: reading the empty `Seq-align-set` (a named list) builds the
+  class of its elements though no `Seq-align` was read, and NCBI posts 803.7.
+- `first_level_other_type_passed_at_end.asn`: `:Seq-hist` with a 0x01 byte as a `descr` element of a second archive.
+  The first archive's `inst` ends after `seq-data`; its absent `hist` (an OPTIONAL `Seq-hist` reference) is passed at
+  the closing brace, which builds the class: NCBI posts 803.7.
+- `first_level_other_type_annot_variant.asn`, `first_level_other_type_annot_member.asn`,
+  `first_level_other_type_annot_passed_before.asn`, `first_level_other_type_annot_passed_at_end.asn` and
+  `first_level_other_type_annot_named_list.asn`: a first archive whose query (with a title) has an `annot` that holds
+  one protein feature (`data prot { name { "p" } }`, a `whole` location), then, as a `descr` element of a second
+  archive with a 0x01 byte: `:Prot-ref` (the type of the variant `prot` read), `:SeqFeatData` (of the member `data`
+  read), `:Feat-id` (`Seq-feat.id`, an OPTIONAL reference passed before `data`), `:SeqFeatSupport` (`Seq-feat.support`,
+  passed at the feature's end) and, with an empty `desc` in the `Seq-annot`, `:Annotdesc` (the element of the named
+  list `Annot-descr`). NCBI posts 803.7 in each.
+- `first_level_other_type_titleless_variant.asn` and `first_level_other_type_titleless_passed_at_end.asn`: the same
+  `annot` on a query without a title, whose title NCBI takes from the feature (see "Title-less annotated queries"), then
+  `:Prot-ref` and `:SeqFeatSupport` as above: NCBI posts 803.7.
+- `first_level_other_type_variant.asn` and `first_level_other_type_root.asn`: a `descr` element given as
+  `:Blast4-queue-search-request` (the type of the variant `queue-search` of the request body read before it) and as
+  `:Blast4-archive` (the archive's own class), each with a 0x01 byte: NCBI posts 803.7.
+- `first_level_descr_null_after_title_taxid.asn`: a `gi` query whose `descr` holds a title, a `source` whose organism
+  gives a taxon id, then `NULL`. NCBI reads no descriptor after both for a query without a local id.
+- `refuse_entry_null.asn` and `refuse_field_null.asn` (`refused/`): a `NULL` `Seq-entry` in `seq-set` and a `NULL`
+  `User-field` in the defline `data`, which NCBI keeps and later stops on with a NULL pointer stack trace (refused by
+  LOSAT).
+- `refuse_descr_null_before_taxid.asn` and `refuse_descr_null_before_title.asn` (`refused/`): the query of
+  `first_level_descr_null_after_title_taxid.asn` with the `NULL` between the title and the `source`, and between the
+  `source` and the title (the title last). NCBI stops on it with a NULL pointer stack trace (refused by LOSAT).

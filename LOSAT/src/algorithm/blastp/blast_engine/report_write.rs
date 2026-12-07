@@ -120,6 +120,9 @@ pub(super) struct ReportView<'a> {
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
     pub(super) held_reads: bool,
     pub(super) engine_counts: &'a EngineCounts,
+    /// The lists before the formatters' cut, with their engine counts, where the search's other
+    /// formats cut them (`report_prep::UncutLists`, LOSAT_X_PSIARCH): the archive's.
+    pub(super) uncut: Option<&'a super::report_prep::UncutLists>,
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
@@ -263,9 +266,15 @@ pub(super) fn write_archive(
         database,
         hit_lists,
         engine_counts,
+        uncut,
         call_batches,
         ..
     } = *view;
+    // The search's lists as it made them: the uncut ones where its other formats cut them
+    // (`WriteArchive` reads the results that the formatters cut a copy of, `PruneSeqalign`).
+    let (hit_lists, engine_counts) = uncut.map_or((hit_lists, engine_counts), |uncut| {
+        (uncut.hit_lists.as_slice(), &uncut.engine_counts)
+    });
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:280-282
     // One BLAST archive per query batch of the call (`archive`).
     let handle = args
@@ -552,8 +561,8 @@ fn write_xml_of<const PHI: bool>(
                     for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
                         warnings.before_query(query, &mut std::io::sink())?;
                     }
-                    // The warnings after the last query's report, before the epilog
-                    // (`blast_xml::write_blastp_xml`).
+                    // No query fails: the warnings after the last query's report too, before the
+                    // epilog, as the reports' writer writes them (`blast_xml::write_blastp_xml`).
                     if failing.is_none() {
                         warnings.after_last_query(query_records.len(), &mut std::io::sink())?;
                     }
@@ -1587,6 +1596,7 @@ pub(super) fn write_pairwise(
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
+        table_values: Vec::new(),
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`

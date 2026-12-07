@@ -1356,6 +1356,64 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
         .contains("error at byte 975: stack is empty: write fault"));
 }
 
+#[test]
+fn strategy_stream_partial_request_ends_by_its_document_end() {
+    // NCBI BLAST+ 2.17.0 (`tblastn` and `psiblast -in_pssm` of a PSSM whose delayed member's number
+    // passes Int4, `-export_search_strategy /dev/full`): the delay buffer's throw unwinds, and
+    // `Close`'s flush of the 420 bytes written posts NCBI's chain at byte 420; the run goes on to
+    // the exception.
+    let doc = vec![b'a'; 420];
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    let mut diag = Vec::new();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    let mut chain = Vec::new();
+    for line in close_failure_posts("tblastn", 420) {
+        post_strategy_error(&mut chain, None, &line).unwrap();
+    }
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        String::from_utf8(chain).unwrap()
+    );
+    assert!(stream.failed());
+    // On the stream that is bad now, `Close`'s write of the bytes fails at once: its write fault
+    // (`InGoodState`), posted, no `StrategyWriteFault`.
+    diag.clear();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 420: stack is empty: write fault\n"
+        )
+    );
+    // `Close`'s write of more bytes than the file's buffer holds reaches the device: its write
+    // fault at the request's length.
+    let long = vec![b'b'; 9000];
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    diag.clear();
+    stream
+        .write_partial(&long, &[], &[], DocumentEnd::Unwound, &mut diag, None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(diag.clone()).unwrap(),
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 9000: stack is empty: write fault\n"
+        )
+    );
+    assert!(stream.failed());
+    // The stream's own throw (`DocumentEnd::Thrown`): the flush's failure is swallowed.
+    let mut stream = StrategyStream::new(Box::new(FailAt(0)), "tblastn");
+    diag.clear();
+    stream
+        .write_partial(&doc, &[], &[], DocumentEnd::Thrown, &mut diag, None)
+        .unwrap();
+    assert!(diag.is_empty(), "{}", String::from_utf8_lossy(&diag));
+    assert!(stream.failed());
+}
+
 fn full_asn_piece() -> BufferPiece {
     BufferPiece::new(4016, 80)
 }
@@ -1431,6 +1489,153 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
     );
 }
 
+/// A PSSM file's and a side file's write fault inside a byte block takes the search strategy's
+/// form (`write_fault_post`, one form for all): NCBI's line and the stack's trace, then LOSAT's
+/// write failure (exit status 6). A file that did not open fails at the object stream's first
+/// write (`write_object_file`); one that opened fails where its buffer first writes to the
+/// device (`object_file_failure`, as a side file's `SideFileWriter::part`). Nothing goes to the
+/// run's diagnostics: the post leaves with the write failure.
+#[test]
+fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
+    use DocumentEnd::{Thrown, Unwound, Whole};
+    let mut doc = b"line1\nline2\n".repeat(350);
+    doc.resize(13_000, b'A');
+    let trace = "PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa";
+    let traced = |size, leave| BufferPiece {
+        size,
+        leave,
+        byte_block_trace: Some(trace.to_string()),
+    };
+    // NCBI's post at the line of the document's byte `position`, in LOSAT's words.
+    let want = |position: usize| {
+        let line = 1 + doc[..position].iter().filter(|&&b| b == b'\n').count();
+        let post = crate::wording::losat_text(&format!(
+            "Error: (802.5) [psiblast] CObjectOStream: error at line {line}: {trace}: write fault\n"
+        ))
+        .into_owned();
+        (6, format!("{post}BLAST failed to write output\n"))
+    };
+    let text = |result: anyhow::Result<()>| {
+        let error = result.expect_err("the run fails");
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .expect("LOSAT's write failure");
+        (
+            native.exit,
+            String::from_utf8(native.text().into_owned()).unwrap(),
+        )
+    };
+    // A file that did not open: the first write, 4,016 bytes and the 80 it leaves (byte 4,096).
+    let first = || vec![traced(4016, 80), BufferPiece::new(8904, 0)];
+    // A device that takes nothing: the file's buffer holds the first two pieces (8,032 bytes) and
+    // writes at the third, inside the byte block (byte 12,128).
+    let third = || {
+        vec![
+            full_asn_piece(),
+            full_asn_piece(),
+            traced(4016, 80),
+            BufferPiece::new(951, 0),
+            BufferPiece::new(1, 0),
+        ]
+    };
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let unopened = write_object_file(
+            Err::<std::io::Sink, _>(std::io::Error::other("no such directory")),
+            &doc,
+            first,
+            "psiblast",
+            Whole,
+            &mut posts,
+        );
+        assert_eq!(text(unopened.map(|_| ())), want(4096));
+        let opened = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", Whole, &mut posts);
+        assert_eq!(text(opened.map(|_| ())), want(12_128));
+        // A write before NCBI's throw, or before an exception from outside the stream, fails as
+        // without it.
+        for end in [Thrown, Unwound] {
+            let thrown = write_object_file(Ok(FailAt(0)), &doc, third, "psiblast", end, &mut posts);
+            assert_eq!(text(thrown.map(|_| ())), want(12_128), "{end:?}");
+        }
+    }
+    assert!(diagnostics.is_empty());
+    let side = SideFileWriter::new(FailAt(0), true, Some("psiblast")).whole(&doc, third);
+    assert_eq!(text(side), want(12_128));
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354, :527-531
+// NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:201-214
+/// An object file whose object stream fails only at its `Close`'s flush (a document that its
+/// buffer holds whole) gets NCBI's chain of four posts on the run's diagnostics and the run goes
+/// on (`Ok(false)`), whatever runs it. Where NCBI's stream throws at the document's end (an element
+/// stated as `NULL`), the throw's flush is inside a handler that catches every exception and
+/// `Close` does not throw again: a failed open or device that no write of the buffer before the
+/// throw met is swallowed (`Ok(true)`), nothing posted. Where an exception from outside the stream
+/// leaves it (a delay buffer's read that failed), its `Close` flushes the bytes it holds at the
+/// document's length: the chain (a device that fails), or the write fault (a file that did not
+/// open), goes to the run's diagnostics (`Ok(false)`; NCBI BLAST+ 2.17.0, probes D.full and D.nodir
+/// of line WQA D48 review r2: `error at byte 282`, the document's length).
+#[test]
+fn an_object_files_close_only_failure_posts_ncbis_chain_and_a_throw_swallows_it() {
+    use DocumentEnd::{Thrown, Unwound, Whole};
+    let doc = b"PssmWithParameters ::= {}\n";
+    let whole = || vec![BufferPiece::new(doc.len(), 0)];
+    let unopened = || Err::<std::io::Sink, _>(std::io::Error::other("no such directory"));
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Whole, &mut posts);
+        assert!(!closed.unwrap());
+    }
+    assert_eq!(
+        diagnostics,
+        close_failure_posts("psiblast", doc.len()).concat()
+    );
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let thrown = write_object_file(Ok(FailAt(0)), doc, whole, "psiblast", Thrown, &mut posts);
+        assert!(thrown.unwrap());
+        // NCBI's stream threw before its first write of its buffer.
+        let unopened = write_object_file(unopened(), doc, Vec::new, "psiblast", Thrown, &mut posts);
+        assert!(unopened.unwrap());
+    }
+    assert!(diagnostics.is_empty());
+    // The exception left the stream before its first write of its buffer: `Close` writes the
+    // document whole.
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(
+            Ok(FailAt(0)),
+            doc,
+            Vec::new,
+            "psiblast",
+            Unwound,
+            &mut posts,
+        );
+        assert!(!closed.unwrap());
+    }
+    assert_eq!(
+        diagnostics,
+        close_failure_posts("psiblast", doc.len()).concat()
+    );
+    let mut diagnostics = Vec::new();
+    {
+        let mut posts = crate::report::archive::RunDiagnostics::new(&mut diagnostics, None);
+        let closed = write_object_file(unopened(), doc, Vec::new, "psiblast", Unwound, &mut posts);
+        assert!(!closed.unwrap());
+    }
+    assert_eq!(
+        String::from_utf8(diagnostics).unwrap(),
+        crate::wording::losat_text(&format!(
+            "Error: (802.5) [psiblast] CObjectOStream: error at byte {}: stack is empty: write fault\n",
+            doc.len()
+        ))
+    );
+}
+
 #[test]
 fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     // Both device writes and diagnostics land in one shared buffer (modelling `2>&1` on one pipe).
@@ -1477,6 +1682,76 @@ fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     expected.extend_from_slice(b"[POST2]\n");
     expected.extend_from_slice(&doc[12048..]);
     assert_eq!(out, expected);
+}
+
+#[test]
+fn a_thrown_request_on_the_reports_standard_output_posts_between_its_writes() {
+    // `-export_search_strategy -` with the report on standard output (`CoutStrategy`'s report
+    // stream, #1897 review r3 L3): a request that NCBI's object stream ended by its throw or by an
+    // unwinding is NCBI's writes of its buffer before the end, each one insertion, then the end's
+    // flush of the bytes after them (`ThrowError1`'s, `Close`'s), one insertion more; a `803.7`
+    // post made after the first write follows that write's bytes (`cerr`'s tie writes what `cout`
+    // holds first) and comes before the rest, as on `cout` apart from the report
+    // (`StrategyStream::write_partial`). Standard output and standard error are one pipe (`2>&1`).
+    #[derive(Clone, Default)]
+    struct Merged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Merged {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.0).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    /// `cerr`, tied to the report's `cout` (`Core::tie`).
+    struct TiedCerr {
+        report: std::sync::Arc<std::sync::Mutex<Core>>,
+        merged: Merged,
+    }
+    impl std::io::Write for TiedCerr {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.report).tie()?;
+            std::io::Write::write(&mut self.merged, buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut doc = vec![b'A'; 4000];
+    doc.extend(std::iter::repeat_n(b'B', 1500));
+    let pieces = [BufferPiece::new(4000, 0)];
+    let posts = vec![(4000u64, b"[POST]\n".to_vec())];
+    let mut expected = doc[..4000].to_vec();
+    expected.extend_from_slice(b"[POST]\n");
+    expected.extend_from_slice(&doc[4000..]);
+    for end in [DocumentEnd::Thrown, DocumentEnd::Unwound] {
+        let merged = Merged::default();
+        let report = ReportStream::new(
+            Box::new(merged.clone()),
+            Some(NcbiBuffer::new(NcbiStdio::Cout {
+                block: 4096,
+                lines: false,
+            })),
+            true,
+            "psiblast",
+            Site::Report,
+        );
+        let mut strategy = CoutStrategy::new("psiblast");
+        strategy.attach(&RequestPoint(std::sync::Arc::downgrade(&report.0)));
+        let mut cerr = TiedCerr {
+            report: report.0.clone(),
+            merged: merged.clone(),
+        };
+        strategy
+            .write_partial(&doc, &pieces, &posts, end, &mut cerr, None)
+            .unwrap();
+        drop(cerr);
+        drop(report);
+        // Before: the request was one insertion of all its bytes, and the post came after them.
+        assert!(*lock(&merged.0) == expected, "{end:?}");
+    }
 }
 
 /// A device that records each write call: whether it is a gathered write (`writev`), and its

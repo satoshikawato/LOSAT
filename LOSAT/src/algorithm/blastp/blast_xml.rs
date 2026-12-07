@@ -596,10 +596,12 @@ fn write_documents<W: StructuredXml>(
     if let (Some(_), Some(warnings)) = (xml.results, warnings.as_deref_mut()) {
         warnings.leave_phi_batch();
     }
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562
-    // The warnings after the last query's report (psiblast's last PSSM reads), before the
-    // epilog and the held report it makes, as before each query's arrival above
-    // (`QueryWarnings::after_last_query`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308, 319-321 and 562
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2204-2246
+    // The warnings after the last query's report (`QueryWarnings::after_last_query`: psiblast's
+    // last PSSM reads and the save of the last query's PSSM), before the epilog and the held
+    // report it makes (the held last report of iterative XML2/JSON, which `PrintEpilog` writes
+    // after `SavePssmToFile`), as before each query's arrival above.
     if let Some(warnings) = warnings.as_deref_mut() {
         warnings.after_last_query(queries, &mut *writer)?;
     }

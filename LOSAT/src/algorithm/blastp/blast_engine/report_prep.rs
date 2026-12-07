@@ -3136,6 +3136,24 @@ use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::report::{OutputFormat, ReportContext};
 use crate::stats::KarlinParams;
 
+/// The cut that a search makes of its hit lists for its formats `numbers` (one for the formats
+/// that cut, `BlastpApp::search_cuts`; `Uncut` where none does), and whether a format of it reads
+/// the lists before that cut (`ReportSetup::keeps_uncut`).
+pub(super) fn search_cut(
+    app: crate::algorithm::blastp::args::BlastpApp,
+    numbers: impl Iterator<Item = i32>,
+) -> (crate::algorithm::blastp::args::ListCut, bool) {
+    use crate::algorithm::blastp::args::ListCut;
+    let (mut cut, mut uncut) = (ListCut::Uncut, false);
+    for number in numbers {
+        match app.list_cut(number) {
+            ListCut::Uncut => uncut = true,
+            other => cut = other,
+        }
+    }
+    (cut, uncut && cut != ListCut::Uncut)
+}
+
 /// What the functions from `read_shown_residues` to `report_labels` read of `run_call`: each
 /// field is `run_call`'s value of the same name, by reference where it is not `Copy`
 /// (`requested_formats` is the requested formats, `run_call`'s `format_plans` after them;
@@ -3152,9 +3170,14 @@ pub(super) struct ReportSetup<'a> {
     pub(super) query_batches: &'a [RangedBatch],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) requested_formats: &'a [BlastpReport],
-    /// How the formatters cut the hit lists: the first format's (`BlastpApp::list_cut`; the
-    /// library searches formats of other cuts apart, `api::run::search_groups`).
+    /// How the formatters cut the hit lists: that of the formats that cut them, one for the
+    /// search (`BlastpApp::search_cuts`; the library searches formats of other cuts apart,
+    /// `api::run::search_groups`), `Uncut` where none does.
     pub(super) list_cut: crate::algorithm::blastp::args::ListCut,
+    /// Whether a format of the search reads the lists before that cut (the archive after
+    /// formats that cut a copy of them after the round's PSSM, LOSAT_X_PSIARCH): `report_values`
+    /// keeps them (`ReportValues::uncut`).
+    pub(super) keeps_uncut: bool,
     pub(super) contexts: &'a [QueryContext],
     pub(super) gapped_params: &'a KarlinParams,
     pub(super) subject_source: BlastpSubjectSource<'a>,
@@ -3422,6 +3445,19 @@ pub(super) struct ReportValues<'a> {
     pub(super) psi_found_before: Option<psi_round::FoundBefore>,
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
     pub(super) engine_counts: EngineCounts,
+    pub(super) uncut: Option<UncutLists>,
+}
+
+/// The hit lists of a search before the formatters' cut, with their engine counts, kept for the
+/// formats that read them beside formats that cut them (`ReportSetup::keeps_uncut`: the archive,
+/// LOSAT_X_PSIARCH); the steps after `report_values` that change the cut lists change these too
+/// (`shift_and_split_hit_lists`, `HeldLetters::recounted`).
+///
+/// No NCBI counterpart: NCBI's formatters cut a copy of the round's results (`PruneSeqalign`),
+/// whose results the archive writes as they are (`WriteArchive`).
+pub(super) struct UncutLists {
+    pub(super) hit_lists: Vec<Option<BlastpHitList>>,
+    pub(super) engine_counts: EngineCounts,
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
@@ -3443,10 +3479,10 @@ pub(super) fn prefetch_format(
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
-/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
-/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
-/// the PSSMs, which read the lists before it), and the identities that the reports show
-/// (`recount_shown_identities`).
+/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
+/// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
+/// (after the prefetch's ranks and the PSSMs, which read the lists before it), and the identities
+/// that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
@@ -3466,6 +3502,7 @@ pub(super) fn report_values<'a>(
         database,
         requested_formats,
         list_cut,
+        keeps_uncut,
         contexts,
         gapped_params,
         ..
@@ -3564,11 +3601,12 @@ pub(super) fn report_values<'a>(
         });
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:291-309
     // psiblast's PSSM is made from the Seq-aligns of the round's results, before the
-    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are staged after the call's
-    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`) and written after the
-    // reports (`run_call`'s `output_result`). A refusal between there and the reports
-    // (`refuse_unreportable` in `run_call`) or a report write error drops them: no PSSM file has
-    // changed (`PssmFiles`).
+    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are made after the call's
+    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`), and each query's file is
+    // saved after that query's report, among its posts (`report_call`'s `pssm_posts_after`,
+    // `PssmFiles::take_read_warnings`; psiblast_app.cpp:319-321). A refusal before the reports
+    // (`refuse_unreportable` in `prefetch_call`) leaves every PSSM file as it was; a report write
+    // error ends the run after the files of the queries already reported (`PssmFiles`).
     // Whether each query's batch prefetches (`shared::BatchPrefetch`), by the first format and
     // the Seq-aligns of its results, one for each HSP or, `-ungapped`, for each subject
     // (`blastp_seq_aligns`; psiblast's and rpsblast's before the cut, as `psiblast_hits_found`
@@ -3739,6 +3777,10 @@ pub(super) fn report_values<'a>(
         parsed,
         made: pssm_made,
     };
+    // The lists before the cut, for the formats that read them (the archive beside formats
+    // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
+    // the formatters' (`PruneSeqalign` of a copy).
+    let uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
@@ -3753,16 +3795,26 @@ pub(super) fn report_values<'a>(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    let engine_counts = recounted_call_counts(
-        setup.phi.is_some(),
-        hit_lists,
-        (
-            ShownQueries::of(query_records, args, setup.phi),
-            shown_subjects,
-            args.shown_matrix(),
-        ),
-        searched_other_letters,
-    );
+    let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
+        recounted_call_counts(
+            setup.phi.is_some(),
+            hit_lists,
+            (
+                ShownQueries::of(query_records, args, setup.phi),
+                shown_subjects,
+                args.shown_matrix(),
+            ),
+            searched_other_letters,
+        )
+    };
+    let engine_counts = recounted(hit_lists);
+    let uncut = uncut_lists.map(|mut hit_lists| {
+        let engine_counts = recounted(&mut hit_lists);
+        UncutLists {
+            hit_lists,
+            engine_counts,
+        }
+    });
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -3778,6 +3830,7 @@ pub(super) fn report_values<'a>(
         psi_found_before,
         psiblast_hits_found,
         engine_counts,
+        uncut,
     })
 }
 

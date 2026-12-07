@@ -9165,6 +9165,116 @@ fn a_holder_shown_in_two_batches_is_walked_once() {
     assert_eq!(loads.written_holder(0).map(|(holder, _)| holder), Some(b));
 }
 
+// (f7) Review rv3 N-r3-1 (line DBID hlb fix 3): (f4)'s rule (D-f2-1) through the held reports of
+// the call's walks end to end (`HitLoads::make_held`). A held run (outfmt 15: `EndsReport`) whose
+// batches have the prefetch off: in batch 0's scope query 0's held report loads H, then W, whose
+// Seq-align id H holds weakly (W shown as H). In batch 1's scope (emptied; no blob registered W's
+// id with the loader) query 2's held report loads W alone, whose lookup throws, and query 3's
+// loads H and then W, which H gives. The first walk tells W unsure (loaded in batch 0's scope);
+// the second records the own loads of W in batch 1's scope and finds none: the throw reads
+// nothing (`note_unwritten`), so that scope writes H's holder for W (`CallScopes::own`), as a
+// call of one scope writes it after the same throw.
+#[test]
+fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
+    let weak =
+        sequence(vec![gb_unversioned("AAA00009")], 8).found_instead(Some(FoundInstead::Failed(
+            LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+        )));
+    let holder = sequence(vec![gb("AAA00009", 1)], 5);
+    let parsed = |key: usize| match key {
+        0 => Some(&weak),
+        1 => Some(&holder),
+        _ => None,
+    };
+    let run = Some(RunThrow::every_row(AfterThrow::EndsReport));
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        ..CallReads::default()
+    };
+    let reads = |reports: &[(usize, &[usize])]| -> Vec<(ReportRead, ReportKeys)> {
+        reports
+            .iter()
+            .map(|&(batch, keys)| {
+                (
+                    ReportRead {
+                        one_by_one: true,
+                        batch: Some(batch),
+                        prefetch_fails: false,
+                    },
+                    ReportKeys::Entries(keys.iter().map(|&key| Some(key)).collect()),
+                )
+            })
+            .collect()
+    };
+    // Each held report is made at the next report's arrival, in that report's scope.
+    let reports: [(usize, &[usize]); 5] =
+        [(0, &[1, 0]), (0, &[]), (1, &[0]), (1, &[1, 0]), (1, &[])];
+    let first = HitLoads::after_in(
+        &std::cell::Cell::new(false),
+        &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
+        (run.into(), &held, NO_HOLDER_LINES),
+        &reads(&reports),
+        parsed,
+        |_, _| 0,
+        Some(Default::default()),
+    );
+    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+    let (loads, _) = HitLoads::walk_call(
+        LoadsBefore::none(),
+        run,
+        reads(&reports),
+        parsed,
+        |_, _| 0,
+        (&held, NO_HOLDER_LINES),
+        (false, true),
+    );
+    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
+    let thrown: Vec<_> = loads
+        .made()
+        .iter()
+        .map(|made| (made.at, made.thrown))
+        .collect();
+    assert_eq!(thrown, [(1, None), (3, Some(0)), (4, None)]);
+    // W is shown (in batch 0's scope and at query 3's report), so `thrown` answers none for it.
+    assert!(loads.any_throws() && loads.thrown(0).is_none());
+    let h = DbSequence::of_unrestricted(5);
+    for report in [0, 3] {
+        assert!(
+            matches!(loads.load_in(report, 0), HitLoad::Shown(_)),
+            "{report}"
+        );
+    }
+    assert_eq!(loads.scope_of(3), 1);
+    // The scope's entry: `written_holder_in` answers none for a subject that threw in the call.
+    let entry = loads.entry_in(3, 0).flatten().copied().unwrap_or_default();
+    assert_eq!(entry.written.flatten().map(|(holder, _)| holder), Some(h));
+    assert!(loads.read_alone_in(3, 0));
+    // The same reports in a call's first scope (the epilog's comes after it): the throw before any
+    // load of W in the scope, then the holder, which the scope writes as above.
+    let one = HitLoads::walk_call(
+        LoadsBefore::none(),
+        run,
+        reads(&[(1, &[0]), (1, &[1, 0]), (1, &[])]),
+        parsed,
+        |_, _| 0,
+        (&held, NO_HOLDER_LINES),
+        (false, true),
+    )
+    .0;
+    assert!(one.scoped.split && one.scoped.unsure.is_empty());
+    let thrown: Vec<_> = one
+        .made()
+        .iter()
+        .map(|made| (made.at, made.thrown))
+        .collect();
+    assert_eq!(thrown, [(1, Some(0)), (2, None)]);
+    assert_eq!(one.scope_of(1), 0);
+    let entry = one.entry_in(1, 0).flatten().copied().unwrap_or_default();
+    assert_eq!(entry.written.flatten().map(|(holder, _)| holder), Some(h));
+    assert!(one.read_alone_in(1, 0));
+}
+
 /// The scopes and holders that `HitLoads::record_scopes` gives for subject `key` of the reports
 /// `reports`.
 fn record_scopes(

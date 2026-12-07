@@ -1207,3 +1207,52 @@ fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
         ]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+// A Bioseq whose title LOSAT's makeblastdb does not make either (`in/bsrc_k2_two.asn`'s second
+// hit Subject_2: genes over the origin of a circular Bioseq and a CDS on both-rev, whose
+// automatic title NCBI picks by the order of Seq-id handles in memory, as `asn_source_tests`'s
+// s2_br) is refused only where the report makes that title: its description line or alignment
+// heading, its XML `Hit`, a row with its subject id. Past `-num_descriptions 1 -num_alignments
+// 1`, past `-max_target_seqs 1`, in rows without a subject id and in the organism report of a
+// nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes).
+#[test]
+fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
+    let archive = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_k2_two.asn"
+    ))
+    .unwrap();
+    // `-outfmt` `format` with the options `more`: the exit status and the error stream.
+    let run = |format: &str, more: &str| {
+        let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
+        line.extend(["-outfmt", format].into_iter().map(Into::into));
+        line.extend(more.split_whitespace().map(Into::into));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut archive.as_slice(), &mut out, &mut err);
+        (status, String::from_utf8(err).unwrap())
+    };
+    const REFUSAL: &str = "a subject Bioseq whose title LOSAT's makeblastdb does not make either";
+    for (format, more) in [
+        ("0", ""),
+        ("0", "-num_descriptions 2 -num_alignments 0"),
+        ("0", "-num_descriptions 0 -num_alignments 2"),
+        ("5", ""),
+        ("6", ""),
+    ] {
+        let (status, err) = run(format, more);
+        assert_ne!(status, 0, "{format} {more}");
+        assert!(err.contains(REFUSAL), "{format} {more}: {err}");
+    }
+    for (format, more) in [
+        ("0", "-num_descriptions 1 -num_alignments 1"),
+        ("5", "-max_target_seqs 1"),
+        ("6 qseqid evalue bitscore", ""),
+        ("18", ""),
+    ] {
+        let (status, err) = run(format, more);
+        assert_eq!(status, 0, "{format} {more}: {err}");
+    }
+}

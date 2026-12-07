@@ -430,6 +430,9 @@ struct SourceShown {
     length: usize,
     /// A database sequence's OID.
     oid: Option<crate::seqdb::Oid>,
+    /// LOSAT's reason where it does not make the titles of a Bioseq (`BioseqRecords::titles`),
+    /// refused where the report shows the subject (`refuse_shown_titles`).
+    title_refusal: Option<&'static str>,
 }
 
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
@@ -850,6 +853,7 @@ pub(super) fn print_object(
             formatting.show_gis,
         )?);
     }
+    refuse_shown_titles(&planned, &shown, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     refuse_description_lines(&planned, &shown, db, protein_subjects)?;
     refuse_writer_groups(&planned, &shown)?;
@@ -1452,6 +1456,35 @@ fn identify_row_sequences(
             })
             .collect();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+/// The first subject whose titles LOSAT does not make (`SourceShown::title_refusal`) among the
+/// hits that the report shows, refused: NCBI makes a subject's title for its description line
+/// (a hit among a query's first `-num_descriptions`) and its alignment heading (among the first
+/// `-num_alignments`), so a hit past both (`PlannedQuery::unread_from`) is not refused. Under a
+/// sort, and in a PSI-BLAST report (`every_hit`), every hit counts as shown: LOSAT does not
+/// know before the writer which hits those are.
+fn refuse_shown_titles(
+    planned: &[PlannedQuery<'_>],
+    shown: &[SourceShown],
+    every_hit: bool,
+) -> Result<()> {
+    for pq in planned {
+        let reported = if every_hit {
+            pq.hits
+        } else {
+            pq.hits.min(pq.unread_from)
+        };
+        if let Some(what) = pq.runs[..reported]
+            .iter()
+            .find_map(|&at| shown[at as usize].title_refusal)
+        {
+            return Err(refused(&format!("a subject Bioseq {what}")));
+        }
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
@@ -3168,6 +3201,7 @@ fn source_shown(
                         source: stored.source.clone(),
                         length,
                         oid: Some(oid),
+                        title_refusal: None,
                     })
                 }
                 ReportedHeader::Parsed(subject) => {
@@ -3194,16 +3228,16 @@ fn source_shown(
                         source: SourceTaxname::default(),
                         length,
                         oid: Some(oid),
+                        title_refusal: None,
                     })
                 }
             }
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
-            let titles = records.titles[at]
-                .clone()
-                .expect("a Bioseq's titles")
-                .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
+            // A title that LOSAT does not make is refused for a subject that the report shows
+            // (`refuse_shown_titles`), not for every subject that the object aligns.
+            let titles = records.titles[at].clone().expect("a Bioseq's titles");
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and
@@ -3226,11 +3260,11 @@ fn source_shown(
                         bioseq.ids().cloned().collect(),
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
-                    Arc::new(
-                        ParsedSubject::of_record(&ids, title)
-                            .showing_gis(show_gis)
-                            .with_bioseq_titles(Arc::clone(&titles)),
-                    )
+                    let subject = ParsedSubject::of_record(&ids, title).showing_gis(show_gis);
+                    Arc::new(match &titles {
+                        Ok(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
+                        Err(_) => subject,
+                    })
                 }
             };
             match subject.shown_as_record() {
@@ -3240,7 +3274,9 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    check_bioseq_record_title(&titles, protein)?;
+                    if let Ok(titles) = &titles {
+                        check_bioseq_record_title(titles, protein)?;
+                    }
                 }
             }
             Ok(SourceShown {
@@ -3249,6 +3285,7 @@ fn source_shown(
                 source: SourceTaxname::default(),
                 length: records.lengths[at],
                 oid: None,
+                title_refusal: titles.err(),
             })
         }
     }

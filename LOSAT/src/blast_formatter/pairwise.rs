@@ -2790,6 +2790,9 @@ fn validate_object_hits<'r>(
             check_read((0, planned.get(q).map_or(q, |pq| pq.block)))?;
         }
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
+        // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
+        // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
+        let mut q_seq = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
@@ -2837,7 +2840,7 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                (&mut q_hits, &mut Vec::new()),
+                (&mut q_hits, &mut q_seq),
             )?;
             refuse_anchored_aborts(
                 view,
@@ -2845,7 +2848,7 @@ fn validate_object_hits<'r>(
                 num_alignments,
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
-                &q_hits,
+                (&q_hits, &q_seq),
                 &q_subject_titles,
                 &q_run_parsed,
                 (nucleotide, rows_nucleotide),
@@ -2858,7 +2861,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                &q_hits,
+                (&q_hits, &q_seq),
                 &q_subject_titles,
                 &q_run_parsed,
                 (nucleotide, rows_nucleotide),
@@ -3799,7 +3802,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// `pairwise::blastp_section_frees`) with the writer's HSPs (`pairwise::archive_section_aborts`):
 /// a section with a self-hit, whose merge leaves out the subject's rows, and an ungapped protein
 /// section whose HSP of length 0 the merge frees and reads. `parsed` holds the runs' subjects
-/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's, its query rows
+/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's (with the
+/// `seq_` scores that `-sorthits 3` compares, `build_query_hits`), its query rows
 /// of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
 /// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
 /// writer's refusal (`query_anchored::ncbi_aborts`).
@@ -3810,7 +3814,7 @@ fn refuse_anchored_aborts(
     num_alignments: usize,
     q: usize,
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
-    hits: &[PairwiseHit],
+    hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
     (nucleotide, rows_nucleotide): (bool, bool),

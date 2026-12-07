@@ -4251,7 +4251,7 @@ pub(crate) fn blastp_section_aborts(
         sort,
         num_alignments,
         q_idx,
-        rows,
+        (rows, &[]),
         subject_titles,
         parsed,
         &is_query,
@@ -4271,14 +4271,15 @@ pub(crate) fn blastp_section_aborts(
 /// Whether the merge of the query-anchored section (`view`) of query `q_idx` of a BLASTP
 /// `-ungapped` search frees a segment that it still reads (`query_anchored::section_frees`, which
 /// NCBI BLAST+ crashes on): an HSP of length 0 among the section's aligned subjects, `rows` the
-/// rows of the call's hits in the final order and `parsed` the subjects with parsed Seq-ids by
-/// subject index, whose hits join as the report's (`section_joins`).
+/// rows of the call's hits in the final order (with the `seq_` scores of an archive's, which
+/// `-sorthits 3` compares: `PairwiseConfig::seq_scores`) and `parsed` the subjects with parsed
+/// Seq-ids by subject index, whose hits join as the report's (`section_joins`).
 pub(crate) fn blastp_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> io::Result<bool> {
@@ -4335,7 +4336,7 @@ pub(crate) fn section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
@@ -4378,7 +4379,7 @@ pub(crate) fn refuse_other_row_section(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (nucleotide, rows_nucleotide): (bool, bool),
@@ -4418,7 +4419,7 @@ pub(crate) fn archive_section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (nucleotide, rows_nucleotide): (bool, bool),
@@ -4488,13 +4489,14 @@ fn archive_section_hsps(
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
 /// calls; BLASTP's and BLASTN's), `rows` the rows
-/// of the call's hits in the final order: its subjects grouped by `joins` (copies of a database
-/// record, `QuerySections::joins`) and sorted by `sort` (`PairwiseConfig::sort`). `None` for a
-/// query without hits.
+/// of the call's hits in the final order, with the `seq_` scores of an archive's that
+/// `-sorthits 3` compares (`PairwiseConfig::seq_scores`, as the writer's; none for a search's):
+/// its subjects grouped by `joins` (copies of a database record, `QuerySections::joins`) and
+/// sorted by `sort` (`PairwiseConfig::sort`). `None` for a query without hits.
 fn blastp_report_group<'h>(
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
-    rows: &'h [PairwiseHit],
+    (rows, seq_scores): (&'h [PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
@@ -4508,7 +4510,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, &[]),
+        (false, seq_scores),
     )
 }
 
@@ -4530,7 +4532,7 @@ pub(crate) fn blastp_described_subjects(
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, rows, &[], joins).map_or_else(Vec::new, |group| {
+    blastp_report_group(sort, q_idx, (rows, &[]), &[], joins).map_or_else(Vec::new, |group| {
         group.described_subjects(num_descriptions, found_before)
     })
 }

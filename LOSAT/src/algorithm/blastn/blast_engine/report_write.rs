@@ -181,7 +181,7 @@ pub(super) fn refuse_anchored_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                &rows,
+                (&rows, &[]),
                 subject_titles,
                 report.database_parsed,
                 is_query,

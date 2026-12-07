@@ -2353,6 +2353,17 @@ of6_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 6
 of7_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 7
 pw0_d43n_int_nd0	-archive in/d43n_int.asn -num_descriptions 0
 qa1_d43n_int_nd0	-archive in/d43n_int.asn -outfmt 1 -num_descriptions 0
+# Rows from pw0_d64_pi_up_sh3 on (line WQA item D64, ad-WQA-54, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (two runs identical). Inputs by web-qa-20261119/fix-d43/z1/mk_z1.py (its pi_up, pi_down, pi_tie_ev and pi_s2_only, renamed): in/d64_pi_up.asn, d64_pi_down.asn, d64_pi_tie_ev.asn and d64_pi_s2_only.asn = in/bx_subj.asn with `seq_percent_identity` on the first Seq-align of each subject (10/20/30, 30/20/10, 50 each with `seq_evalue` 3/2/1, and 99 on Subject_2 only); by web-qa-20261119/fix-d63/d64/mk_d64.py: in/d64_pi_int.asn = in/d43n_hspnum_int_only.asn (rows of pw0_d43n_hspnum_int_only on) with `seq_percent_identity` 30/50/70 on the first Seq-align of each subject. -sorthits 3 (SortHitByPercentIdentityDescendingEx) reads the seq_ scores of the current first Seq-align of each of the two hits it compares and orders by them (by the E-value where the percentages are equal); it computes the identities of both from their alignments only where one of the two has no `seq_percent_identity` (d64_pi_s2_only: the computed order). It sorts also with -num_descriptions 0. In in/d64_pi_int.asn the integer bit_score of Subject_3 is read by the alignment display only (its "alignment skipped" line), not by the sort. refused_d64_ev1st_s1_sh3_nd0: in/d43_ev1st_s1.asn (rows of refused_d43_t231_ev_sh3 on): the sort compares Subject_1 whose first `seq_evalue` is an integer: NCBI ends after the Query= lines with an invalid archive (exit status 1) also without the description table, LOSAT's refusal by name (REFUSED_ROWS).
+pw0_d64_pi_up_sh3	-archive in/d64_pi_up.asn -sorthits 3
+pw0_d64_pi_down_sh3	-archive in/d64_pi_down.asn -sorthits 3
+pw0_d64_pi_tie_ev_sh3	-archive in/d64_pi_tie_ev.asn -sorthits 3
+pw0_d64_pi_s2_only_sh3	-archive in/d64_pi_s2_only.asn -sorthits 3
+pw0_d64_pi_up_sh3_nd0	-archive in/d64_pi_up.asn -sorthits 3 -num_descriptions 0
+qa1_d64_pi_up_sh3	-archive in/d64_pi_up.asn -outfmt 1 -sorthits 3
+pw0_d64_pi_int_sh3	-archive in/d64_pi_int.asn -sorthits 3
+pw0_d64_pi_int_sh3_nd0	-archive in/d64_pi_int.asn -sorthits 3 -num_descriptions 0
+qa1_d64_pi_int_sh3	-archive in/d64_pi_int.asn -outfmt 1 -sorthits 3
+refused_d64_ev1st_s1_sh3_nd0	-archive in/d43_ev1st_s1.asn -sorthits 3 -num_descriptions 0
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

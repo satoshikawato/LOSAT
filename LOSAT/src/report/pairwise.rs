@@ -1204,7 +1204,7 @@ impl<'a> RecordTitle<'a> {
     /// `GenerateDefline` of the record: for the alignment heading (`leave_prefix_suffix` false,
     /// flags 0) or for the description table (true, `fLeavePrefixSuffix`), a FASTA title's with
     /// the facts of its source `facts`.
-    fn generated(
+    fn defline(
         self,
         protein: bool,
         leave_prefix_suffix: bool,
@@ -1226,7 +1226,7 @@ impl<'a> RecordTitle<'a> {
         self,
         protein: bool,
     ) -> Result<super::defline::Defline, super::defline::UnknownEncoding> {
-        self.generated(protein, false, &super::defline::BioseqFacts::default())
+        self.defline(protein, false, &super::defline::BioseqFacts::default())
     }
 }
 
@@ -5553,7 +5553,7 @@ fn subject_description_label(
         };
     }
     let facts = super::defline::BioseqFacts::of_source(source.name().ok().flatten());
-    match record.generated(protein, true, &facts) {
+    match record.defline(protein, true, &facts) {
         Ok(defline) => DescriptionLabel::title_only(defline.text),
         Err(super::defline::UnknownEncoding) => DescriptionLabel {
             id: Vec::new(),

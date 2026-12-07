@@ -263,7 +263,7 @@ impl Request {
                 b"blastp" => Ok(false),
                 b"tblastn" | b"blastx" => Ok(true),
                 _ => Err(Stop::Abort(
-                    "NetworkProgram2BlastProgramType: the rpsblast service with another program",
+                    "the rpsblast service with a program other than blastp, tblastn and blastx",
                 )),
             };
         }

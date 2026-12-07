@@ -1629,7 +1629,7 @@ const REFUSED_ROWS: [RefusedRow; 152] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1637,7 +1637,7 @@ const REFUSED_ROWS: [RefusedRow; 152] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1645,7 +1645,7 @@ const REFUSED_ROWS: [RefusedRow; 152] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1653,7 +1653,7 @@ const REFUSED_ROWS: [RefusedRow; 152] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     // A `-sorthits` row from `seq_` scores whose cover or identity is wider than its column
     // (line WQA D43, review r6a M1): NCBI writes spaces without end, so no record of its run.

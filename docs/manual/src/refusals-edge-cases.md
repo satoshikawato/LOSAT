@@ -307,7 +307,7 @@ With `-use_sw_tback`, in round 1 and in the later rounds, with `-comp_based_stat
 - For nucleotide queries, a first `Std-seg` with fewer than 2 ids is refused.
 - A `Std-seg` without locations, or whose only location is not `null`, is refused. One whose only location is `null` is skipped, as in NCBI.
 - A minus-strand alignment with a subject location other than `int` or `pnt` is refused. NCBI reads past its segment lengths.
-- A query whose hits carry sites or motifs and whose bases, or the IUPACna letters of their reverse complement, are fewer than 3 is refused. NCBI's `TranslateAll` erases from an empty string and crashes.
+- A query whose hits carry sites or motifs and whose bases, or the IUPACna letters of their reverse complement, are fewer than 3 is refused. NCBI's translation of the six frames erases from an empty string and crashes.
 - A site at a residue outside its frame's translation, other than its end, is refused.
 - In the XML input, these are refused (none of them occurs in the XML that NCBI's `rpsblast` and `rpstblastn` write): XML attributes, namespace prefixes, and control characters in character data. NCBI skips attributes, strips prefixes and replaces control characters with a warning.
 - An `Hsp_hseq` shorter than its `Hsp_qseq` by more than one letter is refused. NCBI reads past it.

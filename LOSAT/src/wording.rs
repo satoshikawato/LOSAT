@@ -20,12 +20,13 @@
 //!   producer for every program.
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
-//!   `CSeq_align::GetSeqRange(): `, `Empty CBlastQueryVector`): LOSAT's words for each, one
-//!   table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one rule for the
-//!   getters of NCBI's serial objects (`serial_getter`). A writer of a message whose other
-//!   words are LOSAT's already (an engine's error, a post of NCBI's text after LOSAT's prefix)
-//!   applies that table and that rule alone ([`internal_names_text`]), on the command line and
-//!   in the library alike.
+//!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`,
+//!   `Frame type= eFrameClass, Object type= `, `basic_ios::clear: iostream error`): LOSAT's words
+//!   for each, one table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one
+//!   rule for the getters of NCBI's serial objects (`serial_getter`). A writer of a message
+//!   whose other words are LOSAT's already (an engine's error, a post of NCBI's text after
+//!   LOSAT's prefix) applies that table and that rule alone ([`internal_names_text`]), on the
+//!   command line and in the library alike.
 //!
 //! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
 //! `INTERNAL_NAMES` and `serial_getter`), the exit statuses and every
@@ -33,7 +34,9 @@
 //! the input: the piece of a string that a byte's post quotes (`Bad char [0x<hex>] in string at
 //! <position>`, then the piece that holds the byte, `ReplacedChar::message`) is copied as it is
 //! (an archive's `ident "2.17.0+"` quoted from an input made by NCBI stays NCBI's version;
-//! `quoted_piece`).
+//! `quoted_piece`), and so is the gap modifier's value or name that a FASTA reader's warning
+//! quotes from a gap line (`Unknown gap-type: `, `Unknown linkage-evidence: ` or `Unknown gap
+//! modifier name(s): `, then the rest of the line; `quoted_modifier`).
 //!
 //! [`losat_text`] is also the one mapping from NCBI's frozen bytes to LOSAT's (AGENTS.md rule 8):
 //! LOSAT's text is `losat_text` of NCBI's, so every comparison of LOSAT's output or messages with
@@ -77,13 +80,25 @@
 //! and its exception, whose trace names `Blast4-archive...` or `Blast4-request...`) by the bytes
 //! that LOSAT's `ident` adds ([`IDENT_GROWTH`]), since the `ident` comes before every other item of
 //! an archive, and writes each VisibleString of a binary archive again with the length of its
-//! mapped text. These rules move numbers, so they are not [`losat_text`]'s, whose text of LOSAT's
-//! maps to itself.
+//! mapped text. It moves the write fault of an ASN.1 text error archive written into a failed
+//! report stream (`CObjectOStream: error at byte <n>: stack is empty: write fault`) to where the
+//! archive of the same messages in LOSAT's words puts it (`error_archive_fault`): LOSAT's error
+//! archive holds LOSAT's words, such as `output stream error` for NCBI's `basic_ios::clear:
+//! iostream error`. These rules move numbers, so they are not [`losat_text`]'s, whose text of
+//! LOSAT's maps to itself.
 //!
 //! Each rule keeps its text on its line and maps a collapsed space as it maps a line break with
 //! an indentation, so the mapping of an archive's message (white space collapsed,
-//! `report::archive::error_lines`) is the collapsed mapping of the message. LOSAT's prefixes have
-//! the length of NCBI's, so an archive's message keeps NCBI's wraps.
+//! `report::archive::error_lines`) is the collapsed mapping of the message, but for the text after
+//! a piece that a message quotes from the input (`quoted_piece`, `quoted_modifier`): that piece
+//! runs to the end of its line, which in a collapsed message is the message's end, so the text
+//! after it there stays as it is. (Each warning that quotes a gap modifier is a message of its
+//! own, in an archive too.) The one text of `INTERNAL_NAMES` that runs over two lines, the C++
+//! runtime's `terminate called after throwing an instance of 'std::__ios_failure'` with the
+//! `  what():  ` of the line after it, is a standard error's alone, never an archive's message.
+//! LOSAT's prefixes have the length of NCBI's, so an archive's message keeps NCBI's wraps; an
+//! archive's message whose text of `INTERNAL_NAMES` changes length is written again with the
+//! archive writer's wraps (`text_archive_words`).
 
 use std::borrow::Cow;
 
@@ -365,8 +380,26 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `<Class>: ` prefixes of NCBI's messages.
-const CLASS_PREFIXES: &[(&str, &str)] = &[];
+/// The `<Class>: ` prefixes of NCBI's messages: the class becomes the data or the step in words
+/// (`FASTA input: `), NCBI's sentence after it stays; where NCBI's sentence says it all, the
+/// class alone is left out (`Cannot memory map file '`).
+const CLASS_PREFIXES: &[(&str, &str)] = &[
+    ("CFastaReader: ", "FASTA input: "),
+    (
+        "CMemoryFile: Cannot memory map file '",
+        "Cannot memory map file '",
+    ),
+    (
+        "CNcbiRegistry: Syntax error in system-wide configuration file: ",
+        "Syntax error in system-wide configuration file: ",
+    ),
+    ("CObjectIStream: ", "Input stream: "),
+    ("CObjectIStreamAsnBinary: ", "ASN.1 input: "),
+    ("CObjectOStream: ", "Output stream: "),
+    ("CSeqDBColumn: ", "Database column file: "),
+    ("CSeqVector_CI: ", "Sequence letters: "),
+    ("CSeq_loc_CI: ", "Seq-loc: "),
+];
 
 /// NCBI's sentences that name a class or an enumerator.
 const CLASS_NOUNS: &[(&str, &str)] = &[
@@ -404,6 +437,10 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
         "Only whole or int typed seq_loc is supported for CBlastQueryVector",
         "Only whole or int typed Seq-loc is supported for a query",
     ),
+    (
+        "Self-reference in CSeqMap",
+        "Self-reference in the sequence's segments",
+    ),
     ("' to CTime", "' to a time"),
     (
         "Wrong type of request data: CBlast4_queries::e_Bioseq_set expected",
@@ -426,11 +463,83 @@ const XML_POSTS: &[(&str, &str)] = &[(
     "Cannot write a query to the XML report",
 )];
 
-/// The ` Frame type= eFrame<K>, ` traces of NCBI's serial exceptions.
-const OBJECT_FRAMES: &[(&str, &str)] = &[];
+/// The frames of NCBI's object stack that NCBI's serial exceptions name (` Frame type=
+/// eFrame<K>`, then `, Object type= <type>` or `, Member name= <member>`,
+/// `report::serial::object_frame::frame_info`): each frame in words, with its type or member
+/// after it (` In object Search`, ` In member query-def`); a frame without one reads ` In an
+/// object`. A frame's text that starts another one comes after it (the type's and the member's
+/// first, the longer kinds' first).
+const OBJECT_FRAMES: &[(&str, &str)] = &[
+    ("Frame type= eFrameNamed, Object type= ", "In type "),
+    ("Frame type= eFrameClassMember, Member name= ", "In member "),
+    ("Frame type= eFrameClass, Object type= ", "In object "),
+    (
+        "Frame type= eFrameChoiceVariant, Member name= ",
+        "In variant ",
+    ),
+    ("Frame type= eFrameChoice, Object type= ", "In choice "),
+    (
+        "Frame type= eFrameArrayElement, Object type= ",
+        "In element ",
+    ),
+    ("Frame type= eFrameArray, Object type= ", "In list "),
+    ("Frame type= eFrameClassMember", "In a member"),
+    ("Frame type= eFrameClass", "In an object"),
+    ("Frame type= eFrameChoiceVariant", "In a variant"),
+    ("Frame type= eFrameChoice", "In a choice"),
+    ("Frame type= eFrameArrayElement", "In an element"),
+    ("Frame type= eFrameArray", "In a list"),
+    ("Frame type= eFrameNamed", "In a type"),
+];
 
-/// The texts of the C++ library (`basic_ios::clear: iostream error`).
-const LIBRARY_TEXTS: &[(&str, &str)] = &[];
+/// The texts of the C++ library (`what()` of its exceptions, the runtime's text before it ends
+/// a program on an exception that nothing caught): the step in words, the library's other
+/// words (`(which is <n>)`) kept; a string's or a list's length past the library's maximum
+/// (`std::length_error`) reads `length above the maximum`.
+const LIBRARY_TEXTS: &[(&str, &str)] = &[
+    ("basic_ios::clear: iostream error", "output stream error"),
+    (
+        "terminate called after throwing an instance of 'std::__ios_failure'\n  what():  ",
+        "Stopped on an error that was not caught: ",
+    ),
+    (
+        "basic_filebuf::xsgetn error reading the file: ",
+        "error reading the file: ",
+    ),
+    ("std::bad_alloc", "Memory allocation failed"),
+    (
+        "basic_string::_M_create",
+        "String allocation: length above the maximum",
+    ),
+    (
+        "basic_string::_M_replace_aux",
+        "String replace: length above the maximum",
+    ),
+    (
+        "basic_string::append: __pos (which is ",
+        "String append: position (which is ",
+    ),
+    (
+        "basic_string::replace: __pos (which is ",
+        "String replace: position (which is ",
+    ),
+    (
+        "basic_string::substr: __pos (which is ",
+        "Substring: position (which is ",
+    ),
+    (
+        ") > this->size() (which is ",
+        ") > the string's length (which is ",
+    ),
+    (
+        "vector::reserve",
+        "List allocation: length above the maximum",
+    ),
+    (
+        "vector::_M_default_append",
+        "List growth: length above the maximum",
+    ),
+];
 
 /// The pairs of first bytes that start an NCBI text of [`INTERNAL_NAMES`], as bits (bit
 /// `first * 256 + second`): a text whose two bytes start none is no NCBI text of the table.
@@ -553,12 +662,12 @@ fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
 }
 
 /// The length of the piece at the start of `rest` that a message quotes from the input and that
-/// stays as it is (`quoted_piece`), with `out` the bytes written before it.
+/// stays as it is (`quoted_piece`, `quoted_modifier`), with `out` the bytes written before it.
 fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
-    if rest.first() == Some(&b'B') && matches!(out.last(), None | Some(b'\n' | b' ')) {
-        quoted_piece(rest)
-    } else {
-        None
+    match rest.first() {
+        Some(b'B') if matches!(out.last(), None | Some(b'\n' | b' ')) => quoted_piece(rest),
+        Some(b'U') => quoted_modifier(rest),
+        _ => None,
     }
 }
 
@@ -573,6 +682,14 @@ pub fn internal_names_text(text: &str) -> Cow<'_, str> {
         // The table's texts are ASCII, so UTF-8 stays UTF-8.
         Cow::Owned(bytes) => Cow::Owned(String::from_utf8(bytes).expect("UTF-8 in, UTF-8 out")),
     }
+}
+
+/// An NCBI message (an exception's `GetMsg()`, a post, an error's report) that LOSAT's own
+/// refusal quotes, in LOSAT's words ([`internal_names_bytes`]), as text (`from_utf8_lossy`): the
+/// writer of the refusal maps the quote where it takes it, so the quote is mapped once, and the
+/// refusal's other pieces (LOSAT's words, the path, id or value it names) stay as they are.
+pub(crate) fn quoted_ncbi_message(message: &[u8]) -> String {
+    String::from_utf8_lossy(&internal_names_bytes(message)).into_owned()
 }
 
 /// [`internal_names_text`] of bytes.
@@ -816,7 +933,8 @@ fn maps(text: &[u8]) -> bool {
 const ARCHIVE_MESSAGE: &[u8] = b"message \"";
 
 /// [`losat_bytes`] of a whole output (standard output, an `-out` file, or both merged), after each
-/// position of a binary archive's stream is moved by [`IDENT_GROWTH`] (`archive_positions`):
+/// position of a binary archive's stream is moved by [`IDENT_GROWTH`] and each write fault of an
+/// error archive to LOSAT's (`archive_positions`):
 /// the messages of an ASN.1 text archive (`message "..."`, which the archive writer writes in
 /// LOSAT's words) are read without the ends of line that wrap them, mapped, and written again as
 /// the writer writes them (`report::serial::asn_text::visible_string_line`); the VisibleStrings
@@ -1056,7 +1174,8 @@ fn ber_archive(output: &[u8], positions: bool) -> Option<(Vec<u8>, usize)> {
 }
 
 /// `output` with each position of a binary archive's stream ([`archive_stream_position`]) moved
-/// by [`IDENT_GROWTH`], or `None` when it holds no such position.
+/// by [`IDENT_GROWTH`] and each write fault of an error archive moved to LOSAT's
+/// ([`error_archive_fault`]), or `None` when it holds no such position.
 fn archive_positions(output: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut done = 0;
@@ -1068,17 +1187,22 @@ fn archive_positions(output: &[u8]) -> Option<Vec<u8>> {
         let Some(n) = digits(&output[number_at..]) else {
             continue;
         };
-        if !archive_stream_position(&output[..at], &output[number_at + n..]) {
-            continue;
-        }
         let Some(number) = std::str::from_utf8(&output[number_at..number_at + n])
             .ok()
             .and_then(|text| text.parse::<u64>().ok())
         else {
             continue;
         };
+        let (before, after) = (&output[..at], &output[number_at + n..]);
+        let moved = if archive_stream_position(before, after) {
+            number + IDENT_GROWTH as u64
+        } else if let Some(moved) = error_archive_fault(before, after, number) {
+            moved
+        } else {
+            continue;
+        };
         out.extend_from_slice(&output[done..number_at]);
-        out.extend_from_slice((number + IDENT_GROWTH as u64).to_string().as_bytes());
+        out.extend_from_slice(moved.to_string().as_bytes());
         done = number_at + n;
     }
     if done == 0 {
@@ -1143,6 +1267,85 @@ fn archive_stream_position(before: &[u8], after: &[u8]) -> bool {
         .count();
     function[..function.len() - name].ends_with(b"CObjectOStreamAsnBinary::")
         && (contains(line, b" ( at Blast4-archive") || contains(line, b" ( at Blast4-request"))
+}
+
+/// The trace of a write fault outside every object, after `CObjectOStream: error at byte <n>`:
+/// NCBI's post (802.5) where `Close` of an object on a failed report stream fails again
+/// (`report::ostream`, `resolve_object`).
+const EMPTY_STACK_FAULT: &[u8] = b": stack is empty: write fault";
+
+/// The line of the error lines that ends a run whose output failed (`report::archive::error_lines`),
+/// one message of the error archive.
+const FAILED_WRITE: &[u8] = b"BLAST failed to write output";
+
+/// LOSAT's position of the write fault `CObjectOStream: error at byte <n>: stack is empty: write
+/// fault` (between `before` and `after`) of an ASN.1 text error archive written into a failed
+/// report stream (`report::archive::writer::write_error_archive`), whose fault is at the bytes of
+/// the archive that its buffer had put: NCBI's archive holds NCBI's words, LOSAT's the same
+/// messages in LOSAT's words ([`losat_bytes`]), each written with the archive writer's wraps, so
+/// a message whose words change length moves the fault. The messages are the last posts before
+/// the fault's post ([`saved_posts`]): the run of them whose archive's fault is at `n`
+/// (`report::archive::writer::error_archive_pieces`, as `report::ostream` posts it). `None` when
+/// the post is another, or no run of the posts puts the fault at `n`.
+fn error_archive_fault(before: &[u8], after: &[u8], n: u64) -> Option<u64> {
+    if !before.ends_with(b"CObjectOStream: error at ") || !after.starts_with(EMPTY_STACK_FAULT) {
+        return None;
+    }
+    let line_start = before
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    let posts = saved_posts(&before[..line_start]);
+    // The fault of the error archive of `messages`: the bytes of its buffer's first write (the
+    // whole archive but the separator of a small one), at most the archive.
+    let fault = |messages: &[crate::report::diag_log::Message]| {
+        let (pieces, object) = crate::report::archive::writer::error_archive_pieces(
+            crate::report::archive::ArchiveEncoding::Text,
+            messages,
+        );
+        let first = pieces.first()?;
+        Some(((first.size + first.leave).min(object.len())) as u64)
+    };
+    for count in 1..=posts.len() {
+        let run = &posts[posts.len() - count..];
+        let at = fault(run)?;
+        if at > n {
+            return None;
+        }
+        if at == n {
+            let losat: Vec<_> = run
+                .iter()
+                .map(|(code, text)| (*code, losat_bytes(text).into_owned()))
+                .collect();
+            return fault(&losat);
+        }
+    }
+    None
+}
+
+/// The messages of the posts of standard error `text` (whole lines), in order, as NCBI's
+/// diagnostics handler saves them (`report::diag_log`): each post is one message of the severity
+/// of its header, its lines (the one with a severity's header and the lines after it without one)
+/// joined and sanitized (`diag_log::sanitize`); [`FAILED_WRITE`] is a message of its own.
+fn saved_posts(text: &[u8]) -> Vec<crate::report::diag_log::Message> {
+    let mut posts: Vec<(i32, Vec<u8>)> = Vec::new();
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        let bare = line.strip_suffix(b"\n").unwrap_or(line);
+        let header = crate::report::diag_log::severity_header(bare);
+        match posts.last_mut() {
+            Some((_, post)) if header.is_none() && bare != FAILED_WRITE => {
+                post.extend_from_slice(line);
+            }
+            _ => posts.push((
+                header.unwrap_or(crate::report::diag_log::ERROR),
+                line.to_vec(),
+            )),
+        }
+    }
+    posts
+        .into_iter()
+        .map(|(code, post)| (code, crate::report::diag_log::sanitize(&post)))
+        .collect()
 }
 
 /// Whether a trace starts with an archive's type (`Blast4-archive...` or `Blast4-request...`).
@@ -1256,6 +1459,31 @@ fn quoted_piece(text: &[u8]) -> Option<usize> {
         .position(|&b| b == b'\n')
         .unwrap_or(piece.len())];
     piece.contains(&byte).then_some(start + piece.len())
+}
+
+/// The texts before the gap modifier's value or name that a FASTA reader's warning quotes from a
+/// gap line (`[gap-type=<value>]`, `[linkage-evidence=<value>]`, `[<name>=...]`), each followed
+/// by the input's bytes up to the end of the line.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1230-1235
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1257-1262
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1270-1275
+const GAP_MODIFIER_POSTS: [&[u8]; 3] = [
+    b"Unknown gap-type: ",
+    b"Unknown linkage-evidence: ",
+    b"Unknown gap modifier name(s): ",
+];
+
+/// The length of a FASTA reader's warning that quotes a gap modifier at the start of `text`
+/// (`GAP_MODIFIER_POSTS`) up to the end of its line: the quoted value or name is the input's
+/// bytes, which stay as they are (wherever the line is written: after another program's progress
+/// text on the same line, as makembindex's `creating <file>...`, too).
+fn quoted_modifier(text: &[u8]) -> Option<usize> {
+    let post = GAP_MODIFIER_POSTS
+        .iter()
+        .find(|post| text.starts_with(post))?;
+    let rest = &text[post.len()..];
+    Some(post.len() + rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()))
 }
 
 /// The length of NCBI's rpsbproc banner `<title> v0.5.1` at the start of `text`.

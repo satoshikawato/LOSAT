@@ -123,6 +123,12 @@ pub struct FoundShown {
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
+    /// By the searched query of the run and the ordinal id of a reported sequence whose display
+    /// id (not its Seq-align id) the scope of that query finds as a query: that query's Bioseq,
+    /// whose title the sequence's description line writes ([`FoundShown::note_described`], line
+    /// RG item X7-3). Apart from `pairs` and `by_ordinal`: the sequence's heading, `Length=`,
+    /// rows and loads stay its own.
+    described: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
 }
 
 /// Why [`FoundShown::note_found`] does not note a sequence that the scope finds as a query: the
@@ -153,10 +159,23 @@ impl FoundShown {
         self.pairs.get(&(query, ordinal)).map(Arc::as_ref)
     }
 
-    /// The view of a call whose queries are the run's searched queries from `first`.
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+    /// The query Bioseq of [`FoundShown::of`], with whether it is the searched query `query`'s
+    /// own (line RG item X7-3): the one Bioseq made for the query (`made`), which `CAlnMix` tells
+    /// apart from the others by its handle, so that the query-anchored section of that query has
+    /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
+        let found = self.pairs.get(&(query, ordinal))?;
+        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
+        Some((Arc::as_ref(found), own))
+    }
+
+    /// The view of a call whose queries are the run's searched queries from `first`: of these
+    /// finds, and of the description lines that write a found query's title
+    /// ([`FoundShown::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
         FoundFrom {
-            seen: (!self.is_empty()).then_some(self),
+            seen: (!self.is_empty() || self.describes_any()).then_some(self),
             first,
             end: usize::MAX,
         }
@@ -302,24 +321,100 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<(), NotNoted> {
+        let (holder, weak) =
+            self.span_holder(span, known, &record, |holders| holders.found(keys))?;
+        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
+            return Err(NotNoted::NoHolder);
+        }
+        let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
+        self.add_pair(query, ordinal, made);
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// Notes the query of `span` whose Bioseq NCBI's scope finds by the display id of the reported
+    /// sequence `subject` (`ordinal`, reported by the searched query `query`; its scope keys
+    /// `keys`, `ParsedSubject::reported_keys`; `span`, `known`, `record` and `protein` as
+    /// [`FoundShown::note_found`]'s): the description line (outfmt 0 to
+    /// 4) looks its title up again by that id and writes that query's title, the line's id and
+    /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
+    /// [`FoundShown::described_query`]). Not where the display id is the Seq-align id's
+    /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
+    /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
+    /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
+    /// does not surely take).
+    pub(crate) fn note_described<'r>(
+        &mut self,
+        (query, ordinal): (usize, u32),
+        (subject, keys): (&ParsedSubject, &crate::seqid::relation::ReportedKeys),
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<(), NotNoted> {
+        let Some(display) = subject.display_other_id() else {
+            return Err(NotNoted::NoHolder);
+        };
+        if self.pairs.contains_key(&(query, ordinal)) {
+            return Err(NotNoted::NoHolder);
+        }
+        let holder =
+            self.span_holder(span, known, &record, |holders| holders.display_found(keys))?;
+        let made = self.holder_bioseq(holder, display, &record, protein)?;
+        self.described.insert((query, ordinal), made);
+        Ok(())
+    }
+
+    /// The query whose description title the reported sequence `ordinal` of the searched query
+    /// `query` writes ([`FoundShown::note_described`]), if any.
+    pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
+        if self.described.is_empty() {
+            return None;
+        }
+        self.described.get(&(query, ordinal)).map(Arc::as_ref)
+    }
+
+    /// Whether a description line writes a found query's title ([`FoundShown::described_query`]).
+    pub fn describes_any(&self) -> bool {
+        !self.described.is_empty()
+    }
+
+    /// The searched query of `span` that NCBI's scope finds by `find` of the span's queries
+    /// (`holders_of`, made at the span's first find), and whether weakly: `Err` where `known` does
+    /// not hold the whole span or the scope finds no single query.
+    fn span_holder<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+    ) -> Result<(usize, bool), NotNoted> {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
         }
         let holders = self
             .holders
             .entry(span.start)
-            .or_insert_with(|| holders_of(span, &record));
+            .or_insert_with(|| holders_of(span, record));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
         // written as one found by its own id where NCBI's exact rule of the pair takes it, else
         // LOSAT keeps its refusal (decision XT-X7-2b-2).
-        let Some(crate::seqid::relation::Found::Query { item: holder, weak }) = holders.found(keys)
-        else {
-            return Err(NotNoted::NoHolder);
-        };
-        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
-            return Err(NotNoted::NoHolder);
+        match find(holders) {
+            Some(crate::seqid::relation::Found::Query { item, weak }) => Ok((item, weak)),
+            _ => Err(NotNoted::NoHolder),
         }
+    }
+
+    /// The Bioseq of the searched query `holder` that the scope finds for the reported id
+    /// `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
+    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
+    fn holder_bioseq<'r>(
+        &mut self,
+        (holder, weak): (usize, bool),
+        reported: &crate::seqid::model::ParsedSeqId,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<Arc<FoundBioseq>, NotNoted> {
         // A name-only text id (no accession) found by its own key goes through the same rule: its key
         // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
         // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
@@ -340,8 +435,7 @@ impl FoundShown {
         {
             return Err(NotNoted::NoHolder);
         }
-        let made = self
-            .made
+        self.made
             .entry(holder)
             .or_insert_with(|| {
                 record(holder)
@@ -349,9 +443,7 @@ impl FoundShown {
                     .map(Arc::new)
             })
             .clone()
-            .ok_or(NotNoted::Refused)?;
-        self.add_pair(query, ordinal, made);
-        Ok(())
+            .ok_or(NotNoted::Refused)
     }
 }
 
@@ -373,6 +465,16 @@ fn holders_of<'r>(
     holders
 }
 
+/// The query Bioseq that a pairwise report shows for a database sequence
+/// ([`FoundFrom::shown_query`]).
+#[derive(Clone, Copy, Debug)]
+pub enum ShownQuery<'a> {
+    /// Found for the sequence's Seq-align id: the report writes the query's record.
+    Found(&'a FoundBioseq),
+    /// Named by the sequence's display id: its description line writes the query's title.
+    Described(&'a FoundBioseq),
+}
+
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it
 /// (`FoundShown::numbered_from`); the default asks nothing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -390,10 +492,46 @@ impl<'a> FoundFrom<'a> {
         self.seen?.of(self.first + query, ordinal)
     }
 
-    /// Whether some reported sequence is found as a query.
+    /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
+    /// (`FoundShown::of_with_own`).
+    #[inline]
+    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
+        self.seen?.of_with_own(self.first + query, ordinal)
+    }
+
+    /// Whether some reported sequence is found as a query (not only described as one,
+    /// [`FoundFrom::described_query`]).
     #[inline]
     pub fn any(&self) -> bool {
+        self.seen.is_some_and(|seen| !seen.is_empty())
+    }
+
+    /// The query Bioseq whose title the description line of the database sequence `ordinal` in
+    /// the pairwise report of the call's query `query` writes (`FoundShown::described_query`).
+    #[inline]
+    pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
+        self.seen?.described_query(self.first + query, ordinal)
+    }
+
+    /// Whether some reported sequence is found as a query or described as one ([`FoundFrom::any`],
+    /// [`FoundFrom::described_query`]); where none is, `FoundShown::numbered_from` leaves the view
+    /// empty and no report writes a found query's record.
+    #[inline]
+    pub fn shows_any(&self) -> bool {
         self.seen.is_some()
+    }
+
+    /// The query Bioseq whose record the pairwise reports write in the place of the database
+    /// sequence `ordinal` of the call's query `query` (line RG item X7-3): the one that the scope
+    /// finds for the sequence's Seq-align id ([`FoundFrom::of`]), else the one whose title its
+    /// description line writes ([`FoundFrom::described_query`]).
+    pub fn shown_query(&self, query: usize, ordinal: u32) -> Option<ShownQuery<'a>> {
+        match self.of(query, ordinal) {
+            Some(found) => Some(ShownQuery::Found(found)),
+            None => self
+                .described_query(query, ordinal)
+                .map(ShownQuery::Described),
+        }
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
@@ -622,6 +760,26 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331, 2479
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+/// Whether `program`'s pairwise report (outfmt 0) and query-anchored formats (outfmt 1 to 4)
+/// write a reported sequence whose Bioseq the scope finds as a query from that query's Bioseq
+/// (line RG item X7-3: NCBI's formatter reads the found Bioseq for the description line, the
+/// heading, `Length=` and the rows; in outfmt 1 to 4 `CAlnVec` reads its letters,
+/// `x_FillSeqid` labels its rows by its Seq-ids and a query's own Bioseq takes the query's row):
+/// BLASTP's, with psiblast's, deltablast's and rpsblast's (`report::pairwise::FoundRecords`,
+/// which `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters and own
+/// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too), and BLASTN's
+/// (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::found_at`, which
+/// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
+/// are the pairwise report's.
+fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Blastp | Program::Blastn)
+}
+
 /// Which finds of a reported database sequence as a query the call's reports may write as the
 /// found query's Bioseq (`FoundWriters::finds`): the program's rule apart from its writers, the
 /// one owner that both [`FoundWriters::shows_shown`] (own and weak ids under `-parse_deflines`)
@@ -632,10 +790,9 @@ pub(crate) enum WrittenFinds {
     /// Finds by the query's own, weak and generated ids.
     All,
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
-    /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
-    /// none) and psiblast's other PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the
-    /// first, whose one query is the PSSM's, found by its id through the generated path;
-    /// `Refused` where the PSSM query's Bioseq letters are not its record's).
+    /// psiblast's PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the first, whose one
+    /// query is the PSSM's, found by its id through the generated path; `Refused` where the PSSM
+    /// query's Bioseq letters are not its record's).
     GeneratedOnly,
     /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
     /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
@@ -766,7 +923,9 @@ impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
-    /// the archive, or every report writes the found query ([`Self::writes_found`]), in a program
+    /// the archive, the pairwise report and the query-anchored formats where [`Self::finds_of`]
+    /// gives [`WrittenFinds::All`] (line RG item X7-3), or every report writes the found query
+    /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
     /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
     /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
@@ -781,8 +940,49 @@ impl FoundWriters<'_> {
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
                     FoundWriter::Table(spec) => tabular_shows(spec, self.program),
+                    FoundWriter::Pairwise | FoundWriter::Anchored => {
+                        self.finds_of(writer) == WrittenFinds::All
+                    }
                     _ => false,
                 }))
+    }
+
+    /// Which finds the writer `writer` of the call writes as the found query (line RG item X7-3,
+    /// RG-XT's Q-XT2): the program's rule `finds` narrowed by the writer's family. The pairwise
+    /// report (outfmt 0, also with `-html` and `-show_gis`) and the query-anchored formats
+    /// (outfmt 1 to 4) write an own or weak find where the program's writers read the found
+    /// query's record for the description line, the heading and the rows' labels and its letters
+    /// and length for the rows ([`pairwise_reads_found`]); their generated-id finds keep
+    /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
+    /// reports (X7-2c) keep LOSAT's refusal.
+    pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
+        match writer {
+            FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
+                self.finds
+            }
+            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
+                WrittenFinds::Refused
+            }
+            _ => self.finds,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) or
+    /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
+    /// report's) write in a description line the title of the query that NCBI's scope finds by
+    /// the line's display id (line RG item X7-3, [`FoundShown::note_described`]): where such a
+    /// writer writes own and weak finds ([`Self::finds_of`]), in a call whose search makes no
+    /// PSSM of the found letters (`search_reads`, as [`Self::shows_shown`]): psiblast's and
+    /// deltablast's rounds that make a PSSM (`-num_iterations` 2 or more,
+    /// `-save_pssm_after_last_round`) refuse the title, and the description tables of a writer
+    /// that does not write these finds refuse it on their own
+    /// (`common::database::refuse_display_id_of_a_query`).
+    pub(crate) fn describes_found(&self) -> bool {
+        self.writers.iter().any(|writer| {
+            matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+                && self.finds_of(writer) == WrittenFinds::All
+        }) && !self.search_reads.reads()
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the
@@ -794,7 +994,9 @@ impl FoundWriters<'_> {
     /// ([`rows_read_found`]), and SAM (BLASTN's) the query's length and letters and the SAM id
     /// that `GetAccVer` gives from the Seq-align id and the query's ids
     /// (`ParsedSubject::sam_id_found_as`). The pairwise, query-anchored and structured reports
-    /// (X7-2c, X7-3) keep LOSAT's refusal. The
+    /// (X7-2c, X7-3) keep LOSAT's refusal of these finds (the pairwise report and the
+    /// query-anchored formats write own and weak finds, [`Self::shows_shown`] by
+    /// [`Self::finds_of`]). The
     /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
     /// are checked apart ([`first_rows_throw`]). Never where the program writes no find
     /// ([`WrittenFinds::Refused`]).
@@ -1212,10 +1414,19 @@ pub(crate) fn compare_found_length(
 /// cannot read it: a caller that compares one sequence HSP by HSP reads them once.
 pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
     match db.seqtype() {
+        // In a buffer of exactly the sequence's bytes (`SeqDb::x_read_protein_head` of the whole
+        // sequence: BLASTP's reports keep the pool's idle buffers for the subjects they show), the
+        // letters written over the residues in place.
         crate::seqdb::SeqType::Protein => db
-            .x_read_sequence_pooled(ordinal)
+            .x_read_protein_head(ordinal, usize::MAX, (0, 0))
             .ok()
-            .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
+            .map(|(mut letters, residues)| {
+                crate::sequence::stdaa_letters::x_protein_fasta_letters_between(
+                    &mut letters,
+                    residues,
+                );
+                letters
+            }),
         crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),
     }
 }
@@ -1279,7 +1490,9 @@ pub(crate) fn found_index(
 /// text that the taxonomy database writes at a load,
 /// `common::database::TaxdbRun::loads_write_texts`), the queries the caller has (`known`, ends
 /// `usize::MAX` where they reach the run's last searched query) and `record(h)` of each, whether
-/// the queries are proteins (`protein`), the run's reports (`writers`), whether its taxonomy
+/// the queries are proteins (`protein`), the run's reports (`writers`: also, for a sequence whose
+/// display id alone the scope finds, whether a description line writes that query's title,
+/// `FoundWriters::describes_found`, line RG item X7-3), whether its taxonomy
 /// database is found (`taxdb`), whether the run loads a reported sequence that its scope finds as
 /// a query (`loads_found`), whether a load of a sequence with a taxid writes the taxonomy
 /// database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
@@ -1463,9 +1676,26 @@ pub(crate) fn check(
         }
     };
     let keys = subject.reported_keys();
+    let finds = scopes.of_query(query);
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
-    let Some(found) = scopes.of_query(query).found(keys) else {
+    let Some(found) = finds.found(keys) else {
+        // Line RG item X7-3: the pairwise report's description line looks the title up again by
+        // the display id (`FoundShown::note_described`); what it does not note, the description
+        // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
+        // finds a query by that id (`QueryFinds::display_found`, the refusal's own lookup): a
+        // sequence whose display id no query has is noted by neither.
+        if finds.display_found(keys).is_some()
+            && run.writers.is_some_and(FoundWriters::describes_found)
+        {
+            let _ = seen.note_described(
+                (query, ordinal),
+                (subject, keys),
+                (scopes.span_of(query), run.known.clone()),
+                run.record,
+                run.protein,
+            );
+        }
         return Ok(());
     };
     if run.shows

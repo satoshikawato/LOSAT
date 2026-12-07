@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "gx",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "gx.faa",
+  "number-of-letters": 38,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T04:19:00",
+  "number-of-volumes": 1,
+  "bytes-total": 442,
+  "bytes-to-cache": 129,
+  "files": [
+    "gx.phr",
+    "gx.pin",
+    "gx.pog",
+    "gx.psd",
+    "gx.psi",
+    "gx.psq"
+  ]
+}

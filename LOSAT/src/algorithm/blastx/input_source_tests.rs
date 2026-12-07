@@ -23,6 +23,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         keep_whole: false,
         around: 0,
         keep_skipped: false,
+        hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
         blank_batch: true,
@@ -120,6 +121,7 @@ fn the_run_waits_before_each_read_of_the_input() {
             keep_whole: false,
             around: 0,
             keep_skipped: false,
+            hold_skipped: false,
             batch_size: 1,
             count: None,
             blank_batch: true,
@@ -160,6 +162,7 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 keep_whole: false,
                 around: 0,
                 keep_skipped: false,
+                hold_skipped: false,
                 batch_size: 0,
                 count: None,
                 blank_batch: true,
@@ -206,6 +209,7 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 keep_whole: false,
                 around: 0,
                 keep_skipped: false,
+                hold_skipped: false,
                 batch_size: 1,
                 count: None,
                 blank_batch: true,
@@ -277,6 +281,7 @@ fn batches_of(
             keep_whole: false,
             around: 0,
             keep_skipped,
+            hold_skipped: false,
             batch_size,
             count: None,
             blank_batch: true,
@@ -337,7 +342,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
         .into_iter()
-        .map(|(record, place)| (record.length, place))
+        .map(|(_, length, place)| (length, place.kept()))
         .collect();
     assert_eq!(order, [(10, Some(0)), (3, None), (8, Some(1))]);
 }
@@ -418,6 +423,7 @@ fn a_read_frees_each_batch_once_delivered() {
             keep_whole: false,
             around: 0,
             keep_skipped: false,
+            hold_skipped: false,
             batch_size: 1,
             count: None,
             blank_batch: true,
@@ -623,9 +629,10 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
         let mut stream = settings(true, false).stream(file(&dir, "gap", data), false);
         let error = read_all(&mut stream, 100).unwrap_err().to_string();
         assert!(
-            error.contains(&format!(
+            // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+            error.contains(&*crate::wording::losat_text(&format!(
                 "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment around line {line}"
-            )),
+            ))),
             "{}: {error}",
             String::from_utf8_lossy(data)
         );
@@ -650,7 +657,7 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     let dir = dir("settings");
     let settings = settings(true, false);
     let error = read_all(
-        &mut settings.stream_before_search(file(&dir, "nodef", b"ACGT\n>q1 x\nACGT\n")),
+        &mut settings.stream_before_search(file(&dir, "nodef", b"ACGT\n>q1 x\nACGT\n"), false),
         100,
     )
     .unwrap_err();
@@ -661,7 +668,7 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
         "{error}"
     );
     let queries = read_all(
-        &mut settings.stream_before_search(file(&dir, "query", b">q1 x\nACGTACGT\n")),
+        &mut settings.stream_before_search(file(&dir, "query", b">q1 x\nACGTACGT\n"), false),
         100,
     )
     .unwrap();
@@ -673,7 +680,7 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     subjects.set_id_scope(settings.id_scope.clone());
     fasta_reader::read_subjects(&mut subjects, None, &mut |_| Ok(())).unwrap();
     let error = read_all(
-        &mut settings.stream_before_search(file(&dir, "again", b">q1 x\nACGTACGT\n")),
+        &mut settings.stream_before_search(file(&dir, "again", b">q1 x\nACGTACGT\n"), false),
         100,
     )
     .unwrap_err();

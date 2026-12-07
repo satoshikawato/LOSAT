@@ -434,7 +434,8 @@ fn a_later_split_batch_reads_the_missing_file_after_the_reports_before() {
 // 0 letters) the average subject length fails before the search's read without the Gumbel block
 // (`-searchsp`, an ungapped search) and the read fails with it; an ungapped search, which NCBI never
 // splits, is searched whole with sizes that would split it; a count of 0, on which NCBI crashes,
-// keeps the batch's refusal.
+// is LOSAT's refusal of the count (the batch's repeat is searched as NCBI searches it since line
+// RG-KB item 7d).
 #[test]
 fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     #[track_caller]
@@ -469,7 +470,9 @@ fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     let count_0 = refused(&["-db", "tests/db_search/aliaskeys/p_nseq0"], true, &[]);
     assert_eq!(count_0.code, Some(1), "{}", count_0.stderr);
     assert!(
-        count_0.stderr.contains("two query records have the Seq-id"),
+        count_0
+            .stderr
+            .contains("the statistics count 0 sequences of the database"),
         "{}",
         count_0.stderr
     );

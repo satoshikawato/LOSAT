@@ -283,7 +283,7 @@ const CORPUS: readonly Corpus[] = [
 ];
 
 const NOT_PLAUSIBLE = (line: number) =>
-  new RegExp(`CFastaReader: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment\\.$`);
+  new RegExp(`FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment\\.$`);
 
 /**
  * The reader's own error, which ends the records (`reader_error`): the number of records before

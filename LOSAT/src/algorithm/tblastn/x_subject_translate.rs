@@ -71,13 +71,15 @@ pub fn print_summary() {
             .each_ref()
             .map(|codons| codons.load(Ordering::Relaxed));
         if vector + scalar > 0 {
-            eprintln!("[X_STATS] TBNXLATESIMD codons_vector={vector} codons_scalar={scalar}");
+            crate::report::ostream::diag_line!(
+                "[X_STATS] TBNXLATESIMD codons_vector={vector} codons_scalar={scalar}"
+            );
         }
         let [plans, units, residues, buffers, freed] = UNIT_RESIDUES
             .each_ref()
             .map(|count| count.load(Ordering::Relaxed));
         if plans > 0 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] TBNUNITXLATE plans={plans} units={units} residues={residues} buffers={buffers} freed={freed}"
             );
         }

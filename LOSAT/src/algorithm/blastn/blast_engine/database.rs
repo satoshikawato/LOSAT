@@ -1896,7 +1896,7 @@ pub(super) fn x_tb_range_print_summary() {
         return;
     }
     let [ranged, fenced, bases, in_ranges] = X_TB_RANGE_COUNTS.each_ref().map(|c| c.load(Relaxed));
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[X_BNTBRANGE] sequences in ranges {ranged}, traced again whole {fenced}, bases {bases}, in ranges {in_ranges}"
     );
 }

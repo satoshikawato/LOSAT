@@ -3482,12 +3482,27 @@ pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
     crate::cli::insert(writer, b"\n")
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
+/// The result set's heading line that starts a query's report in outfmt 0 to 4
+/// (`PrintOneResultSet`), before the query's Bioseq is looked up: psiblast's and deltablast's
+/// `Results from round N`, deltablast's `Results from domain search`; nothing for `None`. The one
+/// writer of it, for the preamble (`write_query_preamble`) and for a query that the scope does not
+/// resolve, whose report ends after it.
+pub(crate) fn write_section_heading<W: Write + ?Sized>(
+    writer: &mut W,
+    section: Option<SectionHeading>,
+) -> io::Result<()> {
+    match section {
+        Some(section) => section.write(writer),
+        None => Ok(()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1494
 /// The start of a query's report in outfmt 0 to 4 (`PrintOneResultSet`), the one writer of it:
-/// the result set's heading line (`section`: psiblast's and deltablast's `Results from round N`,
-/// deltablast's `Results from domain search`), two line feeds and the query's `Query=` block
-/// (`write_blastp_query_header`).
+/// the result set's heading line (`write_section_heading`), two line feeds and the query's
+/// `Query=` block (`write_blastp_query_header`).
 pub(crate) fn write_query_preamble<W: Write + ?Sized>(
     writer: &mut W,
     section: Option<SectionHeading>,
@@ -3495,9 +3510,7 @@ pub(crate) fn write_query_preamble<W: Write + ?Sized>(
     query_length: usize,
     html: bool,
 ) -> io::Result<()> {
-    if let Some(section) = section {
-        section.write(writer)?;
-    }
+    write_section_heading(writer, section)?;
     writer.write_all(b"\n\n")?;
     write_blastp_query_header(writer, query_title, query_length, html)
 }
@@ -3709,6 +3722,7 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
         None,
         None,
         loads,
+        FoundRecords::default(),
     )
 }
 
@@ -3739,6 +3753,8 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     // The rows' masks of `hits` under `-html` (`HtmlRowMasks`; `None` without).
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
+    // The found queries' records in their subjects' places (`FoundRecords`; empty without).
+    found: FoundRecords<'_>,
 ) -> io::Result<()> {
     let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
@@ -3771,6 +3787,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
             anchored,
             row_masks: HtmlRowMasks::new(row_masks, 0),
             loads,
+            found,
         },
         query_range.start,
         &hits_by_query,
@@ -3828,6 +3845,8 @@ struct BlastpSections<'a> {
     row_masks: HtmlRowMasks<'a>,
     /// What the reports' loads do at each subject, by subject (`thrown_load`).
     loads: &'a crate::report::db_subject::HitLoads,
+    /// The found queries' records in their subjects' places (`FoundRecords`).
+    found: FoundRecords<'a>,
 }
 
 /// The HSPs of a query-anchored section (outfmt 1 to 4), added to `hsps`: the first
@@ -3844,6 +3863,34 @@ struct BlastpSections<'a> {
 /// (`CAlnMix` tells its sequences apart by Bioseq handle), or in the row of the hit that shows
 /// that subject as a copy of its record (`anchored_section_row`).
 fn section_hsps(
+    hsps: super::query_anchored::Hsps,
+    num_alignments: usize,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    (parsed, loads): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
+    is_query: impl Fn(u32) -> bool,
+    segments_of: impl FnMut(
+        &PairwiseHit,
+        &mut super::serial::seqalign::Segments,
+    ) -> super::query_anchored::HspStrands,
+) -> super::query_anchored::Hsps {
+    section_hsps_of(
+        hsps,
+        num_alignments,
+        group,
+        (parsed, loads),
+        is_query,
+        |_| super::query_anchored::SeqKey::Query,
+        segments_of,
+    )
+}
+
+/// `section_hsps` whose HSPs' query rows are the sequences `query_of` gives by the HSPs' indices
+/// in the report's hits (`query_anchored::Hsp::query`, `ReportSequences::hsp_query`).
+#[allow(clippy::too_many_arguments)]
+fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -3852,6 +3899,7 @@ fn section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     mut segments_of: impl FnMut(
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
@@ -3874,8 +3922,20 @@ fn section_hsps(
             "a subject whose row LOSAT does not name is refused before the report"
         );
         let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
-        for hit in &group.subject_hits[&s_idx] {
+        for (hit, &hsp) in group.subject_hits[&s_idx]
+            .iter()
+            .zip(&group.subject_hit_indices[&s_idx])
+        {
             let strands = segments_of(hit, &mut segments);
+            // A query row that is a subject's Bioseq has that subject's row (as a subject does).
+            let query = match query_of(hsp) {
+                super::query_anchored::SeqKey::Subject(subject) => {
+                    super::query_anchored::SeqKey::Subject(
+                        anchored_section_row(group, aligned, subject, loads).unwrap_or(subject),
+                    )
+                }
+                query => query,
+            };
             // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
             // scope (`db_subject::joins_in_hit`): its own row.
             let own = hit.hit.s_idx;
@@ -3886,7 +3946,15 @@ fn section_hsps(
             } else {
                 row
             };
-            hsps.push_dense_seg(row, segments.starts(), segments.lens(), 0, 0, strands);
+            hsps.push_dense_seg(
+                query,
+                row,
+                segments.starts(),
+                segments.lens(),
+                0,
+                0,
+                strands,
+            );
         }
     }
     hsps
@@ -3941,9 +4009,10 @@ pub(crate) fn blastp_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     nucleotide: bool,
 ) -> super::query_anchored::Hsps {
-    section_hsps(
+    section_hsps_of(
         if nucleotide {
             super::query_anchored::Hsps::of_nucleotides()
         } else {
@@ -3953,6 +4022,7 @@ pub(crate) fn blastp_section_hsps(
         group,
         parsed,
         is_query,
+        query_of,
         |hit, segments| {
             if nucleotide {
                 blastn_row_segments(hit, segments)
@@ -3983,13 +4053,15 @@ pub(crate) fn blastn_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
 ) -> super::query_anchored::Hsps {
-    section_hsps(
+    section_hsps_of(
         super::query_anchored::Hsps::of_nucleotides(),
         num_alignments,
         group,
         parsed,
         is_query,
+        query_of,
         blastn_row_segments,
     )
 }
@@ -4195,6 +4267,7 @@ pub(crate) fn blastp_section_aborts(
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
 ) -> io::Result<bool> {
     section_aborts(
         view,
@@ -4205,7 +4278,16 @@ pub(crate) fn blastp_section_aborts(
         subject_titles,
         parsed,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (parsed, None), &is_query, false),
+        |group| {
+            blastp_section_hsps(
+                num_alignments,
+                group,
+                (parsed, None),
+                &is_query,
+                &query_of,
+                false,
+            )
+        },
     )
 }
 
@@ -4292,6 +4374,7 @@ pub(crate) fn blastp_section_frees(
         &group,
         (parsed, None),
         |_| false,
+        |_| super::query_anchored::SeqKey::Query,
         false,
     ))
 }
@@ -4310,15 +4393,15 @@ fn section_joins(
     }
 }
 
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// `-subject` search (`query_anchored::merge_stop`), `rows` the rows of its hits in the final
+/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
+/// (`query_anchored::merge_stop`: `MergeStop::Aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
 /// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
-/// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block). Such a subject is a `-subject` sequence or, in an
-/// archive (`blast_formatter`), a database sequence whose Seq-id names the query's record. The hits
+/// `-parse_deflines`: a `-subject` record, or a database sequence for which the scope of the query
+/// finds the query's own Bioseq, line RG item X7-3), so that the refusal comes before the first
+/// byte of the call's reports (in a block search, of the query's block). The hits
 /// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
 /// index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]
@@ -4528,6 +4611,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             }
             return Ok(());
         };
+        // The records of the subjects as this query's report reads them, a found query's in its
+        // subject's place (line RG item X7-3, `FoundRecords`).
+        let parsed = self.found.parsed_of(self.parsed_subjects, q_idx);
+        let parsed = &parsed[..];
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
@@ -4547,7 +4634,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 database_description_label(
                     title,
                     stored_source(self.subject_sources, s_idx),
-                    parsed_subject(self.parsed_subjects, s_idx),
+                    parsed_subject(parsed, s_idx),
                     true,
                     self.loads.describes_thrown(s_idx as usize),
                 )
@@ -4556,7 +4643,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             self.config.html_rows().map(|(report, after)| HtmlRows {
                 report,
                 after,
-                parsed: self.parsed_subjects,
+                parsed,
                 loads: self.loads,
             }),
             None,
@@ -4574,12 +4661,15 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
+        let parsed = self
+            .found
+            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            self.parsed_subjects,
+            &parsed,
             self.subject_sources,
             self.loads,
             group,
@@ -4635,6 +4725,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                |hsp| sequences.hsp_query(q_idx, hsp),
                 self.config.nucleotide_rows(),
             )
         })
@@ -5070,6 +5161,157 @@ fn finds_no_bioseq(
 ) -> bool {
     parsed_subject(parsed, s_idx)
         .is_some_and(crate::report::db_subject::ParsedSubject::scope_finds_none)
+}
+
+/// The call's query of the hits of `group` (one query's), read from its first subject's first
+/// hit (`QueryGroup::subject_hits`): which `FoundRecords` asks for where a writer has the group
+/// and not the query.
+pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group
+        .subject_order
+        .first()
+        .and_then(|s_idx| group.subject_hits.get(s_idx))
+        .and_then(|hits| hits.first())
+        .map_or(0, |hit| hit.hit.q_idx as usize)
+}
+
+/// A record by (the call's query, subject index), ascending (`FoundRecords`).
+pub(crate) type FoundRecord = ((u32, u32), Arc<crate::report::db_subject::ParsedSubject>);
+
+/// The record that the pairwise report writes for a subject whose Bioseq NCBI's scope finds as
+/// the query `bioseq` by its Seq-align id (`FoundRecords`): that query's record, with its GIs
+/// under `-show_gis` (`show_gis`; the subjects' own records carry it already).
+pub(crate) fn found_record(
+    bioseq: &crate::report::shown_bioseq::FoundBioseq,
+    show_gis: bool,
+) -> Arc<crate::report::db_subject::ParsedSubject> {
+    if show_gis {
+        Arc::new(crate::report::db_subject::ParsedSubject::clone(&bioseq.record).showing_gis(true))
+    } else {
+        Arc::clone(&bioseq.record)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The record that the pairwise report writes for the subject `subject` whose description line
+/// writes the title of the query `bioseq` that NCBI's scope finds by the subject's display id
+/// (`report::query_bioseq::FoundShown::note_described`; `protein` for a protein query): the
+/// subject's own record with that title (`ParsedSubject::set_described_as`; its id, heading,
+/// `Length=` and rows stay the subject's).
+pub(crate) fn described_record(
+    subject: &crate::report::db_subject::ParsedSubject,
+    bioseq: &crate::report::shown_bioseq::FoundBioseq,
+    protein: bool,
+) -> crate::report::db_subject::ParsedSubject {
+    let mut record = subject.clone();
+    record.set_described_as(
+        crate::report::db_subject::ParsedSubject::clone(&bioseq.record),
+        protein,
+    );
+    record
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The records that the pairwise report of a query writes for its subjects whose Bioseq NCBI's
+/// scope of that query finds as a query (line RG item X7-3; `report::query_bioseq::FoundShown`):
+/// the found query's record (`report::shown_bioseq::FoundBioseq::record`), which the description
+/// line and the heading read in the subject's place (the rows, their counts and `Length=` read
+/// the found letters, `PairwiseHit`). Empty where no reported subject is found, so an ordinary
+/// report pays one test per query.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundRecords<'a>(&'a [FoundRecord]);
+
+impl<'a> FoundRecords<'a> {
+    /// The records `records`, by (the call's query, subject index), ascending.
+    pub(crate) fn new(records: &'a [FoundRecord]) -> Self {
+        debug_assert!(records.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        Self(records)
+    }
+
+    /// Whether no reported subject is found (or described) as a query.
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The parsed subjects `parsed` (by subject index) as the report of the call's query `q_idx`
+    /// reads them: borrowed where the scope of that query finds none of them, else a copy with
+    /// the found queries' records in their places.
+    pub(crate) fn parsed_of<'p>(
+        self,
+        parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        q_idx: usize,
+    ) -> std::borrow::Cow<'p, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
+        if self.0.is_empty() {
+            return std::borrow::Cow::Borrowed(parsed);
+        }
+        self.parsed_of_found(parsed, q_idx)
+    }
+
+    /// The record in the place of the subject `s_idx` in the report of the call's query `q_idx`,
+    /// if any: one test where the scope finds no reported subject, as every row label of the
+    /// query-anchored formats asks it.
+    #[inline]
+    pub(crate) fn record(
+        self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<&'a Arc<crate::report::db_subject::ParsedSubject>> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let key = (u32::try_from(q_idx).ok()?, s_idx);
+        self.0
+            .binary_search_by_key(&key, |&(pair, _)| pair)
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
+    /// `parsed` as the heading and the alignments of the subject `s_idx` in the report of the
+    /// call's query `q_idx()` (asked only where some subject is found) read it (`parsed_of` of that one subject): a copy only where the scope
+    /// of that query finds it.
+    pub(crate) fn parsed_at<'p>(
+        self,
+        parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        q_idx: impl FnOnce() -> usize,
+        s_idx: u32,
+    ) -> std::borrow::Cow<'p, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
+        if self.0.is_empty() {
+            return std::borrow::Cow::Borrowed(parsed);
+        }
+        let q_idx = q_idx();
+        match self
+            .0
+            .binary_search_by_key(&(q_idx as u32, s_idx), |&(pair, _)| pair)
+        {
+            Ok(index) => FoundRecords(&self.0[index..=index]).parsed_of_found(parsed, q_idx),
+            Err(_) => std::borrow::Cow::Borrowed(parsed),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn parsed_of_found<'p>(
+        self,
+        parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        q_idx: usize,
+    ) -> std::borrow::Cow<'p, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
+        let query = q_idx as u32;
+        let start = self.0.partition_point(|&((q, _), _)| q < query);
+        let end = self.0.partition_point(|&((q, _), _)| q <= query);
+        if start == end {
+            return std::borrow::Cow::Borrowed(parsed);
+        }
+        let mut shown = parsed.to_vec();
+        for ((_, s_idx), record) in &self.0[start..end] {
+            let s_idx = *s_idx as usize;
+            if shown.len() <= s_idx {
+                shown.resize(s_idx + 1, None);
+            }
+            shown[s_idx] = Some(Arc::clone(record));
+        }
+        std::borrow::Cow::Owned(shown)
+    }
 }
 
 fn parsed_subject(
@@ -5670,6 +5912,9 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     // The rows' masks of `hits` under `-html` (`HtmlRowMasks`; `None` without).
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
+    // The found queries' records in their subjects' places (`FoundRecords`; the default writes
+    // the subjects' own).
+    found: FoundRecords<'_>,
 ) -> io::Result<()> {
     let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
@@ -5695,6 +5940,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             anchored,
             row_masks: HtmlRowMasks::new(row_masks, 0),
             loads,
+            found,
         },
         query_range.start,
         &hits_by_query,
@@ -5726,6 +5972,8 @@ struct BlastnSections<'a> {
     row_masks: HtmlRowMasks<'a>,
     /// What the reports' loads do at each subject, by subject (`thrown_load`).
     loads: &'a crate::report::db_subject::HitLoads,
+    /// The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3).
+    found: FoundRecords<'a>,
 }
 
 impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
@@ -5840,14 +6088,16 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                 crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop().into_io_error(),
             );
         }
-        // The titles of the subjects of the records read (by subject index).
+        // The titles of the subjects of the records read (by subject index), a found query's in
+        // its subject's place (line RG item X7-3, `FoundRecords`).
+        let parsed = self.found.parsed_of(&report.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
             described,
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             &group.subject_titles,
-            &report.parsed_subjects,
+            &parsed,
             &report.subject_sources,
             false,
             false,
@@ -5881,7 +6131,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // id is not shown), as BLASTP's (`write_database_subject_alignments_part`), or the lines
         // of the definition lines of one with parsed Seq-ids.
         let report = self.report;
-        let (parsed, sources) = (&report.parsed_subjects[..], &report.subject_sources[..]);
+        // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
+        let parsed = self
+            .found
+            .parsed_at(&report.parsed_subjects, || group_query(group), s_idx);
+        let (parsed, sources) = (&parsed[..], &report.subject_sources[..]);
         let (database, gapped) = (report.database.is_some(), report.gapped);
         write_subject_part(
             writer,
@@ -5959,6 +6213,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                 group,
                 (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                |hsp| sequences.hsp_query(q_idx, hsp),
             )
         })
     }

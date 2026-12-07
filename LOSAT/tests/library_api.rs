@@ -3176,10 +3176,13 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
         );
         let error =
             read_inputs(&search, bad_query.as_bytes(), clean_subject.as_bytes()).unwrap_err();
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             message(error),
-            "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
-             around line 3",
+            losat::wording::losat_text(
+                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                 around line 3"
+            ),
             "{program:?}"
         );
     }
@@ -3691,6 +3694,76 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     );
 }
 
+/// A library tool's version or help that cannot be written on `output` (a writer that fails, one
+/// whose reader has closed it) ends the call with the error of a failed write, "BLAST failed to
+/// write output" (no `Error::Argv`), as the command line ends with exit status 6 (line RG's
+/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A; line RG-T item W2f), where the call
+/// returned `Ok(())`. makeblastdb prints its versions itself (`api::tools::makeblastdb_started`).
+#[test]
+fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
+    /// An output writer whose writes and flushes fail with `kind`.
+    struct Failing(std::io::ErrorKind);
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    type Tool = fn(
+        &[&str],
+        &mut dyn std::io::Read,
+        &mut dyn std::io::Write,
+        &mut dyn std::io::Write,
+    ) -> Result<(), Error>;
+    let tools: [(&str, Tool); 8] = [
+        ("makeblastdb", run_makeblastdb),
+        ("blastdbcmd", run_blastdbcmd),
+        ("dustmasker", run_dustmasker),
+        ("segmasker", run_segmasker),
+        ("windowmasker", run_windowmasker),
+        ("convert2blastmask", run_convert2blastmask),
+        ("makembindex", run_makembindex),
+        ("blast_formatter", losat::api::run_blast_formatter),
+    ];
+    for (name, tool) in tools {
+        for word in ["-version", "-version-full", "-help", "-h"] {
+            let mut written = Vec::new();
+            let ok = tool(
+                &[word],
+                &mut std::io::empty(),
+                &mut written,
+                &mut Vec::new(),
+            );
+            assert_eq!(ok, Ok(()), "{name} {word}: a writable output");
+            assert!(!written.is_empty(), "{name} {word}: a writable output");
+            for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::BrokenPipe] {
+                let case = format!("{name} {word} ({kind:?})");
+                let mut diagnostics = Vec::new();
+                let error = tool(
+                    &[word],
+                    &mut std::io::empty(),
+                    &mut Failing(kind),
+                    &mut diagnostics,
+                )
+                .expect_err(&case);
+                assert!(!matches!(error, Error::Argv(_)), "{case}: {error:?}");
+                assert_eq!(
+                    error.message(),
+                    b"BLAST failed to write output".as_slice(),
+                    "{case}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&diagnostics),
+                    "BLAST failed to write output\n",
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error
 /// of a `-query_loc` that ends before it starts (exit status 3), and the formatter's of an
 /// `-outfmt` out of range (an `Error::Argv`, exit status 255).
@@ -3726,12 +3799,17 @@ fn an_ncbi_message_keeps_its_newline() {
 }
 
 /// LOSAT's own refusal is its text without the `Error: ` and the newline that the command line
-/// writes around it (`Error`'s second rule): two query records with one Seq-id under
-/// `-parse_deflines`.
+/// writes around it (`Error`'s second rule): two query records with one name, with and without an
+/// accession, under `-parse_deflines` (a repeat of one Seq-id is searched as NCBI searches it,
+/// line RG-KB item 7d).
 #[test]
 fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
     let records = TempPath::new(temp_path("same_ids.faa"));
-    std::fs::write(&records, ">q1 a\nMKVLAAGIVG\n>q1 b\nMKVLAAGIVG\n").unwrap();
+    std::fs::write(
+        &records,
+        ">gb|AAA00007.1|NAMEA a\nMKVLAAGIVG\n>gb||NAMEA b\nMKVLAAGIVG\n",
+    )
+    .unwrap();
     let (_, subject) = small_inputs(Program::Blastp);
     let words = [
         "-query",

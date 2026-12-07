@@ -18,7 +18,9 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use crate::library_examples::example_binary;
-use crate::masker_fixtures::{shell_words, take_variables};
+use crate::masker_fixtures::{
+    shell_words, take_variables, GAP_MODIFIER_FASTA, NCBI_GAP_MODIFIER_WARNINGS,
+};
 use crate::ncbi_windows_paths::{alias_list_path_on_windows, ncbi_paths_on_windows};
 
 /// `tests/makembindex`.
@@ -428,6 +430,42 @@ fn makembindex_through_the_library_gives_the_command_line_s_bytes() {
     assert!(
         differ.is_empty(),
         "rows that differ through the library: {differ:?}"
+    );
+}
+
+/// The gap modifier's value or name that a reader's warning quotes stays as the input has it, also
+/// after the progress text on the same line; the reader's own text is LOSAT's, and the index is
+/// NCBI's (NCBI 2.17.0's `makembindex -iformat fasta -input g.fa -old_style_index true -output idx
+/// -nmer 8` on `GAP_MODIFIER_FASTA`, local oracle, 2026-12-05: `idx.00.idx` of 262,327 bytes).
+#[test]
+fn makembindex_keeps_the_gap_modifier_a_warning_quotes() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("makembindex-gap-modifiers-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
+    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+        .args(["makembindex", "-iformat", "fasta", "-input", "g.fa"])
+        .args(["-old_style_index", "true", "-output", "idx", "-nmer", "8"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let index = fs::read(dir.join("idx.00.idx")).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    let ncbi = format!(
+        "creating idx.00.idx...{NCBI_GAP_MODIFIER_WARNINGS}done\ncreating idx.01.idx...removed (empty)\n"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    // NCBI's text in LOSAT's words.
+    assert_eq!(stderr, losat::wording::losat_text(&ncbi));
+    let quoted = NCBI_GAP_MODIFIER_WARNINGS.split_inclusive('\n').take(3);
+    let quoted = format!("creating idx.00.idx...{}", quoted.collect::<String>());
+    assert!(stderr.starts_with(&quoted), "{stderr}");
+    assert_eq!(
+        (index.len(), fnv1a64(&index)),
+        (262_327, 0x9016_2152_afbb_ca36)
     );
 }
 

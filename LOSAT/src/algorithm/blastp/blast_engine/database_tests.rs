@@ -363,9 +363,12 @@ fn the_first_header_of_each_volume_is_read_at_open() {
         let posts = read
             .post(&database.db, Some("blastp"))
             .expect("the first post");
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
         assert_eq!(
             posts.text(),
-            b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            &*crate::wording::losat_bytes(
+                b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            )
         );
         assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
@@ -1579,10 +1582,19 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
                 "{residues:?} {rank}"
             );
             if kept {
-                // Between two sentinel bytes.
+                // Between two sentinel bytes (the gap residue, as the search's letters have
+                // them).
                 assert_eq!(
                     shown.encoded[rank].aa_seq.len(),
                     lengths[rank] + 2,
+                    "{residues:?} {rank}"
+                );
+                assert_eq!(
+                    (
+                        shown.encoded[rank].aa_seq[0],
+                        shown.encoded[rank].aa_seq[lengths[rank] + 1]
+                    ),
+                    (NCBISTDAA_GAP, NCBISTDAA_GAP),
                     "{residues:?} {rank}"
                 );
                 assert_eq!(
@@ -1772,6 +1784,86 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     titles
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
         .unwrap();
+}
+
+// The residues that the reports keep (`XShownEncoded::x_lend`) take the idle buffers of the pool
+// that have touched their bytes already, the longest subjects first (in rank order the first long
+// subject would take the larger buffer and the longest none); a subject that no idle buffer holds
+// without new pages takes none (its read makes one of exactly its bytes); a short subject takes
+// none. When the reports are done, the pool's buffers go back to it, and only those.
+#[test]
+fn shown_residues_take_resident_buffers_longest_first() {
+    use crate::utils::x_mapped::{XPool, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    fn unbounded() -> usize {
+        usize::MAX
+    }
+    // A pool of this test's own, which no parallel test takes from.
+    static POOL: XPool<u8> = XPool::new(unbounded);
+    struct TestPool;
+    impl XShownPool for TestPool {
+        fn pool() -> &'static XPool<u8> {
+            &POOL
+        }
+    }
+    let mf = X_MAPPED_FROM;
+    // Idle buffers that touched 3 MiB + 2, 2 MiB + 2 and 1 MiB + 5 bytes.
+    let mut idle: Vec<Vec<u8>> = [3 * mf + 2, 2 * mf + 2, mf + 5]
+        .iter()
+        .map(|&len| POOL.x_filled(len, 7))
+        .collect();
+    let addrs: Vec<usize> = idle.iter().map(|v| v.as_ptr() as usize).collect();
+    for v in &mut idle {
+        POOL.give(v);
+    }
+    // By rank: 1 MiB + 10 residues (1 MiB + 12 bytes: more than the third buffer touched), 40,
+    // 2 MiB, 3 MiB, and 5 MiB not read.
+    let lengths = [mf + 10, 40, 2 * mf, 3 * mf, 5 * mf];
+    let subjects = lengths
+        .iter()
+        .map(|&aa_len| EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len,
+        })
+        .collect();
+    let shown = XShownEncoded::<TestPool>::x_lend(subjects, &[0, 1, 2, 3]);
+    let held: Vec<usize> = shown.iter().map(|s| s.aa_seq.as_ptr() as usize).collect();
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(shown.lent, vec![3, 2], "the longest subjects first");
+        assert_eq!((held[3], held[2]), (addrs[0], addrs[1]));
+        for rank in [0, 1, 4] {
+            assert_eq!(
+                shown[rank].aa_seq.capacity(),
+                0,
+                "rank {rank}: no pool buffer"
+            );
+        }
+        assert!(
+            POOL.contains_idle(addrs[2]),
+            "a buffer that touched too few bytes stays"
+        );
+    } else {
+        assert!(shown.lent.is_empty());
+    }
+    drop(shown);
+    if X_MAPPED_ALLOCATOR {
+        for addr in &addrs {
+            assert!(POOL.contains_idle(*addr), "the lent buffers go back");
+        }
+    }
+    // A buffer that the pool did not lend is freed, not pooled, however long.
+    let exact = Vec::with_capacity(2 * mf + 2);
+    let exact_addr = exact.as_ptr() as usize;
+    let mut shown = XShownEncoded::<TestPool>::x_lend(
+        vec![EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len: 2 * mf,
+        }],
+        &[],
+    );
+    shown.subjects[0].aa_seq = exact;
+    drop(shown);
+    assert!(!POOL.contains_idle(exact_addr));
+    POOL.x_clear_idle();
 }
 
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the lean titles are the records' titles, rank by rank,
@@ -2379,18 +2471,50 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
 fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     // Line DBID hr-3: the reads that another sequence holds after the query's report
     // (`ListedTitles::pssm_holds`) answer before the lookup's (`read`) and the subject's own
-    // letters, for that query only.
+    // letters, for that query only. The reads keep another sequence's letters between two
+    // sentinels (`SeqDb::x_read_protein_head`) and give them without.
     let mut reads = PssmReads::default();
     reads.read.insert(2, None);
-    let own = || Ok(b"OWN".to_vec());
+    reads.read.insert(4, Some(b"\0READ\0".to_vec()));
+    let own = || Ok(std::borrow::Cow::Borrowed(&b"OWN"[..]));
     assert_eq!(reads.letters(0, 2, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+    assert_eq!(
+        reads.letters(0, 4, own).unwrap().as_deref(),
+        Some(&b"READ"[..])
+    );
     let held =
-        std::collections::BTreeMap::from([((0, 2), Some(b"HOLDER".to_vec())), ((1, 3), None)]);
+        std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
-    assert_eq!(reads.letters(0, 2, own).unwrap(), Some(b"HOLDER".to_vec()));
+    // A read held already is lent, not copied.
+    let holder = reads.letters(0, 2, own).unwrap();
+    assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
+    assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
     assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
     assert_eq!(reads.letters(1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+}
+
+#[test]
+fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
+    // Line DBID item dlz fix 2 (S3, probe `nn.it2`): a read by an ordinal id
+    // (`gnl|BL_ORD_ID|n`, `unparsed`) loads only its own blob from `-db`, so the call's walk
+    // does not take it (`after_reads`); deltablast's scope offers it to the domain database's
+    // loader first (`domain_reads`), in the order of the reads, by query.
+    let mut reads = PssmReads {
+        order: vec![(0, vec![(3, 10, 12), (5, 4, 6)]), (2, vec![(5, 4, 6)])],
+        ..PssmReads::default()
+    };
+    reads.unparsed.insert(5);
+    assert_eq!(reads.after_reads(3), vec![vec![3], vec![], vec![]]);
+    assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
+    // Only the call's first `queries` queries.
+    assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
 }

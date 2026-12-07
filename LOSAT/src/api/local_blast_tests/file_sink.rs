@@ -5,7 +5,8 @@
 //! one that stops at its first query batch write what they wrote before the file was kept (the
 //! prolog with the report), and a call that stops after the prolog leaves the prolog in the file,
 //! as on the command line. psiblast's rounds and a database search write one file too; sinks that
-//! name one file share it; a file that cannot be created fails the call where it is first written.
+//! name one file share it; a file that cannot be created fails the call where it is first written,
+//! and one whose writes fail fails it with "BLAST failed to write output".
 
 use std::io::Write;
 
@@ -401,6 +402,143 @@ fn a_file_that_cannot_be_made_fails_the_call_where_it_is_first_written() {
                 "{context}: outfmt 7 has {} bytes",
                 table.len()
             );
+        }
+    }
+}
+
+// A `File` sink whose writes fail (`/dev/full`, Linux) fails the call with "BLAST failed to write
+// output", exit status 6, as the `-out` file of `run_to_file` (`OutFile::end`; Owner decision
+// RGCUT-1, 2026-12-04, Q-RGCUT=A): where only the run's last flush of the file fails (bytes left
+// in the file's buffer, its `KeptOpen` dropped, whose flush cannot report), where the run returns
+// the failed flush (`KeptWriteFailure`), and in every program and format that writes a byte (a
+// call that writes none, outfmt 6 without a hit, succeeds). A call that failed for another reason
+// keeps its error (a run's own after a failed flush, and the refusal of `-use_sw_tback
+// -comp_based_stats 0 -ungapped` where nothing was written before it); one that stopped at the
+// failed write ends with the write failure (that refusal with outfmt 0, whose prolog's flush
+// fails first). A file that takes the bytes gets the writer's
+// (`a_file_sink_gets_the_bytes_of_a_writer_in_every_program`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_writes_fail_fails_the_call_also_at_its_last_flush() {
+    /// Checks that `result` is the write failure of `crate::cli::NativeError::write_failure`.
+    fn assert_write_failure(context: &str, result: anyhow::Result<()>) {
+        let error = match result {
+            Ok(()) => panic!("{context}: the call succeeded"),
+            Err(error) => error,
+        };
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap_or_else(|| panic!("{context}: {error:#}"));
+        assert_eq!(
+            (native.exit, native.message.as_slice()),
+            (6, b"BLAST failed to write output\n".as_slice()),
+            "{context}"
+        );
+    }
+    /// `body` as a run whose one output is outfmt 6 to `full` (`ReportOutputs::run_records`).
+    fn run_to(
+        full: &std::path::Path,
+        body: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs::single("6", OutputSink::File(full), &mut diagnostics);
+        outputs.run_records(None, None, false, body)
+    }
+    let full = std::path::Path::new("/dev/full");
+    if !full.exists() {
+        return;
+    }
+    assert_write_failure(
+        "the last flush alone",
+        run_to(full, |outputs| {
+            outputs.formats[0].sink.open()?.write_all(b"a\t1\n")?;
+            Ok(())
+        }),
+    );
+    assert_write_failure(
+        "a failed flush that the run returns",
+        run_to(full, |outputs| {
+            let mut writer = outputs.formats[0].sink.open()?;
+            writer.write_all(b"a\t1\n")?;
+            writer.flush()?;
+            Ok(())
+        }),
+    );
+    let own = run_to(full, |outputs| {
+        let mut writer = outputs.formats[0].sink.open()?;
+        writer.write_all(b"a\t1\n")?;
+        assert!(writer.flush().is_err(), "the failed flush");
+        anyhow::bail!("the run's own error")
+    });
+    assert_eq!(
+        own.err().map(|error| format!("{error:#}")).as_deref(),
+        Some("the run's own error")
+    );
+    let protein = fixture_sequence("CoBV.faa");
+    let genome = fixture_sequence("LC738874.fasta");
+    let proteins = TempFasta::new("file_sink_full_p.faa", &[("p1", &protein)]);
+    let nucleotides = TempFasta::new("file_sink_full_n.fna", &[("n1", &genome[..6_000])]);
+    let genomes = TempFasta::new("file_sink_full_g.fna", &[("g1", &genome)]);
+    let programs: [(&str, &TempFasta, &TempFasta); 5] = [
+        ("blastn", &nucleotides, &nucleotides),
+        ("blastp", &proteins, &proteins),
+        ("blastx", &nucleotides, &proteins),
+        ("tblastn", &proteins, &genomes),
+        ("tblastx", &nucleotides, &nucleotides),
+    ];
+    for (program, query, subject) in programs {
+        for outfmt in ["0", "6", "7"] {
+            let context = format!("{program} -outfmt {outfmt} to {full:?}");
+            let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+            {
+                let mut outputs = ReportOutputs::single(
+                    outfmt,
+                    OutputSink::Writer(&mut written),
+                    &mut diagnostics,
+                );
+                run(program, (query, subject), &[], &mut outputs).expect(&context);
+            }
+            let mut diagnostics = Vec::new();
+            let mut outputs =
+                ReportOutputs::single(outfmt, OutputSink::File(full), &mut diagnostics);
+            let result = run(program, (query, subject), &[], &mut outputs);
+            if written.is_empty() {
+                // Nothing to write (outfmt 6 without a hit): no write of the file fails.
+                if let Err(error) = result {
+                    panic!("{context}: nothing written, but {error:#}");
+                }
+            } else {
+                assert_write_failure(&context, result);
+            }
+        }
+    }
+    // The refusal of `-use_sw_tback -comp_based_stats 0 -ungapped` comes at the search: with
+    // outfmt 7 nothing is written before it, and the call keeps it; with outfmt 0 BLASTP flushes
+    // the prolog before the search, which fails first, and the call ends there.
+    let refused = ["-use_sw_tback", "-comp_based_stats", "0", "-ungapped"];
+    for (outfmt, keeps_the_refusal) in [("7", true), ("0", false)] {
+        let context = format!("blastp {refused:?} -outfmt {outfmt} to {full:?}");
+        let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+        let writer_error = {
+            let mut outputs =
+                ReportOutputs::single(outfmt, OutputSink::Writer(&mut written), &mut diagnostics);
+            run("blastp", (&proteins, &proteins), &refused, &mut outputs)
+                .err()
+                .map(|error| format!("{error:#}"))
+        };
+        assert!(writer_error.is_some(), "{context}: the refusal");
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs::single(outfmt, OutputSink::File(full), &mut diagnostics);
+        let result = run("blastp", (&proteins, &proteins), &refused, &mut outputs);
+        if keeps_the_refusal {
+            assert!(written.is_empty(), "{context}: nothing before the refusal");
+            assert_eq!(
+                result.err().map(|error| format!("{error:#}")),
+                writer_error,
+                "{context}: the call's own error"
+            );
+        } else {
+            assert_write_failure(&context, result);
         }
     }
 }

@@ -56,6 +56,7 @@ jobs:
           python3 LOSAT/tests/check_tests_in_ci.py --root .
           python3 LOSAT/tests/check_fp_contract.py source
           python3 -I LOSAT/tests/check_pd_numbers.py --root .
+          python3 -I LOSAT/tests/check_decision_fragments.py --root .
           python3 LOSAT/tests/ncbi_unit_case_ledger.py check --root .
           python3 scripts/changelog_fragments.py check
       # The same command as ci.yml's job rust-lint; it needs no build, so it runs first.

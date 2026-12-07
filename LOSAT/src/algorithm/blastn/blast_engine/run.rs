@@ -9165,7 +9165,15 @@ fn run_in_pool(
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
-    let parsed_shown = database::parsed_shown(&output_formats);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
+    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
+    // refusals of what the formatters read applies (line WQA D41).
+    let parsed_shown = if args.hits_only {
+        crate::algorithm::common::database::ParsedShown::default()
+    } else {
+        database::parsed_shown(&output_formats)
+    };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
@@ -10069,7 +10077,10 @@ fn run_in_pool(
             // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
             // nor loaded there.
             let scope = || batch_scope(input_end);
-            let prefetch = if run_loads.ended() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no
+            // prefetch of its subjects: it looks no subject up by its Seq-id (line WQA D41).
+            let prefetch = if run_loads.ended() || args.hits_only {
                 None
             } else if output_formats
                 .first()

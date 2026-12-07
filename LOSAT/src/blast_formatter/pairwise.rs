@@ -3040,10 +3040,13 @@ fn build_query_hits<'r>(
     // `-sorthits 3` compares the hits by the `seq_` scores of their first Seq-aligns: the
     // writer's sort takes those that the Seq-align carries (-1 where none: not kept), as the plan
     // read them. Each kept Seq-align makes one hit, so its index is its hit's.
-    let seq_kept = pq
-        .seq_scores
-        .partition_point(|&(at, _)| (at as usize) < keep_count);
-    seq_out.extend_from_slice(&pq.seq_scores[..seq_kept]);
+    // (Most queries have none: no copy call.)
+    if !pq.seq_scores.is_empty() {
+        let seq_kept = pq
+            .seq_scores
+            .partition_point(|&(at, _)| (at as usize) < keep_count);
+        seq_out.extend_from_slice(&pq.seq_scores[..seq_kept]);
+    }
     // The query index of the hits is the block's (the writers' query `q`).
     let q = pq.q;
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);

@@ -7522,14 +7522,7 @@ fn search(
             None,
             &ranges,
             &reports,
-            match x_initial_lookup
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
-                Some(initial) => x_lookup_ahead::XAheadBlock::with_initial(initial),
-                None => x_lookup_ahead::XAheadBlock::none(),
-            },
+            x_lookup_ahead::XAheadBlock::from_initial(&x_initial_lookup),
         )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523

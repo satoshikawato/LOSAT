@@ -257,6 +257,14 @@ impl<'a> XAheadBlock<'a> {
         }
     }
 
+    // No NCBI counterpart: the initial block lookup left in `slot` (`x_resolve_block_mode`), or none.
+    pub(super) fn from_initial(slot: &std::sync::Mutex<Option<XAheadLookup>>) -> Self {
+        match slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(initial) => Self::with_initial(initial),
+            None => Self::none(),
+        }
+    }
+
     // No NCBI counterpart: hands an already-built initial block lookup to a single-block search
     // without incrementing `LOSAT_X_BPLKPAHEAD` counters.
     pub(super) fn with_initial(prebuilt: XAheadLookup) -> Self {

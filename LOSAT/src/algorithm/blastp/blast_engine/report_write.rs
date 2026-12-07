@@ -116,6 +116,9 @@ pub(super) struct ReportView<'a> {
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
     pub(super) held_reads: bool,
     pub(super) engine_counts: &'a EngineCounts,
+    /// The lists before the formatters' cut, with their engine counts, where the search's other
+    /// formats cut them (`report_prep::UncutLists`, LOSAT_X_PSIARCH): the archive's.
+    pub(super) uncut: Option<&'a super::report_prep::UncutLists>,
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
@@ -259,9 +262,15 @@ pub(super) fn write_archive(
         database,
         hit_lists,
         engine_counts,
+        uncut,
         call_batches,
         ..
     } = *view;
+    // The search's lists as it made them: the uncut ones where its other formats cut them
+    // (`WriteArchive` reads the results that the formatters cut a copy of, `PruneSeqalign`).
+    let (hit_lists, engine_counts) = uncut.map_or((hit_lists, engine_counts), |uncut| {
+        (uncut.hit_lists.as_slice(), &uncut.engine_counts)
+    });
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:280-282
     // One BLAST archive per query batch of the call (`archive`).
     let handle = args

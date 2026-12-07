@@ -1,0 +1,946 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: 6h_f.fa
+           4 sequences; 2,000 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m2 Unknown                                                            260     7e-74  1
+AB000012.1 present one                                                260     7e-74  1
+77 Unknown                                                            252     3e-71  1
+SRA:m4 Unknown                                                        231     6e-65  1
+sra:m5 Unknown                                                        214     6e-60  1
+m7 Unknown                                                            200     8e-56  1
+p6 present six                                                        189     2e-52  1
+p8 present eight                                                      188     4e-52  1
+
+
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+>AB000012.1 present one
+Length=500
+
+ Score = 260 bits (563),  Expect = 7e-74
+ Identities = 95/100 (95%), Positives = 96/100 (96%), Gaps = 0/100 (0%)
+ Frame = +1/+2
+
+Query  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  180
+            MFHRK+ELHYIHFEWSGK LQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAK DE
+Sbjct  101  MFHRKKELHYIHFEWSGK*LQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKWDE  280
+
+Query  181  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+            WN YHLHQAHRHPTRYPGYGNWQSQKRYYFPERGM SDGY
+Sbjct  281  WNVYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMGSDGY  400
+
+
+ Score = 225 bits (485),  Expect = 4e-63
+ Identities = 96/100 (96%), Positives = 96/100 (96%), Gaps = 0/100 (0%)
+ Frame = -1/-2
+
+Query  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+            IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMI VPFV FSLVHSKTIRNTSAMGD
+Sbjct  400  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMINVPFVPFSLVHSKTIRNTSAMGD  221
+
+Query  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+            ECPIVVDHMSVIRGFWYFELK LPRPFEVDVM*L FPVKH
+Sbjct  220  ECPIVVDHMSVIRGFWYFELKLLPRPFEVDVM*LLFPVKH  101
+
+
+ Score = 226 bits (489),  Expect = 1e-63
+ Identities = 96/99 (97%), Positives = 96/99 (97%), Gaps = 0/99 (0%)
+ Frame = -3/-1
+
+Query  298  TRRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRR  119
+            TRRI CLAQGNNTASDFANCRSQGI*LDAGGPDAND RSIR I*LGS*QNN*EYKRHGRR
+Sbjct  398  TRRIPCLAQGNNTASDFANCRSQGI*LDAGGPDANDKRSIRPI*LGS*QNN*EYKRHGRR  219
+
+Query  118  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  2
+            MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET
+Sbjct  218  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  102
+
+
+ Score = 216 bits (466),  Expect = 2e-60
+ Identities = 94/99 (95%), Positives = 94/99 (95%), Gaps = 0/99 (0%)
+ Frame = +2/+3
+
+Query  2    CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  181
+            CFTGK SYITSTSNGRGS FNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLN TN
+Sbjct  102  CFTGKRSYITSTSNGRGSNFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNGTN  281
+
+Query  182  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPTG  298
+            GT IICIRPTGIQLDTLATAIGKVRSGIISLSEA DPTG
+Sbjct  282  GTFIICIRPTGIQLDTLATAIGKVRSGIISLSEAWDPTG  398
+
+
+ Score = 229 bits (495),  Expect = 2e-64
+ Identities = 95/99 (96%), Positives = 96/99 (97%), Gaps = 0/99 (0%)
+ Frame = -2/-3
+
+Query  299  YPSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWAT  120
+            YPSD MPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**+FHSSHLAWFIAKQLGIQAPWAT
+Sbjct  399  YPSDPMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**TFHSSHLAWFIAKQLGIQAPWAT  220
+
+Query  119  NAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+            NAQSWWTI*A*LGGFGISN*S FPDHSKWM*CSS FL*N
+Sbjct  219  NAQSWWTI*A*LGGFGISN*SYFPDHSKWM*CSSFFL*N  103
+
+
+ Score = 225 bits (485),  Expect = 4e-63
+ Identities = 97/99 (98%), Positives = 97/99 (98%), Gaps = 0/99 (0%)
+ Frame = +3/+1
+
+Query  3    VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  182
+            VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*M RM
+Sbjct  103  VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MGRM  282
+
+Query  183  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  299
+            ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARH IRRV
+Sbjct  283  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHGIRRV  399
+
+
+ Score = 17.1 bits (31),  Expect(2) = 0.23
+ Identities = 9/24 (38%), Positives = 14/24 (58%), Gaps = 0/24 (0%)
+ Frame = -2/+2
+
+Query  275  SGK*YRF*LCQLP*PGYLVGCRWA  204
+            SGK* +F + + P   ++V   WA
+Sbjct  146  SGK*LQFEIPKPPNYAHMVHHDWA  217
+
+
+ Score = 18.0 bits (33),  Expect(2) = 0.23
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2/+1
+
+Query  149  QLGIQAPW  126
+            +LGI+ PW
+Sbjct  208  RLGIRRPW  231
+
+
+ Score = 18.0 bits (33),  Expect(2) = 0.85
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +3/-3
+
+Query  108  RLGIRRPW  131
+            +LGI+ PW
+Sbjct  249  QLGIQAPW  226
+
+
+ Score = 14.8 bits (26),  Expect(2) = 0.85
+ Identities = 8/24 (33%), Positives = 13/24 (54%), Gaps = 0/24 (0%)
+ Frame = +1/-3
+
+Query  46   SGKLLQFEIPKPPNYAHMVHHDWA  117
+            SGK  +F + + P   ++V   WA
+Sbjct  375  SGK*YRF*LCQLP*PGYLVGCRWA  304
+
+
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+>p6 present six
+Length=500
+
+ Score = 15.3 bits (27),  Expect = 5.6
+ Identities = 7/18 (39%), Positives = 9/18 (50%), Gaps = 0/18 (0%)
+ Frame = +3/+3
+
+Query  102  PPRLGIRRPWRLYS*LFC  155
+            PP L +RR   L   + C
+Sbjct  27   PPVLKVRRGNLLQENMHC  80
+
+
+ Score = 189 bits (408),  Expect = 2e-52
+ Identities = 72/100 (72%), Positives = 76/100 (76%), Gaps = 0/100 (0%)
+ Frame = +1/+2
+
+Query  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  180
+            M HRKRELHY+ F W G  LQFEI KPPNYAH VHH WAFVAHG    + FAMNQ K D 
+Sbjct  101  MCHRKRELHYLRFGWLGL*LQFEIRKPPNYAHKVHHVWAFVAHGPSSASFFAMNQGKSDG  280
+
+Query  181  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+            W DY LH+AH HPTRYPGYGNWQSQ RYYF E+  RSDGY
+Sbjct  281  WKDYQLHRAHWHPTRYPGYGNWQSQNRYYFREQDRRSDGY  400
+
+
+ Score = 161 bits (346),  Expect = 6e-44
+ Identities = 72/100 (72%), Positives = 78/100 (78%), Gaps = 0/100 (0%)
+ Frame = -1/-2
+
+Query  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+            IPVGS   L EIIP+LTLPIAVARVSSWMPVG MQ+II+P VA +LVHSK       MGD
+Sbjct  400  IPVGSPVLLTEIIPVLTLPIAVARVSSWMPVGPMQLIILPSVALTLVHSKKTSTRRTMGD  221
+
+Query  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+            ECP VVD MSVIRGF YFELK  P+P E +VM*LPFPV H
+Sbjct  220  ECPNVVDLMSVIRGFSYFELKLQPQPSEAEVM*LPFPVTH  101
+
+
+ Score = 188 bits (404),  Expect = 6e-52
+ Identities = 82/99 (83%), Positives = 84/99 (85%), Gaps = 0/99 (0%)
+ Frame = -3/-1
+
+Query  298  TRRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRR  119
+            TRRISCLA GNNT SDFANCRSQGI*LDA GPDA DN SIRR   GS*Q N*  K HGRR
+Sbjct  398  TRRISCLAHGNNTGSDFANCRSQGI*LDASGPDATDNPSIRRSYPGS*QKN*H*KDHGRR  219
+
+Query  118  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  2
+            MP RGGPYERN*GV VFRIEVT+PTIRSG NVAPFSC+T
+Sbjct  218  MPKRGGPYERN*GVFVFRIEVTAPTIRSGGNVAPFSCDT  102
+
+
+ Score = 168 bits (361),  Expect = 5e-46
+ Identities = 73/99 (74%), Positives = 83/99 (84%), Gaps = 0/99 (0%)
+ Frame = +2/+3
+
+Query  2    CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  181
+            C TGKGSYITS S+G G  FNSKY+NPLITLI STT GHSSPM L+ L+ LL*T++ AT+
+Sbjct  102  CVTGKGSYITSASDGWGCNFNSKYENPLITLIRSTTFGHSSPMVLLVLVFLL*TRVRATD  281
+
+Query  182  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPTG  298
+            G II CI PTGIQLDTLATAIGKVR+GIIS+S+  DPTG
+Sbjct  282  GRIISCIGPTGIQLDTLATAIGKVRTGIISVSKTGDPTG  398
+
+
+ Score = 183 bits (394),  Expect = 1e-50
+ Identities = 84/99 (85%), Positives = 84/99 (85%), Gaps = 0/99 (0%)
+ Frame = +3/+1
+
+Query  3    VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  182
+            VSQEKGATL PLRMVG VTSIRNTKTP*LRS GPPRLGIRRPW    * FCYEP * RRM
+Sbjct  103  VSQEKGATLPPLRMVGAVTSIRNTKTP*LRS*GPPRLGIRRPWSF*C*FFCYEPG*ERRM  282
+
+Query  183  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  299
+            E LS ASGP ASN*IPWLRQLAKSE VLFP*AR EIRRV
+Sbjct  283  EGLSVASGPLASN*IPWLRQLAKSEPVLFP*ARQEIRRV  399
+
+
+ Score = 173 bits (372),  Expect = 1e-47
+ Identities = 74/99 (75%), Positives = 83/99 (84%), Gaps = 0/99 (0%)
+ Frame = -2/-3
+
+Query  299  YPSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWAT  120
+            YPSDL+  S K*YRF*LCQLP*PGYLVGC+WA C **SFH S L WFIAK+L ++ PWAT
+Sbjct  399  YPSDLLSCSRK*YRF*LCQLP*PGYLVGCQWARCN**SFHPSLLPWFIAKKLALEGPWAT  220
+
+Query  119  NAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+            NAQ+WWT+*A*LGGF ISN*S  P+H K  *CSSLFL*+
+Sbjct  219  NAQTWWTL*A*LGGFRISN*SYSPNHPKRR*CSSLFL*H  103
+
+
+ Score = 18.5 bits (34),  Expect = 0.61
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = -2/+1
+
+Query  149  QLGIQAPWA  123
+            +LGI+ PW+
+Sbjct  208  RLGIRRPWS  234
+
+
+ Score = 16.2 bits (29),  Expect = 3.0
+ Identities = 4/14 (29%), Positives = 6/14 (43%), Gaps = 0/14 (0%)
+ Frame = -1/-2
+
+Query  114  PIVVDHMSVIRGFW  73
+            P+V+       G W
+Sbjct  463  PVVIQRTICYHGLW  422
+
+
+>p8 present eight
+Length=500
+
+ Score = 188 bits (405),  Expect = 4e-52
+ Identities = 73/100 (73%), Positives = 77/100 (77%), Gaps = 0/100 (0%)
+ Frame = +1/+2
+
+Query  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  180
+            MF RKRELHYIHF+W  K LQFE P  PN AHM H D AFVAHGACIP CFA N A+CD 
+Sbjct  101  MFPRKRELHYIHFKWLPKSLQFEKP*APNDAHMDH*DKAFVAHGACIPKCFAKNVAQCDV  280
+
+Query  181  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+            WNDYHLH  H HP+RYPGYGN QSQKRYY  ERGM+  GY
+Sbjct  281  WNDYHLHLVHLHPSRYPGYGNRQSQKRYYLTERGMKCHGY  400
+
+
+ Score = 151 bits (324),  Expect = 6e-41
+ Identities = 68/100 (68%), Positives = 77/100 (77%), Gaps = 0/100 (0%)
+ Frame = -1/-2
+
+Query  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+            I V  HA+  ++IPLLTLPIAVARVS WM V  MQMIIVP+VA   V SKT R+TSAMGD
+Sbjct  400  ITVAFHAAFSKVIPLLTLPIAVARVSRWMQVNQMQMIIVPYVALGYVLSKTFRDTSAMGD  221
+
+Query  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+            E  I+V HM VIR  W+ EL+*L +PFEVDVM*LPFP KH
+Sbjct  220  ERLILVVHMGVIRCLWFLELE*LRQPFEVDVM*LPFPWKH  101
+
+
+ Score = 151 bits (325),  Expect = 4e-41
+ Identities = 71/98 (72%), Positives = 76/98 (78%), Gaps = 0/98 (0%)
+ Frame = -3/-1
+
+Query  295  RRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRRM  116
+            R ISC  Q  NTASDFA+CRSQGI +DAG PDANDNRSIRRI L S*QN * YKRHGRR 
+Sbjct  395  RGISCRVQ*GNTASDFADCRSQGIAMDAGEPDANDNRSIRRIGLRS*QNI*GYKRHGRRT  216
+
+Query  115  PNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  2
+            P   GPY R+* ++V RI VTS TI SGCNVAPFS ET
+Sbjct  215  PYLSGPYGRH*VLMVSRIGVTSATI*SGCNVAPFSLET  102
+
+
+ Score = 127 bits (272),  Expect = 9e-34
+ Identities = 65/98 (66%), Positives = 71/98 (72%), Gaps = 0/98 (0%)
+ Frame = +2/+3
+
+Query  2    CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  181
+            CF GKGSYITSTSNG  S+ NS+    L+T IW+T I  SSPMALV L VLL T  NAT 
+Sbjct  102  CFQGKGSYITSTSNGCRSHSNSRNHKHLMTPIWTTKIRRSSPMALVSLNVLLRT*PNATY  281
+
+Query  182  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPT  295
+            GTIIICI  T I  DTLATAIGKVRSGI  L+ A*+ T
+Sbjct  282  GTIIICIWFTCIHRDTLATAIGKVRSGITLLNAA*NAT  395
+
+
+ Score = 152 bits (326),  Expect = 3e-41
+ Identities = 68/98 (69%), Positives = 76/98 (78%), Gaps = 0/98 (0%)
+ Frame = -2/-3
+
+Query  296  PSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWATN  117
+            P   MPRS +*YRF*LC+LP*PGY  GCR   CK**SFH+SH A F+AK LGIQAPWATN
+Sbjct  396  PWHFMPRSVR*YRF*LCRLP*PGYRDGCR*TRCK**SFHTSHWATFLAKHLGIQAPWATN  217
+
+Query  116  AQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+            A S W+I A LG +G SN S+F +H KWM*CSSLFL N
+Sbjct  216  ALS*WSIWASLGAYGFSNWSDFGNHLKWM*CSSLFLGN  103
+
+
+ Score = 151 bits (325),  Expect = 4e-41
+ Identities = 71/99 (72%), Positives = 78/99 (79%), Gaps = 0/99 (0%)
+ Frame = +3/+1
+
+Query  3    VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  182
+            VS+EKGATLHPL+MV EVT IR T + * R YGP R G+RRPWRLY *+FC E S MRRM
+Sbjct  103  VSKEKGATLHPLQMVAEVTPIRETIST**RPYGPLR*GVRRPWRLYP*MFC*ERSPMRRM  282
+
+Query  183  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  299
+            ERLSFASG PAS  IPWLRQ AKSEAVL  * RHE+ R+
+Sbjct  283  ERLSFASGSPASIAIPWLRQSAKSEAVLPY*TRHEMPRL  399
+
+
+ Score = 17.6 bits (32),  Expect = 1.1
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +3/-3
+
+Query  111  LGIRRPW  131
+            LGI+ PW
+Sbjct  246  LGIQAPW  226
+
+
+ Score = 15.3 bits (27),  Expect = 5.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +2/+1
+
+Query  8    TGKGSY  25
+            TG+G+Y
+Sbjct  463  TGRGTY  480
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 112240
+
+
+Query= qnone no hits
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+77 Unknown                                                            21.2    0.054  2
+sra:m5 Unknown                                                        21.1    0.059  1
+SRA:m4 Unknown                                                        20.6    0.081  1
+AB000012.1 present one                                                20.6    0.10   2
+m2 Unknown                                                            19.9    0.14   1
+p8 present eight                                                      17.9    0.54   1
+fill1 filler one                                                      16.2    1.8    1
+p6 present six                                                        15.3    3.4    1
+m7 Unknown                                                            14.4    6.3    1
+
+
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+>AB000012.1 present one
+Length=500
+
+ Score = 14.4 bits (25),  Expect(2) = 0.10
+ Identities = 3/8 (38%), Positives = 5/8 (63%), Gaps = 0/8 (0%)
+ Frame = +1/+2
+
+Query  85   ATRIQHEW  108
+            A  + H+W
+Sbjct  191  AHMVHHDW  214
+
+
+ Score = 17.0 bits (31),  Expect = 1.0
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +2/-1
+
+Query  173  RTHGRCIPN  199
+            + HGR +PN
+Sbjct  236  KRHGRRMPN  210
+
+
+ Score = 20.6 bits (39),  Expect(2) = 0.10
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/+2
+
+Query  179  HGRCIPN  199
+            HG CIPN
+Sbjct  227  HGACIPN  247
+
+
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+>p8 present eight
+Length=500
+
+ Score = 17.9 bits (33),  Expect = 0.54
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +2/+2
+
+Query  179  HGRCIP  196
+            HG CIP
+Sbjct  227  HGACIP  244
+
+
+>fill1 filler one
+Length=500
+
+ Score = 16.2 bits (29),  Expect = 1.8
+ Identities = 4/7 (57%), Positives = 5/7 (71%), Gaps = 0/7 (0%)
+ Frame = -2/-2
+
+Query  109  SIHVGFW  89
+            S+H G W
+Sbjct  28   SLHYGVW  8
+
+
+ Score = 16.2 bits (29),  Expect = 1.8
+ Identities = 6/9 (67%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +3/-2
+
+Query  126  LNVRGSTRA  152
+            LN+RGS  A
+Sbjct  313  LNIRGSRPA  287
+
+
+>p6 present six
+Length=500
+
+ Score = 13.9 bits (24),  Expect = 8.7
+ Identities = 3/8 (38%), Positives = 5/8 (63%), Gaps = 0/8 (0%)
+ Frame = +1/+2
+
+Query  85   ATRIQHEW  108
+            A ++ H W
+Sbjct  191  AHKVHHVW  214
+
+
+ Score = 15.3 bits (27),  Expect = 3.4
+ Identities = 4/7 (57%), Positives = 5/7 (71%), Gaps = 0/7 (0%)
+ Frame = -1/+2
+
+Query  125  WQD*QFH  105
+            W+D Q H
+Sbjct  281  WKDYQLH  301
+
+
+Sequence with id m7 no longer exists in database...alignment skipped
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 112240
+
+
+Query= qrc reverse complement
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m2 Unknown                                                            260     7e-74  1
+AB000012.1 present one                                                260     7e-74  1
+77 Unknown                                                            252     3e-71  1
+SRA:m4 Unknown                                                        231     6e-65  1
+sra:m5 Unknown                                                        214     6e-60  1
+m7 Unknown                                                            200     8e-56  1
+p6 present six                                                        189     2e-52  1
+p8 present eight                                                      188     4e-52  1
+
+
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id m2 no longer exists in database...alignment skipped
+>AB000012.1 present one
+Length=500
+
+ Score = 260 bits (563),  Expect = 7e-74
+ Identities = 95/100 (95%), Positives = 96/100 (96%), Gaps = 0/100 (0%)
+ Frame = -1/+2
+
+Query  300  MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  121
+            MFHRK+ELHYIHFEWSGK LQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAK DE
+Sbjct  101  MFHRKKELHYIHFEWSGK*LQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKWDE  280
+
+Query  120  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  1
+            WN YHLHQAHRHPTRYPGYGNWQSQKRYYFPERGM SDGY
+Sbjct  281  WNVYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMGSDGY  400
+
+
+ Score = 225 bits (485),  Expect = 4e-63
+ Identities = 96/100 (96%), Positives = 96/100 (96%), Gaps = 0/100 (0%)
+ Frame = +1/-2
+
+Query  1    IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  180
+            IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMI VPFV FSLVHSKTIRNTSAMGD
+Sbjct  400  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMINVPFVPFSLVHSKTIRNTSAMGD  221
+
+Query  181  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  300
+            ECPIVVDHMSVIRGFWYFELK LPRPFEVDVM*L FPVKH
+Sbjct  220  ECPIVVDHMSVIRGFWYFELKLLPRPFEVDVM*LLFPVKH  101
+
+
+ Score = 226 bits (489),  Expect = 1e-63
+ Identities = 96/99 (97%), Positives = 96/99 (97%), Gaps = 0/99 (0%)
+ Frame = +3/-1
+
+Query  3    TRRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRR  182
+            TRRI CLAQGNNTASDFANCRSQGI*LDAGGPDAND RSIR I*LGS*QNN*EYKRHGRR
+Sbjct  398  TRRIPCLAQGNNTASDFANCRSQGI*LDAGGPDANDKRSIRPI*LGS*QNN*EYKRHGRR  219
+
+Query  183  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  299
+            MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET
+Sbjct  218  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  102
+
+
+ Score = 216 bits (466),  Expect = 2e-60
+ Identities = 94/99 (95%), Positives = 94/99 (95%), Gaps = 0/99 (0%)
+ Frame = -2/+3
+
+Query  299  CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  120
+            CFTGK SYITSTSNGRGS FNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLN TN
+Sbjct  102  CFTGKRSYITSTSNGRGSNFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNGTN  281
+
+Query  119  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPTG  3
+            GT IICIRPTGIQLDTLATAIGKVRSGIISLSEA DPTG
+Sbjct  282  GTFIICIRPTGIQLDTLATAIGKVRSGIISLSEAWDPTG  398
+
+
+ Score = 229 bits (495),  Expect = 2e-64
+ Identities = 95/99 (96%), Positives = 96/99 (97%), Gaps = 0/99 (0%)
+ Frame = +2/-3
+
+Query  2    YPSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWAT  181
+            YPSD MPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**+FHSSHLAWFIAKQLGIQAPWAT
+Sbjct  399  YPSDPMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**TFHSSHLAWFIAKQLGIQAPWAT  220
+
+Query  182  NAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  298
+            NAQSWWTI*A*LGGFGISN*S FPDHSKWM*CSS FL*N
+Sbjct  219  NAQSWWTI*A*LGGFGISN*SYFPDHSKWM*CSSFFL*N  103
+
+
+ Score = 225 bits (485),  Expect = 4e-63
+ Identities = 97/99 (98%), Positives = 97/99 (98%), Gaps = 0/99 (0%)
+ Frame = -3/+1
+
+Query  298  VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  119
+            VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*M RM
+Sbjct  103  VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MGRM  282
+
+Query  118  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  2
+            ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARH IRRV
+Sbjct  283  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHGIRRV  399
+
+
+ Score = 17.1 bits (31),  Expect(2) = 0.23
+ Identities = 9/24 (38%), Positives = 14/24 (58%), Gaps = 0/24 (0%)
+ Frame = +2/+2
+
+Query  26   SGK*YRF*LCQLP*PGYLVGCRWA  97
+            SGK* +F + + P   ++V   WA
+Sbjct  146  SGK*LQFEIPKPPNYAHMVHHDWA  217
+
+
+ Score = 18.0 bits (33),  Expect(2) = 0.23
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +2/+1
+
+Query  152  QLGIQAPW  175
+            +LGI+ PW
+Sbjct  208  RLGIRRPW  231
+
+
+ Score = 18.0 bits (33),  Expect(2) = 0.85
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -3/-3
+
+Query  193  RLGIRRPW  170
+            +LGI+ PW
+Sbjct  249  QLGIQAPW  226
+
+
+ Score = 14.8 bits (26),  Expect(2) = 0.85
+ Identities = 8/24 (33%), Positives = 13/24 (54%), Gaps = 0/24 (0%)
+ Frame = -1/-3
+
+Query  255  SGKLLQFEIPKPPNYAHMVHHDWA  184
+            SGK  +F + + P   ++V   WA
+Sbjct  375  SGK*YRF*LCQLP*PGYLVGCRWA  304
+
+
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+>p6 present six
+Length=500
+
+ Score = 15.3 bits (27),  Expect = 5.6
+ Identities = 7/18 (39%), Positives = 9/18 (50%), Gaps = 0/18 (0%)
+ Frame = -3/+3
+
+Query  199  PPRLGIRRPWRLYS*LFC  146
+            PP L +RR   L   + C
+Sbjct  27   PPVLKVRRGNLLQENMHC  80
+
+
+ Score = 189 bits (408),  Expect = 2e-52
+ Identities = 72/100 (72%), Positives = 76/100 (76%), Gaps = 0/100 (0%)
+ Frame = -1/+2
+
+Query  300  MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  121
+            M HRKRELHY+ F W G  LQFEI KPPNYAH VHH WAFVAHG    + FAMNQ K D 
+Sbjct  101  MCHRKRELHYLRFGWLGL*LQFEIRKPPNYAHKVHHVWAFVAHGPSSASFFAMNQGKSDG  280
+
+Query  120  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  1
+            W DY LH+AH HPTRYPGYGNWQSQ RYYF E+  RSDGY
+Sbjct  281  WKDYQLHRAHWHPTRYPGYGNWQSQNRYYFREQDRRSDGY  400
+
+
+ Score = 161 bits (346),  Expect = 6e-44
+ Identities = 72/100 (72%), Positives = 78/100 (78%), Gaps = 0/100 (0%)
+ Frame = +1/-2
+
+Query  1    IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  180
+            IPVGS   L EIIP+LTLPIAVARVSSWMPVG MQ+II+P VA +LVHSK       MGD
+Sbjct  400  IPVGSPVLLTEIIPVLTLPIAVARVSSWMPVGPMQLIILPSVALTLVHSKKTSTRRTMGD  221
+
+Query  181  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  300
+            ECP VVD MSVIRGF YFELK  P+P E +VM*LPFPV H
+Sbjct  220  ECPNVVDLMSVIRGFSYFELKLQPQPSEAEVM*LPFPVTH  101
+
+
+ Score = 188 bits (404),  Expect = 6e-52
+ Identities = 82/99 (83%), Positives = 84/99 (85%), Gaps = 0/99 (0%)
+ Frame = +3/-1
+
+Query  3    TRRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRR  182
+            TRRISCLA GNNT SDFANCRSQGI*LDA GPDA DN SIRR   GS*Q N*  K HGRR
+Sbjct  398  TRRISCLAHGNNTGSDFANCRSQGI*LDASGPDATDNPSIRRSYPGS*QKN*H*KDHGRR  219
+
+Query  183  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  299
+            MP RGGPYERN*GV VFRIEVT+PTIRSG NVAPFSC+T
+Sbjct  218  MPKRGGPYERN*GVFVFRIEVTAPTIRSGGNVAPFSCDT  102
+
+
+ Score = 168 bits (361),  Expect = 5e-46
+ Identities = 73/99 (74%), Positives = 83/99 (84%), Gaps = 0/99 (0%)
+ Frame = -2/+3
+
+Query  299  CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  120
+            C TGKGSYITS S+G G  FNSKY+NPLITLI STT GHSSPM L+ L+ LL*T++ AT+
+Sbjct  102  CVTGKGSYITSASDGWGCNFNSKYENPLITLIRSTTFGHSSPMVLLVLVFLL*TRVRATD  281
+
+Query  119  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPTG  3
+            G II CI PTGIQLDTLATAIGKVR+GIIS+S+  DPTG
+Sbjct  282  GRIISCIGPTGIQLDTLATAIGKVRTGIISVSKTGDPTG  398
+
+
+ Score = 183 bits (394),  Expect = 1e-50
+ Identities = 84/99 (85%), Positives = 84/99 (85%), Gaps = 0/99 (0%)
+ Frame = -3/+1
+
+Query  298  VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  119
+            VSQEKGATL PLRMVG VTSIRNTKTP*LRS GPPRLGIRRPW    * FCYEP * RRM
+Sbjct  103  VSQEKGATLPPLRMVGAVTSIRNTKTP*LRS*GPPRLGIRRPWSF*C*FFCYEPG*ERRM  282
+
+Query  118  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  2
+            E LS ASGP ASN*IPWLRQLAKSE VLFP*AR EIRRV
+Sbjct  283  EGLSVASGPLASN*IPWLRQLAKSEPVLFP*ARQEIRRV  399
+
+
+ Score = 173 bits (372),  Expect = 1e-47
+ Identities = 74/99 (75%), Positives = 83/99 (84%), Gaps = 0/99 (0%)
+ Frame = +2/-3
+
+Query  2    YPSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWAT  181
+            YPSDL+  S K*YRF*LCQLP*PGYLVGC+WA C **SFH S L WFIAK+L ++ PWAT
+Sbjct  399  YPSDLLSCSRK*YRF*LCQLP*PGYLVGCQWARCN**SFHPSLLPWFIAKKLALEGPWAT  220
+
+Query  182  NAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  298
+            NAQ+WWT+*A*LGGF ISN*S  P+H K  *CSSLFL*+
+Sbjct  219  NAQTWWTL*A*LGGFRISN*SYSPNHPKRR*CSSLFL*H  103
+
+
+ Score = 18.5 bits (34),  Expect = 0.61
+ Identities = 5/9 (56%), Positives = 8/9 (89%), Gaps = 0/9 (0%)
+ Frame = +2/+1
+
+Query  152  QLGIQAPWA  178
+            +LGI+ PW+
+Sbjct  208  RLGIRRPWS  234
+
+
+ Score = 16.2 bits (29),  Expect = 3.0
+ Identities = 4/14 (29%), Positives = 6/14 (43%), Gaps = 0/14 (0%)
+ Frame = +1/-2
+
+Query  187  PIVVDHMSVIRGFW  228
+            P+V+       G W
+Sbjct  463  PVVIQRTICYHGLW  422
+
+
+>p8 present eight
+Length=500
+
+ Score = 188 bits (405),  Expect = 4e-52
+ Identities = 73/100 (73%), Positives = 77/100 (77%), Gaps = 0/100 (0%)
+ Frame = -1/+2
+
+Query  300  MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  121
+            MF RKRELHYIHF+W  K LQFE P  PN AHM H D AFVAHGACIP CFA N A+CD 
+Sbjct  101  MFPRKRELHYIHFKWLPKSLQFEKP*APNDAHMDH*DKAFVAHGACIPKCFAKNVAQCDV  280
+
+Query  120  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  1
+            WNDYHLH  H HP+RYPGYGN QSQKRYY  ERGM+  GY
+Sbjct  281  WNDYHLHLVHLHPSRYPGYGNRQSQKRYYLTERGMKCHGY  400
+
+
+ Score = 151 bits (324),  Expect = 6e-41
+ Identities = 68/100 (68%), Positives = 77/100 (77%), Gaps = 0/100 (0%)
+ Frame = +1/-2
+
+Query  1    IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  180
+            I V  HA+  ++IPLLTLPIAVARVS WM V  MQMIIVP+VA   V SKT R+TSAMGD
+Sbjct  400  ITVAFHAAFSKVIPLLTLPIAVARVSRWMQVNQMQMIIVPYVALGYVLSKTFRDTSAMGD  221
+
+Query  181  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  300
+            E  I+V HM VIR  W+ EL+*L +PFEVDVM*LPFP KH
+Sbjct  220  ERLILVVHMGVIRCLWFLELE*LRQPFEVDVM*LPFPWKH  101
+
+
+ Score = 151 bits (325),  Expect = 4e-41
+ Identities = 71/98 (72%), Positives = 76/98 (78%), Gaps = 0/98 (0%)
+ Frame = +3/-1
+
+Query  6    RRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRRM  185
+            R ISC  Q  NTASDFA+CRSQGI +DAG PDANDNRSIRRI L S*QN * YKRHGRR 
+Sbjct  395  RGISCRVQ*GNTASDFADCRSQGIAMDAGEPDANDNRSIRRIGLRS*QNI*GYKRHGRRT  216
+
+Query  186  PNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  299
+            P   GPY R+* ++V RI VTS TI SGCNVAPFS ET
+Sbjct  215  PYLSGPYGRH*VLMVSRIGVTSATI*SGCNVAPFSLET  102
+
+
+ Score = 127 bits (272),  Expect = 9e-34
+ Identities = 65/98 (66%), Positives = 71/98 (72%), Gaps = 0/98 (0%)
+ Frame = -2/+3
+
+Query  299  CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHSSPMALVFLIVLL*TKLNATN  120
+            CF GKGSYITSTSNG  S+ NS+    L+T IW+T I  SSPMALV L VLL T  NAT 
+Sbjct  102  CFQGKGSYITSTSNGCRSHSNSRNHKHLMTPIWTTKIRRSSPMALVSLNVLLRT*PNATY  281
+
+Query  119  GTIIICIRPTGIQLDTLATAIGKVRSGIISLSEA*DPT  6
+            GTIIICI  T I  DTLATAIGKVRSGI  L+ A*+ T
+Sbjct  282  GTIIICIWFTCIHRDTLATAIGKVRSGITLLNAA*NAT  395
+
+
+ Score = 152 bits (326),  Expect = 3e-41
+ Identities = 68/98 (69%), Positives = 76/98 (78%), Gaps = 0/98 (0%)
+ Frame = +2/-3
+
+Query  5    PSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWATN  184
+            P   MPRS +*YRF*LC+LP*PGY  GCR   CK**SFH+SH A F+AK LGIQAPWATN
+Sbjct  396  PWHFMPRSVR*YRF*LCRLP*PGYRDGCR*TRCK**SFHTSHWATFLAKHLGIQAPWATN  217
+
+Query  185  AQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  298
+            A S W+I A LG +G SN S+F +H KWM*CSSLFL N
+Sbjct  216  ALS*WSIWASLGAYGFSNWSDFGNHLKWM*CSSLFLGN  103
+
+
+ Score = 151 bits (325),  Expect = 4e-41
+ Identities = 71/99 (72%), Positives = 78/99 (79%), Gaps = 0/99 (0%)
+ Frame = -3/+1
+
+Query  298  VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  119
+            VS+EKGATLHPL+MV EVT IR T + * R YGP R G+RRPWRLY *+FC E S MRRM
+Sbjct  103  VSKEKGATLHPLQMVAEVTPIRETIST**RPYGPLR*GVRRPWRLYP*MFC*ERSPMRRM  282
+
+Query  118  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  2
+            ERLSFASG PAS  IPWLRQ AKSEAVL  * RHE+ R+
+Sbjct  283  ERLSFASGSPASIAIPWLRQSAKSEAVLPY*TRHEMPRL  399
+
+
+ Score = 17.6 bits (32),  Expect = 1.1
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = -3/-3
+
+Query  190  LGIRRPW  170
+            LGI+ PW
+Sbjct  246  LGIQAPW  226
+
+
+ Score = 15.3 bits (27),  Expect = 5.6
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -2/+1
+
+Query  293  TGKGSY  276
+            TG+G+Y
+Sbjct  463  TGRGTY  480
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 112240
+
+
+  Database: 6h_f.fa
+    Posted date:  Dec 8, 2026  1:03 AM
+  Number of letters in database: 2,000
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

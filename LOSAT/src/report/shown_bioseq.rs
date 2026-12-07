@@ -124,6 +124,7 @@ impl FoundBioseq {
             local_id: record.local_id,
             title: record.title,
             believed: None,
+            seq_loc: None,
             bioseq_ids: None,
         }
         .shown_id();

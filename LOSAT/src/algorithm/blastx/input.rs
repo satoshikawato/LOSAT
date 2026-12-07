@@ -205,6 +205,17 @@ impl FastaRecord {
         self.source.as_ref()?.believed.as_deref()
     }
 
+    /// The Seq-ids whose best is the id of the record's Seq-loc (`None`: its local id): `believed`,
+    /// but a repeated query's own record's (`fasta_reader::FastaRecord::seq_loc_believed`).
+    pub fn seq_loc_believed(
+        &self,
+    ) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        match self.source.as_deref()?.own_ids() {
+            Some(own) => own,
+            None => self.believed(),
+        }
+    }
+
     /// The record's names (`fasta_reader::RecordNames`, the one owner of their rules for every
     /// program's records): its local ID (`internal_id`), its title and the Seq-ids
     /// `-parse_deflines` read.
@@ -213,6 +224,7 @@ impl FastaRecord {
             local_id: &self.internal_id,
             title: &self.title,
             believed: self.believed(),
+            seq_loc: self.seq_loc_believed(),
             // BLASTX's records are FASTA records (no PSSM query).
             bioseq_ids: None,
         }
@@ -389,7 +401,7 @@ impl FastaRecord {
     /// not local): the searched interval (`fasta_reader::FastaRecord::archive_seq_loc`).
     pub fn archive_seq_loc(&self) -> Option<crate::report::archive::bioseq::QuerySeqLoc<'_>> {
         let from = self.placement().offset as i32;
-        self.believed()?
+        self.seq_loc_believed()?
             .seq_loc(from, from + self.sequence.len() as i32 - 1)
     }
 

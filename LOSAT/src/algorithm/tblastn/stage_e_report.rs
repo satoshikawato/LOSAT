@@ -841,13 +841,19 @@ pub(super) fn render(
         ranges,
         program_type: super::in_pssm::program_type(pssm.is_some()),
     };
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats =
+        archive.map(|render| crate::report::archive::ArchiveHandle::formats(render.handle));
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more; the next takes the warnings.
         if format.refusal.refused() {
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = archive.map(|render| render.handle) {
             handle.set_muted(format_number(format.outfmt) != ARCHIVE_FORMAT);
         }
@@ -1068,8 +1074,8 @@ pub(super) fn render(
     }
     // The messages that `search` writes after the formats (the stop messages) are the archive's
     // again, whichever format came last (as in blastn and blastp).
-    if let Some(handle) = archive.map(|render| render.handle) {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     Ok(())
 }

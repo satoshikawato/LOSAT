@@ -417,18 +417,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             serial_hits.len(),
             counts.skipped
         );
-        let key = |h: &UngappedHit| {
-            (
-                h.context_idx,
-                h.seed_q_off,
-                h.seed_s_off,
-                h.qs,
-                h.qe,
-                h.ss,
-                h.se,
-                h.score,
-            )
-        };
+        let key = |h: &UngappedHit| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2);
         let serial_keys: Vec<_> = serial_hits.iter().map(key).collect();
         for threads in 1..=8usize {
             let pool = rayon::ThreadPoolBuilder::new()

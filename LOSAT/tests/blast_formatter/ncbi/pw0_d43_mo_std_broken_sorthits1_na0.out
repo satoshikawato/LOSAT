@@ -1,0 +1,33 @@
+RMBLASTN 2.17.0+
+
+
+Reference: Robert M. Hubley, Arian Smit
+RMBlast - RepeatMasker Search Engine
+2010 <http://www.repeatmasker.org>
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 400 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 400
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 0 0
+Gap Penalties: Existence: 0, Extension: 0

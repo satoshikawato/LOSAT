@@ -17,7 +17,6 @@
 //! here), on memory its input does not decide, or on a form LOSAT does not read, the run stops
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
-use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -50,8 +49,8 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::ostream::{ReportStream, ReportWrite, Site};
-use crate::report::query_warnings::{write_posts_to, HitPosts};
+use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
+use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
@@ -62,10 +61,10 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
-use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{Encoder, PassSink, ReplacedChar, SerialError, Traced};
 use crate::report::serial::json::{JsonEncoder, JsonThrow};
 use crate::report::serial::seqalign::{
-    document_pieces, hand_on_thrown, json_throw, post_thrown, write_seq_annot, AnnotDesc,
+    document_pass, hand_on_thrown, json_throw, post_thrown, write_seq_annot, AnnotDesc,
     DatabaseDesc, SeqAlignError, SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
@@ -448,6 +447,22 @@ impl<'o> Output<'o> {
         query: usize,
         diag: &mut Diag,
     ) -> anyhow::Result<()> {
+        self.write_structured_part(report, hits, query, &mut PartCarry::default(), true, diag)
+    }
+
+    /// `write_structured` of a part of a query's report written as soon as it is final in NCBI's
+    /// order (`blast_xml::writer::HitSink::drain`), after the parts before it, which ended in
+    /// `carry` (`query_warnings::write_posts_part`); what follows the report's end is the `last`
+    /// part's.
+    pub(super) fn write_structured_part(
+        &mut self,
+        report: &[u8],
+        hits: &HitPosts,
+        query: usize,
+        carry: &mut PartCarry,
+        last: bool,
+        diag: &mut Diag,
+    ) -> anyhow::Result<()> {
         let stream = self.report(diag);
         let mut sink = PostSink {
             posts: self.posts.clone(),
@@ -462,7 +477,7 @@ impl<'o> Output<'o> {
             OutStream::Report(stream) => stream,
             OutStream::Caller(caller) => caller,
         };
-        let written = write_posts_to(report, hits, query, writer, &mut sink, None);
+        let written = write_posts_part(report, hits, query, writer, &mut sink, None, carry, last);
         self.drain_posts(diag);
         written
     }
@@ -569,7 +584,7 @@ impl<'o> Output<'o> {
     /// `report::archive::writer::write_archive`): one object of NCBI's object stream
     /// (`Site::Serial`), its bytes (`write`, given the stream and the diagnostics: NCBI's pieces,
     /// each one insertion), then `~CObjectOStream`'s flush. Where a device write fails, NCBI's pieces of the
-    /// object (`pieces`, a second encoding through `Traced`) decide NCBI's end: `Close`'s 802.4
+    /// object (`object`, a second encoding through `Traced`) decide NCBI's end: `Close`'s 802.4
     /// and the end of the run, or the 802.4 alone where only `Close`'s flush fails (the run goes
     /// on with the failed stream, whose next formatter throws); on standard output tied to
     /// `cerr`, `std::terminate`.
@@ -577,7 +592,7 @@ impl<'o> Output<'o> {
         &mut self,
         diag: &mut Diag,
         write: impl FnOnce(&mut dyn ReportWrite, &mut dyn Write) -> anyhow::Result<()>,
-        pieces: impl FnOnce() -> (Vec<BufferPiece>, Vec<u8>),
+        mut object: impl ObjectPieces,
     ) -> anyhow::Result<()> {
         let report = self.report(diag);
         let writer = self.writer();
@@ -589,8 +604,7 @@ impl<'o> Output<'o> {
         let written = write(&mut *writer, &mut diagnostics).and_then(|()| Ok(writer.ncbi_flush()?));
         let ended = match written {
             Err(error) if is_undecided(&error) => {
-                let (pieces, object) = pieces();
-                writer.resolve_object(&pieces, &object).map_err(Into::into)
+                writer.resolve_object(&mut object).map_err(Into::into)
             }
             written => written,
         }
@@ -612,13 +626,8 @@ impl<'o> Output<'o> {
         self.write_object(
             diag,
             |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
-            || {
-                let document = ArchiveDocument {
-                    desc,
-                    aligns,
-                    spill: None,
-                };
-                document_pieces(format, &document)
+            |sink: &mut dyn PassSink| {
+                document_pass(format, &ArchiveDocument { desc, aligns }, sink)
             },
         )
     }
@@ -828,7 +837,7 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
         };
-        document.object(&args, &mut self.output, diag)
+        document.object(&args, None, &mut self.output, diag)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737
@@ -1065,7 +1074,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 subjects,
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
-            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
+            let (mut doc, obj1) =
+                super::structured::Document::open(open_args, &mut self.output, diag)?;
             let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
@@ -1082,7 +1092,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
-            let outcome = doc.object(&obj_args, &mut self.output, diag);
+            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;
@@ -1270,51 +1280,40 @@ pub(super) fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
 }
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
-/// the query's Seq-aligns as read, cut by `prune_seqalign`; `spill` takes the encoder's final
-/// bytes after each Seq-align (`Spill`).
-struct ArchiveDocument<'d, 's> {
+/// the query's Seq-aligns as read, cut by `prune_seqalign`.
+struct ArchiveDocument<'d> {
     desc: AnnotDesc<'d>,
     aligns: &'d [V<'d>],
-    spill: Option<&'d RefCell<Spill<'s>>>,
 }
 
-impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
+impl SeqAnnotDocument for ArchiveDocument<'_> {
     fn desc(&self) -> AnnotDesc<'_> {
         self.desc
     }
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
     /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
-    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, spilling
-    /// finalized bytes both between Seq-aligns and across nested container elements (such as a
-    /// large ungapped `diags` Seq-align).
-    fn write_aligns<E: Encoder>(&self, enc: &mut E) {
+    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, through its
+    /// buffer, so `hand_on` (`Spill::after_step`) is called before a step of the writer once the
+    /// encoder holds `FLUSH_BYTES`, inside a Seq-align (a long list of segments, a nest of any
+    /// depth) as between two; where the encoder has an error there, the writer stops (no more
+    /// Seq-aligns: NCBI's stream throws at a NaN or an infinity of the JSON stream).
+    fn write_aligns<E: Encoder, H: FnMut(&mut E)>(&self, enc: &mut E, hand_on: &mut H) {
         let mut writer = ValueWriter::new();
-        if let Some(spill) = self.spill {
-            for align in self.aligns {
-                enc.element();
-                writer.write_spilling(enc, align.ty, align.value, |enc| {
-                    if enc.buffered() >= FLUSH_BYTES {
-                        spill.borrow_mut().after_element(enc);
-                    }
-                });
-                if enc.buffered() >= FLUSH_BYTES {
-                    spill.borrow_mut().after_element(enc);
-                }
-            }
-        } else {
-            for align in self.aligns {
-                enc.element();
-                writer.write(enc, align.ty, align.value);
+        for align in self.aligns {
+            enc.element();
+            if !writer.write(enc, align.ty, align.value, FLUSH_BYTES, &mut *hand_on) {
+                break;
             }
         }
     }
 }
 
 /// The bytes that a document's encoder (`Traced`) has made final, handed on after an element of a
-/// long list once it holds `FLUSH_BYTES` of them (`Encoder::flush_to`: each write of NCBI's object
-/// stream's buffer by itself), so that a document of any size is written with little memory, as
-/// NCBI's object stream writes through its buffer.
+/// long list or before a step of a Seq-align's writer once it holds `FLUSH_BYTES` of them
+/// (`Encoder::flush_to`: each write of NCBI's object stream's buffer by itself), so that a document
+/// of any size, and a Seq-align nested to any depth, is written with little memory, as NCBI's
+/// object stream writes through its buffer.
 pub(super) struct Spill<'w> {
     out: &'w mut dyn Write,
     /// The first error of `out`, after which nothing more is handed on.
@@ -1331,13 +1330,17 @@ impl<'w> Spill<'w> {
         self.error
     }
 
-    /// After an element of a long list: the encoder's final bytes handed on, once it
-    /// holds `FLUSH_BYTES` and has met no error.
-    pub(super) fn after_element<E: Encoder>(&mut self, enc: &mut E) {
-        if self.error.is_some() || enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
+    /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
+    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error; after
+    /// a failed hand-on, dropped (`Encoder::drop_final`: NCBI's stream writes nothing more, and
+    /// the rest of the document holds no more memory than before).
+    pub(super) fn after_step<E: Encoder>(&mut self, enc: &mut E) {
+        if enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
             return;
         }
-        if let Err(error) = enc.flush_to(&mut *self.out, false) {
+        if self.error.is_some() {
+            enc.drop_final();
+        } else if let Err(error) = enc.flush_to(&mut *self.out, false) {
             self.error = Some(error);
         }
     }
@@ -1414,14 +1417,12 @@ where
     E: Encoder,
     P: FnMut(&ReplacedChar) -> std::io::Result<()>,
 {
-    let spill = RefCell::new(Spill::new(&mut *out));
-    let document = ArchiveDocument {
-        desc,
-        aligns,
-        spill: Some(&spill),
-    };
-    write_seq_annot(&mut enc, &document);
-    if let Some(error) = spill.into_inner().into_error() {
+    let mut spill = Spill::new(&mut *out);
+    let document = ArchiveDocument { desc, aligns };
+    write_seq_annot(&mut enc, &document, &mut |enc: &mut Traced<E, P>| {
+        spill.after_step(enc)
+    });
+    if let Some(error) = spill.into_error() {
         return Err(error.into());
     }
     match enc.error() {
@@ -1430,11 +1431,6 @@ where
             Ok(None)
         }
         Some(error @ SerialError::JsonDouble(_)) => {
-            let document = ArchiveDocument {
-                desc,
-                aligns,
-                spill: None,
-            };
             let Some(thrown) = json_throw(&document) else {
                 return Err(unwritable(error, format));
             };
@@ -1465,25 +1461,40 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 /// not match the one before; a `disc` Seq-align counts as one more and is kept without the
 /// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
 pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Result<Vec<A>, Stop> {
-    let mut kept = Vec::with_capacity(set.len());
+    let kept = prune_seqalign_len(set, number, |_, _| {})?;
+    Ok(set[..kept].to_vec())
+}
+
+/// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which
+/// it hands to `kept` with its subject id (`None` for a `disc` one) and whether that id starts a
+/// new subject (it does not match the subject id of the Seq-align before; a `disc` one is not
+/// compared and starts one).
+pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
+    set: &[A],
+    number: u32,
+    mut kept: impl FnMut(Option<&'a ParsedSeqId>, bool),
+) -> Result<usize, Stop> {
     let mut previous: Option<&ParsedSeqId> = None;
     let mut count: u32 = 0;
-    for &align in set {
+    for (at, &align) in set.iter().enumerate() {
         if align.disc() {
             count = count.wrapping_add(1);
+            kept(None, true);
         } else {
             let subject = align.subject_id()?;
-            if previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes) {
+            let new_subject =
+                previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes);
+            if new_subject {
                 count = count.wrapping_add(1);
             }
             if count > number {
-                break;
+                return Ok(at);
             }
             previous = Some(subject);
+            kept(Some(subject), new_subject);
         }
-        kept.push(align);
     }
-    Ok(kept)
+    Ok(set.len())
 }
 
 /// A Seq-align as `PruneSeqalign` reads it: an archive's node (formats 8, 9 and 12) or one that

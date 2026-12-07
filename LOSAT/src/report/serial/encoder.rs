@@ -16,7 +16,7 @@
 //! variant's 0-based position in its ASN.1 SEQUENCE or CHOICE (absent OPTIONAL members still
 //! count), which only the binary encoder writes (its context tag `[tag]`).
 
-pub use super::out_buffer::{BufferPiece, Stream};
+pub use super::out_buffer::{BufferPiece, FailedWindow, PassSink, Stream};
 use super::out_buffer::{OutBuffer, Piece};
 use crate::utils::byte_search::count_byte;
 
@@ -266,8 +266,7 @@ impl NullElement {
             self.site(),
             format!("{}: {}", self.position, Self::MESSAGE),
         );
-        let names: Vec<&str> = self.frames.iter().rev().map(String::as_str).collect();
-        exception.add_frame_infos(&names);
+        exception.add_frame_infos(self.frames.iter().rev().cloned());
         exception
     }
 }
@@ -589,6 +588,13 @@ pub trait Encoder {
         let _ = (sink, all);
         Ok(())
     }
+    /// After a hand-on of the final bytes failed (`flush_to`): drops those that `flush_to` would
+    /// hand on, as it hands them on, and posts no byte replaced in them (NCBI's stream, whose write
+    /// failed, writes and posts nothing more), so that the rest of the document is encoded with
+    /// as little memory as before.
+    fn drop_final(&mut self) {
+        let _ = self.flush_to(&mut std::io::sink(), false);
+    }
     /// The bytes of the document that the encoder holds (that `flush_to` has not handed on), for
     /// `Traced`; the binary encoder's buffer also holds what preceded the document until its
     /// first hand-on. The default holds nothing.
@@ -645,7 +651,7 @@ pub trait Encoder {
 #[derive(Clone, Copy, Debug)]
 enum Frame {
     /// A member (or, in the JSON stream's stack rebuilt from its bytes, a choice variant:
-    /// `json::written_stack`; the trace and the frame names show both alike): `.name`, its name
+    /// `json::WrittenScan`; the trace and the frame names show both alike): `.name`, its name
     /// `ObjectStack::names[from..to]`.
     Named { from: usize, to: usize },
     /// A SEQUENCE value of the type `names[from..to]` (`begin_sequence`, `eFrameClass`): nothing in
@@ -1484,9 +1490,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         let exception = match (stream, error) {
             (Some(_), DelayedReadError::Serial(exception)) => {
                 let mut exception = exception.clone();
-                let names = self.frame_names();
-                let names: Vec<&str> = names.iter().rev().map(String::as_str).collect();
-                exception.add_frame_infos(&names);
+                exception.add_frame_infos(self.frame_names().into_iter().rev());
                 Some(exception)
             }
             (Some(stream), DelayedReadError::Other(exception)) => {
@@ -1567,9 +1571,42 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     fn error(&self) -> Option<SerialError> {
         self.inner.error()
     }
+    fn drop_final(&mut self) {
+        self.posted.clear();
+        let _ = self.flush_to(&mut std::io::sink(), false);
+    }
+}
+
+/// The post function of a second encoding of a document (`Traced::passing`): its posts were made
+/// by the first.
+fn no_post(_: &ReplacedChar) -> std::io::Result<()> {
+    Ok(())
+}
+
+impl<E: Encoder> Traced<E> {
+    /// The encoder of a second encoding of a document over NCBI's pieces of it
+    /// (`ostream::ObjectPieces`, `pass_to`), which posts nothing.
+    pub(crate) fn passing(self) -> Traced<E> {
+        self.posting(no_post as fn(&ReplacedChar) -> std::io::Result<()>)
+    }
 }
 
 impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Traced<E, P> {
+    /// A step of a second encoding of the document (`passing`; `all` where it is complete):
+    /// `sink` is given the writes of NCBI's buffer made since the last step (`pieces`), then
+    /// their bytes, as `flush_to` hands them on. The pieces and bytes given are dropped, so the
+    /// encoding holds as little as when the document is written (`FLUSH_BYTES`).
+    pub(crate) fn pass_to(&mut self, sink: &mut dyn PassSink, all: bool) -> std::io::Result<()> {
+        debug_assert!(
+            self.post.is_some(),
+            "a pass drops the pieces given (`passing`)"
+        );
+        for piece in self.pieces() {
+            sink.piece(piece);
+        }
+        self.flush_to(sink, all)
+    }
+
     /// `flush_to` to the counting sink.
     fn hand_on_posting(&mut self, sink: &mut dyn std::io::Write, all: bool) -> std::io::Result<()> {
         if self.post.is_some() {

@@ -159,16 +159,26 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
 /// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
 /// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which
 /// NCBI's FASTA reader masks for `-lcase_masking` while the scope finds the earlier record's
-/// Bioseq (`FastaRecord::archive_lowercase_runs`). Held behind `Option<Arc<UncutSource>>` on
-/// `RecordSource` so `RecordSource` stays three droppable fields and 48 bytes and drops via
-/// `Arc::drop_slow`, keeping `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
+/// Bioseq (`FastaRecord::archive_lowercase_runs`), and the Seq-ids of that query's own record
+/// (`own_ids`), whose best is the id of its Seq-loc while its `believed` holds the earlier
+/// record's. Held behind `Option<Arc<UncutSource>>` on `RecordSource` so `RecordSource` stays
+/// three droppable fields and 48 bytes and drops via `Arc::drop_slow`, keeping
+/// `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct UncutSource {
-    /// The whole record's letters (or, for a repeated query with deflines, the earlier record's).
-    pub letters: Vec<u8>,
+    /// The whole record's letters (or, for a repeated query with deflines, the earlier record's);
+    /// `None` for a repeated query whose source keeps no letters, only its `own_ids`.
+    pub letters: Option<Vec<u8>>,
     /// The lower-case runs `[from, to]` of the record's own letters where `letters` holds an
     /// earlier record's (`None` for every other record).
     pub own_runs: Option<Vec<(i32, i32)>>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// For a query whose ids repeat an earlier record's (`query_batch::RepeatQuery::
+    /// set_up_source_of`, whose `believed` then holds the earlier record's): the Seq-ids that
+    /// `-parse_deflines` read of its own record (`Some(None)`: none, its Seq-loc takes its local
+    /// id), whose best NCBI's reader gives the query's Seq-loc whatever the scope holds
+    /// (`FastaRecord::seq_loc_believed`); `None` for every other record.
+    pub own_ids: Option<Option<std::sync::Arc<believed::BelievedIds>>>,
 }
 
 /// The parts of a record that only the BLAST archive writes.
@@ -201,7 +211,7 @@ impl RecordSource {
     /// The whole record's letters kept before a cut (or an earlier record's for a repeated query).
     #[inline]
     pub fn uncut_letters(&self) -> Option<&[u8]> {
-        self.uncut.as_deref().map(|uncut| uncut.letters.as_slice())
+        self.uncut.as_deref()?.letters.as_deref()
     }
 
     /// The lower-case runs `[from, to]` of the record's own letters where `uncut` holds an
@@ -211,29 +221,74 @@ impl RecordSource {
         self.uncut.as_deref()?.own_runs.as_deref()
     }
 
-    /// Store the whole record's letters (`letters`) without repeated-query own runs.
+    /// The Seq-ids of a repeated query's own record where `believed` holds an earlier record's
+    /// (`UncutSource::own_ids`; `Some(None)`: it has none), `None` for every other record.
+    #[inline]
+    pub fn own_ids(&self) -> Option<Option<&believed::BelievedIds>> {
+        Some(self.uncut.as_deref()?.own_ids.as_ref()?.as_deref())
+    }
+
+    /// Store the whole record's letters (`letters`) without repeated-query own runs (a repeated
+    /// query keeps its own ids).
     pub fn set_uncut(&mut self, letters: Vec<u8>) {
-        self.uncut = Some(std::sync::Arc::new(UncutSource {
-            letters,
-            own_runs: None,
-        }));
+        self.set_letters(letters, None);
     }
 
     /// Store an earlier record's letters (`letters`) together with the repeated query's own
-    /// lower-case runs (`own_runs`).
+    /// lower-case runs (`own_runs`), keeping its own ids.
     pub fn set_repeat_uncut(&mut self, letters: Vec<u8>, own_runs: Vec<(i32, i32)>) {
+        self.set_letters(letters, Some(own_runs));
+    }
+
+    fn set_letters(&mut self, letters: Vec<u8>, own_runs: Option<Vec<(i32, i32)>>) {
+        let own_ids = self
+            .uncut
+            .as_deref()
+            .and_then(|uncut| uncut.own_ids.clone());
         self.uncut = Some(std::sync::Arc::new(UncutSource {
-            letters,
-            own_runs: Some(own_runs),
+            letters: Some(letters),
+            own_runs,
+            own_ids,
         }));
     }
 
+    /// Keep the Seq-ids of a repeated query's own record (`own`, `UncutSource::own_ids`) before
+    /// `believed` takes the earlier record's. A record already set up keeps those it has.
+    #[cold]
+    #[inline(never)]
+    pub fn set_own_ids(&mut self, own: Option<std::sync::Arc<believed::BelievedIds>>) {
+        if self.own_ids().is_none() {
+            std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_ids =
+                Some(own);
+        }
+    }
+
+    /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
+    /// the kept whole letters, else `letters`, with a repeated query's own ids.
+    fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
+        match self.uncut.as_ref() {
+            Some(uncut) if uncut.letters.is_some() => uncut.clone(),
+            kept => std::sync::Arc::new(UncutSource {
+                letters: Some(letters.to_vec()),
+                own_runs: None,
+                own_ids: kept.and_then(|uncut| uncut.own_ids.clone()),
+            }),
+        }
+    }
+
     /// The source of a part of the record (a chunk of a split query): all of it but the whole
-    /// letters, which only the archive's Bioseq of the record reads.
+    /// letters, which only the archive's Bioseq of the record reads (a repeated query keeps its
+    /// own ids).
     pub fn without_uncut(&self) -> Box<Self> {
         Box::new(Self {
             defline: self.defline.clone(),
-            uncut: None,
+            uncut: self.uncut.as_deref().and_then(|uncut| {
+                let own_ids = uncut.own_ids.clone()?;
+                Some(std::sync::Arc::new(UncutSource {
+                    own_ids: Some(own_ids),
+                    ..UncutSource::default()
+                }))
+            }),
             believed: self.believed.clone(),
             cut_from: self.cut_from,
             uncut_length: self.uncut_length,
@@ -253,6 +308,21 @@ impl FastaRecord {
             .believed
             .as_deref()
             .filter(|ids| ids.shown)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// The Seq-ids whose best is the id of the record's Seq-loc (`None`: its local id): the best
+    /// of its OWN record's ids, whatever NCBI's scope holds for them. `believed` for every record
+    /// but a repeated query, whose `believed` holds the earlier record's ids (the Bioseq that the
+    /// scope finds, whose ids its reports show) and whose own are `RecordSource::own_ids`. The
+    /// one producer of the query's Seq-loc id: the Seq-aligns', the archive's, and the one NCBI's
+    /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`,
+    /// `blast_xml::names::dropped_query_text`).
+    pub fn seq_loc_believed(&self) -> Option<&believed::BelievedIds> {
+        match self.source.as_deref()?.own_ids() {
+            Some(own) => own.filter(|ids| ids.shown),
+            None => self.believed(),
+        }
     }
 
     /// `believed`, shared (for a reader of the records that does not hold them:
@@ -312,6 +382,7 @@ impl FastaRecord {
             local_id: &self.local_id,
             title: &self.title,
             believed: self.believed(),
+            seq_loc: self.seq_loc_believed(),
             bioseq_ids: self.kept_bioseq_ids(),
         }
     }
@@ -335,7 +406,7 @@ impl FastaRecord {
     /// not local): the searched interval (`x_FastaToSeqLoc`; the `to` of an empty record is -1).
     pub fn archive_seq_loc(&self) -> Option<crate::report::archive::bioseq::QuerySeqLoc<'_>> {
         let from = self.source.as_ref()?.cut_from as i32;
-        self.believed()?
+        self.seq_loc_believed()?
             .seq_loc(from, from + self.sequence.len() as i32 - 1)
     }
 
@@ -366,12 +437,7 @@ impl FastaRecord {
             source: self.source.as_ref().map(|source| {
                 Box::new(RecordSource {
                     defline: source.defline.clone(),
-                    uncut: Some(source.uncut.clone().unwrap_or_else(|| {
-                        std::sync::Arc::new(UncutSource {
-                            letters: self.sequence.clone(),
-                            own_runs: None,
-                        })
-                    })),
+                    uncut: Some(source.kept_whole(&self.sequence)),
                     believed: source.believed.clone(),
                     cut_from: source.cut_from + from as u32,
                     uncut_length: source.uncut_length.max(self.sequence.len() as u32),
@@ -415,12 +481,9 @@ impl FastaRecord {
     /// keeps its source for outfmt 11 keeps the whole letters there first, as `cut` does.
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize) {
         if let Some(source) = self.source.as_mut() {
-            source.uncut.get_or_insert_with(|| {
-                std::sync::Arc::new(UncutSource {
-                    letters: self.sequence.clone(),
-                    own_runs: None,
-                })
-            });
+            if source.uncut_letters().is_none() {
+                source.uncut = Some(source.kept_whole(&self.sequence));
+            }
             source.uncut_length = source.uncut_length.max(self.sequence.len() as u32);
             source.cut_from += from as u32;
         }
@@ -440,6 +503,27 @@ pub(crate) fn hit_subject_title(title: &[u8]) -> Option<String> {
         .map(|space| String::from_utf8_lossy(&title[space + 1..]).into_owned())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-558
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-589
+/// The id that the reports show for a query (`Query=`, `# Query:`, the XML family's query id): that
+/// of the Bioseq that NCBI's scope finds for the query's Seq-loc id (`GetSeqIdString`). With
+/// `-parse_deflines` the bare id of the Seq-ids of that Bioseq (`believed`,
+/// `BelievedIds::bare_id`), which for a query whose ids repeat an earlier record's of its scope
+/// are that record's (`query_batch::RepeatQuery::set_up_view`; NCBI BLAST+ 2.17.0, line RG-KB item
+/// 7e: `>gb|AB000001.1|ref|NP_000001.1| q one` then `>ref|NP_000001.1| q two` in one batch shows
+/// the second as `Query= AB000001.1 q one`); without the option the local id. The record's own
+/// `local_id` (the bare id of its own Seq-ids) stays the run's key of the query.
+pub(crate) fn query_id_of<'a>(
+    local_id: &'a [u8],
+    believed: Option<&believed::BelievedIds>,
+) -> Cow<'a, [u8]> {
+    match believed {
+        Some(ids) => Cow::Owned(ids.bare_id().into_bytes()),
+        None => Cow::Borrowed(local_id),
+    }
+}
+
 /// The names of a record that the reports show, made from its local ID, its title bytes and the
 /// Seq-ids `-parse_deflines` read: the one owner of these rules, for the shared reader's records
 /// (`FastaRecord::names`) and BLASTX's (`algorithm::blastx::input::FastaRecord::names`).
@@ -452,6 +536,9 @@ pub struct RecordNames<'a> {
     pub title: &'a [u8],
     /// The Seq-ids `-parse_deflines` read, `None` without the option.
     pub believed: Option<&'a believed::BelievedIds>,
+    /// The Seq-ids whose best is the id of the record's Seq-loc (`FastaRecord::seq_loc_believed`):
+    /// `believed`, but a repeated query's own record's.
+    pub seq_loc: Option<&'a believed::BelievedIds>,
     /// The Seq-ids of the record's Bioseq that the reports do not show
     /// (`FastaRecord::keeping_bioseq_ids`), which its Seq-id takes; `None` for other records.
     pub bioseq_ids: Option<&'a believed::BelievedIds>,
@@ -479,19 +566,24 @@ impl NamedRecord for crate::algorithm::blastx::input::FastaRecord {
 
 impl<'a> RecordNames<'a> {
     /// What `Query=` and `# Query:` show: the title, and with `-parse_deflines` the id before it
-    /// (`local_id`, `BelievedIds::bare_id`).
+    /// (`query_id`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-734
     pub fn query_line(self) -> Cow<'a, [u8]> {
         if self.believed.is_none() {
             return Cow::Borrowed(self.title);
         }
-        let mut line = self.local_id.as_bytes().to_vec();
+        let mut line = self.query_id().into_owned();
         if !self.title.is_empty() {
             line.push(b' ');
             line.extend_from_slice(self.title);
         }
         Cow::Owned(line)
+    }
+
+    /// The id that the reports show for the record as a query (`query_id_of`).
+    pub fn query_id(self) -> Cow<'a, [u8]> {
+        query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
     /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
@@ -509,9 +601,10 @@ impl<'a> RecordNames<'a> {
         crate::report::query_warnings::warning_query_id(self.warning_id(), self.title)
     }
 
-    /// The Seq-id of the record in the Seq-aligns and the archive.
+    /// The Seq-id of the record in the Seq-aligns and the archive: the id of its Seq-loc
+    /// (`seq_loc`).
     pub fn seq_id(self) -> crate::report::seqid::SeqId<'a> {
-        match self.believed.or(self.bioseq_ids) {
+        match self.seq_loc.or(self.bioseq_ids) {
             Some(ids) => crate::report::seqid::SeqId::Db(&ids.best),
             None => crate::report::seqid::SeqId::Local(self.local_id),
         }

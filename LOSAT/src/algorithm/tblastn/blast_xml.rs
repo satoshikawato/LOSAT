@@ -216,6 +216,7 @@ fn query_text_of(
         query.local_id.as_bytes(),
         query.warning_id(),
         query.believed(),
+        query.seq_loc_believed(),
         query.title(),
         true,
         messages,
@@ -620,8 +621,9 @@ impl PreparedXml {
             }
             // The query whose id, title and length the result shows (`XmlShow::label`).
             let label = show.label.unwrap_or(q_idx);
+            let shown_id = query_records[label].names().query_id();
             let xml_query = XmlQuery {
-                id: self.texts[label].query_id(query_records[label].local_id.as_bytes()),
+                id: self.texts[label].query_id(&shown_id),
                 title: &self.texts[label].title,
                 len: i32::try_from(query_records[label].seq().len())?,
                 stats: self.stats[q_idx],
@@ -630,6 +632,7 @@ impl PreparedXml {
                 result: crate::report::blast_xml::ResultSet::of_batch(self.searched[q_idx]),
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of
             // the subjects that the query's report reads one by one

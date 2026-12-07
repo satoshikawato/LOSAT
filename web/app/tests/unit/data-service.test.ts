@@ -23,16 +23,15 @@ function revokedProxy(): unknown {
 
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
   let token = 0;
-  const store = overrides.store ?? new MemoryBlockStore();
+  const { store = new MemoryBlockStore(), ...deps } = overrides;
   const data = new DataService({
-    store,
+    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
-    ...overrides,
+    ...deps,
   });
   return { data, store };
 }
@@ -341,11 +340,14 @@ describe('DataService runs and storage status', () => {
   it('reports the storage it uses, the session bytes and the cleanup state', async () => {
     let settle!: (value: { state: 'done'; removedSessions: number }) => void;
     const { data } = service({
-      fallbackReason: REFUSED_REASON,
-      fallbackError: 'SecurityError: Security error when calling GetDirectory',
-      cleanup: new Promise((resolve) => {
-        settle = resolve;
-      }),
+      session: {
+        store: new MemoryBlockStore(),
+        fallbackReason: REFUSED_REASON,
+        fallbackError: 'SecurityError: Security error when calling GetDirectory',
+        cleanup: new Promise((resolve) => {
+          settle = resolve;
+        }),
+      },
       estimate: async () => ({ usage: 10, quota: 1000 }),
     });
     expect(await data.storageInfo()).toEqual({

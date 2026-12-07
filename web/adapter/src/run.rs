@@ -245,8 +245,9 @@ enum Parsed {
 /// the argv's program runs another program's strategy as the command line does. A file that is
 /// not registered is the command line's file that is not accessible.
 /// A run gives its start (`started_command`): the posts of an argument error go to the run's
-/// `-logfile` target, as the command line's (`try_parse_cli`).
-fn parse_printing(words: &[&str], started: Option<&CallerStart>) -> Result<Parsed, String> {
+/// `-logfile` target, as the command line's, and the reader takes the reading of the arguments
+/// that the start's `-logfile` check made (`try_parse_cli`).
+fn parse_printing(words: &[&str], started: Option<&mut CallerStart>) -> Result<Parsed, String> {
     // The formats come from `Program::formats`, and every program accepts the CLI's
     // default `-outfmt 0`, so the host's words are parsed exactly as on the command line,
     // with the CLI's binary name: an error (an unknown program too) is the CLI's message.
@@ -884,14 +885,15 @@ enum Next {
 /// refused fields.
 fn started_command(
     words: &[&str],
-    started: &CallerStart,
+    started: &mut CallerStart,
     run_files: &RunFiles,
     to_log: bool,
 ) -> Result<Next, String> {
     if let Some(text) = started.version() {
         return Ok(Next::Prints(text.to_string()));
     }
-    let (program, command, imported) = match parse_printing(words, to_log.then_some(started))? {
+    let logged = to_log.then_some(&mut *started);
+    let (program, command, imported) = match parse_printing(words, logged)? {
         Parsed::Prints(text) => return Ok(Next::Prints(text)),
         Parsed::Command(program, command, supplied) => (program, *command, supplied.is_some()),
     };
@@ -1091,7 +1093,7 @@ pub fn validate_with(
     let registry = crate::files::registry_files();
     let run_names = search_run_files(words, &registry);
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
-    let started =
+    let mut started =
         start(words, &registry, &no_files, &mut std::io::sink()).map_err(|(message, _)| message)?;
     let parse_deflines = if started.version().is_some() {
         Some(false)
@@ -1110,7 +1112,8 @@ pub fn validate_with(
             parse_deflines,
         });
     }
-    let (program, command, requested) = match started_command(words, &started, &no_files, false)? {
+    let next = started_command(words, &mut started, &no_files, false)?;
+    let (program, command, requested) = match next {
         Next::Search(parsed, _) => *parsed,
         // A run that prints reads no input; the command line prints before it refuses settings.
         Next::Prints(_) => {
@@ -2261,6 +2264,10 @@ pub fn run(
         ),
         Err((message, started)) => (Err(message), started.map(|started| *started)),
     };
+    // A run that ended without an error, after a failed post to the file of `-logfile`, ends
+    // with LOSAT's error of a failed write, as the command line's (`CallerStart::log_end`: line
+    // RG-T item W2i); a run that failed keeps its error.
+    let result = result.and_then(|()| started.as_ref().map_or(Ok(()), |started| started.log_end()));
     // Stream 3 of a run that failed: what the command line wrote to its standard error before the
     // error that ends it (its warnings: NCBI's `Subject sequence contains no data` before `The
     // average subject length is too short`), which the host keeps with the failed run as it keeps
@@ -6607,7 +6614,7 @@ mod tests {
 
     // Line RG item T7-W (review 3 W3 of line RG T7, dev too): with `-sorthits`, NCBI BLAST+ 2.17.0
     // pads a description table whose last total is above 99999 bits without end
-    // (showdefline.cpp:940-944), which the CLI refuses in outfmt 0 (`TotalScoreRefusal`, in the
+    // (showdefline.cpp:940-944), which the CLI refuses in outfmt 0 (`SortColumnRefusal::Total`, in the
     // middle of the report), while its `-outfmt 6`, field list and 5 are NCBI's (the 60 kb self hit
     // here: `1.108e+05` bits, NCBI's row). The queries before it write more than 1 MiB of outfmt
     // 0, so a chunk of stream 0 has reached the host when it fails: a run whose argv asks for
@@ -6866,7 +6873,7 @@ mod tests {
         }
     }
 
-    /// The refusal of a `-sorthits` total above 99999 bits (`TotalScoreRefusal`).
+    /// The refusal of a `-sorthits` total above 99999 bits (`SortColumnRefusal::Total`).
     const SORTHITS_REFUSAL: &str =
         "-sorthits: the total score of the description table's last subject is wider than its column";
 

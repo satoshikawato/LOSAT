@@ -1208,9 +1208,9 @@ fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // A Bioseq whose title LOSAT's makeblastdb does not make either (`in/bsrc_k2_two.asn`'s second
 // hit Subject_2: genes over the origin of a circular Bioseq and a CDS on both-rev, whose
 // automatic title NCBI picks by the order of Seq-id handles in memory, as `asn_source_tests`'s

@@ -1458,7 +1458,7 @@ fn identify_row_sequences(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The first subject whose titles LOSAT does not make (`SourceShown::title_refusal`) among the
 /// hits that the report shows, refused: NCBI makes a subject's title for its description line

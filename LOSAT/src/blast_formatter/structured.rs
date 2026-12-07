@@ -1976,7 +1976,8 @@ fn build_subject_names(
 /// the subject (`written`), whose title NCBI makes there; the names of a subject without one are
 /// never read.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
 fn bioseq_subject_names(
     bioseq: Bioseq<'_>,
     protein: bool,

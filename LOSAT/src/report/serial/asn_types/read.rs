@@ -269,7 +269,7 @@ pub(crate) struct Frame {
     /// the member's Int4 storage; `hooks::pre_read_variant`), and, in a BLAST archive read that
     /// keeps no values, what the reading of a subject row's positions reads that such a read
     /// holds nowhere else: a Dense-seg's, Dense-diag's or Std-seg's class frame's `dim` (Int4
-    /// storage, `TypedReader::holds_dim`) and a Std-seg's member frame's count of its locations
+    /// storage, `TypedReader::hold_dim`) and a Std-seg's member frame's count of its locations
     /// read (`TypedReader::count_place`).
     held: Option<i32>,
 }
@@ -612,7 +612,7 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
     /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
     /// its errors and its frames are the same; in a BLAST archive its frames hold what the reading
-    /// of a subject row's positions reads (`holds_dim`, `count_place`).
+    /// of a subject row's positions reads (`hold_dim`, `count_place`).
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
     unkept: Vec<u8>,
@@ -730,7 +730,7 @@ impl Open {
     /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
     /// before its rows (DEFAULT 2), is absent or 2. The `dim` is kept in `held_members`, or,
     /// where the values are not kept, held in the SEQUENCE's class frame (`frames`, below its
-    /// member frame: `TypedReader::holds_dim`).
+    /// member frame: `TypedReader::hold_dim`).
     fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)], frames: &[Frame]) -> bool {
         let Open::Sequence {
             base, held, depth, ..
@@ -919,7 +919,7 @@ fn rows_type(ty: u16) -> bool {
         .any(|dim| dim.of == ty)
 }
 
-// The `dim` of each type of `rows_type` is its first member (`TypedReader::holds_dim`).
+// The `dim` of each type of `rows_type` is its first member (`TypedReader::hold_dim`).
 const _: () = {
     use super::table::member::{dense_diag, dense_seg, std_seg};
     assert!(dense_seg::DIM.at == 0 && dense_diag::DIM.at == 0 && std_seg::DIM.at == 0);
@@ -1714,30 +1714,38 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             if self.keep {
                 self.held_members.push((reading as u16, value));
-            } else if self.holds_dim(ty, reading) {
-                if let Value::Int(dim) = value {
-                    let at = self.frames.len() - 2;
-                    self.frames[at].held = Some(dim as i32);
-                }
+            } else if reading == 0 {
+                self.hold_dim(ty, &value);
             }
         }
         Ok(())
     }
 
-    /// Whether a read that keeps no values (`keep`) holds the member at `reading` of the
-    /// SEQUENCE `ty` read, in the SEQUENCE's class frame, below the member's (`Frame::held`,
-    /// which leaves with it): a `dim` that the reading of a subject row's positions reads
+    /// Holds, in a read that keeps no values (`keep`), the first member of the SEQUENCE `ty`
+    /// read, `value`, in the SEQUENCE's class frame, below the member's (`Frame::held`, which
+    /// leaves with it), where it is a `dim` that the reading of a subject row's positions reads
     /// (`rows_type`), in a BLAST archive, the only root under which it is asked
     /// (`position_past`, `read_integer`), so that the read takes and refuses the positions that
     /// a read that keeps the values does.
-    #[inline(always)]
-    fn holds_dim(&self, ty: u16, reading: usize) -> bool {
-        reading == 0 && rows_type(ty) && self.root == super::table::named::BLAST4_ARCHIVE
+    ///
+    /// Out of line: inlined in `next_member`'s member loop, where `ty` does not change, the
+    /// test `rows_type(ty)` was computed once at `next_member`'s entry, for every SEQUENCE of
+    /// every read, those that keep the values too (+9 instructions a call); a call that the
+    /// compiler cannot move keeps the test on this path.
+    #[cold]
+    #[inline(never)]
+    fn hold_dim(&mut self, ty: u16, value: &Value) {
+        if rows_type(ty) && self.root == super::table::named::BLAST4_ARCHIVE {
+            if let Value::Int(dim) = value {
+                let at = self.frames.len() - 2;
+                self.frames[at].held = Some(*dim as i32);
+            }
+        }
     }
 
     /// Counts, in a read that keeps no values (`keep`), an element, of the type `element`, of
     /// the list being read where it is one of a Std-seg's locations (`std_seg_locations`) in a
-    /// BLAST archive, as `holds_dim`: in the Std-seg's member frame (`Frame::held`, which leaves
+    /// BLAST archive, as `hold_dim`: in the Std-seg's member frame (`Frame::held`, which leaves
     /// with it), whose count `Open::element` reads.
     #[inline(always)]
     fn count_place(&mut self, element: u16) {

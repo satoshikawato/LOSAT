@@ -1116,7 +1116,7 @@ fn same_bytes_is_slice_equality() {
 /// (`hooks::reads_its_value`): a Dense-seg (`pre_read_member`), a Seq-descr and a Variation-ref
 /// (`post_read`). The reading of a subject row's positions builds no Dense-diag or Std-seg there:
 /// it holds their `dim` and the count of a Std-seg's locations in their frames
-/// (`TypedReader::holds_dim`, `TypedReader::count_place`).
+/// (`TypedReader::hold_dim`, `TypedReader::count_place`).
 #[test]
 fn a_read_that_keeps_no_values_reads_whole_only_what_a_hook_reads() {
     let whole: Vec<u16> = (0..super::table::TYPES.len() as u16)

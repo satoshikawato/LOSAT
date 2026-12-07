@@ -2447,6 +2447,16 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
     await expect(output).toHaveAttribute('data-shown', `1:${format}`);
     const view = await output.evaluate(async (element) => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // The page marks the blocks that a selection spans when it hears that the selection changed: the
+      // browser queues that event as a task, and WebKit can let more than two frames go by before it runs
+      // it (CI, 2026-12-07: the marks of the last change not yet there). A change waits for the event,
+      // which the page's own listener hears in the same dispatch, then for the frames.
+      const change = async (changeSelection: () => void) => {
+        const heard = new Promise((resolve) => document.addEventListener('selectionchange', resolve, { once: true }));
+        changeSelection();
+        await heard;
+        await frame();
+      };
       await frame();
       const blocks = [...element.children];
       const text = element.textContent ?? '';
@@ -2462,15 +2472,14 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
       const range = document.createRange();
       range.setStart(blocks[0]!.firstChild!, blocks[0]!.textContent!.length - 2);
       range.setEnd(blocks[1]!.firstChild!, 2);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      await frame();
+      await change(() => {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
       const overBoundary = { marked: marked(), lastSkipped: blocks.length > 2 ? skipped(blocks.at(-1)!) : null };
-      selection.selectAllChildren(element);
-      await frame();
+      await change(() => selection.selectAllChildren(element));
       const all = { marked: marked(), chars: selection.toString().trimEnd().length };
-      selection.removeAllRanges();
-      await frame();
+      await change(() => selection.removeAllRanges());
       const found = (window as unknown as { find(text: string): boolean }).find(lastLine);
       selection.removeAllRanges();
       await frame();
@@ -2502,12 +2511,13 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   await output.click();
   if (browserName === 'webkit') await page.evaluate(() => document.execCommand('selectAll'));
   else await page.keyboard.press('ControlOrMeta+a');
-  const selected = await output.evaluate(async (element) => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // Every block is marked when the page hears of the selection, which can be frames later (above).
+  await expect(output.locator('.output-chunk-selected')).toHaveCount(await output.locator('.output-chunk').count());
+  const hasLast = await output.evaluate((element) => {
     const last = (element.textContent ?? '').trimEnd().split('\n').at(-1)!;
-    return { marked: element.querySelectorAll('.output-chunk-selected').length, blocks: element.children.length, hasLast: document.getSelection()!.toString().includes(last) };
+    return document.getSelection()!.toString().includes(last);
   });
-  expect(selected).toEqual({ marked: selected.blocks, blocks: selected.blocks, hasLast: true });
+  expect(hasLast).toBe(true);
 });
 
 // The browser can remove the stored results under an open tab (clearing the site's data, or some of the files). The

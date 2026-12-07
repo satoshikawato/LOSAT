@@ -231,11 +231,20 @@ impl XFlatSpare {
     /// Keeps `table`'s `starts`, `hits`, and `pv` (in place of any vectors kept before); the rest
     /// of the table is dropped.
     pub(crate) fn give(&self, table: XFlatCompressedLookup) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
-            (table.starts, table.hits, table.pv);
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // PROTOTYPE (hs16): the hits dropped here are no longer lent.
+        let _ = X_DEAD.close_for(kept.1.as_ptr() as usize);
+        *kept = (table.starts, table.hits, table.pv);
     }
 }
 
+// PROTOTYPE (hs16): a spare's hits are no longer lent once it is dropped.
+impl<H> Drop for XFlatSpare<H> {
+    fn drop(&mut self) {
+        let kept = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let _ = X_DEAD.close_for(kept.1.as_ptr() as usize);
+    }
+}
 
 // RG-X 3a hs16 PROTOTYPE (ad-RG-X-82): the spare's dead hits, lent to Pass 1, which pays for each fresh record
 // page with one of them; closed when Phase 2 takes the spare. Process-wide in the prototype (the implementer
@@ -251,7 +260,8 @@ pub(crate) static X_DEAD: XDeadHits = XDeadHits {
     base: std::sync::atomic::AtomicUsize::new(0),
 };
 /// PROTOTYPE: the partition's hits debt in bytes (`usize::MAX`: no account, every read page is returned).
-pub(crate) static X_DEBT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+pub(crate) static X_DEBT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
 /// PROTOTYPE: takes up to `bytes` of the hits debt; returns what was taken.
 fn x_claim(bytes: usize) -> usize {
     let mut taken = 0;
@@ -303,7 +313,12 @@ impl XDeadHits {
                     return;
                 }
                 let new = old.saturating_sub(want);
-                match self.pages.compare_exchange_weak(old, new, Ordering::Relaxed, Ordering::Relaxed) {
+                match self.pages.compare_exchange_weak(
+                    old,
+                    new,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
                     Ok(_) => {
                         // SAFETY: the range lies in the spare's hits, which no search reads any more and
                         // which Phase 2 takes only after `close` (write lock, held off by this read lock).
@@ -321,9 +336,13 @@ impl XDeadHits {
             }
         }
     }
-    /// Ends the lending; the entries of the hits (from their start) still resident.
-    pub(crate) fn close(&self) -> usize {
+    /// Ends the lending of the hits at `ptr` (taken from the spare, or dropped); the entries of
+    /// the hits (from their start) still resident (0 when they are not the hits lent).
+    pub(crate) fn close_for(&self, ptr: usize) -> usize {
         let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
+        if *lent == 0 || self.base.load(Ordering::Relaxed) != ptr {
+            return 0;
+        }
         let p0 = std::mem::replace(&mut *lent, 0);
         let pages = self.pages.swap(0, Ordering::Relaxed);
         if p0 == 0 {
@@ -332,7 +351,8 @@ impl XDeadHits {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
             let page = rustix::param::page_size();
-            return (p0 + pages * page - self.base.load(Ordering::Relaxed)) / std::mem::size_of::<i32>();
+            return (p0 + pages * page - self.base.load(Ordering::Relaxed))
+                / std::mem::size_of::<i32>();
         }
         #[allow(unreachable_code)]
         {
@@ -3270,6 +3290,7 @@ pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: u
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+#[allow(dead_code)]
 pub(crate) fn x_release_hits(table: &XFlatCompressedLookup) {
     x_release_pages(&table.hits, 0, usize::MAX);
 }
@@ -3623,6 +3644,10 @@ struct XFillScratchSlot<'a> {
     keep: bool,
     /// The allocator refused the room of the largest bucket (`x_buckets_fill_wave` fills none).
     refused: bool,
+    /// PROTOTYPE (hs16): entries of the part written before it was taken (its kept extent).
+    extent: usize,
+    /// PROTOTYPE (hs16): the most entries of the part one bucket wrote.
+    written: usize,
 }
 
 impl<'a> XFillScratchSlot<'a> {
@@ -3637,8 +3662,10 @@ impl<'a> XFillScratchSlot<'a> {
             (part, Box::new([0u32; X_BUCKET_CELLS]), Vec::new())
         });
         let mut refused = false;
+        let mut extent = scratch.0.len();
         if scratch.0.capacity() < largest {
             scratch.0 = Vec::new();
+            extent = 0;
             refused = x_try_reserve_exact(&mut scratch.0, largest).is_err();
         }
         Self {
@@ -3646,6 +3673,8 @@ impl<'a> XFillScratchSlot<'a> {
             pool,
             keep,
             refused,
+            extent,
+            written: 0,
         }
     }
 
@@ -3659,7 +3688,12 @@ impl<'a> XFillScratchSlot<'a> {
 impl Drop for XFillScratchSlot<'_> {
     fn drop(&mut self) {
         if self.keep && !std::thread::panicking() {
-            if let Some(scratch) = self.scratch.take() {
+            if let Some(mut scratch) = self.scratch.take() {
+                // PROTOTYPE (hs16): the part keeps its resident extent as its length.
+                let extent = self.extent.max(self.written).min(scratch.0.capacity());
+                // SAFETY: entries below the extent were written (by the bucket fills, below
+                // `written`, or before the take, below `extent`); u32 has no invalid values.
+                unsafe { scratch.0.set_len(extent) };
                 x_lock(self.pool).push(scratch);
             }
         }
@@ -3986,11 +4020,13 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
             let range_start = bucket_starts[range_buckets.start];
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
+            let mut written = 0usize;
             for b in range_buckets {
                 let first = (b << X_BUCKET_SHIFT) - first_cell;
                 let cells = (wave_cells - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
                 let lo = (bucket_starts[b] - range_start) as usize;
                 let hi = (bucket_starts[b + 1] - range_start) as usize;
+                written = written.max(hi - lo);
                 part.clear();
                 let (nonempty, longest) = x_record_bucket::<SET_PV>(
                     &mut part.spare_capacity_mut()[..hi - lo],
@@ -4005,6 +4041,7 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
                 nonempty_count += nonempty;
                 longest_chain = longest_chain.max(longest);
             }
+            slot.written = slot.written.max(written);
             Some((nonempty_count, longest_chain))
         },
     );
@@ -4074,6 +4111,8 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     } else if let Some(spare) = fill.spare {
         let (starts, hits, pv) =
             std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner));
+        // PROTOTYPE (hs16): taken hits are no longer lent.
+        let _ = X_DEAD.close_for(hits.as_ptr() as usize);
         // `[X_STATS] BPLKPFLAT`'s `recycled` (`x_bplkpflat_print_summary`): the earlier table's
         // `starts` are reused when they have room for `backbone_size + 1` entries (`x_sized_on`).
         X_LKPFLAT_RECYCLED.fetch_add(

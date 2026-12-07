@@ -749,6 +749,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                     words.for_each_word(word, &mut worker.record.targets);
                 }
                 let appends = worker.record.targets.len() - before;
+                worker.record.targets.pay();
                 if appends != 0
                     && !x_try_push(&mut worker.record.per_offset, (offset, appends as u32))
                 {
@@ -1429,6 +1430,10 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         &workers,
         carry_out.as_ref().map_or(0, |carry| carry.records.len()),
     );
+    // PROTOTYPE (hs16): each record pays for its fresh pages not paid yet (< `X_MAPPED_FROM`).
+    for w in &mut workers {
+        w.targets.pay_rest();
+    }
     let unused_segments = x_into_inner(seg_pool);
     XWave0BlockResult {
         workers,
@@ -1478,6 +1483,13 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         drop(res.unused_segments);
         Vec::new()
     };
+    // PROTOTYPE (hs16): kept buffers Pass 1 left untaken are returned whole before the partition;
+    // their resident extents pay part of the hits debt.
+    for segment in &mut unused_segments {
+        let _ = x_claim(segment.len() * std::mem::size_of::<u32>());
+        let _ = x_release_pages(segment, 0, usize::MAX);
+        segment.clear();
+    }
 
     let empty_record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
@@ -2020,6 +2032,8 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
     let kept = if let Some(spare) = fill.spare {
         let (starts, hits, pv) =
             std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner));
+        // PROTOTYPE (hs16): taken hits are no longer lent.
+        let _ = X_DEAD.close_for(hits.as_ptr() as usize);
         X_LKPFLAT_RECYCLED.fetch_add(
             u64::from(starts.capacity() > backbone_size),
             Ordering::Relaxed,
@@ -2213,6 +2227,7 @@ pub(crate) fn x_bp_compressed_block_finish(
         segments: x_flat_args.segments.filter(|_| on),
         ..XRecordFill::default()
     };
+    let mut debt = usize::MAX;
     let kept = if let Some(spare) = fill.spare {
         let (starts, hits, pv) =
             std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner));
@@ -2224,6 +2239,8 @@ pub(crate) fn x_bp_compressed_block_finish(
     } else {
         XFlatTableVectors::default()
     };
+    // PROTOTYPE (hs16): Pass 1 has ended; the lending of the taken hits ends before they are written.
+    let resident = X_DEAD.close_for(kept.hits.as_ptr() as usize);
     // Size `starts`, `pv`, and single-wave `hits` on the caller's thread before `pool.install` so
     // allocations below `X_MAPPED_BYTES` stay on the main thread's heap instead of entering Rayon
     // worker glibc arenas.
@@ -2237,7 +2254,17 @@ pub(crate) fn x_bp_compressed_block_finish(
         if fill.spare.is_some() && kept.hits.capacity() != 0 && kept.hits.capacity() >= total {
             X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
         }
+        let lent_at = kept.hits.as_ptr();
         let hits = x_room_on(kept.hits, total, fill.pooled || fill.spare.is_some());
+        if let Ok(hits) = &hits {
+            // PROTOTYPE (hs16): the partition owes one returned page per hits page it must fault.
+            let resident = if hits.as_ptr() == lent_at {
+                resident
+            } else {
+                0
+            };
+            debt = (total - resident.min(total)) * std::mem::size_of::<i32>();
+        }
         let pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
         (hits, pv)
     } else {
@@ -2285,8 +2312,10 @@ pub(crate) fn x_bp_compressed_block_finish(
         };
         Some((built?, accepted, max_batch, carry))
     };
-    let (built, accepted_batches, max_batch_words, carry_out) =
-        if in_pool { pool.install(run)? } else { run()? };
+    X_DEBT.store(debt, Ordering::Relaxed);
+    let out = if in_pool { pool.install(run) } else { run() };
+    X_DEBT.store(usize::MAX, Ordering::Relaxed);
+    let (built, accepted_batches, max_batch_words, carry_out) = out?;
     let table = match built {
         XFlatBuild::Table(table) => {
             if on {

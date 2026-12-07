@@ -568,7 +568,10 @@ impl<H> XFlatSpare<H> {
     // No NCBI counterpart: buffer reuse only (`XFlatSpare`).
     /// The vectors kept (empty ones when none are); the spare then keeps none.
     fn take(&self) -> (Vec<u32>, Vec<H>, Vec<u32>) {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        let kept = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        // PROTOTYPE (hs16): taken hits are no longer lent.
+        let _ = super::X_DEAD.close_for(kept.1.as_ptr() as usize);
+        kept
     }
 }
 

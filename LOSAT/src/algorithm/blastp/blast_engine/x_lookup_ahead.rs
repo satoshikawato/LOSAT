@@ -164,9 +164,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-    x_ensure_hits_room, x_release_hits,
-};
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{x_ensure_hits_room, X_DEAD};
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BackboneCell16, QueryContext, XAaSpares, XCell,
 };
@@ -508,15 +506,15 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
     // `records_done`: the next block's records are complete (Pass 1 is done), so its build starts on
     // the spare's hits at once; if not, the hits' pages are returned until the build writes them, or
     // they would be held beside the records that Pass 1 is still making.
-    let give_table = |mut table: XFlatCompressedLookup, next_hits: usize, records_done: bool| {
+    // PROTOTYPE (hs16): the hits are lent to the next block's Pass 1 instead of returned (both
+    // gives the same form; `records_done` decides nothing about pages).
+    let give_table = |mut table: XFlatCompressedLookup, next_hits: usize, _records_done: bool| {
         let seen = next_hits.max(table.hits.len());
         largest_hits.set(largest_hits.get().max(seen));
         x_ensure_hits_room(&mut table, next_hits);
-        if !records_done {
-            x_release_hits(&table);
-        }
         spare_hits_cap.store(table.hits.capacity(), Ordering::Release);
         if let Some(spare) = x_bp_lookup_spare(pool) {
+            X_DEAD.lend(&table.hits);
             spare.give(table);
         }
     };

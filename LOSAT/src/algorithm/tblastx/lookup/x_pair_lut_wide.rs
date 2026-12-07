@@ -76,8 +76,9 @@
 //! before they are put by stripe (step 2). No chain is made: the reference builder holds the chains
 //! and the table at once. A range's lists as made (`targets`) come from a pool shared by all
 //! threads and go back to it at the range's end, for the next range of the build's step 2; the
-//! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`). The lists' cells by
-//! stripe and the counts of step 3 are the build's own, freed when its tables are written. A
+//! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`), off the build's thread
+//! (`x_wide_free`). The lists' cells by stripe and the counts of step 3 are the build's own, freed
+//! when its tables are written (with the pool, as soon as they are used, off the build's thread). A
 //! dropped full table of BLASTX or BLASTP gives its mapped backbone and overflow to the next build
 //! (`X_WIDE_BLOCKS`).
 
@@ -885,6 +886,70 @@ pub(crate) fn x_wide_give_back(table: &mut BlastAaLookupTable) {
     X_WIDE_BLOCKS.x_give_back(table);
 }
 
+/// No NCBI counterpart (placement only): frees a build's scratch (step 2's idle lists, 3c's counts
+/// and cells) off the build's caller: `g` goes to one thread of the process that frees what it is
+/// sent (`x_wide_free_thread`), over a channel that holds one at most; where the channel is full
+/// (or there is no such thread: wasm, or the thread could not start) the caller frees `g` at
+/// once, so that at most one build's scratch waits to be freed. Freed on the caller, the frees
+/// (one `munmap` a buffer, each of which stops every thread of the search for its TLB shootdown)
+/// ran while the build's other tasks waited for them: with the pools of `X_WIDE_BLOCKS` and the
+/// frees there, BLASTX `-word_size 4` (800 cDNAs x the yeast proteins, 64 builds) took 0.957-0.966
+/// of dev's wall at 16 threads and 1.028-1.033 at 64; with the frees on this thread, 0.920-0.935
+/// and 0.972-0.981, BLASTP `-word_size 4` at 8 threads 1.010-1.021 (0.997 inline: the thread
+/// takes a CPU from a worker on 8 pinned CPUs) and a TBLASTX row at 8 threads 1.000-1.024 (1.024
+/// inline; one 10 ms tick), with a max RSS at or below dev's on all eleven rows measured (wall ws
+/// node 1, n = 5 and n = 7; RSS node 0; 2026-12-07). Freed by tasks of the search's pool
+/// (`rayon::spawn`), they waited until a thread of the pool was idle, which in a search that keeps
+/// every thread busy is its end: the builds' scratch piled up (2.8x dev's max RSS).
+fn x_wide_free<G: Send + 'static>(g: G) {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        static TO_FREE: std::sync::OnceLock<Option<XWideFreeSender>> = std::sync::OnceLock::new();
+        if let Some(to_free) = TO_FREE.get_or_init(x_wide_free_thread) {
+            drop(x_wide_send_free(to_free, Box::new(g)));
+            return;
+        }
+    }
+    drop(g);
+}
+
+/// The sending end of `x_wide_free`'s channel.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+type XWideFreeSender = std::sync::mpsc::SyncSender<Box<dyn Send>>;
+
+// `x_wide_free`'s channel: it holds one at most.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn x_wide_free_channel() -> (XWideFreeSender, std::sync::mpsc::Receiver<Box<dyn Send>>) {
+    std::sync::mpsc::sync_channel(1)
+}
+
+// `x_wide_free`'s thread (`losat-free`), which frees what it is sent; `None` where it could not
+// start.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn x_wide_free_thread() -> Option<XWideFreeSender> {
+    let (to_free, freed) = x_wide_free_channel();
+    std::thread::Builder::new()
+        .name("losat-free".into())
+        .spawn(move || {
+            while let Ok(g) = freed.recv() {
+                drop(g);
+            }
+        })
+        .ok()
+        .map(|_| to_free)
+}
+
+// Sends `g` to `x_wide_free`'s thread; gives it back where the channel is full or the thread is
+// gone, for the caller to free.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn x_wide_send_free(to_free: &XWideFreeSender, g: Box<dyn Send>) -> Option<Box<dyn Send>> {
+    use std::sync::mpsc::TrySendError;
+    match to_free.try_send(g) {
+        Ok(()) => None,
+        Err(TrySendError::Full(g) | TrySendError::Disconnected(g)) => Some(g),
+    }
+}
+
 /// No NCBI counterpart (placement only): where a build's lists take their buffers
 /// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pool of `targets`
 /// (`X_WIDE_LISTS` in a search; the unit tests give their own), and the room a new `targets`
@@ -1308,9 +1373,10 @@ impl XPairLutQuery {
                 )
             },
         );
-        // The lists are made: the pool frees the buffers its ranges gave back (`X_WIDE_LISTS`).
+        // The lists are made: the buffers its ranges gave back to the pool (`X_WIDE_LISTS`) are
+        // freed, off this thread (`x_wide_free`).
         if let Some(b) = buffers {
-            b.targets.x_clear_idle();
+            x_wide_free(b.targets.x_take_idle());
         }
         let mut lists = XWideLists {
             bounds,
@@ -1591,13 +1657,16 @@ impl XPairLutQuery {
                 }
             },
         );
-        // The counts and the lists' cells are done: with the pool, freed here, before the tables
-        // are finished (without it, at the build's end, as before the switch).
+        // The counts and the lists' cells are done: with the pool, freed here (off this thread,
+        // `x_wide_free`), before the tables are finished (without it, at the build's end, as
+        // before the switch).
         if buffers.is_some() {
-            drop(counts);
-            for part in &mut lists.parts {
-                part.cells = Vec::new();
-            }
+            let cells: Vec<Vec<u16>> = lists
+                .parts
+                .iter_mut()
+                .map(|part| std::mem::take(&mut part.cells))
+                .collect();
+            x_wide_free((counts, cells));
         }
 
         built

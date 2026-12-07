@@ -294,3 +294,36 @@ fn pool_lends_its_largest_idle_buffer_unrecorded() {
     assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
     assert!(pool.x_take_largest().is_none());
 }
+
+// `x_take_idle` (a joint build's lists are made, `x_pair_lut_wide.rs` `x_wide_free`): every idle
+// buffer, as given, out of the pool, which then lends none and counts no touched bytes.
+#[test]
+fn pool_hands_every_idle_buffer_to_its_caller() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    assert!(pool.x_take_idle().is_empty());
+    let (mut a, mut b): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    x_reserve_mapped(&mut a, X_MAPPED_FROM);
+    x_reserve_mapped(&mut b, 2 * X_MAPPED_FROM);
+    a.resize(X_MAPPED_FROM, 1);
+    b.resize(2 * X_MAPPED_FROM, 2);
+    let mut given = vec![a.as_ptr() as usize, b.as_ptr() as usize];
+    pool.give(&mut a);
+    pool.give(&mut b);
+    let kept = if X_MAPPED_ALLOCATOR { 2 } else { 0 };
+    assert_eq!(pool.x_idle_count(), kept);
+    let mut taken: Vec<usize> = pool
+        .x_take_idle()
+        .iter()
+        .map(|v| v.as_ptr() as usize)
+        .collect();
+    assert_eq!(pool.x_idle_count(), 0);
+    assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
+    assert!(pool.take(1).is_none());
+    if X_MAPPED_ALLOCATOR {
+        given.sort_unstable();
+        taken.sort_unstable();
+        assert_eq!(taken, given);
+    } else {
+        assert!(taken.is_empty());
+    }
+}

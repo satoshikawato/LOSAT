@@ -335,15 +335,21 @@ impl<T: Copy> XPool<T> {
     }
 
     /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search; a joint
-    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
+    /// the process is closed, and its frames would stay resident until the next search).
     pub(crate) fn x_clear_idle(&self) {
-        let freed = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.idle_touched = 0;
-            std::mem::take(&mut st.idle)
-        };
-        drop(freed);
+        drop(self.x_take_idle());
+    }
+
+    /// No NCBI counterpart: every idle buffer, taken out of the pool for its caller to free (a
+    /// joint build's lists are made: `x_pair_lut_wide.rs` `x_wide_free`); `x_clear_idle` frees
+    /// them here.
+    pub(crate) fn x_take_idle(&self) -> Vec<Vec<T>> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle_touched = 0;
+        std::mem::take(&mut st.idle)
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect()
     }
 
     /// No NCBI counterpart: the idle buffer of the largest capacity, emptied; `None` when there

@@ -852,3 +852,55 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
     assert!(grown.capacity() >= 3 * floor);
     assert!(BLOCKS.overflows.x_idle().is_empty());
 }
+
+// `x_wide_free`'s channel holds one at most: a second send while the first waits is given back,
+// for its caller to free at once, and so is a send once the thread is gone.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_full_free_channel_gives_the_scratch_back_to_free_at_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Counted(Arc<AtomicUsize>);
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let (to_free, freed) = x_wide_free_channel();
+    assert!(x_wide_send_free(&to_free, Box::new(Counted(dropped.clone()))).is_none());
+    let back = x_wide_send_free(&to_free, Box::new(Counted(dropped.clone())));
+    assert!(back.is_some(), "the channel holds one at most");
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    drop(back);
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    drop(freed.recv().expect("the first send waits in the channel"));
+    assert_eq!(dropped.load(Ordering::SeqCst), 2);
+    drop(freed);
+    let back = x_wide_send_free(&to_free, Box::new(Counted(dropped.clone())));
+    assert!(back.is_some(), "no thread: given back");
+    drop(back);
+    assert_eq!(dropped.load(Ordering::SeqCst), 3);
+}
+
+// `x_wide_free_thread` frees what it is sent, on a thread of its own (`losat-free`); what
+// `x_wide_free` is given is freed (there, or at once where its channel is full).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn the_free_thread_frees_what_it_is_sent() {
+    use std::sync::mpsc::{channel, Sender};
+    use std::time::Duration;
+    struct Signal(Sender<Option<String>>);
+    impl Drop for Signal {
+        fn drop(&mut self) {
+            let _ = self.0.send(std::thread::current().name().map(String::from));
+        }
+    }
+    let (tx, rx) = channel();
+    let to_free = x_wide_free_thread().expect("the thread starts");
+    assert!(x_wide_send_free(&to_free, Box::new(Signal(tx.clone()))).is_none());
+    let on = rx.recv_timeout(Duration::from_secs(60)).expect("freed");
+    assert_eq!(on.as_deref(), Some("losat-free"));
+    x_wide_free(Signal(tx));
+    assert!(rx.recv_timeout(Duration::from_secs(60)).is_ok(), "freed");
+}

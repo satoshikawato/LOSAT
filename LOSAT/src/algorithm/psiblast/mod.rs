@@ -13,6 +13,7 @@ pub(crate) mod in_msa;
 pub(crate) mod in_pssm;
 pub(crate) mod in_pssm_files;
 pub mod pssm;
+pub(crate) mod pssm_save;
 pub mod rounds;
 
 pub use args::PsiblastArgs;

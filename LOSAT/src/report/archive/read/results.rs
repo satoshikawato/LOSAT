@@ -94,8 +94,9 @@ impl Results {
         for query in query_ids {
             match runs.get(next) {
                 Some((run, first)) => {
-                    let query =
-                        query.ok_or(Stop::NullPointer("GetSeqAlignSets: a null query id"))?;
+                    let query = query.ok_or(Stop::NullPointer(
+                        "a null query id where NCBI groups the alignments by query",
+                    ))?;
                     if compare(query, first) == Sic::Yes {
                         sets.push(run.clone());
                         next += 1;
@@ -141,21 +142,21 @@ impl Results {
                 mask.field(member::blast4_mask::LOCATIONS)
                     .item(0)
                     .ok_or(Stop::Undefined(
-                        "GetMasks: front() of a mask without locations",
+                        "the first location of a mask without locations",
                     ))?;
             let current = seq_loc_id(first);
             if previous.is_none() {
                 previous = current;
             }
-            let null = Stop::NullPointer("GetMasks: the id of a mask's first location");
+            let null = Stop::NullPointer("a mask whose first location has no id");
             let (current, last) = (current.ok_or(null.clone())?, previous.ok_or(null)?);
             if compare(current, last) != Sic::Yes {
                 index += 1;
                 previous = Some(current);
             }
-            let ranges = out.get_mut(index).ok_or(Stop::Undefined(
-                "GetMasks: a mask of a query after the last (retval[++query_index])",
-            ))?;
+            let ranges = out
+                .get_mut(index)
+                .ok_or(Stop::Undefined("a mask of a query after the last query"))?;
             let (variant, intervals) = first.choice();
             if variant != "packed-int" {
                 return Err(Stop::InvalidSelection {
@@ -173,7 +174,7 @@ impl Results {
                     (true, 4..=6) => 3 - frame as i32,
                     (true, _) => {
                         return Err(Stop::Abort(
-                            "NetworkFrame2FrameNumber: a frame other than plus1-minus3",
+                            "a mask frame other than plus1-minus3 of a translated query",
                         ))
                     }
                 };

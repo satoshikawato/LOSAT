@@ -91,18 +91,31 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
 // else the drop (q2's round 1 ends it).
 #[test]
 fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
+    use crate::blastinput::query_batch::{DroppedRun, QueryBatches};
+    // Two queries of other Seq-ids in one batch (no scopes: no result joins another's report).
+    let batches = QueryBatches {
+        warnings: vec![Vec::new(); 2],
+        input_done: 2,
+        searched_done: 2,
+        starts: vec![(0, 0)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
     let scope = super::super::ScopeRecords {
         records: &[],
         start: 0,
         end: 2,
         in_pssm: None,
-        dropped: Some(0),
+        dropped: Some(DroppedRun::one(0)),
     };
-    let dropped = |alone, first| round_one_scope(scope, (alone, 1), first).dropped;
+    let dropped = |alone, first| round_one_scope(scope, (&batches, alone, 0..2), first).dropped;
     assert_eq!(dropped(false, None), None);
     assert_eq!(dropped(false, Some(true)), None);
-    assert_eq!(dropped(false, Some(false)), Some(1));
+    assert_eq!(dropped(false, Some(false)), Some(DroppedRun::one(1)));
     // One round or one query: the run's answer.
-    assert_eq!(dropped(true, None), Some(0));
-    assert_eq!(dropped(true, Some(false)), Some(0));
+    assert_eq!(dropped(true, None), Some(DroppedRun::one(0)));
+    assert_eq!(dropped(true, Some(false)), Some(DroppedRun::one(0)));
 }

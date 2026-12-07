@@ -4423,7 +4423,8 @@ fn post_row_texts(
 /// `s_ExtractSeqidsAndRanges` over the Seq-aligns of `sets` (`alignments`) as the archive holds
 /// them: `GetSeq_id` and `GetSeqRange` of the subject's row and `GetSeqStrand` of the query's (a
 /// Dense-seg's or Dense-diags', as the tabular formats read them, `ReadAlign::dense_seg`; a
-/// Std-seg's own range, `ReadAlign::std_range`, after which its strands read).
+/// Std-seg's own range, `ReadAlign::std_range`, after which its strands read; those of
+/// discontinuous segments, `ReadAlign::row_range` and `ReadAlign::row_strand`).
 /// The subject ids read, one per Seq-align in the order of `sets` (`Some`); `None` where one of
 /// NCBI's exceptions ends them (the prefetch's warning); a stop that NCBI has no result for, and a
 /// form that LOSAT does not read as NCBI, is refused (in the formats of the run, `format`).
@@ -4442,7 +4443,12 @@ fn prefetch_reads<'a>(
                     .and_then(|id| match align.variant() {
                         "denseg" | "dendiag" => align.dense_seg(false).map(|_| id),
                         "std" => align.std_range(1).map(|_| id),
-                        "disc" => Err(ReadStop::Unsupported(DISC_SEG)),
+                        "disc" => align.row_range(1).and_then(|_| {
+                            if align.row_strand(0)? == Strand::Minus {
+                                align.row_strand(1)?;
+                            }
+                            Ok(id)
+                        }),
                         _ => Err(ReadStop::Unsupported(
                             "segments other than a Dense-seg, Dense-diags or Std-segs",
                         )),
@@ -4461,9 +4467,6 @@ fn prefetch_reads<'a>(
     }
     Ok(Some(ids))
 }
-
-/// The refusal of a Seq-align of discontinuous segments, which no BLAST search writes.
-const DISC_SEG: &str = "discontinuous Seq-aligns (Disc-seg)";
 
 /// How a stop on a Seq-align ends the object (`archive::stop_error`): NCBI's exceptions
 /// (`Ncbi`, a `CException` or a serial exception) where NCBI meets them, after the bytes before;
@@ -4570,7 +4573,8 @@ impl<'p> PrePass<'p, '_, '_> {
     /// The reads of the row of `align` in `SetFields`' order: its scores, its query (`GetSeq_id`
     /// of row 0, among the request's queries), its subject (row 1, `Subjects::index_of`), the
     /// coverage and Dense-seg that it reads (`row_plan`; a Std-seg's Dense-seg is made after its
-    /// subject's values are read), and where it reads letters (`reads_letters`) the reads of its
+    /// subject's values are read, the exception of discontinuous segments', `RowPlan::counts_stop`,
+    /// is raised after the lengths), and where it reads letters (`reads_letters`) the reads of its
     /// query and of a subject that is a Bioseq of the request (`row_reads`: each row's vector,
     /// `RowVector`, whose throw is NCBI's at the row; a database subject's letters, and a query
     /// location's, are read at the row), each row's translation after its reads
@@ -4580,9 +4584,6 @@ impl<'p> PrePass<'p, '_, '_> {
         align: &ReadAlign<'_>,
         subjects: &mut Subjects<'p>,
     ) -> Result<PlannedRow, RowEnd> {
-        if align.variant() == "disc" {
-            return Err(RowEnd::Refusal(refused(DISC_SEG)));
-        }
         let scores = row_scores(align, self.spec).map_err(end_of)?;
         let query_id = align
             .seq_id(0)
@@ -4659,7 +4660,7 @@ impl<'p> PrePass<'p, '_, '_> {
             })
         };
         let translated = align.variant() == "std";
-        let plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {
+        let mut plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {
             End::Ncbi(error) if translated => at_row(error),
             other => other.into(),
         })?;
@@ -4685,6 +4686,14 @@ impl<'p> PrePass<'p, '_, '_> {
             {
                 row.subject_length = read_length(key)?;
             }
+        }
+        // `GetDenseg` of discontinuous segments throws where the counts' block opens
+        // (`tabular.cpp:932-933`), before `CAlnVec` reads the query row's letters.
+        if let Some(stop) = plan.counts_stop.take() {
+            return Err(match end_of(stop) {
+                End::Ncbi(error) => at_row(error),
+                other => other.into(),
+            });
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
@@ -5120,16 +5129,16 @@ fn prefetch_read_stop(stop: ReadStop, formats: FormatsName) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:675-685
 /// Whether `s_ExtractSeqidsAndRanges` flips the subject range of `align`: a minus query row over
-/// a plus subject row (`GetSeqStrand`; a Std-seg Seq-align's of its first Std-seg, `std_strand`;
-/// a Dense-seg's as the tabular formats read it, `ReadAlign::dense_seg`).
+/// a plus subject row (`GetSeqStrand`, `ReadAlign::row_strand`: a Std-seg Seq-align's of its
+/// first Std-seg, that of the first sub-alignment of discontinuous segments, a Dense-seg's as the
+/// tabular formats read it).
 fn prefetch_flipped(align: &ReadAlign<'_>, formats: FormatsName) -> Result<bool> {
-    let read_stop = |stop| prefetch_read_stop(stop, formats);
-    Ok(if align.variant() == "std" {
-        align.std_strand(0).map_err(read_stop)? == Strand::Minus
-            && align.std_strand(1).map_err(read_stop)? == Strand::Plus
-    } else {
-        align.dense_seg(false).map_err(read_stop)?.strands == [Strand::Minus, Strand::Plus]
-    })
+    let strand = |row| {
+        align
+            .row_strand(row)
+            .map_err(|stop| prefetch_read_stop(stop, formats))
+    };
+    Ok(strand(0)? == Strand::Minus && strand(1)? == Strand::Plus)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
@@ -5137,10 +5146,10 @@ fn prefetch_flipped(align: &ReadAlign<'_>, formats: FormatsName) -> Result<bool>
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
 /// The sequence maps that the prefetch makes (`LoadSequencesToScope`, where it reads every
 /// Seq-align, `prefetch_reads`): a virtual delta of one interval per Seq-align
-/// (`s_ExtractSeqidsAndRanges`: the subject's id and `GetSeqRange` of its row, a Std-seg
-/// Seq-align's `std_range`, by id in `CompareOrdered` order, each id's in the order of the
-/// Seq-aligns; the range of a minus query row over a plus subject row (`GetSeqStrand`, a Std-seg
-/// Seq-align's of its first Std-seg, `std_strand`) taken back from the subject's length,
+/// (`s_ExtractSeqidsAndRanges`: the subject's id and `GetSeqRange` of its row, a Std-seg's or
+/// discontinuous segments' own, `ReadAlign::row_range`, by id in `CompareOrdered` order, each
+/// id's in the order of the Seq-aligns; the range of a minus query row over a plus subject row
+/// (`GetSeqStrand`, `ReadAlign::row_strand`) taken back from the subject's length,
 /// `length - to_open` to `length - from + 1`), over which `CanResolveRange` makes the map of each subject that it
 /// reaches, interval by interval, and stops at the first throw (its catch, no warning): a map
 /// whose constructor throws, or an iteration of the interval that resolves a segment of
@@ -5186,9 +5195,13 @@ fn prefetch_maps<'db, 'r>(
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
-            let (from, to) = if align.variant() == "std" {
+            let (from, to) = if matches!(align.variant(), "std" | "disc") {
                 // `prefetch_reads` read this range without NCBI's exceptions.
-                align.std_range(1).map_err(read_stop)?
+                let (from, to) = align.row_range(1).map_err(read_stop)?;
+                if from > to {
+                    return Err(unread("a Seq-align whose subject row's range is empty"));
+                }
+                (from, to)
             } else {
                 let ds = align.dense_seg(false).map_err(read_stop)?;
                 subject_range(&align, &ds).ok_or_else(|| {

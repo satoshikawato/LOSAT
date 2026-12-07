@@ -2445,32 +2445,62 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   for (const format of [0, 6, 0] as const) {
     await page.getByTestId(`format-${format}`).click();
     await expect(output).toHaveAttribute('data-shown', `1:${format}`);
-    const view = await output.evaluate(async (element) => {
+    const view = await output.evaluate(async (element, format) => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // The page marks the blocks that a selection spans when it hears that the selection changed: the
+      // browser queues that event as a task, and WebKit can let more than two frames go by before it runs
+      // it (CI, 2026-12-07: the marks of the last change not yet there). A change waits for the event,
+      // which the page's own listener hears in the same dispatch, then for the frames. Each change here
+      // leaves a selection unlike the one before, so the event comes; one that does not ends the test
+      // with what changed, not with the test's timeout.
+      const change = async (what: string, changeSelection: () => void) => {
+        let timer = 0;
+        const heard = new Promise((resolve, reject) => {
+          document.addEventListener('selectionchange', resolve, { once: true });
+          timer = window.setTimeout(() => reject(new Error(`no selectionchange within 10 s of ${what}`)), 10_000);
+        });
+        changeSelection();
+        await heard.finally(() => window.clearTimeout(timer));
+        await frame();
+      };
       await frame();
       const blocks = [...element.children];
       const text = element.textContent ?? '';
       const { skippedBlocks } = window as unknown as { skippedBlocks: WeakMap<EventTarget, boolean> };
       const skipped = (block: Element) => skippedBlocks.get(block) === true;
+      // The browser tells a block whether it skips its contents in an event that it queues after a
+      // rendering update, as it queues `selectionchange`, so it too can come frames later. A block's
+      // state is read once its first event has come; one that does not come ends the test with the
+      // block's name.
+      const toldSkipped = async (block: Element, what: string) => {
+        if (!skippedBlocks.has(block)) {
+          let timer = 0;
+          await new Promise((resolve, reject) => {
+            block.addEventListener('contentvisibilityautostatechange', resolve, { once: true });
+            timer = window.setTimeout(() => reject(new Error(`no contentvisibilityautostatechange within 10 s for ${what}`)), 10_000);
+          }).finally(() => window.clearTimeout(timer));
+        }
+        return skipped(block);
+      };
       const marked = () => element.querySelectorAll('.output-chunk-selected').length;
       const style = getComputedStyle(element);
       const lineHeight = blocks[0]!.getBoundingClientRect().height / (blocks[0]!.textContent!.split('\n').length - 1);
       const selection = document.getSelection()!;
       const lastLine = text.trimEnd().split('\n').at(-1)!;
-      const lastSkipped = blocks.length > 2 ? skipped(blocks.at(-1)!) : null;
+      // Checked for outfmt 0, whose last block is far below the view (the blocks are new with each format).
+      const lastSkipped = format === 0 && blocks.length > 2 ? await toldSkipped(blocks.at(-1)!, 'the last block of outfmt 0') : null;
       // Two lines over the boundary of the first two blocks: those two are laid out, the last not.
       const range = document.createRange();
       range.setStart(blocks[0]!.firstChild!, blocks[0]!.textContent!.length - 2);
       range.setEnd(blocks[1]!.firstChild!, 2);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      await frame();
+      await change('the range over the boundary', () => {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
       const overBoundary = { marked: marked(), lastSkipped: blocks.length > 2 ? skipped(blocks.at(-1)!) : null };
-      selection.selectAllChildren(element);
-      await frame();
+      await change('selecting all the output', () => selection.selectAllChildren(element));
       const all = { marked: marked(), chars: selection.toString().trimEnd().length };
-      selection.removeAllRanges();
-      await frame();
+      await change('removing that selection', () => selection.removeAllRanges());
       const found = (window as unknown as { find(text: string): boolean }).find(lastLine);
       selection.removeAllRanges();
       await frame();
@@ -2486,7 +2516,7 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
         found,
         markedAfter: marked(),
       };
-    });
+    }, format);
     expect(view.blocks).toBeGreaterThan(1);
     if (format === 0) {
       expect(view.lastSkipped).toBe(true);
@@ -2502,12 +2532,15 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   await output.click();
   if (browserName === 'webkit') await page.evaluate(() => document.execCommand('selectAll'));
   else await page.keyboard.press('ControlOrMeta+a');
-  const selected = await output.evaluate(async (element) => {
+  // Every block is marked when the page hears of the selection, which can be frames later (above); the
+  // selection's text is read two frames after that, as above.
+  await expect(output.locator('.output-chunk-selected')).toHaveCount(await output.locator('.output-chunk').count());
+  const hasLast = await output.evaluate(async (element) => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const last = (element.textContent ?? '').trimEnd().split('\n').at(-1)!;
-    return { marked: element.querySelectorAll('.output-chunk-selected').length, blocks: element.children.length, hasLast: document.getSelection()!.toString().includes(last) };
+    return document.getSelection()!.toString().includes(last);
   });
-  expect(selected).toEqual({ marked: selected.blocks, blocks: selected.blocks, hasLast: true });
+  expect(hasLast).toBe(true);
 });
 
 // The browser can remove the stored results under an open tab (clearing the site's data, or some of the files). The

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "r41_s",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "r41_s.faa",
+  "number-of-letters": 364,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-07T13:51:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49874,
+  "bytes-to-cache": 471,
+  "files": [
+    "r41_s.pdb",
+    "r41_s.phr",
+    "r41_s.pin",
+    "r41_s.pog",
+    "r41_s.pos",
+    "r41_s.pot",
+    "r41_s.psq",
+    "r41_s.ptf",
+    "r41_s.pto"
+  ]
+}

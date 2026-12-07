@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "g2dom",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "g2dom.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-06T01:53:00",
+  "number-of-volumes": 1,
+  "bytes-total": 613,
+  "bytes-to-cache": 160,
+  "files": [
+    "g2dom.phr",
+    "g2dom.pin",
+    "g2dom.pog",
+    "g2dom.psd",
+    "g2dom.psi",
+    "g2dom.psq"
+  ]
+}

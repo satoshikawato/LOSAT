@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "m1_sh4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "m1_sh4",
+  "number-of-letters": 56,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 507,
+  "bytes-to-cache": 156,
+  "files": [
+    "m1_sh4.phr",
+    "m1_sh4.pin",
+    "m1_sh4.pog",
+    "m1_sh4.psd",
+    "m1_sh4.psi",
+    "m1_sh4.psq"
+  ]
+}

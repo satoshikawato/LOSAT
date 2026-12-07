@@ -2339,6 +2339,20 @@ refused_d43_t231_ev_sh3	-archive in/d43_t231_ev.asn -sorthits 3
 refused_d43_ev1st_s1_sh1	-archive in/d43_ev1st_s1.asn -sorthits 1
 refused_d43_ev1st_s3_sh1_nd3	-archive in/d43_ev1st_s3.asn -sorthits 1 -num_descriptions 3
 pw0_d43_ev1st_s3_sh1_nd2	-archive in/d43_ev1st_s3.asn -sorthits 1 -num_descriptions 2
+# Rows from pw0_d43n_hspnum_int_only on (line WQA item D63, ad-WQA-54, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (probes of ad-WQA-46 and ad-WQA-47). Input in/d43n_hspnum_int_only.asn by web-qa-20261119/fix-d43/x/mk_x.py: in/d43n_hspnum_only.asn with the bit_score of Subject_3's first Seq-align, the one with seq_hspnum 1, an integer (in/d43n_hspnum_int_broken_0.asn without its broken Std-seg). A score of the other kind (NCBI reads a bit_score as a real) that only the alignment display reads: NCBI writes "Sequence with id Subject_3 no longer exists in database...alignment skipped" in place of that Seq-align's alignment and goes on, exit status 0, also with -html (with -outfmt 1 and 3, whose merge reads no score, NCBI writes the bytes of in/d43n_hspnum_only.asn; past -num_alignments nothing reads it); the description table takes the row's values from its seq_ scores. Where the sort (-sorthits 1, -sorthsps 1) or the tabular formats (-outfmt 6 and 7) read that score first, NCBI ends with an invalid archive, exit status 1, as before. In in/d43n_int.asn (rows of pw0_d43n_broken on) the integer bit_score is in Subject_1's first Seq-align, the description table reads it (invalid archive); with -num_descriptions 0 only the alignment display reads it and skips that Seq-align.
+pw0_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn
+pw0_d43n_hspnum_int_only_na2	-archive in/d43n_hspnum_int_only.asn -num_alignments 2
+qa1_d43n_hspnum_int_only_na2	-archive in/d43n_hspnum_int_only.asn -outfmt 1 -num_alignments 2
+pw0_d43n_hspnum_int_only_nd0	-archive in/d43n_hspnum_int_only.asn -num_descriptions 0
+pw0_d43n_hspnum_int_only_html	-archive in/d43n_hspnum_int_only.asn -html
+pw0_d43n_hspnum_int_only_sorthits1	-archive in/d43n_hspnum_int_only.asn -sorthits 1
+pw0_d43n_hspnum_int_only_sorthsps1	-archive in/d43n_hspnum_int_only.asn -sorthsps 1
+qa1_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 1
+qa3_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 3
+of6_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 6
+of7_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 7
+pw0_d43n_int_nd0	-archive in/d43n_int.asn -num_descriptions 0
+qa1_d43n_int_nd0	-archive in/d43n_int.asn -outfmt 1 -num_descriptions 0
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

@@ -2305,7 +2305,7 @@ impl SeqDb {
                 SeqDbError::NcbiThrows {
                     path: self.volumes[0].base().to_path_buf(),
                     message: format!(
-                        "the id {} of the seqid list throws in NCBI's SeqDB_SimplifyAccession: {}",
+                        "the id {} of the seqid list throws in NCBI's simplification of the id: {}",
                         String::from_utf8_lossy(id),
                         error.to_string().trim_end()
                     ),

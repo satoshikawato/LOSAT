@@ -99,7 +99,7 @@ fn exceptions_end_the_run_as_catch_all_s_branches() {
         255
     );
     // What NCBI does not decide is refused.
-    let refused = stop_error(Stop::Undefined("front() of an empty list"));
+    let refused = stop_error(Stop::Undefined("the first element of an empty list"));
     assert!(refused.downcast_ref::<Refusal>().is_some());
     // An element stated as `NULL` in a list: NCBI's null-pointer report, with its stack's
     // addresses (`read::Stop::NullElement`).

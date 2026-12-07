@@ -6109,7 +6109,7 @@ impl<'d> ShownHolders<'d> {
             subject,
             holder,
             &format!(
-                "where that sequence ({length} letters) is not as long as the subject ({subject_length}) and an aligned range passes its end: NCBI reads its letters to its end and gaps after it (where the bases read are not a whole number of codons, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
+                "where that sequence ({length} letters) is not as long as the subject ({subject_length}) and an aligned range passes its end: NCBI reads its letters to its end and gaps after it (where the bases read are not a whole number of codons, NCBI BLAST+ 2.17.0 stops in some formats: Alignment translation: NA size expected to be divisible by 3)"
             ),
             self.program,
         ))
@@ -9171,7 +9171,7 @@ impl TaxdbRun {
                         "taxid {last}, the last entry of the taxonomy database, begins past the \
                          end of taxdb.btd, and the volume {volume_name} holds it and taxid \
                          {other}, which takes the same slot of NCBI BLAST+'s 256-slot taxonomy \
-                         cache of a volume (CSeqDBVol::m_TaxCache, CSeqDBIntCache): NCBI writes \
+                         cache of a volume: NCBI writes \
                          \"{}\" again for each fetch of taxid {last} after one of {other}, in an \
                          order of fetches that LOSAT does not reproduce",
                         crate::seqdb::taxdb::MSG_OFFSET_ERROR
@@ -9699,7 +9699,7 @@ fn slot_uncertain_error(db: &SeqDb, volume: usize, last: i32, cause: SlotUncerta
                 "taxid {last}, the last entry of the taxonomy database, begins past the end of \
                  taxdb.btd, and the run reads database sequence {} of the volume {volume_name}, \
                  which holds it or another taxid of its slot of NCBI BLAST+'s 256-slot taxonomy \
-                 cache of a volume (CSeqDBVol::m_TaxCache, CSeqDBIntCache), by a Seq-align id \
+                 cache of a volume, by a Seq-align id \
                  whose Seq-id handle LOSAT does not know (a text id with neither accession nor \
                  name, for which NCBI makes a new handle and so a new load at each read, or a giim \
                  id): those loads decide how often NCBI writes \"{}\", which LOSAT does not \
@@ -9774,8 +9774,8 @@ fn slot_uncertain_error(db: &SeqDb, volume: usize, last: i32, cause: SlotUncerta
         message: format!(
             "taxid {last}, the last entry of the taxonomy database, begins past the end of \
              taxdb.btd, and the run {read} {after}, which takes the same slot of NCBI \
-             BLAST+'s 256-slot taxonomy cache of a volume (CSeqDBVol::m_TaxCache, \
-             CSeqDBIntCache): NCBI writes \"{}\" {scope}, which LOSAT does not reproduce",
+             BLAST+'s 256-slot taxonomy cache of a volume: \
+             NCBI writes \"{}\" {scope}, which LOSAT does not reproduce",
             crate::seqdb::taxdb::MSG_OFFSET_ERROR
         ),
     }
@@ -9832,7 +9832,7 @@ fn slot_order_message(
     format!(
         "taxid {last}, the last entry of the taxonomy database, begins past the end of taxdb.btd, \
          and {what}: their lookups of {taxa} take the same slot of NCBI BLAST+'s 256-slot taxonomy \
-         cache of a volume (CSeqDBVol::m_TaxCache, CSeqDBIntCache), and NCBI loads them in the \
+         cache of a volume, and NCBI loads them in the \
          order of the addresses of their Seq-id handles, which decides how often it writes \
          \"{}\"; LOSAT does not reproduce that order",
         crate::seqdb::taxdb::MSG_OFFSET_ERROR
@@ -11154,8 +11154,7 @@ fn slot_load_checks(
             format!(
                 "taxid {last}, the last entry of the taxonomy database, begins past the end of \
                  taxdb.btd, and {what} database sequence {} of the volume {}, which holds it and \
-                 another taxid of its slot of NCBI BLAST+'s 256-slot taxonomy cache of a volume \
-                 (CSeqDBVol::m_TaxCache, CSeqDBIntCache)",
+                 another taxid of its slot of NCBI BLAST+'s 256-slot taxonomy cache of a volume",
                 db.oid(blob),
                 volume_name(db, volume)
             ),
@@ -11227,8 +11226,8 @@ fn instead_slot_check(
                  taxdb.btd, and the prefetch of a query batch that stops at a lookup that fails \
                  may load, for the Seq-align id {} of database sequence {} whose lookup NCBI \
                  BLAST+ may not make, database sequence {} of the volume {}, which holds it and \
-                 another taxid of its slot of NCBI BLAST+'s 256-slot taxonomy cache of a volume \
-                 (CSeqDBVol::m_TaxCache, CSeqDBIntCache): whether and where NCBI makes that load \
+                 another taxid of its slot of NCBI BLAST+'s 256-slot taxonomy cache of a volume: \
+                 whether and where NCBI makes that load \
                  decides how often it writes \"{}\"; LOSAT does not reproduce that",
                 String::from_utf8_lossy(&by.alignment_fasta()),
                 db.oid(stop),
@@ -12912,11 +12911,11 @@ fn map_unknown(keys: &[(u64, Option<Vec<u8>>)], ids: usize) -> Option<&'static s
 
 /// Why NCBI's order of a batch's loads is not known where it has more than
 /// [`PREFETCH_ONE_MAP_IDS`] Seq-align ids ([`load_places`]).
-const MANY_IDS: &str = "the batch has more than 200 Seq-align ids, which NCBI's prefetch sorts by CSortableSeq_id and loads in pieces of 100";
+const MANY_IDS: &str = "the batch has more than 200 Seq-align ids, which NCBI's prefetch sorts by Seq-id and loads in pieces of 100";
 
 /// Why NCBI's order of a batch's loads is not known where a Seq-align id has no Seq-id handle
 /// that LOSAT knows ([`load_places`]).
-const UNNAMED_MAP: &str = "a Seq-align id of the batch has no Seq-id handle that LOSAT knows (NCBI makes one for each Seq-align of a text id with neither accession nor name; a giim id), so the number of ids in NCBI's map, which decides whether its prefetch sorts them by CSortableSeq_id in pieces of 100, is not known";
+const UNNAMED_MAP: &str = "a Seq-align id of the batch has no Seq-id handle that LOSAT knows (NCBI makes one for each Seq-align of a text id with neither accession nor name; a giim id), so the number of ids in NCBI's map, which decides whether its prefetch sorts them by Seq-id in pieces of 100, is not known";
 
 /// NCBI's order of the loads and lookups of a stopping batch's subjects ([`load_before_stop`]).
 struct LoadOrder {

@@ -385,17 +385,19 @@ impl<'a> ReadAlign<'a> {
             (None, SegsVariant::Dendiag) => match segs.item(0) {
                 Some(first) => first.get(member::dense_diag::SCORES),
                 None => {
-                    return Err(
-                        Stop::Undefined("front() of a Seq-align's empty segment list").into(),
+                    return Err(Stop::Undefined(
+                        "the first segment of a Seq-align's empty segment list",
                     )
+                    .into())
                 }
             },
             (None, SegsVariant::Std) => match segs.item(0) {
                 Some(first) => first.get(member::std_seg::SCORES),
                 None => {
-                    return Err(
-                        Stop::Undefined("front() of a Seq-align's empty segment list").into(),
+                    return Err(Stop::Undefined(
+                        "the first segment of a Seq-align's empty segment list",
                     )
+                    .into())
                 }
             },
             (None, SegsVariant::Denseg) => segs.get(member::dense_seg::SCORES),

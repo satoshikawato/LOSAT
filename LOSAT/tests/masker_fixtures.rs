@@ -1454,7 +1454,7 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1462,7 +1462,7 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1470,7 +1470,7 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1478,7 +1478,7 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         kind: "Undecided",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "GetMasks: a mask of a query after the last",
+        losat_err: "a mask of a query after the last query",
     },
     // An archive whose Seq-align's query id names a query sequence of the other molecule than
     // its subjects (line RG-F3 item L2Q, hand-made: a BLASTP Seq-align of a nucleotide query row

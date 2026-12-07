@@ -203,8 +203,10 @@ fn run_main_entry() -> Result<()> {
     // makes F.
     // Line WQA D23 (`Q-D23=A`): refuse a `-logfile` pointing to any input file read by this run
     // before opening or creating it, preventing input corruption and endless read loops.
+    // The check reads the arguments where it looks at the run's inputs (`checked`), and the run's
+    // reader below takes that reading (`ncbi_app::read`).
     let argv_is_rpsbproc = argv.get(1).is_some_and(|word| word == "rpsbproc");
-    let mut target = match &start {
+    let (mut target, checked) = match &start {
         Some(start) => {
             let refusal_name = crate::cli::reader::tool(start.program())
                 .map_or(start.program(), |tool| tool.refusal_name);
@@ -214,7 +216,7 @@ fn run_main_entry() -> Result<()> {
                 start,
                 crate::blastinput::ncbi_environment::log_file(&argv[2..]),
             ) {
-                Ok(target) => target,
+                Ok(opened) => opened,
                 Err(reason) => {
                     let message = crate::seqmasks_io::run::unsupported(&reason, refusal_name);
                     if argv_is_rpsbproc {
@@ -225,7 +227,10 @@ fn run_main_entry() -> Result<()> {
                 }
             }
         }
-        None => crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+        None => (
+            crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
+        ),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001 (`-version` and the full
     // versions are read before the program's arguments and before the configuration load,
@@ -314,6 +319,7 @@ fn run_main_entry() -> Result<()> {
         &mut diag,
         Some(crate::cli::xml_help_text),
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     );
     let args = match read {
         // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb),
@@ -337,8 +343,9 @@ fn run_main_entry() -> Result<()> {
     // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the registry's `[DEBUG]`, `[Diag]`,
     // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
     // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
-    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments.
-    if dryrun && start.program() != "rpsbproc" {
+    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments
+    // (`ncbi_environment::dry_run_reads_inputs`).
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(start.program()) {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }

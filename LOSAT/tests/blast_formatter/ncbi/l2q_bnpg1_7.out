@@ -1,0 +1,11 @@
+# BLASTN 2.17.0+
+# Query: AB000011 q1 query one
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB000011.1	s1	566.667	21	-99	1	1	21	101	120	1.82e-61	217
+# BLASTN 2.17.0+
+# Query: AB000011.1 q1 query one
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLAST processed 2 queries

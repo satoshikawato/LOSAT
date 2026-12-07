@@ -15,7 +15,8 @@
 //! of the generic reader.
 
 use super::read::{
-    alias_target, is_missing_value, set_flag_error, Classes, Pointee, PostSink, TypedReader, NO_TYPE,
+    alias_target, is_missing_value, set_flag_error, Classes, Pointee, PostSink, TypedReader,
+    NO_TYPE,
 };
 use super::{resolved, type_info, Kind, Member, Value, DELAYED};
 use crate::report::serial::asn_input::{Input, R};

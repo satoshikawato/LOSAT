@@ -1520,9 +1520,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut items = self.begin_list::<{ member::blast4_archive::MESSAGES.ty }>(at)?;
         while self.r().next_item(&mut items)? {
             let at = items.at();
-            let members = |s: &mut Self| {
-                s.begin_members::<{ named::BLAST4_ERROR }>(at, &["code", "message"])
-            };
+            let members =
+                |s: &mut Self| s.begin_members::<{ named::BLAST4_ERROR }>(at, &["code", "message"]);
             let Some(mut members) = self.pointer(named::BLAST4_ERROR, at, members)? else {
                 continue;
             };
@@ -1587,9 +1586,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let mut items = self.begin_list::<{ member::bioseq_set::SEQ_SET.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
-                        let entry = |s: &mut Self| {
-                            s.choice::<{ named::SEQ_ENTRY }>(at, &["seq", "set"])
-                        };
+                        let entry =
+                            |s: &mut Self| s.choice::<{ named::SEQ_ENTRY }>(at, &["seq", "set"]);
                         let Some(entry) = self.pointer(named::SEQ_ENTRY, at, entry)? else {
                             list.push(SeqEntry::Null);
                             continue;
@@ -1634,9 +1632,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     ids = true;
                 }
                 1 => {
-                    self.pointer(named::SEQ_DESCR, at, |s| {
-                        s.seq_descr(at, &mut query, true)
-                    })?;
+                    self.pointer(named::SEQ_DESCR, at, |s| s.seq_descr(at, &mut query, true))?;
                 }
                 2 => {
                     self.seq_inst(at, &mut query)?;

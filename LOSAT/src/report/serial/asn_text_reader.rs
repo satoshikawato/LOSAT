@@ -1609,11 +1609,7 @@ impl<S: AsnSource> Reader<S> {
         built: &mut Built,
     ) -> Result<usize> {
         let text = self.bytes(id);
-        let Some(index) = frame
-            .names
-            .iter()
-            .position(|name| name.as_bytes() == text)
-        else {
+        let Some(index) = frame.names.iter().position(|name| name.as_bytes() == text) else {
             let message = format!("unexpected member {}", String::from_utf8_lossy(text));
             return Err(self.error(message));
         };

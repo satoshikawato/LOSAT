@@ -14,7 +14,9 @@ use crate::seqid::model::{
 
 /// A `Seq-id` of any alternative (the variants in the order of `seqid::model::SEQ_ID_ALTERNATIVES`,
 /// checked by `seq_id_tests`).
-pub(crate) fn read_seq_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>) -> R<ParsedSeqId> {
+pub(crate) fn read_seq_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+) -> R<ParsedSeqId> {
     let mut seq_id = None;
     read_seq_id_into(r, &mut seq_id)?;
     Ok(mandatory(seq_id))
@@ -70,7 +72,10 @@ pub(crate) fn mandatory<T>(value: Option<T>) -> T {
 }
 
 /// An `Object-id`.
-pub(crate) fn object_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u16) -> R<ObjectId> {
+pub(crate) fn object_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<ObjectId> {
     r.choice(
         ty,
         #[inline(always)]
@@ -99,7 +104,10 @@ fn dbtag<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u1
     })
 }
 
-fn textseq_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u16) -> R<TextseqId> {
+fn textseq_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<TextseqId> {
     let mut id = TextseqId::default();
     r.class(ty, |r, index, ty| {
         match index {
@@ -113,7 +121,10 @@ fn textseq_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, t
     Ok(id)
 }
 
-fn giimport_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u16) -> R<GiimportId> {
+fn giimport_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<GiimportId> {
     let (mut id, mut db, mut release) = (None, None, None);
     r.class(ty, |r, index, ty| {
         match index {
@@ -130,7 +141,10 @@ fn giimport_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, 
     })
 }
 
-fn patent_seq_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u16) -> R<PatentSeqId> {
+fn patent_seq_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<PatentSeqId> {
     let (mut seqid, mut cit) = (None, None);
     r.class(ty, |r, index, ty| {
         match index {
@@ -170,7 +184,10 @@ fn id_pat<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u
     })
 }
 
-fn pdb_seq_id<I: Input, P: PostSink, C: Classes>(r: &mut TypedReader<I, P, C>, ty: u16) -> R<PdbSeqId> {
+fn pdb_seq_id<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<PdbSeqId> {
     let (mut mol, mut chain, mut rel, mut chain_id) = (None, None, None, None);
     r.class(ty, |r, index, ty| {
         match index {

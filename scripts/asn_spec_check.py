@@ -163,11 +163,15 @@ BASE_CLASS = re.compile(r"^class (?:NCBI_\w+ )?C(\w+)_Base\b", re.M)
 HEADERS: dict[Path, dict[str, list[Path]]] = {}
 
 
-def generated_headers(include: Path, type_name: str) -> list[Path]:
+def generated_headers(include: Path, type_name: str, subdir: Optional[str] = None) -> list[Path]:
     """The generated header of `type_name`: `<Type>_.hpp`, or, where datatool shortened the file
     name (`Blast4-queue-search-request` is `Blast4_queue_search_reques_.hpp`), the header that
-    declares its class `C<Type>_Base`."""
+    declares its class `C<Type>_Base`. With `subdir` (the directory of the type's module), that
+    directory's header when it has one: two modules can define a type of the same name
+    (NCBI-BlastOutput's and NCBI-BlastOutput2's `Statistics`)."""
     stem = type_name.replace("-", "_")
+    if subdir and (include / subdir / f"{stem}_.hpp").is_file():
+        return [include / subdir / f"{stem}_.hpp"]
     direct = sorted(include.glob(f"*/{stem}_.hpp"))
     if direct:
         return direct
@@ -180,10 +184,10 @@ def generated_headers(include: Path, type_name: str) -> list[Path]:
     return HEADERS[include].get(stem, [])
 
 
-def header_constants(include: Path, type_name: str) -> dict[str, int]:
+def header_constants(include: Path, type_name: str, subdir: Optional[str] = None) -> dict[str, int]:
     """The enum constants (`eRepr_raw` with the value 2) of the generated header of `type_name`."""
     out: dict[str, int] = {}
-    for path in generated_headers(include, type_name):
+    for path in generated_headers(include, type_name, subdir):
         for m in ENUM_CONST.finditer(path.read_text(encoding="latin-1")):
             out.setdefault(m.group(1), int(m.group(2)))
     return out
@@ -214,10 +218,10 @@ def blocks_by_key(objects: Path) -> tuple[
     return classes, enums, aliases
 
 
-def header_typedefs(include: Path, type_name: str) -> dict[str, set[str]]:
+def header_typedefs(include: Path, type_name: str, subdir: Optional[str] = None) -> dict[str, set[str]]:
     """`T<Member>` -> the C++ types of its typedefs in the generated header of `type_name`."""
     out: dict[str, set[str]] = {}
-    for path in generated_headers(include, type_name):
+    for path in generated_headers(include, type_name, subdir):
         for m in TYPEDEF.finditer(path.read_text(encoding="latin-1")):
             out.setdefault(m.group(2), set()).add(m.group(1).strip())
     return out
@@ -254,6 +258,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     def owner_of(entry_path: str) -> str:
         return entry_path.split(".", 1)[0]
 
+    # The directory of each named type's module (`blastxml` for NCBI-BlastOutput), where its
+    # generated header is.
+    module_dir = {e.name: Path(table.mods[e.module].path).parent.as_posix()
+                  for e in table.entries if e.name and e.module in table.mods}
+
     for e in table.entries:
         key = e.name or e.path
         if e.kind in ("Sequence", "Choice"):
@@ -285,7 +294,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 if marks:
                     problems.append(f"{key}: " + ", ".join(marks))
                 # 6. The kind of each member's value.
-                typedefs = header_typedefs(include, e.name or owner_of(e.path))
+                owner = e.name or owner_of(e.path)
+                typedefs = header_typedefs(include, owner, module_dir.get(owner))
                 for (spec, ty, _), ln in zip(e.members, lines):
                     macro, rest = ITEM_ARGS.search(ln).groups()  # type: ignore[union-attr]
                     if "NULL" in macro:
@@ -324,7 +334,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             checked["classes"] += 1
             # 4. The storage of the INTEGER members and list elements.
             owner = e.name or owner_of(e.path)
-            typedefs = header_typedefs(include, owner)
+            typedefs = header_typedefs(include, owner, module_dir.get(owner))
             for spec, ty, _ in e.members:
                 target = table.entries[ty]
                 cxx = typedefs.get(typedef_name(spec.name), set())
@@ -365,7 +375,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 problems.append(f"{key}: no generated value list")
                 continue
             want_values = [(name, number) for name, number in e.values]
-            constants = header_constants(include, e.name or owner_of(e.path))
+            owner = e.name or owner_of(e.path)
+            constants = header_constants(include, owner, module_dir.get(owner))
             ok = False
             for integer, body in candidates_enum:
                 values: list[tuple[str, Optional[int]]] = []

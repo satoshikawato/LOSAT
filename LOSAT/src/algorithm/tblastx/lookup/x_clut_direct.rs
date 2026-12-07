@@ -236,6 +236,114 @@ impl XFlatSpare {
     }
 }
 
+
+// RG-X 3a hs16 PROTOTYPE (ad-RG-X-82): the spare's dead hits, lent to Pass 1, which pays for each fresh record
+// page with one of them; closed when Phase 2 takes the spare. Process-wide in the prototype (the implementer
+// threads it through `XSegmentPool`).
+pub(crate) struct XDeadHits {
+    lent: std::sync::RwLock<usize>,
+    pages: std::sync::atomic::AtomicUsize,
+    base: std::sync::atomic::AtomicUsize,
+}
+pub(crate) static X_DEAD: XDeadHits = XDeadHits {
+    lent: std::sync::RwLock::new(0),
+    pages: std::sync::atomic::AtomicUsize::new(0),
+    base: std::sync::atomic::AtomicUsize::new(0),
+};
+/// PROTOTYPE: the partition's hits debt in bytes (`usize::MAX`: no account, every read page is returned).
+pub(crate) static X_DEBT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+/// PROTOTYPE: takes up to `bytes` of the hits debt; returns what was taken.
+fn x_claim(bytes: usize) -> usize {
+    let mut taken = 0;
+    let _ = X_DEBT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |d| {
+        if d == usize::MAX {
+            taken = bytes;
+            None
+        } else {
+            taken = d.min(bytes);
+            (taken != 0).then_some(d - taken)
+        }
+    });
+    taken
+}
+impl XDeadHits {
+    pub(crate) fn lend(&self, hits: &Vec<i32>) {
+        let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
+        *lent = 0;
+        self.pages.store(0, Ordering::Relaxed);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            let bytes = hits.capacity() * std::mem::size_of::<i32>();
+            if crate::utils::x_mapped::x_is_mapped(bytes) && !hits.is_empty() {
+                let page = rustix::param::page_size();
+                let base = hits.as_ptr() as usize;
+                let p0 = base.next_multiple_of(page);
+                let end = (base + hits.len() * std::mem::size_of::<i32>()) / page * page;
+                if end > p0 {
+                    *lent = p0;
+                    self.pages.store((end - p0) / page, Ordering::Relaxed);
+                    self.base.store(base, Ordering::Relaxed);
+                }
+            }
+        }
+        let _ = hits;
+    }
+    fn pay(&self, bytes: usize) {
+        let lent = self.lent.read().unwrap_or_else(PoisonError::into_inner);
+        if *lent == 0 || bytes == 0 {
+            return;
+        }
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            let page = rustix::param::page_size();
+            let want = bytes.div_ceil(page);
+            let mut old = self.pages.load(Ordering::Relaxed);
+            loop {
+                if old == 0 {
+                    return;
+                }
+                let new = old.saturating_sub(want);
+                match self.pages.compare_exchange_weak(old, new, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => {
+                        // SAFETY: the range lies in the spare's hits, which no search reads any more and
+                        // which Phase 2 takes only after `close` (write lock, held off by this read lock).
+                        let _ = unsafe {
+                            rustix::mm::madvise(
+                                (*lent + new * page) as *mut std::ffi::c_void,
+                                (old - new) * page,
+                                rustix::mm::Advice::LinuxDontNeed,
+                            )
+                        };
+                        return;
+                    }
+                    Err(now) => old = now,
+                }
+            }
+        }
+    }
+    /// Ends the lending; the entries of the hits (from their start) still resident.
+    pub(crate) fn close(&self) -> usize {
+        let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
+        let p0 = std::mem::replace(&mut *lent, 0);
+        let pages = self.pages.swap(0, Ordering::Relaxed);
+        if p0 == 0 {
+            return 0;
+        }
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            let page = rustix::param::page_size();
+            return (p0 + pages * page - self.base.load(Ordering::Relaxed)) / std::mem::size_of::<i32>();
+        }
+        #[allow(unreachable_code)]
+        {
+            let _ = pages;
+            0
+        }
+    }
+}
+/// PROTOTYPE: entries of fresh record pages paid at once (`XRecord::pay`).
+const X_PAY_ENTRIES: usize = crate::utils::x_mapped::X_MAPPED_FROM / std::mem::size_of::<u32>();
+
 // No NCBI counterpart: buffer reuse between the builds of a block search (memory placement only); it
 // changes no value NCBI computes.
 /// Item SC2d-2: segments of packed appends (`x_clut_par.rs` `XSegmentOut`) kept by the block search
@@ -367,13 +475,9 @@ impl XSegmentPool {
         let mut new: Vec<Vec<u32>> = segments
             .into_iter()
             .filter(|segment| segment.capacity() != 0)
-            .map(|mut segment| {
-                segment.clear();
-                segment
-            })
             .collect();
-        // `x_new_worker_record` pops from the back.
-        new.reverse();
+        // PROTOTYPE: each keeps its resident extent as its length; `pop` takes the largest first.
+        new.sort_by_key(Vec::len);
         self.replace(Vec::new(), new);
     }
 }
@@ -2470,6 +2574,12 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     /// written over its own room (`void_room`) and never read; its run stops
     /// (`XRunAppendState::record_offset`, `finish`) and the build ends out of memory.
     refused: bool,
+    /// PROTOTYPE: entries of `last` resident when taken (a kept block's extent; 0 for a new one).
+    resident: usize,
+    /// PROTOTYPE: entries of `last` whose fresh pages are paid for (`pay`).
+    paid_to: usize,
+    /// PROTOTYPE: the entries `last` held when the partition began reading it (`usize::MAX`: not read).
+    top: usize,
 }
 
 // No NCBI counterpart: a test's count of the blocks `XRecord::pop_back` has freed, on its thread
@@ -2514,12 +2624,16 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             before: 0,
             released_from: usize::MAX,
             refused,
+            resident: 0,
+            paid_to: 0,
+            top: usize::MAX,
         }
     }
 
     /// An empty record reusing a kept first block (`XSegmentPool::take_all`), which already has
     /// the advice of `x_no_huge_pages`: the take makes no system call.
     fn from_first(mut first: Vec<u32>) -> Self {
+        let resident = first.len();
         first.clear();
         Self {
             full: Vec::new(),
@@ -2528,6 +2642,29 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             before: 0,
             released_from: usize::MAX,
             refused: false,
+            resident,
+            paid_to: resident,
+            top: usize::MAX,
+        }
+    }
+
+    /// PROTOTYPE: pays for the fresh pages written since the last payment, once a
+    /// `X_MAPPED_FROM` of them is written (one compare per query offset).
+    #[inline(always)]
+    fn pay(&mut self) {
+        if self.last.len() >= self.paid_to + X_PAY_ENTRIES {
+            self.pay_rest();
+        }
+    }
+
+    /// PROTOTYPE: pays for every fresh page written since the last payment.
+    #[cold]
+    #[inline(never)]
+    fn pay_rest(&mut self) {
+        let len = self.last.len();
+        if len > self.paid_to {
+            X_DEAD.pay((len - self.paid_to) * std::mem::size_of::<u32>());
+            self.paid_to = len;
         }
     }
 
@@ -2618,13 +2755,19 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         // The room of the last block's entry in `full` (one per block: it grows with the hits).
         x_try_reserve(&mut self.full, 1)?;
         let need = BLOCK.max(n);
+        self.pay_rest();
         let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
                 reused.clear();
+                self.resident = reused.capacity();
                 reused
             }
-            _ => x_record_block(need)?,
+            _ => {
+                self.resident = 0;
+                x_record_block(need)?
+            }
         };
+        self.paid_to = self.resident;
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
@@ -2665,7 +2808,27 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     #[cold]
     #[inline(never)]
     fn release_read_cold(&mut self, start: usize) {
-        self.released_from = x_release_pages(&self.last, start, self.released_from);
+        // PROTOTYPE: the first call returns the pages past this block's writes (stale ones credit the
+        // debt); later ones return read pages only as far as the hits debt claims them.
+        if self.released_from == usize::MAX {
+            let top = self.top.min(self.last.capacity());
+            let stale = self.resident.saturating_sub(top);
+            if stale != 0 {
+                let _ = x_claim(stale * std::mem::size_of::<u32>());
+            }
+            self.released_from = x_release_pages(&self.last, top, usize::MAX).max(top);
+        }
+        if start >= self.released_from {
+            return;
+        }
+        let read = (self.released_from - start) * std::mem::size_of::<u32>();
+        let claimed = x_claim(read) / std::mem::size_of::<u32>();
+        if claimed == 0 {
+            return;
+        }
+        let from = self.released_from - claimed;
+        let to = self.released_from;
+        self.released_from = x_release_pages(&self.last, from.max(start), to).min(to);
     }
 
     /// Hands the last `n` entries to `each`, from the last to the first; when `KEEP` is false,
@@ -2674,6 +2837,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     #[inline(always)]
     fn pop_back_with<const KEEP: bool>(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
         debug_assert!(!self.refused, "a refused record is void (`void_room`)");
+        if !KEEP && self.top == usize::MAX {
+            self.top = self.last.len();
+        }
         let len = self.last.len();
         if n < len {
             let start = len - n;
@@ -2719,6 +2885,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.before -= block.len();
             self.released_from = usize::MAX;
             let old = std::mem::replace(&mut self.last, block);
+            if !KEEP {
+                self.top = self.last.len();
+            }
             if KEEP {
                 // One entry per block (it grows with the hits): a block the allocator refuses the
                 // room to keep is freed, and a later wave takes a new one (`more`).
@@ -2745,8 +2914,24 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 
     /// The first block, emptied (the blocks after it and any kept spares are freed).
     fn into_first(self) -> Vec<u32> {
-        let mut first = self.full.into_iter().next().unwrap_or(self.last);
-        first.clear();
+        // PROTOTYPE: the block keeps its resident extent as its length (entries below it were written).
+        if let Some(first) = self.full.into_iter().next() {
+            return first;
+        }
+        let extent = if self.top == usize::MAX {
+            self.resident.max(self.last.len())
+        } else {
+            self.released_from.min(self.top)
+        };
+        let mut first = self.last;
+        let extent = extent.min(first.capacity());
+        if extent <= first.len() {
+            first.truncate(extent);
+        } else {
+            // SAFETY: entries below the extent were written (by this block's records, below `top`,
+            // or by an earlier block's, below `resident`); u32 has no invalid values.
+            unsafe { first.set_len(extent) };
+        }
         first
     }
 }
@@ -4041,6 +4226,7 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
         }
         let before = self.worker.targets.len();
         emit(&mut self.worker.targets);
+        self.worker.targets.pay();
         let appends = self.worker.targets.len() - before;
         if appends != 0 {
             if !x_try_push(&mut self.worker.per_offset, (offset, appends as u32)) {

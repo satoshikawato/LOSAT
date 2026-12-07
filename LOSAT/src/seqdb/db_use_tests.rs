@@ -94,7 +94,7 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
         Vec::<&str>::new()
     );
     // An ordinal id reads no index.
-    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|0"))]);
+    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3"))]);
     assert_eq!(
         reads(&id_reads(oid, false, &complete), Yes),
         Vec::<&str>::new()
@@ -208,7 +208,7 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
         yields(accession, true, true, &[]),
         "version 5: the LMDB file"
     );
-    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|0"))]);
+    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3"))]);
     assert!(yields(oid, false, true, &[]));
     let ti = use_of("blastdbcmd", &[("entry", Some("gnl|ti|7"))]);
     assert!(yields(ti, false, true, &["ti", "td"]));

@@ -9912,33 +9912,27 @@ fn run_in_pool(
                     );
                 }
             }
-            if args.hits_only {
-                if let Err(error) = database.batch_hit_headers(&mut batch_hit_lists) {
-                    fail_batch!(error);
-                }
-            } else {
-                let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-                if let Err(error) = database.batch_titles(
-                    batch.fetched_utf8,
-                    &mut batch_hit_lists,
-                    read,
-                    title_prefetch,
-                ) {
-                    let error =
-                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
-                            Ok(failure) => failure.error,
-                            // LOSAT's refusal: the warnings of the batches read so far, as for the
-                            // other errors of a batch (below).
-                            // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
-                            // written with their reports, which the refusal follows (`x_rpt_stream`);
-                            // the off path writes no report here.
-                            Err(error) => {
-                                write_refusal_warnings!();
-                                return Err(error);
-                            }
-                        };
-                    fail_batch!(error);
-                }
+            let read = (&mut titles, &mut batch_warnings_slice!()[0]);
+            if let Err(error) = database.batch_titles(
+                batch.fetched_utf8,
+                &mut batch_hit_lists,
+                read,
+                title_prefetch,
+            ) {
+                let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                {
+                    Ok(failure) => failure.error,
+                    // LOSAT's refusal: the warnings of the batches read so far, as for the
+                    // other errors of a batch (below).
+                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
+                    // written with their reports, which the refusal follows (`x_rpt_stream`);
+                    // the off path writes no report here.
+                    Err(error) => {
+                        write_refusal_warnings!();
+                        return Err(error);
+                    }
+                };
+                fail_batch!(error);
             }
         }
         // An HSP left of its query (`left_of_query_refusal`): of a subject set NCBI's search of the
@@ -9991,8 +9985,8 @@ fn run_in_pool(
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
-        // (`reports_parsed`). Repeat-filtering runs (`hits_only`) produce only masked ranges and
-        // never format alignments or look up subject Seq-ids in the database's ISAMs.
+        // (`reports_parsed`). The repeat search of `-filtering_db` (`hits_only`) gives only the
+        // query's masked ranges and looks no subject Seq-id up in the id indexes (line WQA D41).
         let found_check = match source {
             SubjectSource::Database(database)
                 if !args.hits_only

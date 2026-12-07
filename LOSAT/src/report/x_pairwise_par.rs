@@ -202,7 +202,8 @@ impl<'h> QueryGroup<'h> {
     /// one (`blast_formatter`; a continued subject neither starts a heading nor counts one). Made
     /// once, at the first call (`-html` headings, and the subjects of a query whose ids
     /// `Match`). A heading that the registry fails (`-html`) throws in every subject, so it shows
-    /// no rank; it is taken as made here, as `starts` takes it.
+    /// no rank; it is taken as made here, as `starts` takes it (also for `continued`). The ids
+    /// compared are those of the subjects' first Seq-aligns (`blast_formatter`'s runs).
     pub(crate) fn heading(
         &self,
         s_idx: u32,

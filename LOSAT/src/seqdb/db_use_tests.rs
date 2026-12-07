@@ -189,8 +189,8 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
 
 // `blastdbcmd -entry`/`-entry_batch` that finds no id in a volume opens neither its header nor
 // its sequence file: a volume yields entries where an asked kind has a complete index (or an
-// ordinal id, or a version 5 volume for string and trace ids, or an index header that does not
-// read).
+// ordinal id in a version 4 volume, or a version 5 volume for string and trace ids, or an index
+// header that does not read).
 #[test]
 fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     let yields = |db_use: DbUse, version5: bool, lmdb_known: bool, present: &[&str]| {
@@ -210,6 +210,16 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     );
     let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3"))]);
     assert!(yields(oid, false, true, &[]));
+    assert!(
+        !yields(oid, true, true, &[]),
+        "version 5: an ordinal id is no LMDB key (n5-full-ord)"
+    );
+    assert!(yields(oid, true, false, &[]), "index header unread");
+    let oid_and_acc = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3,n3"))]);
+    assert!(
+        yields(oid_and_acc, true, true, &[]),
+        "the accession asks the LMDB"
+    );
     let ti = use_of("blastdbcmd", &[("entry", Some("gnl|ti|7"))]);
     assert!(yields(ti, false, true, &["ti", "td"]));
     assert!(yields(ti, false, true, &["si", "sd"]), "string fallback");

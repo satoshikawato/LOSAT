@@ -312,7 +312,7 @@ pub(crate) struct DbUse {
     /// complete lookup index for any asked kind yields no OIDs and opens neither `.hr` nor `.sq`.
     entry_only: bool,
     /// Direct OID entry (`gnl|BL_ORD_ID|n`) in `blastdbcmd -entry`/`-entry_batch`, which needs no
-    /// ISAM index.
+    /// ISAM index in a version 4 volume (a version 5 volume does not resolve it).
     entry_oid: bool,
     /// The IPG index (`.npi`/`.npd`): `-ipglist` or `-negative_ipglist`, `blastdbcmd -ipg`.
     ipg_index: bool,
@@ -810,14 +810,17 @@ impl DbUse {
 
     /// Whether a `blastdbcmd -entry`/`-entry_batch` lookup can yield an OID from this volume (and
     /// thus open its `.hr` or `.sq` files). Always true outside `entry_only` mode or when the
-    /// volume's index header could not be read (`!lmdb_known`).
+    /// volume's index header could not be read (`!lmdb_known`). An ordinal id (`gnl|BL_ORD_ID|N`)
+    /// is an OID only in a version 4 volume: a version 5 volume looks every accession up in its
+    /// LMDB file, which holds no ordinal ids (NCBI 2.17.0 seqdbimpl.cpp:1237-1239, from
+    /// blastdbcmd.cpp:203), so there it yields nothing.
     pub(super) fn volume_can_yield_entries(
         self,
         version5: bool,
         lmdb_known: bool,
         has: &dyn Fn(&str) -> bool,
     ) -> bool {
-        if !self.entry_only || !lmdb_known || self.entry_oid {
+        if !self.entry_only || !lmdb_known || (self.entry_oid && !version5) {
             return true;
         }
         if self.gi_index == IdLookups::Asked && has("ni") && has("nd") {

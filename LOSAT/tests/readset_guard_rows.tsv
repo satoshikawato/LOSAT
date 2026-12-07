@@ -32,6 +32,10 @@ rpstblastn-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	rpstblastn -db deltatest -
 blast_formatter	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blast_formatter -archive a.asn -outfmt 6
 blastdbcmd-all	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcmd -db n5 -entry all
 blastdbcmd-entry	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcmd -db n5 -entry gnl|x|n3
+blastdbcmd-entry-ord	0	-	blastdbcmd -db n4 -entry gnl|BL_ORD_ID|3
+blastdbcmd-entry-ord5	1	-	blastdbcmd -db n5 -entry gnl|BL_ORD_ID|3
+blastdbcmd-entry-pig	1	-	blastdbcmd -db n5 -entry gnl|PIG|3
+blastdbcmd-entry-gi5	1	-	blastdbcmd -db n5 -entry gi|1
 blastdbcmd-taxids	0	leak:taxonomy4blast.sqlite3@D35	blastdbcmd -db n5 -taxids 9606 -outfmt %a
 blastdbcmd-info	0	-	blastdbcmd -db n5 -info
 blastdbcmd-batch4	0	-	blastdbcmd -db n4 -entry_batch nids.txt
@@ -61,3 +65,5 @@ convert2blastmask	0	-	convert2blastmask -in nm.fa -masking_algorithm repeat -mas
 half4-blastn	1	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db h4 -query nq.fa -outfmt 6
 half4-entry	1	-	blastdbcmd -db h4 -entry gnl|x|n3
 half4-all	0	-	blastdbcmd -db h4 -entry all
+half4-entry-ti	1	-	blastdbcmd -db h4 -entry gnl|ti|5
+half4-entry-ord	0	-	blastdbcmd -db h4 -entry gnl|BL_ORD_ID|3

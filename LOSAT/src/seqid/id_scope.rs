@@ -101,8 +101,8 @@ pub enum Collision {
 /// and subjects are of two molecule types, with their own): the one text of every such refusal,
 /// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`), at the report
 /// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
-/// the PSSM's query (`pssm_search::PsiSearch::query_record_in`) and the library's records
-/// (`api::read_search_inputs`).
+/// the PSSM's query (`pssm_search::PsiSearch::query_record_in`) and the library's records that
+/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
     label::fasta(id, &mut fasta);

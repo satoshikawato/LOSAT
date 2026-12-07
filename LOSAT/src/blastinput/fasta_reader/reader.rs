@@ -1056,13 +1056,15 @@ impl<R: Read> FastaReader<R> {
                 self.gaps.iter().map(|gap| (gap.position, gap.length)),
             )
         });
-        let shared = match scope.add_record(&believed.ids, mark, self.config.role) {
+        let collision = scope.add_record(&believed.ids, mark, self.config.role);
+        let shared = match collision {
             Collision::Shared(shared) => Some(shared),
             Collision::None | Collision::Differs { .. } => None,
         };
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
+            ids.found_as_other = matches!(collision, Collision::Differs { .. });
         }
     }
 

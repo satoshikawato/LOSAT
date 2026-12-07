@@ -948,7 +948,50 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
             "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
         ));
     }
+    // Records that left the ids of their reading (`Inputs::new` from the fields of
+    // `InputRecords`): a query that the reading found as a subject record with other contents
+    // cannot be resolved without them, and is refused as `read_inputs` refuses it.
+    if search.parse_deflines()
+        && !inputs.database
+        && inputs.id_scope.is_none()
+        && inputs.query.iter().any(|record| {
+            record
+                .believed()
+                .is_some_and(|believed| believed.found_as_other)
+        })
+    {
+        if let Some(refusal) = subject_find_refusal(search, inputs) {
+            return Err(refusal);
+        }
+    }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// `read_inputs`' refusal (`id_scope::subject_find_refusal`, the search's program's words) of the
+/// first query of `inputs` that its reading found as a subject record with other contents
+/// (`BelievedIds::found_as_other`), searched without the ids of that reading (`check_inputs`),
+/// where the ids of the subjects of `inputs` find it (`pssm_search::scope_of_subjects`; the
+/// refusal names the query's id that they find); none where they do not (subjects of another
+/// reading). Rare: an ordinary call never comes here.
+#[cold]
+#[inline(never)]
+fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
+    use crate::seqid::id_scope::Collision;
+    let scope = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject);
+    let scope = scope?;
+    let id = inputs
+        .query
+        .iter()
+        .filter_map(crate::api::FastaRecord::believed)
+        .filter(|believed| believed.found_as_other)
+        .find_map(|believed| match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => believed.ids.get(id),
+            Collision::None | Collision::Shared(_) => None,
+        })?;
+    let refusal = crate::seqid::id_scope::subject_find_refusal(id, search.program().reader_name());
+    Some(Error::Input(refusal.to_string().into_bytes()))
 }
 
 /// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), and the

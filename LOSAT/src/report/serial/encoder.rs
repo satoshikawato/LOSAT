@@ -618,9 +618,9 @@ pub trait Encoder {
     fn eols(&self) -> Option<u64> {
         None
     }
-    /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
-    /// NCBI's buffer has written to its output; the encoders drop them by an offset,
-    /// `drop_front`). The default holds nothing.
+    /// Drops the first `count` bytes of `held`, which `Traced` (or the ASN.1 text or XML
+    /// encoder's own `flush_to`) has handed on (the bytes that NCBI's buffer has written to its
+    /// output; the encoders drop them by an offset, `drop_front`). The default holds nothing.
     fn drop_held(&mut self, count: usize) {
         let _ = count;
     }

@@ -437,9 +437,7 @@ impl Encoder for AsnTextEncoder<'_> {
             return Ok(());
         }
         sink.write_all(&self.out[self.start..keep_from])?;
-        self.out.drain(self.start..keep_from);
-        // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
-        (self.lines_to, self.lines) = (self.start, 0);
+        self.drop_held(keep_from - self.start);
         Ok(())
     }
 

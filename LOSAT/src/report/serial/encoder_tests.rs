@@ -509,14 +509,15 @@ fn drop_front_removes_the_bytes_dropped_once_they_outnumber_those_held() {
     assert_eq!((start, &out[..]), (4, &b"pre|"[..]), "all dropped: removed");
 }
 
-/// Each encoder drops the bytes handed on by an offset (`drop_front`): after drops of every
-/// size, those that leave more bytes held than dropped and those that leave fewer, it holds
-/// what a removal from the front of its buffer leaves (`held`, `buffered`), its document ends
-/// as the one written with no drop, and the buffer keeps what preceded the document where the
-/// encoder holds none of it (ASN.1 text, XML), or nothing (the binary and JSON streams hold and
-/// hand it on with the document). Bytes before the document and a drop after every element of
-/// a `Traced` give the bytes and the posts, with their lines or offsets, of one hand-on at the
-/// end.
+/// Each encoder drops the bytes handed on by an offset (`drop_front`), by `drop_held` and by
+/// its own partial `flush_to` (after a drop that kept the bytes dropped and after one that
+/// removed them): after drops of every size, those that leave more bytes held than dropped and
+/// those that leave fewer, it holds what a removal from the front of its buffer leaves (`held`,
+/// `buffered`), its document ends as the one written with no drop, and the buffer keeps what
+/// preceded the document where the encoder holds none of it (ASN.1 text, XML), or nothing (the
+/// binary and JSON streams hold and hand it on with the document). A drop after every element
+/// of a `Traced` gives the bytes and the posts, with their lines or offsets, of one hand-on at
+/// the end. Each with bytes before the document and with none.
 #[test]
 fn encoders_drop_the_bytes_handed_on_by_an_offset() {
     use crate::report::serial::asn_ber::AsnBinaryEncoder;
@@ -549,7 +550,8 @@ fn encoders_drop_the_bytes_handed_on_by_an_offset() {
         enc.end_document();
     }
 
-    /// Drops of 1 to 3 bytes (fewer than held: kept), then all but 1 to 3 (removed).
+    /// Drops of 1 to 3 bytes (fewer than held: kept), then all but 1 to 3 (removed), and after
+    /// every third element (one of each) the encoder's own partial `flush_to` in place of a drop.
     fn drops<'a, E: Encoder>(
         make: impl Fn(&'a mut Vec<u8>) -> E,
         b1: &'a mut Vec<u8>,
@@ -567,13 +569,20 @@ fn encoders_drop_the_bytes_handed_on_by_an_offset() {
             let mut enc = make(b2);
             write_doc(&mut enc, |enc, i| {
                 let held = enc.held().to_vec();
-                let count = if i % 2 == 0 {
-                    (1 + i % 3).min(held.len())
+                let at = bytes.len();
+                if i % 3 == 2 {
+                    enc.flush_to(&mut bytes, false).unwrap();
                 } else {
-                    held.len().saturating_sub(1 + i % 3)
-                };
-                bytes.extend_from_slice(&held[..count]);
-                enc.drop_held(count);
+                    let count = if i % 2 == 0 {
+                        (1 + i % 3).min(held.len())
+                    } else {
+                        held.len().saturating_sub(1 + i % 3)
+                    };
+                    bytes.extend_from_slice(&held[..count]);
+                    enc.drop_held(count);
+                }
+                let count = bytes.len() - at;
+                assert_eq!(&bytes[at..], &held[..count], "{name}: element {i}");
                 assert_eq!(enc.held(), &held[count..], "{name}: element {i}");
                 assert_eq!(enc.buffered(), held.len() - count, "{name}: element {i}");
             });
@@ -612,64 +621,66 @@ fn encoders_drop_the_bytes_handed_on_by_an_offset() {
         assert_eq!(got, want, "{name}: posts differ");
     }
 
-    // The buffers after the document: what preceded it, where the encoder held none of it.
-    let after = |a: &[u8], b: &[u8], kept: bool, name: &str| {
-        assert_eq!(a, b, "{name}: the buffers after the document differ");
-        assert_eq!(
-            b,
-            if kept { BEFORE } else { b"" },
-            "{name}: the buffer after"
-        );
-    };
-    let bufs = || (BEFORE.to_vec(), BEFORE.to_vec());
-    let (mut a, mut b) = bufs();
-    drops(AsnTextEncoder::new, &mut a, &mut b, "asn_text");
-    after(&a, &b, true, "asn_text");
-    let (mut a, mut b) = bufs();
-    drops(AsnBinaryEncoder::new, &mut a, &mut b, "asn_binary");
-    after(&a, &b, false, "asn_binary");
-    let (mut a, mut b) = bufs();
-    drops(JsonEncoder::new, &mut a, &mut b, "json");
-    after(&a, &b, false, "json");
-    let (mut a, mut b) = bufs();
-    drops(XmlEncoder::archive, &mut a, &mut b, "xml");
-    after(&a, &b, true, "xml");
+    for before in [BEFORE, b""] {
+        // The buffers after the document: what preceded it, where the encoder held none of it.
+        let after = |a: &[u8], b: &[u8], kept: bool, name: &str| {
+            assert_eq!(a, b, "{name}: the buffers after the document differ");
+            assert_eq!(
+                b,
+                if kept { before } else { b"" },
+                "{name}: the buffer after"
+            );
+        };
+        let bufs = || (before.to_vec(), before.to_vec());
+        let (mut a, mut b) = bufs();
+        drops(AsnTextEncoder::new, &mut a, &mut b, "asn_text");
+        after(&a, &b, true, "asn_text");
+        let (mut a, mut b) = bufs();
+        drops(AsnBinaryEncoder::new, &mut a, &mut b, "asn_binary");
+        after(&a, &b, false, "asn_binary");
+        let (mut a, mut b) = bufs();
+        drops(JsonEncoder::new, &mut a, &mut b, "json");
+        after(&a, &b, false, "json");
+        let (mut a, mut b) = bufs();
+        drops(XmlEncoder::archive, &mut a, &mut b, "xml");
+        after(&a, &b, true, "xml");
 
-    let base = BEFORE.len();
-    let (mut a, mut b) = bufs();
-    traced(
-        |b| Traced::new(AsnTextEncoder::new(b), base),
-        &mut a,
-        &mut b,
-        "asn_text",
-        5,
-    );
-    after(&a, &b, true, "traced asn_text");
-    let (mut a, mut b) = bufs();
-    traced(
-        |b| Traced::new(AsnBinaryEncoder::new(b), base),
-        &mut a,
-        &mut b,
-        "asn_binary",
-        5,
-    );
-    after(&a, &b, false, "traced asn_binary");
-    let (mut a, mut b) = bufs();
-    traced(
-        |b| Traced::new(JsonEncoder::new(b), base),
-        &mut a,
-        &mut b,
-        "json",
-        0,
-    );
-    after(&a, &b, false, "traced json");
-    let (mut a, mut b) = bufs();
-    traced(
-        |b| Traced::xml(XmlEncoder::archive(b), base),
-        &mut a,
-        &mut b,
-        "xml",
-        5,
-    );
-    after(&a, &b, true, "traced xml");
+        let base = before.len();
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(AsnTextEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "asn_text",
+            5,
+        );
+        after(&a, &b, true, "traced asn_text");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(AsnBinaryEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "asn_binary",
+            5,
+        );
+        after(&a, &b, false, "traced asn_binary");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(JsonEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "json",
+            0,
+        );
+        after(&a, &b, false, "traced json");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::xml(XmlEncoder::archive(b), base),
+            &mut a,
+            &mut b,
+            "xml",
+            5,
+        );
+        after(&a, &b, true, "traced xml");
+    }
 }

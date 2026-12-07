@@ -1233,12 +1233,11 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         };
         if end > self.start {
             sink.write_all(&self.out[self.start..end])?;
-            self.out.drain(self.start..end);
-            // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
-            (self.lines_to, self.lines) = (self.start, 0);
+            self.drop_held(end - self.start);
         }
         if all && self.start > self.origin {
-            // The bytes handed on that `drop_held` kept (`drop_front`) go with the last.
+            // The bytes handed on that `drop_held` kept (`drop_front`) go with the last (where
+            // bytes were held, their drop above removed those already: none is held after).
             self.out.truncate(self.origin);
             (self.start, self.lines_to, self.lines) = (self.origin, self.origin, 0);
         }

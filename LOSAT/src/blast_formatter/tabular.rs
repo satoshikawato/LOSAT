@@ -47,7 +47,7 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
-use crate::report::defline::BioseqTitles;
+use crate::report::defline::{BioseqTitles, Defline};
 use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -2791,8 +2791,15 @@ pub(super) struct BioseqRecords {
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
     /// The titles that NCBI's formatters generate of each Bioseq (`bioseq_titles`), by subject
-    /// index (`None` for a database subject).
-    pub(super) titles: Vec<Option<Arc<BioseqTitles>>>,
+    /// index (`None` for a database subject), or LOSAT's reason where it does not make them: the
+    /// report that uses them refuses the Bioseq (the pairwise and structured formats for each
+    /// subject they show, the organism report for a protein, `title_refusals`).
+    pub(super) titles: Vec<Option<std::result::Result<Arc<BioseqTitles>, &'static str>>>,
+    /// Where the tabular rows' subject id reads a title that LOSAT does not make (`titles`), by
+    /// subject index: a `Subject_` local id, whose token is the title's first word
+    /// (`listed_subject_id`), or a Bioseq of other ids (its parsed subject has no titles). The
+    /// rows refuse a subject that they print with a subject-id field.
+    title_refusals: Vec<Option<&'static str>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
@@ -2837,29 +2844,24 @@ pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:925-926
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
 /// The titles that NCBI's formatters make of the Bioseq `bioseq` of the request (a `-subject` or
-/// query Bioseq, which the scope holds alone): `GenerateDefline` of the whole Bioseq, its Seq-ids,
-/// its own descriptors (a BioSource's names among them) and its `inst`. `Err` with LOSAT's reason
-/// where LOSAT does not make them, after "a Bioseq": one with annotations whose features its
-/// title may read (NCBI's object manager indexes them), or one with a descriptor stated as NULL.
+/// query Bioseq, which the scope holds as an entry of its own): `GenerateDefline` of the whole
+/// Bioseq, its Seq-ids, its own descriptors (a BioSource's names among them), its `inst` and its
+/// features, as makeblastdb makes the title of that Bioseq (`writedb::asn_source::
+/// lone_bioseq_titles`). `Err` with LOSAT's reason where LOSAT does not make them, after "a
+/// Bioseq"; the caller raises it only where the report uses the title.
 pub(crate) fn bioseq_titles(bioseq: Bioseq<'_>) -> std::result::Result<BioseqTitles, &'static str> {
-    use crate::report::serial::asn_types::Value;
-    let value = bioseq.value().value;
-    let annotated = value
-        .member(member::bioseq::ANNOT.index())
-        .is_some_and(|annot| !matches!(annot, Value::List(items) if items.is_empty()));
-    if annotated && crate::writedb::asn_source::bioseq_needs_feature_index(value, false) {
-        return Err("with annotations whose features its title may read");
-    }
-    let descr = match value.member(member::bioseq::DESCR.index()) {
-        Some(Value::List(items)) => items.as_slice(),
-        _ => &[],
-    };
-    let inst = bioseq.value().field(member::bioseq::INST).value;
+    use crate::writedb::asn_source::LoneTitleEnd;
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let length = u64::try_from(bioseq.length().unwrap_or(0)).unwrap_or(0);
-    let shape = crate::writedb::asn_defline::BioseqShape::of_inst(inst, length);
-    crate::writedb::asn_defline::generate_lone_bioseq_titles(&ids, descr, inst, shape)
-        .map_err(|()| "with a descriptor stated as NULL")
+    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, &ids, length).map_err(
+        |end| match end {
+            LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
+            LoneTitleEnd::Makeblastdb => {
+                "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
+                 as an entry of its own, or ends there)"
+            }
+        },
+    )
 }
 
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
@@ -2904,6 +2906,7 @@ impl BioseqRecords {
             length_of: Box::new(|_| 0),
             protein: Vec::new(),
             titles: Vec::new(),
+            title_refusals: Vec::new(),
         };
         for source in sources {
             let (bioseq, parse_local) = match *source {
@@ -2917,6 +2920,7 @@ impl BioseqRecords {
                     records.lengths.push(0);
                     records.protein.push(false);
                     records.titles.push(None);
+                    records.title_refusals.push(None);
                     continue;
                 }
                 SubjectSource::Bioseq(at) => (scope.subjects[at], believe),
@@ -2933,9 +2937,9 @@ impl BioseqRecords {
             }
             let protein = bioseq_protein(bioseq);
             records.protein.push(protein);
-            let titles = bioseq_titles(bioseq)
-                .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
-            let titles = Arc::new(titles);
+            // A title that LOSAT does not make is refused where the report uses it
+            // (`title_refusals`, `titles`).
+            let titles = bioseq_titles(bioseq).map(Arc::new);
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let locals = ids
@@ -2966,10 +2970,22 @@ impl BioseqRecords {
                         title,
                         parse_local,
                     );
-                    let id =
-                        crate::report::defline::listed_subject_id(replaced, || titles.get(false))
-                            .ok()
-                            .map(Arc::from);
+                    let mut refusal = None;
+                    let id = crate::report::defline::listed_subject_id(replaced, || {
+                        titles.as_ref().map_or_else(
+                            |what| {
+                                refusal = Some(*what);
+                                Ok(Defline {
+                                    text: Vec::new(),
+                                    reads_past_end: false,
+                                })
+                            },
+                            |titles| titles.get(false),
+                        )
+                    })
+                    .ok()
+                    .map(Arc::from);
+                    records.title_refusals.push(refusal);
                     records.parsed.push(None);
                     records.ids.push(id);
                     let record = FastaRecord::new(text, title, b"");
@@ -2997,10 +3013,12 @@ impl BioseqRecords {
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
                     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-                    records.parsed.push(Some(Arc::new(
-                        ParsedSubject::of_record(&believed, title)
-                            .with_bioseq_titles(Arc::clone(&titles)),
-                    )));
+                    let subject = ParsedSubject::of_record(&believed, title);
+                    records.title_refusals.push(titles.as_ref().err().copied());
+                    records.parsed.push(Some(Arc::new(match &titles {
+                        Ok(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
+                        Err(_) => subject,
+                    })));
                     records.ids.push(None);
                     records
                         .records
@@ -3026,11 +3044,27 @@ fn subject_entries<'d>(
     printed: &[bool],
 ) -> Result<Vec<Option<SubjectEntry<'d>>>> {
     let needs = spec.needs();
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-848
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+    // The subject-id fields read the subject's Seq-ids (`GetSeqIdList`), which make its title for
+    // a `Subject_` or `BL_ORD_ID` id; no other field reads the Bioseq's title.
+    let prints_subject_ids = spec.has_any(&[
+        TabularField::SubjectSeqId,
+        TabularField::SubjectAllSeqIds,
+        TabularField::SubjectGi,
+        TabularField::SubjectAllGis,
+        TabularField::SubjectAccession,
+        TabularField::SubjectAccessionVersion,
+        TabularField::SubjectAllAccessions,
+    ]);
     let mut entries = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
         if !printed[index] {
             entries.push(None);
             continue;
+        }
+        if let Some(what) = records.title_refusals[index].filter(|_| prints_subject_ids) {
+            return Err(refused(&format!("a subject Bioseq {what}")));
         }
         // The subject's residue type (`bioseq_protein`): the database's, or the Bioseq's.
         let protein = match (source, db) {

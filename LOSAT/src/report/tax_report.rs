@@ -319,8 +319,8 @@ pub(crate) fn generated_title(
 }
 
 /// The report's title of a Bioseq whose `GenerateDefline` (flags 0) gave `generated`
-/// (`generated_title`).
-fn title_of(
+/// (`generated_title`, `ParsedSubject::tax_deflines`).
+pub(crate) fn title_of(
     generated: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
     protein: bool,
 ) -> TaxTitle {

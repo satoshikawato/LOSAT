@@ -3522,3 +3522,24 @@ bsrc_6t_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt '6 qseqid sseqid st
 # Rows bsrc_18_subj_p_magp and bsrc_18h_subj_p_magp (2026-12-07, line WQA-AR item D59, NCBI BLAST+ 2.17.0 official release as above): in/bsrc_subj_p_magp.asn is in/bsrc_subj_p_mag.asn with Subject_1's title descriptor ", ,". The organism report's title of a subject without a Blast-def-line is GenerateDefline of the whole Bioseq (taxFormat.cpp:926): its metagenome-source makes it "MAG: , ,", which NCBI's x_CleanAndCompress does not read past the end of, so the report is written (the subject dropped at GetTaxInfo(0)); the title descriptor alone is a protein title of punctuation that LOSAT refuses.
 bsrc_18_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18
 bsrc_18h_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18 -html
+# Rows from bsrc_h1a_6q on (2026-12-07, line WQA-AR item D59, review R-D59r1 findings H1 and M1; NCBI BLAST+ 2.17.0 official release as above, under unshare -cn, probe R-D59r1b): the -subject Bioseq's titles are makeblastdb's, made with the TSE feature index. Inputs by fix-d59/r1/probe/mk.py, edits of in/bn.asn: in/bsrc_h1_annot.asn (Subject_1 untitled, no BioSource, a whole comment feature), in/bsrc_h1_annot_s1.asn (the same with the local id s1), in/bsrc_h1_graph.asn (Subject_1 untitled with a byte Seq-graph alone), in/bsrc_h1_two.asn (a titled Subject_1 best hit and an untitled Subject_2 with the comment feature, second hit), in/bsrc_m1_autodef.asn (Subject_1 untitled with a BioSource of Homo sapiens and an empty AutodefOptions user object: CAutoDef's title "Homo sapiens sequence"), in/bsrc_m1_htgs.asn (Subject_1 an HTGS-1 delta of 8 letters, a gap of 4 and 8 letters: ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces").
+bsrc_h1a_6q	-archive in/bsrc_h1_annot.asn -outfmt '6 qseqid evalue bitscore'
+bsrc_h1a_6	-archive in/bsrc_h1_annot.asn -outfmt 6
+bsrc_h1a_6t	-archive in/bsrc_h1_annot.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_h1a_18	-archive in/bsrc_h1_annot.asn -outfmt 18
+bsrc_h1a_0	-archive in/bsrc_h1_annot.asn -outfmt 0
+bsrc_h1a_5	-archive in/bsrc_h1_annot.asn -outfmt 5
+bsrc_h1s_6	-archive in/bsrc_h1_annot_s1.asn -outfmt 6
+bsrc_h1s_6t	-archive in/bsrc_h1_annot_s1.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_h1t_0	-archive in/bsrc_h1_two.asn -outfmt 0
+bsrc_h1t_0n1	-archive in/bsrc_h1_two.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
+bsrc_h1t_5	-archive in/bsrc_h1_two.asn -outfmt 5
+bsrc_h1t_5m1	-archive in/bsrc_h1_two.asn -outfmt 5 -max_target_seqs 1
+bsrc_h1t_6q	-archive in/bsrc_h1_two.asn -outfmt '6 qseqid sseqid evalue'
+bsrc_h1g_0	-archive in/bsrc_h1_graph.asn -outfmt 0
+bsrc_h1g_5	-archive in/bsrc_h1_graph.asn -outfmt 5
+bsrc_m1a_0	-archive in/bsrc_m1_autodef.asn -outfmt 0
+bsrc_m1a_5	-archive in/bsrc_m1_autodef.asn -outfmt 5
+bsrc_m1a_6t	-archive in/bsrc_m1_autodef.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_m1h_0	-archive in/bsrc_m1_htgs.asn -outfmt 0
+bsrc_m1h_5	-archive in/bsrc_m1_htgs.asn -outfmt 5

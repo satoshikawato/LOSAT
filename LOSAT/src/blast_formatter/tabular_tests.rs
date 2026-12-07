@@ -1061,12 +1061,20 @@ fn titles_of(
     descr: &str,
     annot: &str,
 ) -> std::result::Result<BioseqTitles, &'static str> {
+    let mol = if protein { "aa" } else { "dna" };
+    titles_with(descr, &format!("repr raw, mol {mol}, length 4"), annot)
+}
+
+/// `bioseq_titles` of the Bioseq of `titles_of` with the `inst` members `inst`.
+fn titles_with(
+    descr: &str,
+    inst: &str,
+    annot: &str,
+) -> std::result::Result<BioseqTitles, &'static str> {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
-    let mol = if protein { "aa" } else { "dna" };
-    let text = format!(
-        "Bioseq ::= {{ id {{ local str \"s1\" }}{descr}, inst {{ repr raw, mol {mol}, length 4 }}{annot} }}"
-    );
+    let text =
+        format!("Bioseq ::= {{ id {{ local str \"s1\" }}{descr}, inst {{ {inst} }}{annot} }}");
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
@@ -1145,20 +1153,57 @@ fn a_request_bioseq_s_title_of_punctuation_reads_past_the_end() {
     );
 }
 
-// A Bioseq with annotations whose title may read their features (an untitled one; NCBI's object
-// manager indexes them, LOSAT's formatter does not) is refused; a titled nucleotide's title reads
-// none, and annotations do not change it.
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
+// A Bioseq's titles read its features through the TSE feature index, as makeblastdb's do: an
+// untitled nucleotide's comment feature changes no title (probe R-D59r1b h1_annot: "" in the
+// heading and the description, as without the feature), nor does a titled one's.
 #[test]
-fn a_request_bioseq_whose_title_may_read_its_features_is_refused() {
+fn a_request_bioseq_s_titles_read_its_features_as_makeblastdb_s() {
     let annot =
         ", annot { { data ftable { { data comment NULL, location whole local str \"s1\" } } } }";
-    assert_eq!(
-        titles_of(false, "", annot),
-        Err("with annotations whose features its title may read")
-    );
+    let untitled = titles_of(false, "", annot).expect("titles");
+    assert_eq!(shown(&untitled), [String::new(), String::new()]);
     let titled = titles_of(false, ", descr { title \"s1 subject one\" }", annot).expect("titles");
     assert_eq!(
         shown(&titled),
         ["s1 subject one".to_string(), "s1 subject one".to_string()]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:1002-1028
+// An untitled nucleotide with an `AutodefOptions` user object takes CAutoDef's title, without
+// features too (probe R-D59r1b m1_autodef: "Homo sapiens sequence" in the heading and the
+// description).
+#[test]
+fn a_request_bioseq_s_titles_take_its_autodef_title() {
+    let descr = ", descr { source { org { taxname \"Homo sapiens\" } }, \
+                 user { type str \"AutodefOptions\", data { } } }";
+    let titles = titles_of(false, descr, "").expect("titles");
+    assert_eq!(
+        shown(&titles),
+        [
+            "Homo sapiens sequence".to_string(),
+            "Homo sapiens sequence".to_string()
+        ]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2886-2911,3029-3039
+// An HTGS-1 delta Bioseq's heading counts the gaps of its sequence map (probe R-D59r1b m1_htgs:
+// NCBI drops the title descriptor and the description is empty).
+#[test]
+fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
+    let descr = ", descr { title \"s1 subject one\", molinfo { biomol genomic, tech htgs-1 } }";
+    let inst = "repr delta, mol dna, length 20, ext delta { \
+                literal { length 8, seq-data iupacna \"GCTGCAGG\" }, literal { length 4 }, \
+                literal { length 8, seq-data iupacna \"TTGGCCAA\" } }";
+    let titles = titles_with(descr, inst, "").expect("titles");
+    assert_eq!(
+        shown(&titles),
+        [
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces".to_string(),
+            String::new()
+        ]
     );
 }

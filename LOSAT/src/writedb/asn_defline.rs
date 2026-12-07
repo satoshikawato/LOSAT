@@ -9108,16 +9108,83 @@ pub(crate) fn generate_asn_bioseq_title(
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
-    // The posts are written once the title is; a refusal writes none.
-    let mut posts: Vec<Vec<u8>> = Vec::new();
-    let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
     let shape = BioseqShape {
         is_aa,
         is_na,
         repr,
         length,
     };
-    let inp = match asn_defline_input(
+    let made = make_asn_bioseq_title(
+        bio_idx, ids, bio_descr, ancestors, inst, shape, index, false, warn,
+    )?;
+    match made.defline {
+        Ok((_, true)) => Err(WriteDbError::Unsupported(
+            concat!(
+                "a title ",
+                crate::report::defline::punctuation_title!("NCBI makeblastdb crashes")
+            )
+            .to_string(),
+        )),
+        Ok((text, false)) => {
+            for post in &made.posts {
+                warn(post);
+            }
+            Ok(AsnTitle {
+                text,
+                alternatives: made.alternatives,
+                pick_order: made.pick_order,
+            })
+        }
+        Err(()) => {
+            for post in &made.posts {
+                warn(post);
+            }
+            // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4530-4533
+            Err(WriteDbError::Exception(NcbiException::new(
+                ThrowSite {
+                    file: "src/corelib/ncbistr.cpp",
+                    line: 4531,
+                    kind: "CStringException::eBadArgs",
+                    function: Some("ncbi::NStr::HtmlDecode"),
+                },
+                "Unable to guess the source string encoding",
+            )))
+        }
+    }
+}
+
+/// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
+/// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
+/// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
+/// and the posts that the title writes once it is made.
+pub(super) struct MadeAsnTitle {
+    pub(super) defline: Result<(Vec<u8>, bool), ()>,
+    pub(super) alternatives: Vec<Vec<u8>>,
+    pub(super) pick_order: Option<&'static str>,
+    pub(super) posts: Vec<Vec<u8>>,
+}
+
+/// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
+/// with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`). The ends that NCBI's
+/// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
+/// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
+pub(super) fn make_asn_bioseq_title(
+    bio_idx: usize,
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    ancestors: &[&[Value]],
+    inst: &Value,
+    shape: BioseqShape,
+    index: Option<&TseFeatureIndex>,
+    leave_prefix_suffix: bool,
+    warn: Warn<'_>,
+) -> Result<MadeAsnTitle, WriteDbError> {
+    // The posts are written once the title is; a refusal writes none.
+    let mut posts: Vec<Vec<u8>> = Vec::new();
+    let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
+    let mut inp = match asn_defline_input(
         ids,
         bio_descr,
         ancestors,
@@ -9137,6 +9204,7 @@ pub(crate) fn generate_asn_bioseq_title(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
+    inp.leave_prefix_suffix = leave_prefix_suffix;
 
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
@@ -9206,56 +9274,29 @@ pub(crate) fn generate_asn_bioseq_title(
             .map_err(|_| ());
         ((defline, Vec::new(), None, false), Vec::new(), None)
     };
-    let mut post_all = |posts: &[Vec<u8>]| {
-        for msg in posts.iter().chain(&title_posts) {
-            warn(&msg[..]);
-        }
-    };
+    posts.extend(title_posts);
     if let Some(t) = thrown {
         // A refusal writes no posts.
         if !matches!(t, Thrown::Unmodeled(_)) {
-            post_all(&posts);
+            for post in &posts {
+                warn(post);
+            }
         }
         return Err(t.into_error());
     }
-    match defline {
-        Ok((_, true)) => Err(WriteDbError::Unsupported(
-            concat!(
-                "a title ",
-                crate::report::defline::punctuation_title!("NCBI makeblastdb crashes")
-            )
-            .to_string(),
-        )),
-        Ok((text, false)) => {
-            post_all(&posts);
-            let alternatives = others
-                .into_iter()
-                .filter_map(|(defline, ..)| defline.ok().map(|(text, _)| text))
-                .collect();
-            Ok(AsnTitle {
-                text,
-                alternatives,
-                pick_order,
-            })
-        }
-        Err(()) => {
-            post_all(&posts);
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4530-4533
-            Err(WriteDbError::Exception(NcbiException::new(
-                ThrowSite {
-                    file: "src/corelib/ncbistr.cpp",
-                    line: 4531,
-                    kind: "CStringException::eBadArgs",
-                    function: Some("ncbi::NStr::HtmlDecode"),
-                },
-                "Unable to guess the source string encoding",
-            )))
-        }
-    }
+    Ok(MadeAsnTitle {
+        defline,
+        alternatives: others
+            .into_iter()
+            .filter_map(|(defline, ..)| defline.ok().map(|(text, _)| text))
+            .collect(),
+        pick_order,
+        posts,
+    })
 }
 
-/// What `generate_asn_bioseq_title` and `generate_lone_bioseq_titles` read of a Bioseq's `inst`:
-/// its molecule (`is_aa`, `is_na`), `repr` and length.
+/// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),
+/// `repr` and length.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BioseqShape {
     pub(crate) is_aa: bool,
@@ -9363,31 +9404,6 @@ fn asn_defline_input<'a>(
         inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
     }
     Ok(inp)
-}
-
-/// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds alone (no sets, so no
-/// ancestor descriptors) and whose titles read no feature (`generate_asn_bioseq_title` without
-/// a feature index): the formatters' titles of a Bioseq of a request, with the flags 0 and
-/// `fLeavePrefixSuffix` (`report::defline::BioseqTitles`). The accession guide's warnings are
-/// not written, as the formatters' other titles write none (`report::defline::bioseq_facts`).
-/// `Err(())` where a descriptor is stated as NULL.
-///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn generate_lone_bioseq_titles(
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    inst: &Value,
-    shape: BioseqShape,
-) -> Result<crate::report::defline::BioseqTitles, ()> {
-    let mut posts = Vec::new();
-    let mut inp = asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts)?;
-    let heading = generate_defline_core(&inp, None);
-    inp.leave_prefix_suffix = true;
-    let description = generate_defline_core(&inp, None);
-    Ok(crate::report::defline::BioseqTitles::new(
-        heading,
-        description,
-    ))
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

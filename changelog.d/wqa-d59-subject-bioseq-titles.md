@@ -4,5 +4,6 @@
   Bioseq's own organism. Such a Bioseq's title in the pairwise and structured reports (such as `-outfmt 0` and `5`) and
   the subject id that the tabular formats take from its title are now the ones NCBI BLAST+ makes of the whole Bioseq
   (its BioSource gives the organism name, genome, strain or a `MAG:` prefix), where LOSAT used its title descriptor
-  alone. A query or `-subject` Bioseq with annotations whose features its title may read is refused, with the case
-  named, where the report makes that title.
+  alone; they are made as LOSAT's makeblastdb makes the title of that Bioseq, with its features, an `AutodefOptions`
+  title and the gaps of a delta. A query or `-subject` Bioseq whose title makeblastdb would not make either is refused,
+  with the case named, only where the report uses that title.

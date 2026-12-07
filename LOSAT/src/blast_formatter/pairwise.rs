@@ -3200,7 +3200,10 @@ fn source_shown(
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
-            let titles = records.titles[at].clone().expect("a Bioseq's titles");
+            let titles = records.titles[at]
+                .clone()
+                .expect("a Bioseq's titles")
+                .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and

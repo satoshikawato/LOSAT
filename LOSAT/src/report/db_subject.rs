@@ -7116,7 +7116,7 @@ impl ParsedSubject {
     /// (PD-LOSAT-NCBI-DEFECTS approved exception 39: NCBI's `catch` skips that mark and shows
     /// the rows again for each HSP of the subject).
     pub fn tax_deflines(&self, protein: bool) -> Vec<crate::report::tax_report::TaxDefline> {
-        use crate::report::tax_report::{generated_title, TaxDefline, TaxTitle};
+        use crate::report::tax_report::{title_of, TaxDefline, TaxTitle};
         let label_of = |id: Option<&ParsedSeqId>| {
             let mut label = Vec::new();
             if let Some(id) = id {
@@ -7135,8 +7135,8 @@ impl ParsedSubject {
             if let Err(reason) = self.generated_title_fetched() {
                 return refused(&reason, false);
             }
-            let title = self.target().title.as_deref().unwrap_or_default();
-            generated_title(title, protein, &self.bioseq_facts())
+            // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
+            title_of(self.bioseq_title(protein, false), protein)
         };
         if self.record {
             return vec![TaxDefline {

@@ -1225,6 +1225,7 @@ pub(super) fn print_object(
     let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
     let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut q_subject_sources: Vec<SourceTaxname> = Vec::new();
+    let mut q_found: Vec<bool> = Vec::new();
     let mut q_html_masks: Option<Vec<crate::report::query_anchored::HspMasks>> =
         (view == PairwiseView::Pairwise && html).then(Vec::new);
     let empty_subject_masks = [HashMap::new(), HashMap::new()];
@@ -1336,6 +1337,13 @@ pub(super) fn print_object(
 
         let epilog = stopped.is_none() && q + 1 == write_end;
         let q_sequences = if view != PairwiseView::Pairwise {
+            section_found_proteins(
+                &pq.runs,
+                &subjects.sources,
+                (&subject_bioseqs, &queries),
+                db,
+                &mut q_found,
+            );
             Some(QueryArchiveSequences::new(
                 (q, block_queries[q]),
                 (&pq.self_runs, &pq.hsp_queries),
@@ -1343,7 +1351,7 @@ pub(super) fn print_object(
                 &subject_bioseqs,
                 &subjects.sources,
                 pq,
-                &shown,
+                (&shown, &q_found),
                 db,
                 &query_masks,
                 rows,
@@ -2268,6 +2276,7 @@ fn validate_object_hits<'r>(
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
+        let mut q_found: Vec<bool> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
             // A translated section (BLASTX, TBLASTN, TBLASTX) with a Seq-align whose query id
@@ -2322,6 +2331,13 @@ fn validate_object_hits<'r>(
                 (usize::MAX, 0),
                 &mut q_hits,
             )?;
+            section_found_proteins(
+                &pq.runs,
+                sources,
+                (scope.subjects, scope.queries),
+                db,
+                &mut q_found,
+            );
             refuse_anchored_aborts(
                 view,
                 report_sort,
@@ -2335,7 +2351,7 @@ fn validate_object_hits<'r>(
                 usize::try_from(queries[q].length).unwrap_or(0),
                 check_frees,
                 has_self_hit,
-                &section_found_proteins(&pq.runs, sources, (scope.subjects, scope.queries), db),
+                &q_found,
             )?;
             q_hits.clear();
         }
@@ -2560,7 +2576,7 @@ struct QueryArchiveSequences<'a, 'r> {
     show_gis: bool,
     /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
     /// (`section_found_proteins`, `ReportSequences::subject_proteins`).
-    found: Vec<bool>,
+    found: &'a [bool],
 }
 
 impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
@@ -2572,7 +2588,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
         sources: &'a [SubjectSource],
         planned: &'a PlannedQuery<'_>,
-        shown: &'a [SourceShown],
+        (shown, found): (&'a [SourceShown], &'a [bool]),
         db: Option<&'a crate::seqdb::SeqDb>,
         query_masks: &'a [Vec<(i32, i32, i8)>],
         translated: Option<Translated>,
@@ -2614,14 +2630,15 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             query_code: query_framed.then(|| codes.display(0)).flatten(),
             subject_code: subject_framed.then(|| codes.display(1)).flatten(),
             show_gis,
-            found: section_found_proteins(&planned.runs, sources, (subject_bioseqs, queries), db),
+            found,
         })
     }
 }
 
 /// Whether NCBI's scope finds a protein for each subject of a query's section, by subject index
-/// (`runs`: each subject's source; `SubjectSource::found_protein`): read once per subject of the
-/// section, which the merge of its HSPs (`Hsps::set_subject_proteins`) and its rows' reads
+/// (`runs`: each subject's source; `SubjectSource::found_protein`), in `out` (cleared first, a
+/// buffer that the sections of the queries share): read once per subject of the section, which
+/// the merge of its HSPs (`Hsps::set_subject_proteins`) and its rows' reads
 /// (`query_anchored::Sequences::is_protein`) look up.
 fn section_found_proteins(
     runs: &[u32],
@@ -2631,10 +2648,13 @@ fn section_found_proteins(
         &[QueryEntry<'_>],
     ),
     db: Option<&crate::seqdb::SeqDb>,
-) -> Vec<bool> {
-    runs.iter()
-        .map(|&at| sources[at as usize].found_protein(subjects, queries, db))
-        .collect()
+    out: &mut Vec<bool>,
+) {
+    out.clear();
+    out.extend(
+        runs.iter()
+            .map(|&at| sources[at as usize].found_protein(subjects, queries, db)),
+    );
 }
 
 /// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
@@ -2792,7 +2812,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn subject_proteins(&self) -> Option<&[bool]> {
-        Some(&self.found)
+        Some(self.found)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

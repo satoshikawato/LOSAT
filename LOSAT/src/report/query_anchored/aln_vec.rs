@@ -882,16 +882,16 @@ impl<'d> AlnMap<'d> {
             let Some(code) = sequences.genetic_code(row == 0) else {
                 return Err(io::Error::other(UnknownGeneticCode));
             };
-            if !plus && sequences.is_protein(key) {
+            let reversed = !plus && sequences.is_protein(key);
+            if reversed {
                 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
                 // A protein Bioseq read as nucleotides (one that NCBI's scope finds for a
                 // nucleotide row): its minus strand is reversed, not complemented, then
                 // translated codon by codon in order.
                 nucleotides.reverse();
-                code.translate(&nucleotides, false, out);
-            } else {
-                code.translate(&nucleotides, !plus, out);
             }
+            // One call for both strands, so that `translate` stays inlined here.
+            code.translate(&nucleotides, !plus && !reversed, out);
         } else if let Some((from, to)) = read {
             let first = out.len();
             sequences.letters(key, from, to, out);

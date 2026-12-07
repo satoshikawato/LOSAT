@@ -8734,10 +8734,11 @@ struct CallScopes {
     scopes: Vec<(u32, u32)>,
     /// The first report of the current scope.
     start: u32,
-    /// The subjects that a load of the current scope (after the first) read as themselves, of
-    /// those that a load of the call gave another sequence for before (`HitLoads::note_own`):
-    /// none of the scope's loads writes a holder for them (`HitLoads::note_shown`).
-    own: std::collections::HashSet<usize>,
+    /// The subjects that a load of the current scope (after the first) read as themselves
+    /// (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
+    /// (`HitLoads::note_shown`), as the walk's `loaded` does for the first scope. Emptied at each
+    /// scope's entry and dropped as the walk ends; empty where the call is of one scope.
+    own: rustc_hash::FxHashSet<usize>,
     /// The number of the call's reports (`HitLoads::scope_reports` of the last scope).
     end: u32,
 }
@@ -9859,6 +9860,8 @@ impl HitLoads {
             .collect();
         if loads.scoped.split {
             loads.note_scope_reads(&reports, &light_reads, &loader_holds);
+            // The walk's alone (`note_shown`).
+            loads.scoped.own = Default::default();
         }
         loads
     }
@@ -9994,12 +9997,11 @@ impl HitLoads {
     /// A load that gives the subject `key` itself (or throws, or loads nothing): no holder is
     /// written for it ([`HitLoads::written`]).
     fn note_own(&mut self, key: usize) {
-        let Some(written) = self.written.get_mut(&key) else {
-            return;
-        };
-        *written = None;
-        // A subject that no load of the call gave another sequence for before has no record in
-        // any scope: the scope's record notes only those that one did (`CallScopes::own`).
+        // The scope's record (`CallScopes::own`): every own load of a scope after the first, so
+        // that a later load of the same scope that gives another sequence for the subject writes
+        // no holder (`note_shown`), whether or not a load of the call gave one before (line DBID
+        // hlb, 2a's open point O-6: the subject's first such load in the call can come after its
+        // own load in that scope).
         if self.scoped.split {
             let current = self.scoped.current;
             self.scoped.own.insert(key);
@@ -10008,6 +10010,9 @@ impl HitLoads {
                     entry.written = Some(None);
                 }
             }
+        }
+        if let Some(written) = self.written.get_mut(&key) {
+            *written = None;
         }
     }
 
@@ -11361,16 +11366,9 @@ impl HitLoads {
     }
 }
 
-/// The answers of [`HitLoads`] in the scope of a report ([`CallScopes`]): the checks and the
-/// writers of line DBID hlb read them from step 2b on, the per-subject answers (the call's
-/// record) until then.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the checks and writers read them from line DBID hlb step 2b on"
-    )
-)]
+/// The answers of [`HitLoads`] in the scope of a report ([`CallScopes`]): the checks read them
+/// from line DBID hlb step 2b on ([`ScopeLoads`], [`HitLoads::record_reports`]), the writers from
+/// its later steps; the per-subject answers are the call's record.
 impl HitLoads {
     /// The scope of the call's walk that the report `report` is of ([`CallScopes`]): the
     /// scopes that the walk empties at a batch change (NCBI's `ResetScopeHistory`,
@@ -11483,6 +11481,13 @@ impl HitLoads {
     }
 
     /// [`HitLoads::describes_thrown`] in the scope of report `report`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the pairwise writers read it from line DBID hlb step 2b-2 on"
+        )
+    )]
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
         self.thrown(key).is_some()
             || self.described_line_in(report, key) == Some(Some(Described::Thrown))
@@ -11493,6 +11498,143 @@ impl HitLoads {
         match self.entry_in(report, key) {
             None => self.anchored_row(key),
             Some(entry) => entry.and_then(|entry| entry.row),
+        }
+    }
+
+    /// The answers of the scope of report `report` ([`HitLoads::scope_of`]), for a check of a
+    /// subject's record there.
+    pub fn in_report(&self, report: usize) -> ScopeLoads<'_> {
+        ScopeLoads {
+            loads: self,
+            report: Some(report),
+        }
+    }
+
+    /// The answers of the call's record, every scope's loads merged (the per-subject answers):
+    /// those of the one scope of a call whose reports are of one query batch (BLASTX's, BLASTN's
+    /// and TBLASTX's [`HitLoads`]); TBLASTN's checks read them until line DBID hlb step 2e.
+    pub fn merged(&self) -> ScopeLoads<'_> {
+        ScopeLoads {
+            loads: self,
+            report: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The reports, one of each scope, in whose scopes ([`HitLoads::in_report`]) the checks make
+    /// the record of the subject `key` that the reports `reports` (ascending) list. One where the
+    /// call's reports are of one scope, or where no scope holds an entry for the subject (every
+    /// scope's answers are then the subject's own). Else one of each scope of a report of
+    /// `reports` whose batch's scope does not find the subject as a query ([`HitLoads::found`]:
+    /// that query's record is written there), but for a scope without an entry for the subject
+    /// where every load of the call gives the holder whose record the writers write
+    /// ([`HitLoads::writes_shown_records`]): no load of that scope read the subject (a load of it
+    /// as itself clears that holder, `note_own`, as one before the first holder keeps it from
+    /// being written, `note_shown`), so no writer reads its record there. Where none is left, the
+    /// first of `reports` (0 where none), so that every reported subject is checked.
+    pub fn record_reports<'l>(
+        &'l self,
+        key: usize,
+        reports: impl Iterator<Item = usize> + 'l,
+    ) -> impl Iterator<Item = usize> + 'l {
+        let records = &self.scoped;
+        let every =
+            !records.split || records.entries.is_empty() || self.scopes_of(key).next().is_none();
+        let holder = !every && self.writes_shown_records(key);
+        let mut reports = reports.fuse();
+        let (mut first, mut last, mut given) = (None, None, false);
+        std::iter::from_fn(move || {
+            if !every {
+                for report in reports.by_ref() {
+                    first.get_or_insert(report);
+                    let scope = records.scope_of(report);
+                    if self.found(report, key) || last == Some(scope) {
+                        continue;
+                    }
+                    last = Some(scope);
+                    if holder && !records.entries.contains_key(&(scope, key)) {
+                        continue;
+                    }
+                    given = true;
+                    return Some(report);
+                }
+            }
+            (!std::mem::replace(&mut given, true)).then(|| first.unwrap_or(0))
+        })
+    }
+}
+
+/// The answers of [`HitLoads`] that a check of a subject's record reads
+/// (`common::database::ShownHolders::shown`, `shown_bioseq::Written`): those of the scope of a
+/// report ([`HitLoads::in_report`], `HitLoads::*_in`) or the call's record
+/// ([`HitLoads::merged`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ScopeLoads<'l> {
+    loads: &'l HitLoads,
+    /// A report of the scope; `None`: the call's record.
+    report: Option<usize>,
+}
+
+impl<'l> ScopeLoads<'l> {
+    /// The call's answers, of which the scope's are one part.
+    pub fn loads(&self) -> &'l HitLoads {
+        self.loads
+    }
+
+    /// [`HitLoads::load`] (or [`HitLoads::load_in`]).
+    pub fn load(&self, key: usize) -> HitLoad {
+        match self.report {
+            Some(report) => self.loads.load_in(report, key),
+            None => self.loads.load(key),
+        }
+    }
+
+    /// [`HitLoads::load_seen`] of [`ScopeLoads::load`].
+    pub fn load_seen(&self, key: usize, seen_by_scope: bool) -> HitLoad {
+        if seen_by_scope {
+            self.loads.own_load(key)
+        } else {
+            self.load(key)
+        }
+    }
+
+    /// [`HitLoads::written_holder`] (or [`HitLoads::written_holder_in`]).
+    pub fn written_holder(&self, key: usize) -> Option<(DbSequence, usize)> {
+        match self.report {
+            Some(report) => self.loads.written_holder_in(report, key),
+            None => self.loads.written_holder(key),
+        }
+    }
+
+    /// [`HitLoads::read_alone`] (or [`HitLoads::read_alone_in`]).
+    pub fn read_alone(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.read_alone_in(report, key),
+            None => self.loads.read_alone(key),
+        }
+    }
+
+    /// [`HitLoads::loaded_for_id`] (or [`HitLoads::loaded_for_id_in`]).
+    pub fn loaded_for_id(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.loaded_for_id_in(report, key),
+            None => self.loads.loaded_for_id(key),
+        }
+    }
+
+    /// [`HitLoads::described_line`] (or [`HitLoads::described_line_in`]).
+    pub fn described_line(&self, key: usize) -> Option<Option<Described>> {
+        match self.report {
+            Some(report) => self.loads.described_line_in(report, key),
+            None => self.loads.described_line(key),
+        }
+    }
+
+    /// [`HitLoads::anchored_row`] (or [`HitLoads::anchored_row_in`]).
+    pub fn anchored_row(&self, key: usize) -> Option<Option<usize>> {
+        match self.report {
+            Some(report) => self.loads.anchored_row_in(report, key),
+            None => self.loads.anchored_row(key),
         }
     }
 }

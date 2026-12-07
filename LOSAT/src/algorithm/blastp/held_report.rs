@@ -536,9 +536,9 @@ pub(crate) trait HeldRecords {
 
     /// The record that `hit` writes where NCBI makes the report, the `Hit` at `key` of the walk
     /// that made it (`None`: no walk answered it there), whose load there gave `answer`
-    /// (`HeldMade::answers`; `None` past the answers): for a `Hit` that an earlier call found, the
-    /// record that the walk made where it is not the kept one (`MadeRecord`: the found query's
-    /// where the scope there finds one for it), else the answer's (`HeldRecord::written`).
+    /// (`HeldMade::answers`; `None` past the answers and in a report that fails): for a `Hit`
+    /// whose Seq-align id the scope there finds as a query, the record that the walk made
+    /// (`MadeRecord`: the found query's), else the answer's (`HeldRecord::written`).
     fn record(
         &self,
         hit: &Self::Hit,
@@ -642,11 +642,11 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
         }
     }
     // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`)
-    // writes no `Hit`: NCBI leaves it out with the exception's post. No `Hit` of it asks for the
-    // record of its answer; each writes the one that its call wrote, but a `Hit` whose Seq-align
-    // id the scope there finds as a query, which loads nothing, that query's record (by its key)
-    // (the document fails the report at the `Hit` that throws, `XmlHit::lookup_throws`, or after
-    // it is made, `HeldMade::failure`).
+    // writes no `Hit`: NCBI leaves it out with the exception's post (the document fails the report
+    // at the `Hit` that throws, `XmlHit::lookup_throws`, or after it is made, `HeldMade::failure`).
+    // No `Hit` of it asks for the record of its answer: each writes the one that its call wrote,
+    // but a `Hit` whose Seq-align id the scope there finds as a query, which loads nothing, writes
+    // that query's record (the `MadeRecord` at its key).
     let fails = made.is_some_and(|(_, made)| made.thrown.is_some());
     let mut answers = made
         .map_or(&[][..], |(_, made)| made.answers.as_slice())

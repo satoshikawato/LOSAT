@@ -3744,3 +3744,7 @@ bsrc_k2_0n1	-archive in/bsrc_k2_two.asn -outfmt 0 -num_descriptions 1 -num_align
 bsrc_k2_5m1	-archive in/bsrc_k2_two.asn -outfmt 5 -max_target_seqs 1
 bsrc_k2_6q	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid evalue bitscore'
 bsrc_k2_18	-archive in/bsrc_k2_two.asn -outfmt 18
+# Rows from bsrc_k2_6sall on (2026-12-08, line WQA-AR item D59, fix round 2 of review R-D59r2 M1, agent I-D59q; NCBI BLAST+ 2.17.0 official release under unshare -cn as above, fix-d59/c/freeze.py): the sall ids of a Bioseq without a Blast-def-line set are its Seq-ids after s_ReplaceLocalId alone (x_SetSubjectIds), which make no title, so Subject_2 of in/bsrc_k2_two.asn is written with them (only sseqid, sgi, sacc and saccver read its Seq-ids through GetSeqIdList, which makes the title of its lcl|Subject_ id).
+bsrc_k2_6sall	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallseqid'
+bsrc_k2_6sacc	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallacc'
+bsrc_k2_6sgi	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallgi'

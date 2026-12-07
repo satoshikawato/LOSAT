@@ -2868,8 +2868,9 @@ pub(super) struct TitleRefusal {
     /// LOSAT's reason, after "a Bioseq" (`bioseq_titles`).
     pub(super) what: &'static str,
     /// Whether the tabular rows' subject id reads the title: a `Subject_` local id, whose token is
-    /// the title's first word (`listed_subject_id`), or a Bioseq of other ids (its parsed subject
-    /// has no titles). The rows refuse a subject that they print with a subject-id field.
+    /// the title's first word (`listed_subject_id`), or a Bioseq of other ids among which
+    /// `GetSeqIdList` replaces one (`subject_id_reads_title`). The rows refuse a subject that they
+    /// print with a field of `SetSubjectId` (`sseqid`, `sgi`, `sacc`, `saccver`).
     subject_id: bool,
 }
 
@@ -2900,6 +2901,16 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
             other => other.clone(),
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+/// Whether `SetSubjectId` makes the title of a Bioseq of the ids `ids` titled `title`: of its ids,
+/// each local id replaced by `s_ReplaceLocalId` with the flag `parse_local` (`replace_local_ids`),
+/// `GetSeqIdList` replaces a `gnl|BL_ORD_ID` or `lcl|Subject_` id by the title's first word
+/// (`report::db_subject::replaces_an_id`).
+fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) -> bool {
+    crate::report::db_subject::replaces_an_id(&replace_local_ids(ids, title, parse_local))
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -3097,15 +3108,15 @@ impl BioseqRecords {
                         subject: form(parse_local),
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
-                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-                    let subject = ParsedSubject::of_record(&believed, title);
                     if let Err(&what) = titles.as_ref() {
                         records.title_refusals.push(TitleRefusal {
                             at: index,
                             what,
-                            subject_id: true,
+                            subject_id: subject_id_reads_title(&ids, title, parse_local),
                         });
                     }
+                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
+                    let subject = ParsedSubject::of_record(&believed, title);
                     records.parsed.push(Some(Arc::new(match &titles {
                         Ok(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
                         Err(_) => subject,
@@ -3135,18 +3146,18 @@ fn subject_entries<'d>(
     printed: &[bool],
 ) -> Result<Vec<Option<SubjectEntry<'d>>>> {
     let needs = spec.needs();
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-848
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-567,828-840
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
-    // The subject-id fields read the subject's Seq-ids (`GetSeqIdList`), which make its title for
-    // a `Subject_` or `BL_ORD_ID` id; no other field reads the Bioseq's title.
+    // The fields of `SetSubjectId` (sseqid, sgi, sacc, saccver) read the subject's Seq-ids through
+    // `GetSeqIdList`, which makes its title for a `lcl|Subject_` or `gnl|BL_ORD_ID` id. The `sall`
+    // ids of a Bioseq without a Blast-def-line set are its Seq-ids after `s_ReplaceLocalId` alone
+    // (`x_SetSubjectIds`), which reads the title descriptor only; no other field reads the
+    // Bioseq's generated title.
     let prints_subject_ids = spec.has_any(&[
         TabularField::SubjectSeqId,
-        TabularField::SubjectAllSeqIds,
         TabularField::SubjectGi,
-        TabularField::SubjectAllGis,
         TabularField::SubjectAccession,
         TabularField::SubjectAccessionVersion,
-        TabularField::SubjectAllAccessions,
     ]);
     let mut entries = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {

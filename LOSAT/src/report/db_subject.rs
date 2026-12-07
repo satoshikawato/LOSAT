@@ -7299,7 +7299,7 @@ pub struct AllTabularIds {
 
 /// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
 /// (`seq_id_list`: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
-fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
+pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
     matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 

@@ -1240,11 +1240,16 @@ fn a_request_bioseq_whose_map_is_not_of_its_letters_takes_makeblastdb_s_titles()
 // hit Subject_2: genes over the origin of a circular Bioseq and a CDS on both-rev, whose
 // automatic title NCBI picks by the order of Seq-id handles in memory, as `asn_source_tests`'s
 // s2_br) is refused only where the report makes that title: its description line or alignment
-// heading, its XML `Hit`, a row with its subject id. Past `-num_descriptions 1 -num_alignments
-// 1`, past `-max_target_seqs 1`, in rows without a subject id and in the organism report of a
-// nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes), nor in rows whose subject
-// id is a local id other than `Subject_`, which reads no title (Subject_2 renamed s2: NCBI
-// BLAST+ 2.17.0 writes `q1\ts2`, rc 0, probe I-D59o m22).
+// heading, its XML `Hit`, a row with a field of `SetSubjectId` (sseqid, sgi, sacc, saccver) of
+// its `lcl|Subject_` id. Past `-num_descriptions 1 -num_alignments 1`, past `-max_target_seqs 1`,
+// in rows without those fields (the `sall` ids read no title: rows bsrc_k2_6s*) and in the
+// organism report of a nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes), nor in
+// rows whose subject id is a local id other than `Subject_`, which reads no title (Subject_2
+// renamed s2: NCBI BLAST+ 2.17.0 writes `q1\ts2`, rc 0, probe I-D59o m22), or a genbank id
+// alone (NCBI BLAST+ 2.17.0's rows below, probe I-D59q k2gb_6). Where its ids are its
+// `Subject_2` and a genbank id, `GetSeqIdList` makes that title though the rows print the
+// genbank id (probe I-D59q k2lgb_6): LOSAT refuses it, as it cannot tell whether NCBI's making
+// of that title ends.
 #[test]
 fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
     let archive = std::fs::read(concat!(
@@ -1282,17 +1287,59 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         ("0", "-num_descriptions 1 -num_alignments 1"),
         ("5", "-max_target_seqs 1"),
         ("6 qseqid evalue bitscore", ""),
+        ("6 qseqid sallseqid sallacc sallgi", ""),
         ("18", ""),
     ] {
         let (status, err) = run(format, more);
         assert_eq!(status, 0, "{format} {more}: {err}");
     }
-    let renamed = std::str::from_utf8(&archive)
-        .unwrap()
-        .replace("\"Subject_2\"", "\"s2\"");
+    let text = std::str::from_utf8(&archive).unwrap();
+    let renamed = text.replace("\"Subject_2\"", "\"s2\"");
     let (status, out, err) = run_on(renamed.as_bytes(), "6 qseqid sseqid", "");
     assert_eq!(status, 0, "{err}");
     assert_eq!(out, b"q1\ts1\nq1\ts2\n");
+    const GENBANK: &str = "genbank { accession \"AB000001\", version 1 }";
+    let genbank = text.replace("local str \"Subject_2\"", GENBANK);
+    let (status, out, err) = run_on(genbank.as_bytes(), "6", "");
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "q1\ts1\t99.167\t120\t1\t0\t1\t120\t101\t220\t1.82e-61\t217\n\
+         q1\tAB000001.1\t50.000\t120\t60\t0\t1\t120\t101\t220\t1.00e-20\t111\n"
+    );
+    const OWN_IDS: &str = "          id {\n            local str \"Subject_2\"\n          },";
+    assert_eq!(text.matches(OWN_IDS).count(), 1);
+    let both_ids = OWN_IDS.replace(
+        "\"Subject_2\"\n",
+        &format!("\"Subject_2\",\n            {GENBANK}\n"),
+    );
+    let both = text.replace(OWN_IDS, &both_ids);
+    let (status, _, err) = run_on(both.as_bytes(), "6", "");
+    assert_ne!(status, 0);
+    assert!(err.contains(REFUSAL), "{err}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// `SetSubjectId` makes the title of a Bioseq where its ids after `s_ReplaceLocalId` hold a
+// `lcl|Subject_` id: a local id keeps its text with the flag, else takes the first word of the
+// title descriptor.
+#[test]
+fn the_subject_id_reads_the_title_of_its_ids_after_s_replace_local_id() {
+    let local = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let genbank = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let s2 = [local("s2"), genbank.clone()];
+    assert!(subject_id_reads_title(&s2, b"Subject_9 x", false));
+    assert!(!subject_id_reads_title(&s2, b"Subject_9 x", true));
+    let subject_2 = [local("Subject_2"), genbank.clone()];
+    assert!(!subject_id_reads_title(&subject_2, b"s2 x", false));
+    assert!(subject_id_reads_title(&subject_2, b"s2 x", true));
+    assert!(subject_id_reads_title(&subject_2, b"", false));
+    assert!(!subject_id_reads_title(&[genbank], b"Subject_9 x", false));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2386-2575,4092-4095

@@ -2360,7 +2360,8 @@ impl DroppedQueries {
     /// once. NCBI prefetches a deltablast batch once for all its queries before their reports
     /// (cells `sd.dl.f15`, `sc.dl.f15` and `sr.dl.f15` of review 38 of line RG item X7-2c, A1,
     /// NCBI BLAST+ 2.17.0: the first query `gb|AB000001|` shown as the database's sequence 1,
-    /// `gb|AB000001|` on its second definition line, which only the second query's hit loads),
+    /// `gb|AB000001|` on its second definition line, which only a later query's hit loads (the
+    /// second query's in `sd` and `sr`, the third's in `sc`)),
     /// where LOSAT makes a call for each query, and LOSAT's check in each call read every loaded
     /// header again (A3). The refusal names the batch's first such query with its first holder
     /// (`Unsure::Loaded`).

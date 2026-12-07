@@ -2632,7 +2632,7 @@ fn validate_object_hits<'r>(
             let source = &sources[source_at];
             // A subject that no Bioseq holds: its scores alone are read (`no_bioseq_hit`).
             if matches!(source, SubjectSource::NoBioseq(_)) {
-                hsp_scores(align).map_err(read_stop)?;
+                hsp_scores(align, table_sink).map_err(table_err)?;
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
@@ -4896,7 +4896,7 @@ fn no_bioseq_hit(
     context: &HitContext<'_>,
     scratch: &mut HspScratch,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
-    let (scores, raw_score, sum_n) = hsp_scores(align)?;
+    let (scores, raw_score, sum_n) = hsp_scores(align, context.table)?;
     let (length, (q_start, q_end), (s_start, s_end)) = align
         .dense_seg(context.translated == Some(Translated::Tblastx))
         .ok()

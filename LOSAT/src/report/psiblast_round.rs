@@ -389,7 +389,7 @@ impl<'a> RoundSections<'a> {
         let hsps = super::blastp_section_hsps(
             self.report.num_alignments,
             group,
-            (self.parsed_subjects, Some(self.loads)),
+            (self.parsed_subjects, Some((self.loads, self.found))),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
             |hsp| sequences.hsp_query(q_idx, hsp),
             false,
@@ -592,7 +592,7 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, Some(self.loads)),
+                (self.parsed_subjects, Some((self.loads, self.found))),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
                 false,

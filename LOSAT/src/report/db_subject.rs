@@ -8744,11 +8744,23 @@ struct CallScopes {
     scopes: Vec<(u32, u32)>,
     /// The first report of the current scope.
     start: u32,
-    /// The subjects that a load of the current scope (after the first) read as themselves
-    /// (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
+    /// The subjects of `watched` that a load of the current scope (after the first) read as
+    /// themselves (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
     /// (`HitLoads::note_shown`), as the walk's `loaded` does for the first scope. Emptied at each
     /// scope's entry and dropped as the walk ends; empty where the call is of one scope.
     own: rustc_hash::FxHashSet<usize>,
+    /// The subjects whose own loads `own` records: those of `unsure` after the call's first walk
+    /// (`HitLoads::walk_call` walks it again for them), none in that first walk, so that a walk
+    /// whose loads give no other sequence records no load. Dropped as the walk ends.
+    watched: rustc_hash::FxHashSet<usize>,
+    /// The subjects for which a load of a scope after the first gave another sequence first in
+    /// that scope after a load of the call read them, not `watched`: the walk does not know
+    /// whether that load was of the same scope (2a's open point O-6), and the call is walked
+    /// again with these `watched` (`HitLoads::walk_call`).
+    unsure: rustc_hash::FxHashSet<usize>,
+    /// The subjects that hold an entry in some scope's record (`entries`), so that a subject
+    /// without one is told by one lookup ([`HitLoads::record_scopes`], `HitLoads::scopes_of`).
+    keyed: rustc_hash::FxHashSet<usize>,
     /// The number of the call's reports (`HitLoads::scope_reports` of the last scope).
     end: u32,
 }
@@ -8773,7 +8785,11 @@ impl CallScopes {
         {
             self.scopes.push((self.start, current));
         }
-        self.entries.entry((current, key)).or_default()
+        let keyed = &mut self.keyed;
+        self.entries.entry((current, key)).or_insert_with(|| {
+            keyed.insert(key);
+            ScopeEntry::default()
+        })
     }
 
     /// The records with the keys that `key` gives the subjects (`HitLoads::renamed`): the
@@ -8789,6 +8805,9 @@ impl CallScopes {
                 })
                 .collect(),
             own: self.own.into_iter().filter_map(&key).collect(),
+            watched: self.watched.into_iter().filter_map(&key).collect(),
+            unsure: self.unsure.into_iter().filter_map(&key).collect(),
+            keyed: self.keyed.into_iter().filter_map(&key).collect(),
             ..self
         }
     }
@@ -9276,6 +9295,10 @@ impl HitLoads {
     /// come after its loads (none after the report whose load ends the run), and a stopping
     /// batch's prefetch after the reports; `holders` reads the database's lines of a holder that
     /// no report names ([`HolderLines`]).
+    ///
+    /// The call's record alone ([`HitLoads::merged`]; no scope's, `CallScopes`), for a caller that
+    /// reads no other: TBLASTN until line DBID hlb step 2e. [`HitLoads::of_noted`] keeps each
+    /// scope's record.
     pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,
@@ -9291,7 +9314,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            false,
+            (false, false),
         )
         .0
     }
@@ -9306,14 +9329,16 @@ impl HitLoads {
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
     ) -> Self {
-        Self::of_call(
+        Self::walk_call(
             before,
             run,
             reports,
             parsed,
             identities,
             (&CallReads::default(), NO_HOLDER_LINES),
+            (false, true),
         )
+        .0
     }
 
     /// [`HitLoads::of_call`] with the loader's `m_Ids` after the call's walk ([`WalkIds`]), for
@@ -9338,7 +9363,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            true,
+            (true, true),
         )
     }
 
@@ -9349,7 +9374,7 @@ impl HitLoads {
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
         (call, holders): (&CallReads, HolderLines<'_>),
-        keep_ids: bool,
+        (keep_ids, scopes): (bool, bool),
     ) -> (Self, Option<WalkIds>) {
         let run = run.into();
         let reports: Vec<(ReportRead, ReportKeys)> = reports
@@ -9358,15 +9383,30 @@ impl HitLoads {
             .collect();
         let unordered = matches!(run, FormatThrow::Refused(_))
             && reports.iter().any(|(read, _)| read.one_by_one);
+        let walk_reports = |walk: &mut ScopeWalk, watched| {
+            Self::after_in(
+                &std::cell::Cell::new(false),
+                walk,
+                (run, call, holders),
+                &reports,
+                &parsed,
+                &identities,
+                scopes.then_some(watched),
+            )
+        };
         let mut walk = ScopeWalk::new(before, run.keeps_scope());
-        let loads = Self::after(
-            &std::cell::Cell::new(false),
-            &mut walk,
-            (run, call, holders),
-            reports,
-            parsed,
-            identities,
-        );
+        let mut loads = walk_reports(&mut walk, Default::default());
+        // 2a's open point O-6 (line DBID hlb): where a scope after the first gave another
+        // sequence first for a subject that a load of the call read before, the first walk,
+        // which records no scope's own loads, does not know whether that load was of the same
+        // scope (`CallScopes::unsure`); the same walk again records the own loads of those
+        // subjects alone. A call whose loads give no other sequence is walked once.
+        if !loads.scoped.unsure.is_empty() {
+            let watched = std::mem::take(&mut loads.scoped.unsure);
+            walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
+            loads = walk_reports(&mut walk, watched);
+            debug_assert!(loads.scoped.unsure.is_empty(), "the second walk watches them");
+        }
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
         let ids =
@@ -9385,15 +9425,41 @@ impl HitLoads {
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
     ) -> Self {
+        let reports: Vec<(ReportRead, ReportKeys)> = reports
+            .into_iter()
+            .map(|(read, keys)| (read.into(), keys.into()))
+            .collect();
+        Self::after_in(
+            ended,
+            walk,
+            (run, call, holders),
+            &reports,
+            &parsed,
+            &identities,
+            Some(Default::default()),
+        )
+    }
+
+    /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
+    /// `Some`, whose subjects are those whose own loads the scopes after the first record
+    /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
+    /// [`HitLoads::merged`], `HitLoads::of_call`).
+    fn after_in<'p>(
+        ended: &std::cell::Cell<bool>,
+        walk: &mut ScopeWalk,
+        (run, call, holders): (FormatThrow, &CallReads, HolderLines<'_>),
+        reports: &[(ReportRead, ReportKeys)],
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+        identities: impl Fn(usize, usize) -> usize,
+        scopes: Option<rustc_hash::FxHashSet<usize>>,
+    ) -> Self {
         let mut loads = HitLoads {
             found: call.found.clone(),
             domain: call.domain.clone(),
             ..HitLoads::default()
         };
-        let reports: Vec<(ReportRead, ReportKeys)> = reports
-            .into_iter()
-            .map(|(read, keys)| (read.into(), keys.into()))
-            .collect();
+        let keeps_scopes = scopes.is_some();
+        loads.scoped.watched = scopes.unwrap_or_default();
         loads.scoped.end = reports.len() as u32;
         let run = match run {
             FormatThrow::Writes(run) => Some(run),
@@ -9499,7 +9565,7 @@ impl HitLoads {
                 loads.reached.get_or_insert(report);
             }
             given = report + 1;
-            if walk.enter(read.batch) && report > 0 {
+            if walk.enter(read.batch) && report > 0 && keeps_scopes {
                 loads.next_scope(report);
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
@@ -9809,7 +9875,7 @@ impl HitLoads {
                 // PSSM) and the formatter's `ResetScopeHistory` after the last query: a scope of
                 // its own.
                 HeldEnd::Epilog => {
-                    if walk.enter(Some(EPILOG_SCOPE)) && given > 0 {
+                    if walk.enter(Some(EPILOG_SCOPE)) && given > 0 && keeps_scopes {
                         loads.next_scope(given);
                     }
                     loads.make_held(
@@ -9870,8 +9936,9 @@ impl HitLoads {
             .collect();
         if loads.scoped.split {
             loads.note_scope_reads(&reports, &light_reads, &loader_holds);
-            // The walk's alone (`note_shown`).
+            // The walk's alone (`note_shown`); `unsure` goes to `walk_call`.
             loads.scoped.own = Default::default();
+            loads.scoped.watched = Default::default();
         }
         loads
     }
@@ -9994,27 +10061,44 @@ impl HitLoads {
         // The scope's record (`CallScopes`): a load of the scope before that read the subject
         // itself (`CallScopes::own`); the first scope's is the merged one as it ends.
         if self.scoped.split {
-            let own = self.scoped.own.contains(&key);
-            let entry = self.scoped.entry(key);
+            let records = &mut self.scoped;
+            let own = records.own.contains(&key);
+            let entry = records.entry(key);
+            let first = entry.written.is_none();
             entry.written = Some(match entry.written {
                 Some(written) if written != holder => None,
                 Some(written) => written,
                 None => holder.filter(|_| !own),
             });
+            // A load of the call read the subject before, of this scope or of one before: where
+            // the walk did not record the scope's own loads of it, it walks again
+            // (`CallScopes::unsure`, `HitLoads::walk_call`). Only at a scope's first holder.
+            if first
+                && holder.is_some()
+                && !own
+                && loaded.contains(&key)
+                && !records.watched.contains(&key)
+            {
+                records.unsure.insert(key);
+            }
         }
     }
 
     /// A load that gives the subject `key` itself (or throws, or loads nothing): no holder is
     /// written for it ([`HitLoads::written`]).
     fn note_own(&mut self, key: usize) {
-        // The scope's record (`CallScopes::own`): every own load of a scope after the first, so
-        // that a later load of the same scope that gives another sequence for the subject writes
-        // no holder (`note_shown`), whether or not a load of the call gave one before (line DBID
-        // hlb, 2a's open point O-6: the subject's first such load in the call can come after its
-        // own load in that scope).
+        // The scope's record (`CallScopes::own`): the own loads in a scope after the first of the
+        // subjects `watched`, so that a later load of the same scope that gives another sequence
+        // for the subject writes no holder (`note_shown`), whether or not a load of the call gave
+        // one before (line DBID hlb, 2a's open point O-6: the subject's first such load in the
+        // call can come after its own load in that scope). None in the call's first walk, which
+        // tells the subjects to watch (`CallScopes::unsure`): a walk whose loads give no other
+        // sequence pays a test of two empty tables here (no hash, no heap).
         if self.scoped.split {
             let current = self.scoped.current;
-            self.scoped.own.insert(key);
+            if self.scoped.watched.contains(&key) {
+                self.scoped.own.insert(key);
+            }
             if let Some(entry) = self.scoped.entries.get_mut(&(current, key)) {
                 if entry.written.is_some() {
                     entry.written = Some(None);
@@ -10060,6 +10144,7 @@ impl HitLoads {
             for (&key, &row) in &self.rows {
                 first.entry((0, key)).or_default().row = Some(row);
             }
+            records.keyed.extend(first.keys().map(|&(_, key)| key));
             !first.is_empty()
         };
         records.current += 1;
@@ -11391,11 +11476,15 @@ impl HitLoads {
 
     /// The scopes whose records hold an entry for the subject `key` (a load that gave another
     /// sequence, a description line or a row; [`HitLoads::load_in`]), in order: 0 alone where the
-    /// call's reports are of one scope, whose record is the call's.
+    /// call's reports are of one scope, whose record is the call's. The tests' view of the scope
+    /// records (`record_scopes` tells a subject without entries by `CallScopes::keyed`).
+    #[cfg(test)]
     pub fn scopes_of(&self, key: usize) -> impl Iterator<Item = u32> + '_ {
         let records = &self.scoped;
+        let listed = !records.split || records.keyed.contains(&key);
         std::iter::once(0)
             .chain(records.scopes.iter().map(|&(_, scope)| scope))
+            .take_while(move |_| listed)
             .filter(move |&scope| !records.split || records.entries.contains_key(&(scope, key)))
     }
 
@@ -11542,8 +11631,8 @@ impl HitLoads {
         reports: impl Iterator<Item = usize> + 'l,
     ) -> impl Iterator<Item = ScopeLoads<'l>> + 'l {
         let records = &self.scoped;
-        let every =
-            !records.split || records.entries.is_empty() || self.scopes_of(key).next().is_none();
+        // One lookup per subject (`CallScopes::keyed`), not one per scope holding an entry.
+        let every = !records.split || !records.keyed.contains(&key);
         let holder = !every && self.writes_shown_records(key);
         let mut reports = reports.fuse();
         let (mut last, mut given) = (None, false);

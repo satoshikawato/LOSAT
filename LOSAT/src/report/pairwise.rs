@@ -3862,7 +3862,7 @@ fn section_hsps(
         hsps,
         num_alignments,
         group,
-        (parsed, loads),
+        (parsed, loads.map(|loads| (loads, FoundRecords::default()))),
         is_query,
         |_| super::query_anchored::SeqKey::Query,
         segments_of,
@@ -3870,7 +3870,10 @@ fn section_hsps(
 }
 
 /// `section_hsps` whose HSPs' query rows are the sequences `query_of` gives by the HSPs' indices
-/// in the report's hits (`query_anchored::Hsp::query`, `ReportSequences::hsp_query`).
+/// in the report's hits (`query_anchored::Hsp::query`, `ReportSequences::hsp_query`). With the
+/// loads, the records that the report of the section's query reads (`FoundRecords::parsed_of`:
+/// a found query's, or the holder's whose record that query's batch writes, line DBID hlb) in
+/// their subjects' places in `parsed`.
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
@@ -3878,7 +3881,7 @@ fn section_hsps_of(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     (parsed, loads): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        Option<&crate::report::db_subject::HitLoads>,
+        Option<(&crate::report::db_subject::HitLoads, FoundRecords<'_>)>,
     ),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
@@ -3889,11 +3892,18 @@ fn section_hsps_of(
 ) -> super::query_anchored::Hsps {
     let mut segments = super::serial::seqalign::Segments::default();
     let aligned = group.aligned(num_alignments);
-    // The loads of the section's query: those of its batch's scope (line DBID hlb).
-    let loads = loads.map(|loads| (loads, group_query(group)));
+    // The loads of the section's query, those of its batch's scope, and the records that its
+    // report writes, a holder's where that scope's loads give one (line DBID hlb).
+    let (loads, parsed) = match loads {
+        Some((loads, found)) => {
+            let query = group_query(group);
+            (Some((loads, query)), found.parsed_of(parsed, query))
+        }
+        None => (None, std::borrow::Cow::Borrowed(parsed)),
+    };
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
-        if finds_no_bioseq(parsed, s_idx) {
+        if finds_no_bioseq(&parsed, s_idx) {
             continue;
         }
         if is_query(s_idx) {
@@ -3926,7 +3936,7 @@ fn section_hsps_of(
             // scope (`db_subject::joins_in_hit`): its own row.
             let own = hit.hit.s_idx;
             let row = if own != s_idx
-                && crate::report::db_subject::rank_is_record(parsed, own as usize)
+                && crate::report::db_subject::rank_is_record(&parsed, own as usize)
             {
                 own
             } else {
@@ -3993,7 +4003,7 @@ fn blastp_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        Option<&crate::report::db_subject::HitLoads>,
+        Option<(&crate::report::db_subject::HitLoads, FoundRecords<'_>)>,
     ),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
@@ -4038,11 +4048,12 @@ pub(crate) fn blastn_section_hsps(
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
 ) -> super::query_anchored::Hsps {
+    let (parsed, loads) = parsed;
     section_hsps_of(
         super::query_anchored::Hsps::default(),
         num_alignments,
         group,
-        parsed,
+        (parsed, loads.map(|loads| (loads, FoundRecords::default()))),
         is_query,
         query_of,
         blastn_row_segments,
@@ -4745,7 +4756,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, Some(self.loads)),
+                (self.parsed_subjects, Some((self.loads, self.found))),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
                 self.config.nucleotide_rows(),

@@ -8923,7 +8923,9 @@ fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
 // (f) O-6 (hlb step 2b-1): in a scope after the first, a load reads subject 0 as itself before
 // one gives it as sequence 1, and no load of the call gave it as another sequence before. The
 // scope does not write the holder, as a call of one scope does not (`note_shown`): its record
-// knows the scope's own load (`CallScopes::own`), not only those of subjects with a holder.
+// knows the scope's own load (`CallScopes::own`), not only those of subjects with a holder. The
+// call's first walk records no own load and tells the subject unsure (`CallScopes::unsure`); the
+// second (`HitLoads::walk_call`) records the own loads of that subject (`CallScopes::watched`).
 #[test]
 fn an_own_load_before_the_first_holder_in_a_later_scope_keeps_that_scopes_holder_unwritten() {
     let holder = holder_load(1, 1);
@@ -8935,18 +8937,81 @@ fn an_own_load_before_the_first_holder_in_a_later_scope_keeps_that_scopes_holder
     one.note_shown(0, holder, &loaded);
     assert!(!one.scoped.split);
     assert_eq!(one.written_holder(0), None);
-    let mut loads = writing_loads();
-    let mut loaded = rustc_hash::FxHashSet::default();
-    loads.next_scope(1);
-    loads.note_own(0);
-    loaded.insert(0);
-    loads.show(0, holder);
-    loads.note_shown(0, holder, &loaded);
-    loads.scoped.end = 2;
+    let walk = |watched: &[usize]| {
+        let mut loads = writing_loads();
+        loads.scoped.watched = watched.iter().copied().collect();
+        let mut loaded = rustc_hash::FxHashSet::default();
+        loads.next_scope(1);
+        loads.note_own(0);
+        loaded.insert(0);
+        loads.show(0, holder);
+        loads.note_shown(0, holder, &loaded);
+        loads.scoped.end = 2;
+        loads
+    };
+    let first = walk(&[]);
+    assert!(first.scoped.own.is_empty());
+    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+    let loads = walk(&[0]);
+    assert!(loads.scoped.unsure.is_empty());
     assert_eq!(loads.scope_of(1), 1);
     assert_eq!(loads.written_holder(0), None);
     assert_eq!(loads.written_holder_in(1, 0), None);
     assert!(!loads.writes_shown_records_in(1, 0));
+}
+
+// (f2) The other order of (f)'s loads, as (e): a scope before read subject 0 as itself, and the
+// later scope's first load of it gives sequence 1. The first walk cannot tell this from (f)
+// (`CallScopes::unsure`); the second, which records the later scope's own loads of the subject
+// and finds none, writes the holder there.
+#[test]
+fn an_own_load_of_a_scope_before_does_not_keep_the_watched_scopes_holder_unwritten() {
+    let holder = holder_load(1, 1);
+    let walk = |watched: &[usize]| {
+        let mut loads = writing_loads();
+        loads.scoped.watched = watched.iter().copied().collect();
+        let mut loaded = rustc_hash::FxHashSet::default();
+        loads.next_scope(1);
+        loads.note_own(0);
+        loaded.insert(0);
+        loads.next_scope(2);
+        loads.show(0, holder);
+        loads.note_shown(0, holder, &loaded);
+        loads.scoped.end = 3;
+        loads
+    };
+    assert_eq!(walk(&[]).scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+    let loads = walk(&[0]);
+    assert!(loads.scoped.unsure.is_empty());
+    let h = DbSequence::of_unrestricted(1);
+    assert_eq!(loads.written_holder_in(2, 0), Some((h, 1)));
+    assert_eq!(loads.written_holder_in(1, 0), None);
+    assert_eq!(loads.written_holder(0), None);
+}
+
+// (f3) Review rv1 S1 (line DBID hlb fix 1): a call of several scopes whose loads give no other
+// sequence records none of its own loads (no `CallScopes::own` set, no heap) and keeps no entry;
+// a subject's record is the call's after one lookup (`CallScopes::keyed`).
+#[test]
+fn a_split_walk_without_holders_records_no_own_load() {
+    let mut loads = writing_loads();
+    let mut loaded = rustc_hash::FxHashSet::default();
+    for (report, keys) in [(0, [0, 1]), (1, [0, 2]), (2, [1, 2])] {
+        if report > 0 {
+            loads.next_scope(report);
+        }
+        for key in keys {
+            loads.note_own(key);
+            loaded.insert(key);
+        }
+    }
+    loads.scoped.end = 3;
+    assert!(loads.scoped.split);
+    assert_eq!(loads.scoped.own.capacity(), 0);
+    assert_eq!(loads.scoped.keyed.capacity(), 0);
+    assert!(loads.scoped.entries.is_empty() && loads.scoped.unsure.is_empty());
+    let scopes: Vec<_> = loads.record_scopes(1, 0..3).map(|scope| scope.scope()).collect();
+    assert_eq!(scopes, [None]);
 }
 
 /// The scopes and holders that `HitLoads::record_scopes` gives for subject `key` of the reports

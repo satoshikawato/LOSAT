@@ -2230,6 +2230,81 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     assert!(!frees(0, &joined[..]));
 }
 
+// Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
+// records that the query's report writes in its subjects' places (`FoundRecords`, as the
+// section's writer): a subject whose own record NCBI's scope finds no Bioseq for, but whose
+// Bioseq the query's scope finds as a query (case (b), the found query's record in its place),
+// is in the query-anchored section, so its ungapped HSP of length 0 frees the merge's segment
+// (`blastp_section_frees`); with the subject's own record (no found records, as the models read
+// before the fix) the section skips it (showalign.cpp's `catch`) and nothing frees.
+#[test]
+fn the_crash_models_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let genbank = |accession: &str| {
+        record(ParsedSeqId::Genbank(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        }))
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = genbank("AB000002");
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(genbank("AB000001")), Some(unserved)];
+    // Subject 0's HSP over query 1-30, subject 1's of length 0 at query 7.
+    let hit = |s_idx: u32, (q_start, q_end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start,
+            q_end,
+            s_start: q_start,
+            s_end: q_end,
+            length: q_end + 1 - q_start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0, (1, 30), 300), hit(1, (7, 6), 200)];
+    let titles: Vec<Arc<[u8]>> = (0..2).map(|_| Arc::from(&b"t"[..])).collect();
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    let frees = |found: FoundRecords<'_>| {
+        blastp_section_frees(view, sort, 2, 0, &rows, &titles, (&parsed, found)).expect("a merge")
+    };
+    let found = [((0, 1), query)];
+    assert!(frees(FoundRecords::new(&found)));
+    assert!(!frees(FoundRecords::default()));
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 1), Arc::clone(&found[0].1))];
+    assert!(!frees(FoundRecords::new(&other)));
+}
+
 #[test]
 fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
     let mut hit = PairwiseHit::from(Hit {

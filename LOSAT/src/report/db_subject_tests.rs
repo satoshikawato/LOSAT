@@ -9133,10 +9133,10 @@ fn the_calls_second_walk_keeps_a_later_scopes_holder_unwritten_after_its_own_loa
         Some(b)
     );
     let loads = walk_rows_of_a_and_b(&reports, None);
+    assert_eq!(loads.written_holder_in(2, 0), None);
     assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
     assert_eq!(loads.scope_of(2), 1);
     assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
-    assert_eq!(loads.written_holder_in(2, 0), None);
     assert!(!loads.writes_shown_records_in(2, 0));
     // The same loads in a call of one scope: no holder (the walk's `loaded`).
     let one = walk_rows_of_a_and_b(&[(1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])], None);

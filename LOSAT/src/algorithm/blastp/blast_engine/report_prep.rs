@@ -239,11 +239,15 @@ impl<'a> BatchScopes<'a> {
         span: &Range<usize>,
         to_end: bool,
     ) -> crate::seqid::relation::QueryIndex {
+        self.records_scope(self.scope_records(span, to_end))
+    }
+
+    /// NCBI's scope of queries that holds the query records `records` (`batch_scope`): the
+    /// PSSM's query of `-in_pssm` (`PsiSearch::query_scope`), else the ids of `records`.
+    fn records_scope(self, records: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
         match self.in_pssm() {
             Some(psi) => psi.query_scope(),
-            None => crate::blastinput::query_batch::index_of_shown_records(
-                self.scope_records(span, to_end),
-            ),
+            None => crate::blastinput::query_batch::index_of_shown_records(records),
         }
     }
 
@@ -264,46 +268,34 @@ impl<'a> BatchScopes<'a> {
         subject: &crate::report::db_subject::ParsedSubject,
     ) -> Option<Option<crate::report::query_bioseq::QueryRecordRef<'a>>> {
         use crate::seqid::relation::Found;
-        let keys = subject.reported_keys();
         let batch = self
             .query_batches
             .iter()
             .find(|batch| batch.searched.contains(&at));
-        let numbered = match (self.reports.query_scopes, batch) {
-            (Some(scopes), batch) => {
-                scopes.of_query(at).found(keys)?;
-                batch.and_then(|batch| self.batch_scope(&batch.searched, true).found(keys))
-            }
-            (None, Some(batch)) => {
-                let scope = || self.batch_scope(&batch.searched, true);
-                Some(
-                    crate::blastinput::query_batch::GeneratedQueries::new(
-                        &scope,
-                        None,
-                        self.prefetch_end(&batch.searched),
-                    )
-                    .found(subject)?,
-                )
-            }
-            (None, None) => return None,
-        };
-        Some(match (numbered, batch) {
+        let index = batch.map(|batch| move || self.batch_scope(&batch.searched, true));
+        let numbered = batch.zip(index.as_ref()).map(|(batch, index)| {
+            let index: &dyn Fn() -> crate::seqid::relation::QueryIndex = index;
+            (index, self.prefetch_end(&batch.searched))
+        });
+        let query = self
+            .reports
+            .query_scopes
+            .map_or(at, |scopes| scopes.first() + at);
+        Some(match (self.scope_found(query, numbered, subject)?, batch) {
             (Some(Found::Query { item, .. }), Some(batch)) => {
                 self.found_record(&batch.searched, item)
             }
             _ => None,
         })
     }
-}
 
-impl BatchScopes<'_> {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
     /// Whether the scope of the run's next batch (`ScopeRecords::next`), whose first result makes
     /// the report that a round's call hands on after NCBI's loop drops its batch, finds a query
-    /// for the Seq-align id of `subject`: the one lookup of `arrival_found` (by the
-    /// `-parse_deflines` ids, else by a generated id), asked of that batch's scope. False where
-    /// the call does not know that batch (no rounds, or the run's last batch).
+    /// for the Seq-align id of `subject`: the one lookup of `arrival_found` (`scope_found`), asked
+    /// of that batch's scope. False where the call does not know that batch (no rounds, or the
+    /// run's last batch).
     pub(super) fn later_found(self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
         let Some((scope, next)) = self
             .reports
@@ -312,21 +304,41 @@ impl BatchScopes<'_> {
         else {
             return false;
         };
-        if let Some(scopes) = self.reports.query_scopes {
-            return scopes
-                .run()
-                .of_query(next.query)
-                .found(subject.reported_keys())
-                .is_some();
-        }
         let records = match self.xml {
             true => scope.records,
             false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
         };
-        let index = || crate::blastinput::query_batch::index_of_shown_records(records);
-        crate::blastinput::query_batch::GeneratedQueries::new(&index, None, next.end)
-            .found(subject)
+        let index = || self.records_scope(records);
+        self.scope_found(next.query, Some((&index, next.end)), subject)
             .is_some()
+    }
+
+    /// The scope's one lookup of the Seq-align id of `subject`, as the check of line RG item X7
+    /// asks it for the call's own subjects (`query_bioseq::check`): with `-parse_deflines`, by
+    /// the ids of the scope of the run's searched query `query` (`QueryFinds::found`, own and weak
+    /// keys), the query that the batch's numbered scope (`numbered`: its index) finds; else by a
+    /// generated id of `numbered`'s index up to `Query_<end>` (`GeneratedQueries::found`).
+    /// `None`: no query is found (nor any without `numbered` and `-parse_deflines`);
+    /// `Some(None)`: several queries, or none that the numbered scope names.
+    fn scope_found(
+        self,
+        query: usize,
+        numbered: Option<(&dyn Fn() -> crate::seqid::relation::QueryIndex, usize)>,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<Option<crate::seqid::relation::Found>> {
+        match self.reports.query_scopes {
+            Some(scopes) => {
+                let keys = subject.reported_keys();
+                scopes.run().of_query(query).found(keys)?;
+                Some(numbered.and_then(|(index, _)| index().found(keys)))
+            }
+            None => {
+                let (index, end) = numbered?;
+                crate::blastinput::query_batch::GeneratedQueries::new(index, None, end)
+                    .found(subject)
+                    .map(Some)
+            }
+        }
     }
 }
 
@@ -1823,9 +1835,9 @@ fn call_after_throw(
 /// The `Hit`s of the held reports that the call makes at an arrival whose Seq-align id the scope
 /// of the call's query whose report arrives there finds as a query (`BatchScopes::arrival_found`,
 /// the one lookup): those that the calls before handed on (`CallReads::held_in`), at the first
-/// arrival that makes a held report (`CallReads::held_report_arrival`), and those of the call's
-/// own reports (`titles`' subjects of `hit_lists`), each at the first later arrival that makes
-/// its report (`CallReads::arrival_makes_held`). The walk leaves them out of its loads
+/// arrival that makes a held report (`CallReads::held_arrivals`), and those of the call's own
+/// reports (`titles`' subjects of `hit_lists`), each at the first later arrival that makes a
+/// held report. The walk leaves them out of its loads
 /// (`CallReads::held_found`), and the report writes that query's record for them
 /// (`database::HeldMaking::arrival`). None where the call has no database.
 fn arrival_finds<'p>(
@@ -1843,7 +1855,8 @@ fn arrival_finds<'p>(
     let reports = hit_lists.len();
     let scopes = prep.batch_scopes();
     let mut finds = Vec::new();
-    if let Some(at) = call_reads.held_report_arrival(reports) {
+    let arrivals: Vec<usize> = call_reads.held_arrivals(reports).collect();
+    if let Some(&at) = arrivals.first() {
         for (place, hit) in call_reads.held_in.iter().enumerate() {
             let Some(subject) = hit.subject.as_ref() else {
                 continue;
@@ -1863,7 +1876,7 @@ fn arrival_finds<'p>(
         return finds;
     };
     for (report, rank) in database::ListedTitles::walked_subjects(hit_lists, &[]) {
-        let Some(at) = (report + 1..reports).find(|&at| call_reads.arrival_makes_held(at)) else {
+        let Some(&at) = arrivals.iter().find(|&&at| at > report) else {
             continue;
         };
         let hit = HeldKey::Key(rank);

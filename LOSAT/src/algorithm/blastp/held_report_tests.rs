@@ -616,6 +616,30 @@ fn a_kept_hit_writes_the_record_that_the_walk_made_where_the_report_is_made() {
     }
 }
 
+// Line PS, PS15b-7 (one found-query rule): a kept `Hit` whose own names were not read
+// (`HitNames::Unread`: the scope where the report is made finds its Seq-align id as a query, so
+// nothing of its database sequence is loaded) writes the record that the walk made there without
+// reading them, with the bytes of a `Hit` that read its names and wrote that record; without that
+// record the writer's guard of a `Hit` that no report loads stands. XML2 and JSON alike.
+#[test]
+fn a_hit_that_writes_a_made_record_reads_none_of_its_own_names() {
+    let records = Records::new();
+    let mut unread = dropped_search();
+    unread.hits[1].names = HitNames::Unread;
+    let answers = || vec![HitLoad::Loaded, HitLoad::Unread];
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let made = [holder_made(1)];
+        let written = held_bytes_of(kind, &KeptRecords(&made), &unread, answers()).unwrap();
+        let read = held_bytes_of(kind, &KeptRecords(&made), &dropped_search(), answers());
+        assert_eq!(written, read.unwrap());
+        let own = (Records::own_hit(), &records.own[..]);
+        let held = (Records::holder_hit(), &records.own[..]);
+        assert_eq!(written, round_bytes(kind, [own, held]));
+        let guard = held_bytes_of(kind, &KeptRecords(&[]), &unread, answers()).unwrap_err();
+        assert!(format!("{guard:#}").contains("do not load"));
+    }
+}
+
 // Line PS, PS15b-7 S3b3b (U7): kept records (`KeptRecords`) give a `Hit` that the calls before
 // handed on the names and length of the record that the call's walk gave it where the report is
 // made (`MadeRecord`, by place), where the report's query is dropped (NCBI's `catch` writes the

@@ -9156,12 +9156,12 @@ impl CallReads {
         !self.found.is_empty() && self.found.contains(&(report, key))
     }
 
-    /// The report of the `reports` given whose arrival makes the held report of the `Hit`s that
-    /// the calls before handed on (`held_in`): the first whose arrival makes a held report
-    /// ([`CallReads::arrival_makes_held`]); `None` where none does (its epilog or a later call
-    /// makes it).
-    pub fn held_report_arrival(&self, reports: usize) -> Option<usize> {
-        (0..reports).find(|&report| self.arrival_makes_held(report))
+    /// The reports of the `reports` given whose arrival makes a held report
+    /// ([`CallReads::arrival_makes_held`]), in order: the first makes the held report of the
+    /// `Hit`s that the calls before handed on (`held_in`; none: its epilog or a later call makes
+    /// it), and each the report of the call's own reports before it that no earlier one made.
+    pub fn held_arrivals(&self, reports: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..reports).filter(|&report| self.arrival_makes_held(report))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

@@ -559,7 +559,8 @@ pub(crate) trait HeldRecords {
         Ok(None)
     }
 
-    /// The `Hit` that `hit` writes with the record `record`.
+    /// The `Hit` that `hit` writes with the record `record` where it writes no made form
+    /// ([`HeldRecords::form`]).
     fn hit<'s>(&'s self, hit: &'s Self::Hit, record: HeldRecord) -> Result<XmlHit<'s>>;
 
     /// Writes the HSPs of `hit` with the record `record` through `sink`, in the order of the
@@ -664,10 +665,13 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
                 };
                 let record = records.record(hit, answer, key)?;
                 let form = records.form(search, hit, record, key)?;
-                let kept = records.hit(hit, record)?;
-                let written = form
-                    .as_ref()
-                    .map_or(kept, |form| XmlHit::of(&form.names, form.len));
+                // A `Hit` that writes a made record writes that record's names and length alone:
+                // its own are not read (one whose Seq-align id the scope there finds as a query
+                // loads nothing, `HitNames::Unread`).
+                let written = match form.as_ref() {
+                    Some(form) => XmlHit::of(&form.names, form.len),
+                    None => records.hit(hit, record)?,
+                };
                 made_hit(hit, &written, form.as_ref().map(|form| &form.names))?;
                 sink.hit(&written, |hsps| {
                     records.write_hsps(hit, record, hsps, flags)

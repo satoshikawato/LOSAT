@@ -466,13 +466,15 @@ struct SourceShown {
 /// The values of each source as the writers show them, checked as the search programs check the
 /// subjects that their reports show, and the refusals of the subjects' description lines and of
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
-/// the taxonomy database was found, and `-show_gis`.
+/// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
+/// TBLASTX and `-num_descriptions` (`described_sources`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
     sources: &mut [SubjectSource],
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
+    table: (ReportSort, bool, usize),
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
@@ -497,7 +499,8 @@ fn shown_sources(
         )?);
     }
     // Every subject of a query may print a description line: checked once per subject source.
-    refuse_description_lines(planned, &shown, db, protein_subjects)?;
+    refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
+    refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
     Ok(shown)
 }
@@ -1226,6 +1229,11 @@ pub(super) fn print_object(
                 &scope,
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
+                (
+                    sort,
+                    translated == Some(Translated::Tblastx),
+                    num_descriptions,
+                ),
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
@@ -1750,15 +1758,24 @@ fn identify_row_sequences(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
 /// Every subject of a query may print a description line (a superset of those that the counts
-/// show: the refusal is the same); checked once per unique subject source (`shown`).
+/// show: the refusal is the same); checked once per unique subject source (`shown`). A subject
+/// that no Bioseq holds (`sources`: `SubjectSource::NoBioseq`), which has no OID or record to
+/// name, is `refuse_no_bioseq_lines`'.
 fn refuse_description_lines(
     planned: &[PlannedQuery<'_>],
+    sources: &[SubjectSource],
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
     protein_subjects: bool,
 ) -> Result<()> {
-    let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
-        shown.iter().map(|source| source.parsed.clone()).collect();
+    let source_parsed: Vec<Option<Arc<ParsedSubject>>> = shown
+        .iter()
+        .zip(sources)
+        .map(|(shown, source)| match source {
+            SubjectSource::NoBioseq(_) => None,
+            _ => shown.parsed.clone(),
+        })
+        .collect();
     let reported = |q: usize| -> Vec<u32> {
         let mut found = planned[q].runs[..planned[q].hits].to_vec();
         found.dedup();
@@ -1785,6 +1802,112 @@ fn refuse_description_lines(
         )?,
     }
     Ok(())
+}
+
+/// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) in the description line of
+/// a subject that no Bioseq holds under `-show_gis` (`refuse_no_bioseq_lines`).
+pub(super) const UNSET_GI: &str = "the -show_gis GI of the outfmt 0 to 4 description line of a \
+     local or SRA subject Seq-id that neither the request nor the database holds, where NCBI \
+     BLAST+ reads memory the archive does not decide";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1585
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:392-402
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1352-1357
+/// The refusals of the outfmt 0 to 4 description lines of the subjects that no Bioseq holds
+/// (`SubjectSource::NoBioseq`) where a description table prints them (`described_sources`; NCBI
+/// makes the description info of those lines alone): under `-show_gis` NCBI writes the GI that
+/// the info was allocated with, which an empty Bioseq handle never sets
+/// (`ParsedSubject::description_gi_unset`; any number, a different one in each run:
+/// `Refusal::Undecided`), and a description id longer than 65 bytes it pads without end
+/// (`description_line_refusal`). Without such a subject, one pass over the sources.
+fn refuse_no_bioseq_lines(
+    planned: &[PlannedQuery<'_>],
+    sources: &[SubjectSource],
+    table: (ReportSort, bool, usize),
+    protein_subjects: bool,
+) -> Result<()> {
+    // The NoBioseq sources whose line is refused: `None` for the unset GI, else the reason.
+    let refused_sources: HashMap<u32, Option<String>> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(at, source)| {
+            let SubjectSource::NoBioseq(subject) = source else {
+                return None;
+            };
+            let at = u32::try_from(at).ok()?;
+            if subject.description_gi_unset() {
+                return Some((at, None));
+            }
+            crate::algorithm::common::database::description_line_refusal(
+                subject,
+                HitLoad::Loaded,
+                protein_subjects,
+            )
+            .map(|reason| (at, Some(reason)))
+        })
+        .collect();
+    if refused_sources.is_empty() {
+        return Ok(());
+    }
+    for pq in planned {
+        if !pq.runs[..pq.hits]
+            .iter()
+            .any(|at| refused_sources.contains_key(at))
+        {
+            continue;
+        }
+        let described = described_sources(pq, table);
+        match described.iter().find_map(|at| refused_sources.get(at)) {
+            Some(None) => return Err(Refusal::Undecided(UNSET_GI).into()),
+            Some(Some(reason)) => {
+                return Err(refused(&format!(
+                    "a local or SRA subject Seq-id that neither the request nor the database \
+                     holds and that {reason}"
+                )))
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:685-690
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1081-1086
+/// The sources (`Subjects::sources`) of the hits of `pq` whose outfmt 0 to 4 description lines
+/// the description table prints (`table`: the sort, whether the program is TBLASTX,
+/// `-num_descriptions`): its first `-num_descriptions` hits where it runs (`table_rows`), under
+/// `-sorthits` or `-sorthsps` those after the sort (`sorted_table`; the order of
+/// `sorted_unread_refusal`, or every hit where it does not reach its end here).
+fn described_sources(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
+) -> Vec<u32> {
+    let hits = &pq.runs[..pq.hits];
+    if !pq.sorted_table {
+        return hits[..hits.len().min(pq.table_rows)].to_vec();
+    }
+    if hits.len() <= num_descriptions {
+        return hits.to_vec();
+    }
+    let sorted = sorted_table_scores(pq, tblastx).ok().and_then(|scores| {
+        crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+            &pq.align_s_idx,
+            &scores,
+            |_, _| false,
+            sort,
+            tblastx,
+        )
+    });
+    match sorted {
+        Some((groups, None)) => groups
+            .iter()
+            .take(num_descriptions)
+            .filter_map(|group| group.first())
+            .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
+            .collect(),
+        _ => hits.to_vec(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
@@ -3133,20 +3256,7 @@ fn sorted_unread_refusal(
     tblastx: bool,
     num_descriptions: usize,
 ) -> Result<()> {
-    let no_failures = SortFailures {
-        failures: Vec::new(),
-        range_failures: Vec::new(),
-        unsupported: Vec::new(),
-    };
-    let failed = pq.sort_failures.as_deref().unwrap_or(&no_failures);
-    let values = sort_values(
-        &pq.aligns,
-        (&failed.failures, &failed.range_failures),
-        &failed.unsupported,
-        tblastx,
-    )
-    .map_err(|_| sorted_table_scores_refusal())?;
-    let mut scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    let mut scores = sorted_table_scores(pq, tblastx).map_err(|_| sorted_table_scores_refusal())?;
     for &i in unread {
         scores[i as usize].unread_table = true;
     }
@@ -3168,6 +3278,27 @@ fn sorted_unread_refusal(
         return Err(sorted_table_scores_refusal());
     }
     Ok(())
+}
+
+/// The values that the sort of `pq` reads of each of its Seq-aligns (`sort_values`, with the
+/// Seq-aligns that do not convert or read, `PlannedQuery::sort_failures`).
+fn sorted_table_scores(
+    pq: &PlannedQuery<'_>,
+    tblastx: bool,
+) -> Result<Vec<crate::report::hit_sort::HspScores>> {
+    let no_failures = SortFailures {
+        failures: Vec::new(),
+        range_failures: Vec::new(),
+        unsupported: Vec::new(),
+    };
+    let failed = pq.sort_failures.as_deref().unwrap_or(&no_failures);
+    let values = sort_values(
+        &pq.aligns,
+        (&failed.failures, &failed.range_failures),
+        &failed.unsupported,
+        tblastx,
+    )?;
+    Ok(values.iter().map(SortValues::scores).collect())
 }
 
 /// Replays `table_end` on any earlier planned queries whose description-table check was deferred.
@@ -4025,14 +4156,18 @@ fn source_shown(
             }
         }
         // No Bioseq: the writers write what they write of an empty Bioseq handle
-        // (`ParsedSubject::scope_finds_none`), of the Seq-align id alone.
-        SubjectSource::NoBioseq(subject) => Ok(SourceShown {
-            title: Arc::from(&b""[..]),
-            parsed: Some(Arc::clone(subject)),
-            source: SourceTaxname::default(),
-            length: 0,
-            oid: None,
-        }),
+        // (`ParsedSubject::scope_finds_none`), of the Seq-align id alone; its description line
+        // under `-show_gis` is refused (`refuse_no_bioseq_lines`).
+        SubjectSource::NoBioseq(subject) => {
+            set_shown_gis(subject);
+            Ok(SourceShown {
+                title: Arc::from(&b""[..]),
+                parsed: Some(Arc::clone(subject)),
+                source: SourceTaxname::default(),
+                length: 0,
+                oid: None,
+            })
+        }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905

@@ -116,7 +116,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	1	1
 batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: write_phi_tax_report walks PhiTaxBatches to build and emit one PrintPhiResult organism report per occurrence with QueryWarnings::phi_batch, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	

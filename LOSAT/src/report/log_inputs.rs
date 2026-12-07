@@ -69,6 +69,9 @@ pub(crate) struct RunInputs {
     pub(crate) dbtype: Option<SeqType>,
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
+    /// The file of `blastdbcmd -entry_batch`, which the check reads only where `-logfile` names a
+    /// file that its ids decide (`seqdb::PendingRead::EntryBatch`).
+    entry_batch: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
     /// Output database paths (`(db_base, seqtype, opens_after_build)`) whose existing alias files
@@ -138,6 +141,7 @@ impl RunInputs {
             mb_index: None,
             dbtype: None,
             db_use,
+            entry_batch: None,
             new_alias: None,
             output_dbs: Vec::new(),
             walk: None,
@@ -335,6 +339,9 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         }
         if program == "blastdb_aliastool" {
             inputs.new_alias = NewAlias::of(words, inputs.dbtype);
+        }
+        if program == "blastdbcmd" {
+            inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
         }
     }
     inputs.reading = Some(reading);
@@ -656,6 +663,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
+    let log = crate::blastinput::ncbi_environment::log_file(words).map(OsStr::as_encoded_bytes);
     databases
         .iter()
         .flat_map(|(name, seqtype)| {
@@ -664,6 +672,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
                 *seqtype,
                 blastdb.as_deref(),
                 use_of_run,
+                log,
             )
         })
         .filter(|path| !path.is_empty())
@@ -959,11 +968,8 @@ impl DirWalk {
         opens
             && walk.dbs.iter().any(|db| {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
-                let (files, _) =
-                    database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
-                files
-                    .iter()
-                    .any(|file| matches_bytes_path(candidates, file))
+                let seqtypes = seqtype_slice(db.seqtype);
+                database_reads_named(&name, seqtypes, search_path, db_use, candidates, None).0
             })
     }
 }
@@ -1384,12 +1390,11 @@ fn matches_any_input(
                 .map(|db| (db.name.as_os_str(), db.seqtypes, db.db_use)),
         );
     let mut volumes_of: Vec<(&OsStr, Vec<Vec<u8>>)> = Vec::new();
+    let entry_batch = inputs.entry_batch.as_deref();
     for (db, seqtypes, db_use) in databases {
-        let (files, volumes) = database_read_paths(db, seqtypes, &search_path, db_use);
-        if files
-            .iter()
-            .any(|file| matches_bytes_path(candidates, file))
-        {
+        let (named, volumes) =
+            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry_batch);
+        if named {
             return true;
         }
         volumes_of.push((db, volumes));
@@ -1432,34 +1437,56 @@ fn db_seqtypes(program: &str, dbtype: Option<SeqType>) -> &'static [SeqType] {
     }
 }
 
-/// The files that reading BLAST database `db_name` checks or opens (`SeqDb::read_paths`) for each
-/// of `seqtypes` that the run tries, in the order and with the rule of `SeqDb::open_guessing`,
-/// and the volumes of the type that opens: `(files, volumes)`. A database that does not resolve
-/// gives the files that its resolution checked, which `-logfile` would create and the run then
-/// read.
-fn database_read_paths(
+/// Whether one of `candidates` (the files of `-logfile`) names a file that reading BLAST database
+/// `db_name` checks or opens (`SeqDb::read_paths`) for each of `seqtypes` that the run tries, in
+/// the order and with the rule of `SeqDb::open_guessing`, and the volumes of the type that opens:
+/// `(named, volumes)`. A database that does not resolve gives the files that its resolution
+/// checked, which `-logfile` would create and the run then read. A file that the run reads only
+/// if its volume's headers or its `-entry_batch` (`entry_batch`) say so (`seqdb::PendingRead`,
+/// line WQA D41) is decided, and those read, only where a candidate names it.
+fn database_reads_named(
     db_name: &OsStr,
     seqtypes: &[SeqType],
     search_path: &SearchPath,
     db_use: DbUse,
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    candidates: &[PathBuf],
+    entry_batch: Option<&OsStr>,
+) -> (bool, Vec<Vec<u8>>) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
     let mut files = Vec::new();
+    let mut pending = Vec::new();
     let volumes = SeqDb::open_guessing(seqtypes, |seqtype| {
         let read = SeqDb::read_paths(db_bytes.as_ref(), seqtype, search_path, db_use);
         files.extend(read.files);
+        pending.extend(read.pending);
         match read.error {
             None => Ok(read.volumes),
             Some(error) => Err(error),
         }
     })
     .unwrap_or_default();
-    (files, volumes)
+    let named = files
+        .iter()
+        .any(|file| matches_bytes_path(candidates, file))
+        || pending
+            .iter()
+            .filter(|read| matches_bytes_path(candidates, read.file()))
+            .any(|read| {
+                read.read(|| {
+                    let kinds = entry_batch.map_or(
+                        crate::blastdbcmd::EntryKinds::ALL,
+                        crate::blastdbcmd::entry_batch_kinds,
+                    );
+                    let exact = db_use.with_entry_batch(kinds);
+                    database_reads_named(db_name, seqtypes, search_path, exact, candidates, None).0
+                })
+            });
+    (named, volumes)
 }
 
 /// Whether any candidate `-logfile` path matches a file of the MegaBLAST index that the loader
 /// looks for (`index`): the old-style index volumes of each name, or the new-style index of the
-/// volumes of each `-db` value (`volumes_of`, from `database_read_paths`) and then its
+/// volumes of each `-db` value (`volumes_of`, from `database_reads_named`) and then its
 /// old-style index volumes.
 fn matches_mb_index(
     candidates: &[PathBuf],

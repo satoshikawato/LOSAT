@@ -348,11 +348,23 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
     use super::database_lookup_files;
     // Plain nucleotide and protein names yield group alias + alias + index in lookup order.
     assert_eq!(
-        database_lookup_files(b"x", SeqType::Nucleotide, None, DbUse::of_program("blastn")),
+        database_lookup_files(
+            b"x",
+            SeqType::Nucleotide,
+            None,
+            DbUse::of_program("blastn"),
+            None
+        ),
         vec![b"index.alx".to_vec(), b"x.nal".to_vec(), b"x.nin".to_vec()]
     );
     assert_eq!(
-        database_lookup_files(b"p5", SeqType::Protein, None, DbUse::of_program("blastn")),
+        database_lookup_files(
+            b"p5",
+            SeqType::Protein,
+            None,
+            DbUse::of_program("blastn"),
+            None
+        ),
         vec![
             b"index.alx".to_vec(),
             b"p5.pal".to_vec(),
@@ -366,7 +378,8 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             b"\"sub dir/x1\" x2",
             SeqType::Nucleotide,
             None,
-            DbUse::of_program("blastn")
+            DbUse::of_program("blastn"),
+            None
         ),
         vec![
             b"sub dir/index.alx".to_vec(),
@@ -384,6 +397,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         SeqType::Nucleotide,
         None,
         DbUse::of_program("blastn"),
+        None,
     );
     assert!(quoted_got.iter().any(|p| p == b"x2.nal"), "{quoted_got:?}");
     assert!(quoted_got.iter().any(|p| p == b"x2.nin"), "{quoted_got:?}");
@@ -403,6 +417,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         SeqType::Nucleotide,
         None,
         DbUse::of_program("blastn"),
+        None,
     );
     let has = |list: &[Vec<u8>], path: &std::path::Path| {
         let want = path.as_os_str().as_encoded_bytes();
@@ -433,6 +448,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             SeqType::Nucleotide,
             Some(vol_dir.as_os_str().as_encoded_bytes()),
             DbUse::of_program("blastn"),
+            None,
         )
     };
     let got_m = lookup_mask("m");
@@ -474,6 +490,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         SeqType::Protein,
         Some(b_dbs.as_os_str().as_encoded_bytes()),
         DbUse::of_program("blastn"),
+        None,
     );
     assert!(
         got_b.iter().any(|p| p == b"v1.pin"),
@@ -493,6 +510,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         SeqType::Protein,
         Some(c_dbs.as_os_str().as_encoded_bytes()),
         DbUse::of_program("blastn"),
+        None,
     );
     assert!(has(&got_c, &c_dbs.join("sub.pal")), "{got_c:?}");
     assert!(has(&got_c, &c_dbs.join("v1.pal")), "{got_c:?}");
@@ -524,7 +542,13 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     let m_path = dir.join("m");
     let m_bytes = m_path.as_os_str().as_encoded_bytes();
     let vols_bytes = vols.as_os_str().as_encoded_bytes();
-    let got = database_lookup_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
+    let got = database_lookup_files(
+        m_bytes,
+        SeqType::Nucleotide,
+        Some(vols_bytes),
+        DbUse::TOOL,
+        None,
+    );
     let has = |path: &std::path::Path| {
         let want = path.as_os_str().as_encoded_bytes();
         got.iter().any(|p| p.as_slice() == want)
@@ -570,8 +594,8 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
-// files, the LMDB file and the id indexes that the volume has (string, GI and trace ids: which of
-// them it opens depends on the ids of its hits, part 2, R4); the LMDB lookup files of an id list or
+// files, the LMDB file and the id indexes whose two files the volume has (string, GI and trace ids;
+// line WQA D41); the LMDB lookup files of an id list or
 // a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
 // and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
 // none of these can open is not a file the run reads. The volumes here are no real volumes: their
@@ -594,7 +618,7 @@ fn database_files_follow_what_the_run_asks_for() {
     let files = |name: &[u8], seqtype: SeqType, db_use: DbUse| -> Vec<String> {
         let base = dir.as_os_str().as_encoded_bytes();
         let name = [base, b"/", name].concat();
-        database_lookup_files(&name, seqtype, Some(base), db_use)
+        database_lookup_files(&name, seqtype, Some(base), db_use, None)
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
@@ -844,7 +868,7 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
     let files = |db_use: DbUse| -> Vec<String> {
         let base = dir.as_os_str().as_encoded_bytes();
         let name = [base, b"/s3gb"].concat();
-        database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use)
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use, None)
             .iter()
             .map(|file| String::from_utf8_lossy(file).into_owned())
             .filter_map(|file| {
@@ -919,7 +943,7 @@ fn each_tool_reads_what_its_options_ask_for() {
     let files = |name: &[u8], seqtype: SeqType, db_use: DbUse| -> Vec<String> {
         let base = dir.as_os_str().as_encoded_bytes();
         let name = [base, b"/", name].concat();
-        database_lookup_files(&name, seqtype, Some(base), db_use)
+        database_lookup_files(&name, seqtype, Some(base), db_use, None)
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();

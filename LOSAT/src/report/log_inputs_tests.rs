@@ -1292,10 +1292,12 @@ fn idlist_fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist")
 }
 
-// Line WQA D26 review r2 (H1, M1), part 2 (R4): a search looks its hits up in the id indexes that
-// the volumes have (makeblastdb writes one for each kind of id that a volume holds), whatever its
-// options, so `-logfile` refuses those of a database that holds such ids; the id lists of an alias
-// file add the files that look their ids up, also for a tool that reads the sequences in order. A
+// Line WQA D26 review r2 (H1, M1), part 2, with line WQA D41's rule (an id index is opened only
+// where the other file of its pair is there): a search looks its hits up in the id indexes whose
+// two files the volumes have (makeblastdb writes both for each kind of id that a volume holds),
+// whatever its options, so `-logfile` refuses those of a database that holds such ids, and not a
+// trace-id index of a volume that has neither of its files (g4); the id lists of an alias file
+// add the files that look their ids up, also for a tool that reads the sequences in order. A
 // version 4 volume has no LMDB file.
 #[test]
 fn searches_and_alias_lists_refuse_the_id_indexes() {

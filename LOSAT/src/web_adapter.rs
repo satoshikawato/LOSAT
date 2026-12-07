@@ -175,6 +175,8 @@ pub fn search_database_read_files(
         db_use.note_option("import_search_strategy", None);
     }
     let mut out = Vec::new();
+    let log = crate::blastinput::ncbi_environment::log_file(arguments)
+        .map(std::ffi::OsStr::as_encoded_bytes);
     let push_db = |out: &mut Vec<Vec<u8>>,
                    db: &str,
                    db_type: crate::seqdb::SeqType,
@@ -185,6 +187,7 @@ pub fn search_database_read_files(
             db_type,
             blastdb.as_deref(),
             db_use,
+            log,
         ));
     };
     for db in dbs.iter().copied().chain(strategy_db) {

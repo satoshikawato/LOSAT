@@ -1205,6 +1205,9 @@ pub(crate) struct DatabaseFiles {
     /// The other files that reading the database opens: those of the alias files, the GI masks
     /// and the volumes found.
     pub(crate) found: Vec<Vec<u8>>,
+    /// The files that it opens only if what the check has not read says so
+    /// (`DbReadPaths::pending`, line WQA D41), with their paths as `found`'s.
+    pub(crate) pending: Vec<super::PendingRead>,
 }
 
 /// The files that reading `dbname` (`seqtype`) along the engine's own
@@ -1222,13 +1225,28 @@ pub(crate) fn database_files(
     let read = super::SeqDb::read_paths(dbname, seqtype, &search, db_use);
     let cwd = fix_delimiters(&search.cwd);
     let norm_cwd = normalize_path(&cwd);
+    let relative_of = |path: &[u8]| {
+        strip_dir_prefix(path, &norm_cwd)
+            .or_else(|| strip_dir_prefix(path, &cwd))
+            .unwrap_or(path)
+            .to_vec()
+    };
     let mut seen = std::collections::HashSet::with_capacity(read.files.len());
     let mut files = DatabaseFiles::default();
+    files.pending = read
+        .pending
+        .into_iter()
+        .map(|mut pending| {
+            let relative = relative_of(pending.file());
+            match &mut pending {
+                super::PendingRead::Headers { file, .. }
+                | super::PendingRead::EntryBatch { file } => *file = relative,
+            }
+            pending
+        })
+        .collect();
     for (index, path) in read.files.iter().enumerate() {
-        let relative = strip_dir_prefix(path, &norm_cwd)
-            .or_else(|| strip_dir_prefix(path, &cwd))
-            .unwrap_or(path.as_slice())
-            .to_vec();
+        let relative = relative_of(path);
         if !seen.insert(relative.clone()) {
             continue;
         }
@@ -1241,18 +1259,40 @@ pub(crate) fn database_files(
     files
 }
 
-/// Every file of [`database_files`] for `dbname`, the looked-up ones first.
+/// Every file of [`database_files`] for `dbname`, the looked-up ones first, then those of its
+/// `pending` files that the run's `-logfile` (`log`, its name as the argv gives it) may name (the
+/// same last path component, which the run's own check of the name then compares in full) and
+/// that the run reads ([`super::PendingRead::read`]; an `-entry_batch` that LOSAT Web does not
+/// read counts every kind): a run without such a `-logfile` reads no header for them (line WQA
+/// D41).
 pub(crate) fn database_lookup_files(
     dbname: &[u8],
     seqtype: SeqType,
     blastdb: Option<&[u8]>,
     db_use: super::DbUse,
+    log: Option<&[u8]>,
 ) -> Vec<Vec<u8>> {
     let DatabaseFiles {
         mut looked_up,
         found,
+        pending,
     } = database_files(dbname, seqtype, blastdb, db_use);
     looked_up.extend(found);
+    let last_component = |path: &[u8]| -> Vec<u8> {
+        let path = fix_delimiters(path);
+        match path.iter().rposition(|&byte| byte == SEPARATOR) {
+            Some(at) => path[at + 1..].to_vec(),
+            None => path,
+        }
+    };
+    if let Some(log) = log.map(last_component) {
+        looked_up.extend(
+            pending
+                .into_iter()
+                .filter(|read| last_component(read.file()) == log && read.read(|| true))
+                .map(|read| read.file().to_vec()),
+        );
+    }
     looked_up
 }
 

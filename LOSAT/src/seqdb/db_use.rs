@@ -5,12 +5,16 @@
 //! ([`SeqDb::read_paths`](super::SeqDb::read_paths)), and which of a database's files a run can
 //! open depends on what it is asked to do and on what the database holds. Every run that opens a
 //! database opens its alias files, the index file of each volume and the LMDB file of a version 5
-//! volume. A search also opens the sequence and header files, and the id indexes of each volume
-//! (the string index, the GI index and the trace-id index) where it looks its hits up: which of
-//! them depends on the ids that the database holds, which the check does not read, so each index
-//! that the volume has is counted ([`IdLookups::Held`]); an id list or an id that an option names
-//! opens its index whether the volume has it or not ([`IdLookups::Asked`]). A version 5 volume
-//! keeps its string ids in its LMDB file and opens no string index. The LMDB lookup files of a version 5 volume are
+//! volume. A search also opens the sequence and header files. An id index of a volume (the string
+//! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
+//! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
+//! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
+//! sequences hold ([`IdLookups::Held`]: a search's hits, `blastdbcheck`, blast_formatter). A pair
+//! that has both files is one that makeblastdb wrote for a kind that the volume holds; where only
+//! one file is there (the other is what `-logfile` would make), whether the sequences hold that
+//! kind is read from the volume's headers, and `blastdbcmd`'s kinds from its `-entry_batch`, only
+//! for a file that `-logfile` names ([`super::PendingRead`]). A version 5 volume keeps its string
+//! ids in its LMDB file and opens no string index. The LMDB lookup files of a version 5 volume are
 //! counted with an option or an alias file's list that asks for their kind, the masks with a mask
 //! option ([`MaskUse`]), the RPS files for the RPS searches (their frequency ratios only with
 //! composition-based statistics) and `blastdbcheck -cdd_delta`. A tool that reads the sequences
@@ -77,12 +81,14 @@ enum IdLookups {
     /// No lookup.
     None,
     /// The lookups of the ids that the database's own sequences hold (a search's hits,
-    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes an index for each kind of
-    /// id that a volume holds, so the run opens an index that the volume has, and no other. A
-    /// trace id that the string index holds is looked up in the trace-id index first.
+    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
+    /// for each kind of id that a volume holds, so the run opens an index whose two files are
+    /// there; where only one file is there, it opens the other (which `-logfile` would make) if
+    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A trace id that the string
+    /// index holds is looked up in the trace-id index first.
     Held,
     /// The lookups of an id list (an option's or an alias file's) or of an id that an option
-    /// names: the index whether the volume has it or not.
+    /// names: a file of the index whose other file is there, whether the file itself is or not.
     Asked,
 }
 
@@ -105,8 +111,9 @@ enum Reader {
     Tool,
 }
 
-/// The id kinds held by the sequences of a volume whose headers were inspected for a half-pair
-/// id-ISAM check (`SeqDb::volume_held_id_kinds`).
+/// The id kinds that the sequences of a volume hold, read from its headers
+/// (`SeqDb::volume_held_id_kinds`) for a file of a half id-index pair that `-logfile` names
+/// ([`IndexRead::IfHeld`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeldIdKinds {
     pub(super) string: bool,
@@ -120,6 +127,31 @@ impl HeldIdKinds {
         gi: true,
         ti: true,
     };
+
+    /// Whether a run that looks up the ids that the sequences hold opens the id index file
+    /// `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`, `nd`, `ti`, `td`): the string index for a
+    /// string id, and for a trace id where the trace-id index is missing; the GI index for a GI;
+    /// the trace-id index for a trace id.
+    pub(super) fn open(self, ext: &str) -> bool {
+        match ext {
+            "si" | "sd" => self.string || self.ti,
+            "ni" | "nd" => self.gi,
+            "ti" | "td" => self.ti,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a run opens an id index file of a volume ([`DbUse::reads_id_index`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IndexRead {
+    No,
+    Yes,
+    /// Where the volume's sequences hold an id of the file's kind ([`HeldIdKinds::open`]): the
+    /// file of a half pair (missing, its other file there) under [`IdLookups::Held`], which only
+    /// `-logfile` can make, so the headers are read only for a file that `-logfile` names
+    /// ([`super::PendingRead`]).
+    IfHeld,
 }
 
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
@@ -130,11 +162,17 @@ struct CmdRequest {
     output: crate::blastdbcmd::OutputReads,
     /// `-entry all`: every sequence in OID order without ISAM lookups.
     all_entries: bool,
-    /// The id kinds named by `-entry` (other than `all`) and `-entry_batch`.
+    /// The id kinds named by `-entry` (other than `all`) and by an `-entry_batch` that was read
+    /// ([`DbUse::with_entry_batch`]).
     entries: crate::blastdbcmd::EntryKinds,
     /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
     /// ISAM on version 4 volumes unless `-get_dups` is set).
     batch_numeric: bool,
+    /// An `-entry_batch` file whose ids are not read: the run asks every kind
+    /// ([`crate::blastdbcmd::EntryKinds::ALL`]). The check reads the file only where `-logfile`
+    /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), so that a run
+    /// reads it once otherwise.
+    batch: bool,
     /// `-get_dups`.
     get_dups: bool,
     /// `-ipg`, `-ipg_batch`: the lookups of PIGs.
@@ -173,6 +211,7 @@ impl CmdRequest {
             ti_string_fallback: false,
         },
         batch_numeric: false,
+        batch: false,
         get_dups: false,
         pigs: false,
         taxids: false,
@@ -186,7 +225,6 @@ impl CmdRequest {
     };
 
     fn note(&mut self, name: &str, value: Option<&OsStr>) {
-        let raw = value;
         let value = value.map(OsStr::as_encoded_bytes);
         match name {
             "outfmt" => {
@@ -204,12 +242,14 @@ impl CmdRequest {
             }
             "entry_batch" => {
                 self.retrieves = true;
-                let kinds = match raw {
-                    Some(file) => crate::blastdbcmd::entry_batch_kinds(file),
-                    None => crate::blastdbcmd::EntryKinds::ALL,
-                };
-                self.batch_numeric |= kinds.numeric;
-                self.entries.merge(kinds);
+                // The standard input (`-`) asks every kind; it is read by the run alone.
+                match value {
+                    Some(b"-") | Some(b"") | None => {
+                        self.batch_numeric = true;
+                        self.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+                    }
+                    Some(_) => self.batch = true,
+                }
             }
             "get_dups" => self.get_dups = true,
             "ipg" | "ipg_batch" => {
@@ -599,6 +639,11 @@ impl DbUse {
         if !request.retrieves {
             return self;
         }
+        let mut request = request;
+        if request.batch {
+            request.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+            request.batch_numeric = true;
+        }
         let output = request.output;
         let asked = |flag: bool| {
             if flag {
@@ -631,6 +676,30 @@ impl DbUse {
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
+            ..self
+        }
+    }
+
+    /// Whether the run has an `-entry_batch` whose ids are not read ([`CmdRequest::batch`]).
+    pub(super) fn has_unread_entry_batch(self) -> bool {
+        matches!(self.reader, Reader::BlastDbCmd(request) if request.batch)
+    }
+
+    /// This use with the ids of the run's `-entry_batch` read: their kinds `kinds`
+    /// (`blastdbcmd::entry_batch_kinds`), in place of every kind; this use where the run has
+    /// none.
+    pub(crate) fn with_entry_batch(self, kinds: crate::blastdbcmd::EntryKinds) -> Self {
+        let Reader::BlastDbCmd(mut request) = self.reader else {
+            return self;
+        };
+        if !request.batch {
+            return self;
+        }
+        request.batch = false;
+        request.batch_numeric |= kinds.numeric;
+        request.entries.merge(kinds);
+        Self {
+            reader: Reader::BlastDbCmd(request),
             ..self
         }
     }
@@ -688,28 +757,26 @@ impl DbUse {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:161-224
     /// Whether the run can open the id index file `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`,
     /// `nd`, `ti`, `td`) of a volume of version 5 (`version5`) or 4, where `has(ext)` tells whether
-    /// the volume has the file `.<mol><ext>` as a regular file and `held()` lazily inspects the
-    /// volume's headers for the id kinds its sequences hold.
+    /// the volume has the file `.<mol><ext>` as a regular file (line WQA D41).
     ///
-    /// An id-ISAM pair is opened only when the mate file of `ext` exists (`has(mate)`): if both
-    /// files are absent, creating `ext` as `-logfile` leaves `mate` absent so the lookup never
-    /// reads it; if `ext` exists without `mate`, the half pair is ignored. For `IdLookups::Held`,
-    /// a complete pair (`has(ext) && has(mate)`) is accepted without reading headers, while a half
-    /// pair (`!has(ext) && has(mate)`) reads headers lazily via `held()` to check whether the
-    /// volume actually holds an id of that kind. Version 5 volumes keep string and trace ids in
-    /// LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an alias `TILIST`.
+    /// A run opens an id index only where the other file of its pair (`mate`) is there: with
+    /// neither file, the file that `-logfile` makes leaves the pair incomplete, and the lookup
+    /// reads neither. [`IdLookups::Asked`] opens the file then; [`IdLookups::Held`] opens a file of
+    /// a pair that has both files ([`IndexRead::Yes`]) and the missing file of a half pair where
+    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). Version 5 volumes keep
+    /// string and trace ids in LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an
+    /// alias `TILIST`. A tool that none of the others is opens every file.
     pub(super) fn reads_id_index(
         self,
         ext: &str,
         version5: bool,
         has: &dyn Fn(&str) -> bool,
-        held: &mut dyn FnMut() -> HeldIdKinds,
-    ) -> bool {
+    ) -> IndexRead {
         if self.tool {
-            return true;
+            return IndexRead::Yes;
         }
         let (mate, lookups) = match ext {
-            "si" | "sd" if version5 => return false,
+            "si" | "sd" if version5 => return IndexRead::No,
             "si" | "sd" => {
                 let mate = if ext == "si" { "sd" } else { "si" };
                 let mut lookups = self.string_index;
@@ -725,31 +792,19 @@ impl DbUse {
                 let mate = if ext == "ni" { "nd" } else { "ni" };
                 (mate, self.gi_index)
             }
-            "ti" | "td" if version5 && !self.ti_list => return false,
+            "ti" | "td" if version5 && !self.ti_list => return IndexRead::No,
             "ti" | "td" => {
                 let mate = if ext == "ti" { "td" } else { "ti" };
                 (mate, self.trace_index)
             }
-            _ => return false,
+            _ => return IndexRead::No,
         };
         match lookups {
-            IdLookups::None => false,
-            IdLookups::Asked => has(mate),
-            IdLookups::Held => {
-                if !has(mate) {
-                    return false;
-                }
-                if has(ext) {
-                    return true;
-                }
-                let kinds = held();
-                match ext {
-                    "si" | "sd" => kinds.string || kinds.ti,
-                    "ni" | "nd" => kinds.gi,
-                    "ti" | "td" => kinds.ti,
-                    _ => false,
-                }
-            }
+            IdLookups::None => IndexRead::No,
+            _ if !has(mate) => IndexRead::No,
+            IdLookups::Asked => IndexRead::Yes,
+            IdLookups::Held if has(ext) => IndexRead::Yes,
+            IdLookups::Held => IndexRead::IfHeld,
         }
     }
 
@@ -803,3 +858,7 @@ impl DbUse {
         self.listing
     }
 }
+
+#[cfg(test)]
+#[path = "db_use_tests.rs"]
+mod tests;

@@ -307,6 +307,7 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
         source: SourceTaxname::default(),
         length: 0,
         oid: None,
+        title_refusal: None,
     };
     let copy = make(b"AB000011");
     let other = make(b"AB000012");

@@ -423,7 +423,7 @@ pub(super) fn print_object(
             local_id: records.records[s].local_id.as_bytes(),
             title: &records.records[s].title,
             titles: match records.titles[s].as_ref().expect("a Bioseq's titles") {
-                Ok(titles) => &**titles,
+                Ok(titles) => titles,
                 Err(_) => &untitled,
             },
         },

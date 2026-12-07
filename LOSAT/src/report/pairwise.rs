@@ -1027,11 +1027,12 @@ fn write_subject_alignments_part<W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
+    let record = RecordTitle::of(title, parsed, s_idx);
     if hits.iter().any(|hit| hit.skips_pairwise_hsp()) {
         return write_subject_with_skips(
             writer,
             probe,
-            SubjectHeading::Record(title),
+            SubjectHeading::Record(record),
             protein,
             parsed,
             None,
@@ -1045,7 +1046,7 @@ fn write_subject_alignments_part<W: Write>(
         );
     }
     let first_index = hsp_indices[0];
-    let heading = super::defline::generate_defline(title, protein, false);
+    let heading = record.heading(protein);
     let attempt = |html: HtmlHeading<'_>| record_html_lines(&heading, html, parsed, s_idx);
     let skipped = match html {
         Some(html) if part.start == 0 => {
@@ -1173,7 +1174,60 @@ type ParsedSubjects<'a> = &'a [Option<Arc<crate::report::db_subject::ParsedSubje
 #[derive(Clone, Copy)]
 enum SubjectHeading<'a> {
     Database(DatabaseHeading<'a>),
-    Record(&'a [u8]),
+    Record(RecordTitle<'a>),
+}
+
+/// The title of a `-subject` record without parsed Seq-ids: its FASTA title (`title`), or for a
+/// Bioseq of a BLAST archive's request the titles that NCBI generates of the whole Bioseq
+/// (`bioseq`, `ParsedSubject::bioseq_titles`: its source, its own descriptors).
+#[derive(Clone, Copy)]
+struct RecordTitle<'a> {
+    title: &'a [u8],
+    bioseq: Option<&'a super::defline::BioseqTitles>,
+}
+
+impl<'a> RecordTitle<'a> {
+    /// The record of subject `s_idx` with the title `title`, and its Bioseq's titles where its
+    /// parsed record (`parsed`) has them.
+    fn of(title: &'a [u8], parsed: ParsedSubjects<'a>, s_idx: u32) -> Self {
+        RecordTitle {
+            title,
+            bioseq: parsed
+                .get(s_idx as usize)
+                .and_then(Option::as_deref)
+                .and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498
+    /// `GenerateDefline` of the record: for the alignment heading (`leave_prefix_suffix` false,
+    /// flags 0) or for the description table (true, `fLeavePrefixSuffix`), a FASTA title's with
+    /// the facts of its source `facts`.
+    fn generated(
+        self,
+        protein: bool,
+        leave_prefix_suffix: bool,
+        facts: &super::defline::BioseqFacts,
+    ) -> Result<super::defline::Defline, super::defline::UnknownEncoding> {
+        match self.bioseq {
+            Some(titles) => titles.get(leave_prefix_suffix),
+            None => super::defline::generate_bioseq_defline(
+                self.title,
+                protein,
+                leave_prefix_suffix,
+                facts,
+            ),
+        }
+    }
+
+    /// The record's title in its alignment heading.
+    fn heading(
+        self,
+        protein: bool,
+    ) -> Result<super::defline::Defline, super::defline::UnknownEncoding> {
+        self.generated(protein, false, &super::defline::BioseqFacts::default())
+    }
 }
 
 impl SubjectHeading<'_> {
@@ -1187,9 +1241,7 @@ impl SubjectHeading<'_> {
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }
-            SubjectHeading::Record(title) => {
-                super::defline::generate_defline(title, protein, false).is_err()
-            }
+            SubjectHeading::Record(record) => record.heading(protein).is_err(),
         };
         if throws {
             HeadingStarts::EachAlignment
@@ -1234,8 +1286,8 @@ impl SubjectHeading<'_> {
                 html,
                 place,
             ),
-            SubjectHeading::Record(title) => {
-                let defline = super::defline::generate_defline(title, protein, false);
+            SubjectHeading::Record(record) => {
+                let defline = record.heading(protein);
                 match html {
                     Some(html) => {
                         let attempted = record_html_lines(&defline, html, parsed, s_idx);
@@ -1272,8 +1324,8 @@ impl SubjectHeading<'_> {
     ) -> io::Result<Option<Vec<u8>>> {
         match self {
             SubjectHeading::Database(db_heading) => db_heading.skipped_id(protein, html),
-            SubjectHeading::Record(title) => {
-                let generated = super::defline::generate_defline(title, protein, false);
+            SubjectHeading::Record(record) => {
+                let generated = record.heading(protein);
                 match html {
                     Some(html) => {
                         record_html_lines(&generated, html, parsed, s_idx).map(Result::err)
@@ -1312,7 +1364,7 @@ fn group_heading<'g>(
         None if database => {
             SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
         }
-        None => SubjectHeading::Record(title),
+        None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
     }
 }
 
@@ -1353,8 +1405,18 @@ fn write_subject_part<'h, W: Write>(
             writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
             place, write_hsp,
         ),
-        SubjectHeading::Record(title) => write_subject_alignments_part(
-            writer, probe, s_idx, records, title, protein, hits, indices, part, html, place,
+        SubjectHeading::Record(record) => write_subject_alignments_part(
+            writer,
+            probe,
+            s_idx,
+            records,
+            record.title,
+            protein,
+            hits,
+            indices,
+            part,
+            html,
+            place,
             write_hsp,
         ),
     }
@@ -4514,8 +4576,8 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                     .subject_titles
                     .get(&s_idx)
                     .map_or(&[][..], Vec::as_slice);
-                database_description_label(
-                    title,
+                subject_description_label(
+                    RecordTitle::of(title, parsed, s_idx),
                     stored_source(self.subject_sources, s_idx),
                     parsed_subject(parsed, s_idx),
                     true,
@@ -5461,6 +5523,22 @@ pub fn database_description_label(
     protein: bool,
     thrown: bool,
 ) -> DescriptionLabel {
+    let record = RecordTitle {
+        title,
+        bioseq: None,
+    };
+    subject_description_label(record, source, parsed, protein, thrown)
+}
+
+/// `database_description_label` of a subject whose title is `record`'s (a Bioseq of a BLAST
+/// archive's request has the titles of the whole Bioseq, `RecordTitle::of`).
+fn subject_description_label(
+    record: RecordTitle<'_>,
+    source: &super::defline::SourceTaxname,
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+    protein: bool,
+    thrown: bool,
+) -> DescriptionLabel {
     if let Some(subject) = parsed {
         let (id, title, caught) = if thrown {
             let (id, title) = subject.thrown_description();
@@ -5475,7 +5553,7 @@ pub fn database_description_label(
         };
     }
     let facts = super::defline::BioseqFacts::of_source(source.name().ok().flatten());
-    match super::defline::generate_bioseq_defline(title, protein, true, &facts) {
+    match record.generated(protein, true, &facts) {
         Ok(defline) => DescriptionLabel::title_only(defline.text),
         Err(super::defline::UnknownEncoding) => DescriptionLabel {
             id: Vec::new(),
@@ -5524,8 +5602,8 @@ fn write_blastn_description_table<W: Write>(
             // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
-            database_description_label(
-                title,
+            subject_description_label(
+                RecordTitle::of(title, parsed, s_idx),
                 stored_source(sources, s_idx),
                 parsed_subject(parsed, s_idx),
                 protein,
@@ -7633,12 +7711,14 @@ impl BlastxSections<'_> {
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
                 ),
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
-                (None, None) => SubjectHeading::Record(
+                (None, None) => SubjectHeading::Record(RecordTitle::of(
                     self.record_titles
                         .get(s_idx as usize)
                         .copied()
                         .unwrap_or_default(),
-                ),
+                    self.records_parsed,
+                    s_idx,
+                )),
             }
         };
         write_subject_part(

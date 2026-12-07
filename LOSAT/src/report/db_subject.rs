@@ -4837,6 +4837,12 @@ impl ParsedSubject {
         self
     }
 
+    /// The titles that NCBI generates of the whole Bioseq of this record (`with_bioseq_titles`);
+    /// `None` for a database sequence and a record from FASTA.
+    pub fn bioseq_titles(&self) -> Option<&crate::report::defline::BioseqTitles> {
+        self.titles.as_deref()
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:458-466
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:257-264
     /// The `-subject` record with the ids `ids` and the FASTA title `title` under

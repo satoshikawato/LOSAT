@@ -3083,7 +3083,7 @@ impl BioseqRecords {
                     })
                     .ok()
                     .map(Arc::from);
-                    if let Some(Err(&what)) = titles.as_ref() {
+                    if let Some(&Err(what)) = titles.as_ref() {
                         records.title_refusals.push(TitleRefusal {
                             at: index,
                             what,
@@ -3116,7 +3116,7 @@ impl BioseqRecords {
                         subject: form(parse_local),
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
-                    if let Some(Err(&what)) = titles.as_ref() {
+                    if let Some(&Err(what)) = titles.as_ref() {
                         records.title_refusals.push(TitleRefusal {
                             at: index,
                             what,

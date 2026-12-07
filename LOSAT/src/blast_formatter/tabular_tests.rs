@@ -1437,3 +1437,57 @@ fn the_organism_report_refuses_a_protein_whose_title_losat_does_not_make() {
         "{err}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-532
+// The titles of a request Bioseq are made only where the report may read them
+// (`BioseqRecords::of`'s `titled`), as NCBI makes a title only where its report reads it: one
+// whose titles the report does not read has none, and no refusal where LOSAT does not make them.
+#[test]
+fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let refused =
+        "descr { source { org { taxname \"Homo sapiens\" } } }, inst { repr raw, mol aa, \
+                   length 0 }";
+    let titled = "descr { title \"s3 three\" }, inst { repr raw, mol dna, length 4 }";
+    let values: Vec<_> = [
+        ("s1", refused),
+        ("s2", refused),
+        ("s3", titled),
+        ("s4", titled),
+    ]
+    .iter()
+    .map(|(id, rest)| {
+        let text = format!("Bioseq ::= {{ id {{ local str \"{id}\" }}, {rest} }}");
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    })
+    .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects);
+    let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
+    let records_of = |titled: Option<&[bool]>| {
+        BioseqRecords::of(
+            &sources,
+            &scope,
+            false,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            titled,
+        )
+        .expect("records")
+    };
+    let some = records_of(Some(&[true, false, true, false]));
+    let every = records_of(None);
+    assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
+    assert_eq!(some.title_refusal(1), None);
+    assert!(every.title_refusal(1).is_some());
+    assert!(some.titles[2].is_some() && every.titles[2].is_some() && every.titles[3].is_some());
+    assert!(some.titles[3].is_none());
+}

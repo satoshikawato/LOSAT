@@ -515,3 +515,28 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
         assert_eq!(title.text, expected, "{protein}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+// The subjects whose titles the pairwise report may read (`shown_subjects`): of each query, its
+// hits up to the first that no part of the report reads (every hit under a sort or in a
+// PSI-BLAST report, `every_hit`) and the `-subject` Bioseqs joined to a hit (the runs past
+// `hits`); no other subject's title is made.
+#[test]
+fn the_titles_made_are_those_of_the_shown_hits_and_the_joined_bioseqs() {
+    let plans = || {
+        let mut first = plan_of(Vec::new(), vec![0, 1, 2, 3], 3, Vec::new());
+        first.unread_from = 1;
+        let mut second = plan_of(Vec::new(), vec![4, 1], 2, Vec::new());
+        second.unread_from = 1;
+        [first, second]
+    };
+    assert_eq!(
+        shown_subjects(&plans(), 6, false),
+        [true, false, false, true, true, false]
+    );
+    assert_eq!(
+        shown_subjects(&plans(), 6, true),
+        [true, true, true, true, true, false]
+    );
+}

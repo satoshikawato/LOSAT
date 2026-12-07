@@ -79,7 +79,8 @@ pub(crate) struct RunInputs {
     new_alias: Option<NewAlias>,
     /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
     /// `makeprofiledb`) looks for or reads: the directory's group alias file, the alias file,
-    /// the index file and what an existing alias file names.
+    /// the index file and what an existing alias file names. makeblastdb's is the absolute name
+    /// that its build makes of `-out`, makeprofiledb's the name as given.
     output_dbs: Vec<(Vec<u8>, SeqType)>,
     /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
     pub(crate) walk: Option<DirWalk>,
@@ -474,8 +475,16 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1300
     // `makeblastdb` removes any existing database at `-out` (defaulting to `-in`) before writing,
-    // and resolves the newly built database afterward for metadata.
+    // and resolves the newly built database afterward for metadata, both under the absolute name
+    // that `CBuildDatabase` makes of it (`m_OutputDbName`; LOSAT's build too,
+    // `writedb::build_db::create_absolute_path`). Every directory of the search path joined with
+    // an absolute name gives that name, so a relative `-out` is looked for in the current
+    // directory only: a database of the same name under `BLASTDB` or the registry's directory is
+    // not read (makeblastdb 2.17.0, probe of 2026-12-08, line WQA-LOG: `-out nr -logfile
+    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0).
     if let Some(seqtype) = inputs.dbtype {
         let target = out_val.as_deref().or(last_in.as_deref()).map(os_str_bytes);
         if let Some(dbname) = target {
@@ -488,7 +497,10 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
                 && !dbname.contains(&b' ')
                 && !same_as_blastdb_in
             {
-                inputs.output_dbs.push((dbname.into_owned(), seqtype));
+                inputs.output_dbs.push((
+                    crate::writedb::build_db::create_absolute_path(&dbname),
+                    seqtype,
+                ));
             }
         }
     }
@@ -858,7 +870,10 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     if is_makeprofiledb {
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:515-518
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
-        // `makeprofiledb` calls `DeleteBlastDb` on `-out` (defaulting to `-in`) as a protein DB.
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1330-1331
+        // `makeprofiledb` calls `DeleteBlastDb` on `-out` (defaulting to `-in`) as a protein DB,
+        // with the name as given: a relative one is looked for along the whole search path
+        // (makeblastdb's is made absolute first, above).
         if let Some(target) = mp_out.as_deref().or(mp_in.as_deref()) {
             let bytes = os_str_bytes(target);
             if !bytes.is_empty() {

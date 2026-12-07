@@ -1448,7 +1448,9 @@ fn open_new_database(
     let seqtype = seq_type(is_protein);
     // `CSeqDB` names its search path in the message of a database that is not there: the
     // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
-    // of the application settings that the callers of `run_with` read before the build).
+    // of the application settings that the callers of `run_in` read before the build: the
+    // command line through `run_with`, the library's `run_makeblastdb` and LOSAT Web through
+    // `api::tools::makeblastdb_call`).
     let search = SearchPath::from_environment(registry_blastdb);
     let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
         Ok(located) => located,

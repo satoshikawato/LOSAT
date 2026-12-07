@@ -1,7 +1,9 @@
 //! `losat makeblastdb` where an output file cannot be created or written, where the last
-//! sequence has a duplicate id, and where the removal of the old database deletes a link that
-//! `BLASTDB` goes through, against the files and messages of makeblastdb 2.17.0 (the official
-//! Linux x64 release; probes of 2026-11-12, `sw8/mkdb3` of the SWEBOK line, and of 2026-12-08).
+//! sequence has a duplicate id, where the removal of the old database deletes a link that
+//! `BLASTDB` goes through, and where `-logfile` names a file of a database on the search path
+//! that has the name of a relative `-out`, against the files and messages of makeblastdb 2.17.0
+//! (the official Linux x64 release; probes of 2026-11-12, `sw8/mkdb3` of the SWEBOK line, and of
+//! 2026-12-08).
 //!
 //! makeblastdb writes every output file through an `ofstream` it never tests: a file that
 //! cannot be opened (a directory of its name that the removal of the old database cannot
@@ -555,5 +557,87 @@ fn makeblastdb_makes_the_search_path_of_its_input_after_it_removes_the_old_datab
         } else {
             assert_eq!(stderr, not_found);
         }
+    }
+}
+
+/// makeblastdb removes the old database and opens the new one under the absolute name that its
+/// build makes of `-out` (`CDirEntry::CreateAbsolutePath`), so a relative `-out` names the
+/// database of the current directory only. A database of the same name on the search path
+/// (`BLASTDB`, or the directory of the registry's `[BLAST] BLASTDB`) is not read: makeblastdb
+/// 2.17.0 (probe of 2026-12-08, line WQA-LOG) with a `-logfile` that names its index file or its
+/// alias file appends the log to that file, builds the database in the current directory and ends
+/// with exit status 0. LOSAT's check of `-logfile` takes the build's absolute name and so does not
+/// count that file as one the run reads.
+#[test]
+fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
+    const LOG: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <C>/c/nr\nNew DB title:  <C>/in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 3 sequences in <S> seconds.\n\n\n";
+    for (case, log_name, registry) in [
+        ("index", "nr.pin", false),
+        ("alias", "nr.pal", false),
+        ("registry", "nr.pin", true),
+    ] {
+        let tmp = TempDir::new(&format!("relative-out-{case}"));
+        let (db, c) = (tmp.0.join("db"), tmp.0.join("c"));
+        std::fs::create_dir(&db).unwrap();
+        std::fs::create_dir(&c).unwrap();
+        std::fs::write(tmp.0.join("in.fa"), RICH_P).unwrap();
+        // The database on the search path: a volume `nr`, or an alias file `nr.pal` of the volume
+        // `nrv`.
+        let volume = if log_name == "nr.pal" { "nrv" } else { "nr" };
+        let mut build = Command::new(env!("CARGO_BIN_EXE_losat"));
+        build
+            .current_dir(&tmp.0)
+            .env("HOME", &tmp.0)
+            .arg("makeblastdb")
+            .args(["-in", "in.fa", "-dbtype", "prot", "-out"])
+            .arg(db.join(volume));
+        without_run_variables(&mut build);
+        let built = build.output().expect("run losat makeblastdb");
+        assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
+        if log_name == "nr.pal" {
+            std::fs::write(db.join("nr.pal"), "#\nTITLE t\nDBLIST nrv\n").unwrap();
+        }
+        let before = std::fs::read(db.join(log_name)).unwrap();
+
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command
+            .current_dir(&c)
+            .env("HOME", &tmp.0)
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(tmp.0.join("in.fa"))
+            .args(["-dbtype", "prot", "-out", "nr", "-logfile"])
+            .arg(db.join(log_name));
+        without_run_variables(&mut command);
+        if registry {
+            let ncbirc = format!("[BLAST]\nBLASTDB={}\n", db.display());
+            std::fs::write(c.join(".ncbirc"), ncbirc).unwrap();
+        } else {
+            command.env("BLASTDB", &db);
+        }
+        let output = command.output().expect("run losat makeblastdb");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+        assert_eq!(stderr, "", "{case}");
+        assert!(output.stdout.is_empty(), "{case}: {:?}", output.stdout);
+        let after = std::fs::read(db.join(log_name)).unwrap();
+        assert!(
+            after.starts_with(&before),
+            "{case}: {log_name} was replaced"
+        );
+        let log = masked(
+            &String::from_utf8_lossy(&after[before.len()..]),
+            db.to_str().unwrap(),
+            tmp.0.to_str().unwrap(),
+        );
+        assert_eq!(log, LOG, "{case}");
+        assert!(
+            c.join("nr.pin").is_file(),
+            "{case}: no database in the current directory"
+        );
+        assert!(
+            db.join(format!("{volume}.psq")).is_file(),
+            "{case}: {volume}.psq removed"
+        );
     }
 }

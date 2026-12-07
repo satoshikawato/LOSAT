@@ -1963,8 +1963,9 @@ fn arrival_finds<'p>(
 /// those of the call's own reports (`titles`' subjects of `hit_lists`). The
 /// prediction of the report's bytes loads nothing of them (`CallReads::later_found`), as the walk
 /// of the later call that makes it (`arrival_finds`) does. Where the making is in the batch
-/// (`dropped` false), that batch's scope finds a query only for a subject that the reports'
-/// check refuses (line RG item X7-2c).
+/// (`dropped` false), the `Hit` whose Seq-align id the scope of its call's query finds as a query
+/// (line RG item X7-2c) shows that query by the find that its rows read
+/// (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
 fn later_finds(
     prep: &ReportPrep<'_, '_>,
     call_reads: &crate::report::db_subject::CallReads,

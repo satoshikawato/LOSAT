@@ -520,7 +520,8 @@ impl HitNames {
     /// internal error: the hit loop ends at the `Hit` that throws before it (outfmt 13 to 16,
     /// whose writers raise its exception), as `HitLoads` does, and a held report's `Hit` whose
     /// Seq-align id the scope where the report is made finds as a query writes that query's
-    /// record without reading these (`held_report::MadeRecord`, also in a report that fails).
+    /// record without reading these (`held_report::MadeRecord`, also in a report that fails; the
+    /// find of the scope of the call's query, `SubjectNameCache::held`).
     pub fn names(&self) -> Result<&SubjectNames> {
         match self {
             HitNames::Names(names) => Ok(names),
@@ -700,8 +701,8 @@ pub struct SubjectNameCache<'s, 'a> {
     subjects: &'s XmlSubjects<'a>,
     names: Vec<Option<HitNames>>,
     /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
-    /// use (`hit`).
-    found: std::collections::HashMap<(usize, usize), SubjectNames>,
+    /// use (`hit`; before the first byte for a held report's `Hit`s, which `held` reads).
+    found: std::collections::HashMap<(usize, usize), HitNames>,
     /// The catch's names of the subjects that a dropped query's held report ties to it, by
     /// subject, made before the first byte (`make_dropped`).
     caught: std::collections::HashMap<usize, HitNames>,
@@ -761,14 +762,16 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
             let XmlSubjects::Database { found, .. } = self.subjects else {
                 unreachable!("only a database search finds a query for a subject")
             };
-            let names = match self.found.entry((q_idx, s_idx)) {
+            let names: &HitNames = match self.found.entry((q_idx, s_idx)) {
                 std::collections::hash_map::Entry::Occupied(names) => names.into_mut(),
-                std::collections::hash_map::Entry::Vacant(slot) => slot.insert(
-                    SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
-                        .map_err(|refusal| refusal.error(program, "a query title"))?,
-                ),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(HitNames::Names(Box::new(
+                        SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
+                            .map_err(|refusal| refusal.error(program, "a query title"))?,
+                    )))
+                }
             };
-            return Ok((names, bioseq.length() as i32));
+            return Ok((names.names()?, bioseq.length() as i32));
         }
         let length = self.subjects.length(s_idx);
         Ok((self.get(s_idx, program)?.names()?, length))
@@ -813,20 +816,48 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         }
     }
 
-    /// The names of subject `s_idx`'s `Hit` in a held report whose query's record is `query`
-    /// (`None`: a query that the report does not drop): the catch's where the report ties the
-    /// subject to the dropped query (`make_dropped`), else those that `get` made (`made`).
+    /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
+    /// the call's query `q_idx` where the scope of that query finds a query for it (`hit`'s, which
+    /// `held` reads where the report is made); a query title NCBI crashes on is refused here.
+    pub(crate) fn make_found(&mut self, q_idx: usize, s_idx: usize, program: &str) -> Result<()> {
+        if self.subjects.found(q_idx, s_idx).is_some() {
+            self.hit(Some(q_idx), s_idx, program)?;
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The names and `Hit_len` of subject `s_idx`'s `Hit` in a held report of the call's query
+    /// `q_idx` (`None` where the document drops the queries, as `hit`'s) whose query's record is
+    /// `query` (`None`: a query that the report does not drop), as `hit` gives them where the
+    /// report is not held: the found query's record and length where the scope of the call's
+    /// query finds one (`XmlSubjects::found`, the find that the `Hit`'s rows read; made before the
+    /// first byte, `make_found`), the catch's names where the report ties the subject to the
+    /// dropped query (`make_dropped`), else those that `get` made (`made`), with
+    /// `XmlSubjects::length`.
     pub(crate) fn held(
         &self,
+        q_idx: Option<usize>,
         query: Option<&crate::report::query_bioseq::DroppedQuery>,
         s_idx: usize,
-    ) -> Result<&HitNames> {
-        if self.caught(query, s_idx).is_none() {
-            return self.made(s_idx);
+    ) -> Result<(&HitNames, i32)> {
+        if let Some((q_idx, bioseq)) =
+            q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
+        {
+            let names = self.found.get(&(q_idx, s_idx)).context(
+                "LOSAT internal error: the found query's names of a held report's subject were \
+                 not made",
+            )?;
+            return Ok((names, bioseq.length() as i32));
         }
-        self.caught.get(&s_idx).context(
+        let length = self.subjects.length(s_idx);
+        if self.caught(query, s_idx).is_none() {
+            return Ok((self.made(s_idx)?, length));
+        }
+        let names = self.caught.get(&s_idx).context(
             "LOSAT internal error: the catch's names of a held report's subject were not made",
-        )
+        )?;
+        Ok((names, length))
     }
 
     /// The names made so far, for the cache of the run's next report call (`resume`).

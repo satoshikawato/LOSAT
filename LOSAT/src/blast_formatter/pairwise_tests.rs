@@ -246,7 +246,7 @@ fn plan_of(
         placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
-        same_ids: Vec::new(),
+        ids_shared: false,
         table_unchecked: false,
         table_rows: 0,
         sorted_table: false,

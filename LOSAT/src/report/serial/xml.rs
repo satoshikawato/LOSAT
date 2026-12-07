@@ -133,6 +133,8 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// (the drained ones too: `drain_front` takes the count of its caller's model).
     lines_to: usize,
     lines: u64,
+    /// The ends of line written in the object mode (`Encoder::eols`, `wrote_eols`).
+    eols: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
     /// (`variant`), for the frames of a post or an exception (`frames`).
     choices: u64,
@@ -353,6 +355,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             replaced: Vec::new(),
             lines_to: start,
             lines: 0,
+            eols: 0,
             choices: 0,
             posts: Vec::new(),
             thrown: None,
@@ -664,12 +667,22 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.marks.pop().expect("a close call matches an open call")
     }
 
+    /// Counts `count` ends of line written (`Encoder::eols`), in the object mode only: the
+    /// other pieces are not written through `encoder::Traced`.
+    #[inline(always)]
+    fn wrote_eols(&mut self, count: u64) {
+        if OBJECT {
+            self.eols += count;
+        }
+    }
+
     /// `OpenTagStart`, the name, `OpenTagEnd`.
     fn open_tag(&mut self, name_start: usize) {
         if self.skip_indent {
             self.skip_indent = false;
         } else {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.push(b'<');
@@ -696,6 +709,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         }
         if self.end_tag && !self.skip_indent {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.extend_from_slice(b"</");
@@ -819,6 +833,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
             // whose DTD is the bare file name (the stream has no default DTD prefix).
             self.out
                 .extend_from_slice(b"<?xml version=\"1.0\"?>\n<!DOCTYPE ");
+            self.wrote_eols(1);
             self.out.extend_from_slice(type_name.as_bytes());
             self.out.extend_from_slice(b" PUBLIC \"-//NCBI//");
             self.out
@@ -850,6 +865,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     fn end_document(&mut self) {
         if self.piece != Piece::Object {
             self.out.push(b'\n');
+            self.wrote_eols(1);
         }
     }
 
@@ -1142,6 +1158,9 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:919-933
     fn delayed(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
+        if OBJECT {
+            self.wrote_eols(count_byte(bytes, b'\n') as u64);
+        }
     }
 
     fn unread_delayed(&mut self) {
@@ -1224,6 +1243,12 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         self.out.drain(self.start..self.start + count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
+    }
+
+    /// The object mode's count (`wrote_eols`); the other pieces' positions are not given by
+    /// `encoder::Traced`.
+    fn eols(&self) -> Option<u64> {
+        OBJECT.then_some(self.eols)
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196

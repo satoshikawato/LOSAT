@@ -41,6 +41,8 @@ pub struct AsnTextEncoder<'b> {
     /// was on at its last call) in `out`.
     lines_to: usize,
     lines: u64,
+    /// The ends of line written (`Encoder::eols`).
+    eols: u64,
     /// The bytes of the document after which NCBI's write to a failed stream threw
     /// (`failed_after`); `usize::MAX` for a stream that writes.
     failed_after: usize,
@@ -60,6 +62,7 @@ impl<'b> AsnTextEncoder<'b> {
             replaced: Vec::new(),
             lines_to: start,
             lines: 0,
+            eols: 0,
             failed_after: usize::MAX,
         }
     }
@@ -116,6 +119,7 @@ impl<'b> AsnTextEncoder<'b> {
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:356-379
     fn eol(&mut self) {
         self.out.push(b'\n');
+        self.eols += 1;
         self.line_length = 0;
         let indent = self.indent;
         self.out.resize(self.out.len() + indent, b' ');
@@ -159,6 +163,7 @@ impl<'b> AsnTextEncoder<'b> {
     fn wrap_at_line_length(&mut self, line_length: usize) {
         if self.line_length >= line_length {
             self.out.push(b'\n');
+            self.eols += 1;
             self.line_length = 0;
         }
     }
@@ -214,6 +219,7 @@ impl<'b> AsnTextEncoder<'b> {
         }
         let count = self.out.len() - pos;
         self.out.insert(pos, b'\n');
+        self.eols += 1;
         self.line_length = count;
     }
 }
@@ -235,6 +241,7 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:941-945
     fn end_document(&mut self) {
         self.put(b"\n");
+        self.eols += 1;
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:669-672
@@ -375,6 +382,7 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:716-733
     fn delayed(&mut self, text: &[u8]) {
         self.out.extend_from_slice(text);
+        self.eols += count_byte(text, b'\n') as u64;
     }
 
     fn unread_delayed(&mut self) {
@@ -440,6 +448,10 @@ impl Encoder for AsnTextEncoder<'_> {
         Some(self.indent)
     }
 
+    fn eols(&self) -> Option<u64> {
+        Some(self.eols)
+    }
+
     fn drop_held(&mut self, count: usize) {
         self.out.drain(self.start..self.start + count);
         // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
@@ -478,6 +490,7 @@ pub(crate) fn visible_string_line(line: &[u8], value: &[u8]) -> Vec<u8> {
     let mut enc = AsnTextEncoder::new(&mut out);
     // The end of the line before: the wrap looks back to it, as in the document.
     enc.out.push(b'\n');
+    enc.eols += 1;
     enc.out.extend_from_slice(line);
     enc.line_length = line.len();
     enc.write_string::<CHECK>(value);
@@ -502,10 +515,12 @@ impl AsnTextEncoder<'_> {
         self.put(b"\"");
         for &byte in value {
             let byte = if MODE == ALLOW {
-                // A NUL byte is skipped (objostrasn.cpp:436-438).
+                // A NUL byte is skipped (objostrasn.cpp:436-438); an end of line is written as it
+                // is (`eols`).
                 if byte == 0 {
                     continue;
                 }
+                self.eols += u64::from(byte == b'\n');
                 byte
             } else if !Stream::AsnText.replaces(byte) {
                 byte

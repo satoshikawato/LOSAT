@@ -204,6 +204,7 @@ fn invalid_query(message: &[u8]) -> XmlQuery<'_> {
         result: ResultSet::Unsearched,
         masks: &[],
         joins_held: false,
+        found: false,
     }
 }
 
@@ -394,6 +395,7 @@ fn the_rounds_of_an_iterative_report_are_its_iterations() {
             writer.document_mut().resume(carries.take(1));
             let query = XmlQuery {
                 joins_held: round > 1,
+                found: false,
                 ..invalid_query(&message)
             };
             writer
@@ -1190,6 +1192,7 @@ fn one_hsp_framed(
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer
@@ -1297,6 +1300,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
             result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
+            found: false,
         };
         let mut out = Vec::new();
         writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
@@ -1389,6 +1393,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let (hit_from, hit_to) = if minus { (10, 5) } else { (5, 10) };
     let mut out = Vec::new();
@@ -1985,6 +1990,7 @@ fn many_hits_16(
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer.start(None, &mut out).unwrap();
@@ -2237,6 +2243,7 @@ fn a_joined_result_is_the_next_search_of_the_held_report() {
         len: 40,
         message: Some(&second),
         joins_held: true,
+        found: false,
         ..invalid_query(&first)
     };
     let first_text = String::from_utf8(first.clone()).unwrap();
@@ -2320,6 +2327,71 @@ fn a_phi_pattern_follows_the_filter_in_the_parameters() {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn a_held_database_report_posts_its_hits_where_it_is_made() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    // NCBI makes a held report's `Hit`s where it makes the report (`Xml2Document::arrive`): each
+    // `Hit`'s load text (the model's), the texts of opening at the first `Hit` that asks, the
+    // messages of the `Hit`'s lookups (its writer's); nothing after the `Hit` whose load threw.
+    let read = |subject: u32, text: &[u8]| crate::report::query_warnings::SubjectRead {
+        subject,
+        text: text.to_vec(),
+        load: None,
+    };
+    let held = |asks: bool, text: &[u8]| HeldHitText {
+        asks,
+        text: text.to_vec(),
+    };
+    let arrival = |thrown: Option<usize>| HeldArrival {
+        at: 0,
+        reads: vec![read(0, b"r0\n"), read(2, b"r2\n")],
+        opening: b"open\n".to_vec(),
+        thrown,
+    };
+    let texts = |posts: &crate::report::blast_xml::DocumentPosts| -> Vec<Vec<u8>> {
+        posts.posts.iter().map(|post| post.text.clone()).collect()
+    };
+    let mut doc = Xml2Document::new(Xml2Kind::Single15, true);
+    let mut out = Vec::new();
+    put(&mut doc, b"{1}\n", &mut out).unwrap();
+    doc.hold_hits(vec![
+        held(false, b"h0\n"),
+        held(true, b"h1\n"),
+        held(true, b"h2\n"),
+    ]);
+    doc.arrive(Some(&arrival(None)));
+    // The writer's own arrival before it writes the held report posts nothing more.
+    put(&mut doc, b"{2}\n", &mut out).unwrap();
+    assert_eq!(out, b"{\n\"BlastOutput2\": [\n{1}\n");
+    assert_eq!(
+        texts(&doc.take_posts()),
+        vec![b"r0\nh0\nopen\nh1\nr2\nh2\n".to_vec()]
+    );
+    // A `Hit` whose load throws ends the making after its load's text: a held report of outfmt 14
+    // that fails there posts what its `Hit`s posted before the run's end.
+    let files = MemoryFiles::default();
+    let mut doc = Xml2Document::with_files(Xml2Kind::Files14, true, files);
+    let mut master = Vec::new();
+    put(&mut doc, b"q1\n", &mut master).unwrap();
+    doc.hold_hits(vec![held(false, b"h0\n"), held(true, b"h1\n")]);
+    doc.arrive(Some(&arrival(Some(1))));
+    let mut carry = doc.take_carry();
+    carry.fail_held(NcbiException::new(
+        ThrowSite {
+            file: "src/objtools/blast/seqdb_reader/seqdbimpl.cpp",
+            line: 1,
+            kind: "CSeqDBException::eArgErr",
+            function: None,
+        },
+        "a lookup that throws",
+    ));
+    doc.resume(carry);
+    put(&mut doc, b"q2\n", &mut master).unwrap();
+    let posts = doc.take_posts();
+    assert!(posts.ends_run.is_some());
+    assert_eq!(texts(&posts), vec![b"r0\nh0\n".to_vec()]);
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
@@ -2851,6 +2923,7 @@ fn hits_report_to(
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut document = PartsDocument::default();
     let mut out = Vec::new();

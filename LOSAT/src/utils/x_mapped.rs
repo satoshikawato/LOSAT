@@ -367,6 +367,13 @@ impl<T: Copy> XPool<T> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
     }
+
+    /// The number of idle buffers the pool holds.
+    #[cfg(test)]
+    pub(crate) fn x_idle_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle.len()
+    }
 }
 
 /// No NCBI counterpart: the pool of byte buffers: BLASTN's database reads and BLASTNA letters

@@ -479,12 +479,13 @@ pub(crate) struct PssmQueryRecord<'a> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:150-155
 /// The Seq-id of the PSSM of FASTA query `record`, the `ordinal`-th of the run (1-based): its
 /// Seq-align id, the local id `Query_<ordinal>`, or with `-parse_deflines` the id NCBI's Seq-aligns
-/// take of those it read (`BelievedIds::best`: of `gi|4504347|ref|NP_000549.1|` the gi alone).
+/// take of those it read (`BelievedIds::best`: of `gi|4504347|ref|NP_000549.1|` the gi alone; a
+/// repeated query's own record's, `FastaRecord::seq_loc_believed`).
 pub(crate) fn fasta_query_id(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     ordinal: usize,
 ) -> ParsedSeqId {
-    match record.believed() {
+    match record.seq_loc_believed() {
         Some(ids) => ids.best.clone(),
         None => ParsedSeqId::Local(ObjectId::Str(format!("Query_{ordinal}").into_bytes())),
     }

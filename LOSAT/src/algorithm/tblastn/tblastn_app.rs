@@ -3029,6 +3029,7 @@ fn search(
                     record.local_id.as_bytes(),
                     record.warning_id(),
                     record.believed(),
+                    record.seq_loc_believed(),
                     record.title(),
                     true,
                 )
@@ -3492,13 +3493,10 @@ fn search(
             args.strategy
                 .as_ref()
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
-            // The posts of the titles that the batches' Seq-aligns read come before their
-            // prefetches' (a stable sort by the batch's first query).
-            reads
-                .take_title_posts()
-                .into_iter()
-                .chain(prefetch_posts)
-                .collect(),
+            // The posts of the titles that the batches' Seq-aligns read, which come before their
+            // prefetches' (a stable sort by the batch's first query) and are the archive's too.
+            reads.take_title_posts(),
+            prefetch_posts,
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),
             first_search_start(database, &query_batch_skipped),

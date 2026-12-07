@@ -56,7 +56,7 @@ fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     for &(subject, qstart, sstart, btop) in rows {
         push_btop(&mut hsps, subject, qstart, sstart, btop);
     }
-    hsps.set_query_protein(false);
+    hsps.set_query_not_protein();
     hsps
 }
 
@@ -138,6 +138,35 @@ fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
         .widths
 }
 
+/// `hsps` with one HSP of query row `query` and subject 0 (one segment of 10).
+fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
+    hsps.push_dense_seg(query, 0, &[0, 0], &[10], 0, 0, HspStrands::default());
+    hsps
+}
+
+/// Each row's sequence and width in the merged Dense-seg of the HSPs `group` of `hsps`
+/// (`aln_mix::merge`, whose `x_Merge` sets the widths by each sequence's molecule); `None` where
+/// the merged Dense-seg has no widths (the mix holds one kind: the Dense-segs' widths stay).
+fn row_widths(hsps: &Hsps, group: &[usize]) -> Option<Vec<(SeqKey, u32)>> {
+    let merged = aln_mix::merge(hsps, group)
+        .ok()
+        .flatten()
+        .expect("the merge returns");
+    if merged.widths.is_empty() {
+        return None;
+    }
+    Some(merged.ids.iter().copied().zip(merged.widths).collect())
+}
+
+/// The width of the first row of the sequence `key` in `widths` (`row_widths`).
+fn width_of(widths: &[(SeqKey, u32)], key: SeqKey) -> u32 {
+    widths
+        .iter()
+        .find(|&&(row, _)| row == key)
+        .map(|&(_, width)| width)
+        .expect("a row of the sequence")
+}
+
 #[test]
 fn widths_follow_each_sequences_molecule() {
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
@@ -147,11 +176,11 @@ fn widths_follow_each_sequences_molecule() {
     // A query whose Bioseq is not a protein with protein subjects (psiblast's PSSM query of the
     // molecule `other`): 3 for the query's row, 1 for the subject's.
     let mut other = Hsps::default();
-    other.set_query_protein(false);
+    other.set_query_not_protein();
     assert_eq!(merged_widths(other, None), [3, 1]);
     // The same with nucleotide subjects (TBLASTN's): nucleotides only, so none.
     let mut other = Hsps::of_translated_subjects();
-    other.set_query_protein(false);
+    other.set_query_not_protein();
     assert_eq!(merged_widths(other, None), Vec::<u32>::new());
     // A BLASTP subject whose Bioseq NCBI's scope finds a nucleotide sequence: 1 for the query's
     // row, 3 for the subject's.
@@ -163,6 +192,141 @@ fn widths_follow_each_sequences_molecule() {
         merged_widths(Hsps::of_nucleotides(), Some(false)),
         Vec::<u32>::new()
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+/// The mirror (line RG-F3 item L2Q): a BLASTN archive's Seq-align whose query id finds a protein
+/// query Bioseq (`F3/tmp/l2q/stage/blast_formatter/in/l5_l2_aa.asn`, `l2q_sev.asn`) puts a protein
+/// row into the mix of nucleotide subjects: its rows take the width 1 and the subjects' and the
+/// nucleotide query rows' the width 3 (NCBI then writes nothing of the section after its line
+/// feed: the subject row's translation with the database's code 0 throws in the frame's `try`).
+#[test]
+fn widths_of_a_protein_query_row_in_a_blastn_section() {
+    let protein_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::of_nucleotides(), SeqKey::Query), protein_row);
+    assert_eq!(row_widths(&hsps, &[0, 1]), None);
+    hsps.set_other_query_row(protein_row, true);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, protein_row), 1);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 3);
+    assert_eq!(width_of(&widths, SeqKey::Query), 3);
+    assert_eq!(hsps.query_rows(), vec![SeqKey::Query, protein_row]);
+    // A group without the protein row holds nucleotides only: the widths stay.
+    assert_eq!(row_widths(&hsps, &[0]), None);
+}
+
+/// The other direction (item L2Q, agent L2Q-5): a BLASTP archive's Seq-align whose query id finds
+/// a nucleotide query Bioseq (`F3/tmp/l2q/stage/blast_formatter/in/l2q_bpn.asn`, `l2q_bpn1.asn`,
+/// tests/blast_formatter rows `l2q_bpn*`) puts a nucleotide row into the mix of protein subjects:
+/// its rows take the width 3 (NCBI translates them with the query's genetic code and shows
+/// nucleotide positions) and the subjects' and the protein query rows' the width 1.
+#[test]
+fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
+    let nucleotide_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), nucleotide_row);
+    hsps.set_other_query_row(nucleotide_row, false);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, nucleotide_row), 3);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 1);
+    assert_eq!(width_of(&widths, SeqKey::Query), 1);
+    // A group without the nucleotide row holds proteins only: the widths stay.
+    assert_eq!(row_widths(&hsps, &[0]), None);
+    // The result's own query when its Bioseq is the nucleotide one (`l2q_bpn1`).
+    let mut own = with_hsp(Hsps::default(), SeqKey::Query);
+    own.set_other_query_row(SeqKey::Query, false);
+    assert_eq!(
+        row_widths(&own, &[0]),
+        Some(vec![(SeqKey::Query, 3), (SeqKey::Subject(0), 1)])
+    );
+}
+
+/// The sequences of a section whose merge fails before any row is read.
+struct Unread;
+
+impl Sequences for Unread {
+    fn letters(&self, _seq: SeqKey, _from: u32, _to: u32, _out: &mut Vec<u8>) {
+        unreachable!("a section whose merge fails reads no letters")
+    }
+
+    fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {
+        unreachable!("a section whose merge fails reads no label")
+    }
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
+}
+
+/// A merge of a nucleotide query row of a BLASTP section that NCBI cannot finish (the layout of
+/// `a_query_letter_against_a_gap_on_a_row_of_its_own_is_ncbis_crash`, whose widths are the same)
+/// is refused by name, after nothing of the section; a protein row of a BLASTN section has its
+/// own words. blast_formatter asks the same refusal before the object's first byte
+/// (`refuse_other_row_merge`), which lets a section without such a row and a merge that NCBI
+/// finishes pass.
+#[test]
+fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
+    let mut hsps = Hsps::default();
+    push_btop(&mut hsps, 0, 1, 1, "10A-10");
+    assert!(refuse_other_row_merge(&hsps).is_ok());
+    hsps.set_other_query_rows(|query| (query == SeqKey::Query).then_some(false));
+    let early = refuse_other_row_merge(&hsps).unwrap_err();
+    let mut finished = Hsps::default();
+    push_btop(&mut finished, 0, 1, 1, "60");
+    finished.set_other_query_row(SeqKey::Query, false);
+    assert!(refuse_other_row_merge(&finished).is_ok());
+    let mut out = Vec::new();
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let error = write_section(&mut out, view, 60, &hsps, &Unread).unwrap_err();
+    assert!(out.is_empty());
+    let refusal = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{error}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    assert_eq!(
+        error.to_string(),
+        "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
+         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
+         alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
+    );
+    assert_eq!(early.to_string(), error.to_string());
+    let protein = UnreadableMergeRefusal {
+        of: MergeOf::QueryRow { protein: true },
+        failure: MergeFailure::Wraps,
+    };
+    assert!(protein.to_string().contains(
+        "with a blastn alignment whose query id names a protein query sequence is not supported"
+    ));
+}
+
+/// Review R-L2Q-4a H-1: a section with a self-hit (the query's own Bioseq is subject 0) and a
+/// nucleotide query row whose merge NCBI cannot finish (archive `bu5`, F3/tmp/rl2q4/a/probe: a
+/// nucleotide row against its protein query as the subject, starts 0,0 10,-1 11,10; NCBI BLAST+
+/// 2.17.0 crashes at -outfmt 1 to 4) gets the writer's refusal from the check before the
+/// object's first byte (`merge_stop`), not an internal error.
+#[test]
+fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
+    let row = SeqKey::Row(1);
+    let mut hsps = Hsps::default();
+    let starts = [0, 0, 10, -1, 11, 10];
+    hsps.push_dense_seg(row, 0, &starts, &[10, 1, 10], 0, 0, HspStrands::default());
+    hsps.set_query_bioseq(0);
+    hsps.set_other_query_row(row, false);
+    let early = merge_stop(&hsps).unwrap_err();
+    let refusal = early
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{early}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    let writer = refuse_other_row_merge(&hsps).unwrap_err();
+    assert_eq!(early.to_string(), writer.to_string());
 }
 
 #[test]

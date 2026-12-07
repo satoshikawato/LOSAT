@@ -2725,6 +2725,121 @@ fn psiblast_rounds_after_a_skipped_record_are_the_next_records() {
     assert_eq!(rounds, outcome.rounds, "the batches' rounds");
 }
 
+/// The variable that makes [`psiblast_held_and_table_call_without_prefetch`] run: the directory of
+/// its files, in the child process that the test of a held report and a table starts with
+/// `PRE_FETCH_SEQS_LIMIT=0`.
+const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
+
+// Line PS, PS15b-5 (review r6-2, B1): a library call of psiblast that writes an XML2 or JSON
+// report and a table stands for NCBI's run of each format. Where the batches' prefetch is off
+// (`PRE_FETCH_SEQS_LIMIT=0`), query 1 shows X (`gb|UU000001.1|`) and query 2 shows U
+// (`gb|UU000001|`, which X's id matches weakly; U comes first in the database, so that the
+// lookup of its id gives U itself), with `-num_iterations 2`: NCBI's JSON run holds
+// query 1's report until query 2's first result and loads its `Hit` of X there, in query 2's
+// scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
+// query 1's scope, which the formatter empties after each query, and loads U at its row, so that
+// read takes U's letters. One search cannot make both PSSMs, and LOSAT does not know the order of
+// such loads: the call is refused, never written. Where U's id is `gb|VV000001|`, which nothing
+// else matches, the call writes what the command line writes for each format. The variable is set
+// in a child process (`HELD_AND_TABLE_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn a_psiblast_call_of_a_held_report_and_a_table_refuses_a_hit_that_one_handed_on_matches_weakly() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI")
+            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let directory = TempPath::keep_on_failure(temp_path("held_and_table"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("PRE_FETCH_SEQS_LIMIT", "0")
+        .env(HELD_AND_TABLE_CHILD, directory.path())
+        .args([
+            "library_api::psiblast_held_and_table_call_without_prefetch",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`HELD_AND_TABLE_CHILD`] it does
+/// nothing.
+#[test]
+fn psiblast_held_and_table_call_without_prefetch() {
+    let Some(directory) = std::env::var_os(HELD_AND_TABLE_CHILD).map(PathBuf::from) else {
+        return;
+    };
+    const X: &str = "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY";
+    const U: &str = "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI";
+    let query = directory.join("q.faa");
+    let records = format!(">q1 X's letters\n{X}\n>q2 U's letters\n{U}\n");
+    std::fs::write(&query, &records).unwrap();
+    let records = read_fasta(Program::Psiblast, Role::Query, records.as_bytes()).unwrap();
+    let options = ["-num_iterations", "2", "-evalue", "1e-10"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    for (u_id, refused) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
+        let db = directory.join(if refused { "weak" } else { "apart" });
+        let db = db.to_str().unwrap();
+        let fasta = format!(">{u_id} U\n{U}\n>gb|UU000001.1| X\n{X}\n");
+        let argv = [
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "held",
+            "-out",
+            db,
+        ];
+        let (mut log, mut warnings) = (Vec::new(), Vec::new());
+        run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
+            .unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        let inputs = Inputs::database(&records, db).named(query.to_str().unwrap(), db);
+        let result = run_collect(&search, inputs, &["15", "6"]);
+        if refused {
+            let message = result.expect_err("the refusal").to_string();
+            assert!(
+                message.starts_with(
+                    "database sequence 0 has the Seq-align id gb|UU000001|, for which LOSAT cannot \
+                     list whether database sequence 1, which also holds it, is loaded before it (an \
+                     order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
+                ),
+                "{message}"
+            );
+            continue;
+        }
+        let outcome = result.unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["psiblast", "-db", db, "-query"])
+                .arg(&query)
+                .args(options)
+                .args(["-outfmt", format])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+            assert!(!cli.stdout.is_empty(), "outfmt {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&cli.stdout),
+                "outfmt {format}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_database_record_is_the_database_ordinal_id_in_every_batch() {
     for case in DATABASE_CASES {
@@ -2815,6 +2930,106 @@ fn a_database_fails_as_on_the_command_line() {
     let outcome = run_collect(&search, Inputs::database(&[], &db), &["6"]).unwrap();
     assert_eq!(outcome.diagnostics, b"Warning: [blastn] Query is Empty!\n");
     assert!(outcome.reports[0].bytes.is_empty());
+}
+
+/// A psiblast call whose XML2 or JSON report and another format take one search (line RG item
+/// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
+/// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
+/// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
+/// are made after NCBI drops the query and show the database's sequence: the two cannot both be
+/// exact in one call. The library can request several formats in one call (the command line writes
+/// one stream per call, so no row reaches this).
+#[test]
+fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+    let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(query).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = || Inputs::database(&records, &db);
+    // The XML2 or JSON report alone, BLAST XML alone: written.
+    for formats in [&["15"][..], &["16"], &["5"]] {
+        let outcome = run_collect(&search, inputs(), formats).unwrap();
+        assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
+    // are those of the call with that format alone (the pairwise report is refused by the dropped
+    // hits' own check, `refuse_dropped_hits`).
+    for formats in [
+        ["15", "6"],
+        ["6", "15"],
+        ["16", "11"],
+        ["11", "16"],
+        ["15", "7"],
+        ["7", "15"],
+    ] {
+        let outcome = run_collect(&search, inputs(), &formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            assert_eq!(report.outfmt, *format, "{formats:?}");
+            let alone = run_collect(&search, inputs(), &[*format]).unwrap();
+            let alone = &alone.reports[0].bytes;
+            assert!(!alone.is_empty(), "{format}");
+            if report.bytes != *alone {
+                let (call, one) = (
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(alone),
+                );
+                let line = call.lines().zip(one.lines()).position(|(a, b)| a != b);
+                let (a, b) = line.map_or((None, None), |at| {
+                    (call.lines().nth(at), one.lines().nth(at))
+                });
+                panic!(
+                    "{formats:?}: format {format} of the call differs from the call with that \
+                     format alone; first differing line {line:?}\n  call: {a:?}\n  alone: {b:?}"
+                );
+            }
+        }
+    }
+    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
+    // the sequence, in either order: refused after the search, with the words of the refusal.
+    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
+        let error = run_collect(&search, inputs(), &formats).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
+                && text.contains("finds a query for a reported database sequence")
+                && text.contains("this is not supported by LOSAT's PSIBLAST"),
+            "{formats:?}: {text}"
+        );
+    }
+}
+
+/// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
+/// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
+/// report of the first query is made after NCBI drops it, in the scope of the second query's batch
+/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// written as the call of that format alone (the run's scope refused every such call).
+#[test]
+fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    // kco1's letters, which the database holds under lcl|kco1, for two queries of other ids.
+    let letters =
+        "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNN\
+                   PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW";
+    let text = format!(">lcl|q1 first\n{letters}\n>lcl|q2 second\n{letters}\n");
+    let (records, none) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    for formats in [["5", "15"], ["15", "5"], ["5", "16"]] {
+        let outcome = run_collect(&search, Inputs::database(&records, &db), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, Inputs::database(&records, &db), &[*format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format alone"
+            );
+        }
+    }
 }
 
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,

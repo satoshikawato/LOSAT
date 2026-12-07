@@ -54,6 +54,36 @@ pub struct MadeReport {
     pub ends_run: Option<Box<NcbiException>>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+/// What NCBI posts at a `Hit` of a held database report besides the load of its subject, as the
+/// report's writer made it (`Xml2Document::hold_hits`): the messages of the `Hit`'s own lookups
+/// (`CSeqDB::GetTaxInfo` of each `HitDescr`, `TaxdbPrinter`), and whether it asks the taxonomy
+/// database (the first `Hit` that asks writes the texts of opening it where the run's lookups have
+/// not, `HeldArrival::opening`). NCBI makes those lookups when it makes the report, at the next
+/// report's arrival or at the epilog (`Xml2Document::arrive`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldHitText {
+    pub asks: bool,
+    pub text: Vec<u8>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
+/// The texts of the loads of a held database report's `Hit`s where NCBI makes the report (at the
+/// arrival of report `at` of a call, after its batch's prefetch, or at the epilog), in the
+/// program's model of the run's loads (`report::db_subject::HeldMade`): the text of each `Hit`'s
+/// load (`reads`, each named by the `Hit`'s place among the report's, as
+/// `query_warnings::SubjectRead` gives it), the texts of opening the taxonomy database where a
+/// `Hit`'s own lookup opens it (`opening`, written at the first `Hit` that asks), and the place of
+/// the `Hit` whose load threw (`thrown`: no `Hit` after it is made).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldArrival {
+    pub at: usize,
+    pub reads: crate::report::query_warnings::QueryReads,
+    pub opening: Vec<u8>,
+    pub thrown: Option<usize>,
+}
+
 /// Which of NCBI's four document forms a run writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Xml2Kind {
@@ -362,6 +392,9 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     /// The `Search`es of the held report (`HeldSearches`).
     held: HeldSearches,
+    /// What the held database report's `Hit`s post besides their loads, in order
+    /// (`hold_hits`), posted where NCBI makes the report (`arrive`).
+    pending_hits: Vec<HeldHitText>,
     /// LOSAT's refusal of the held report (`hold_refused`), returned where it would be written.
     held_refusal: Option<anyhow::Error>,
     files: F,
@@ -413,10 +446,23 @@ pub struct Xml2Carry {
     has_pending: bool,
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     held: HeldSearches,
+    pending_hits: Vec<HeldHitText>,
     held_refusal: Option<anyhow::Error>,
 }
 
 impl Xml2Carry {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    /// The held report's `Hit` threw where a later call made the report, at the next query's
+    /// arrival or the epilog (`db_subject::HitLoads::held_failure`): the report fails with
+    /// `exception` where it is written (`Xml2Document::report`, `Xml2Document::epilog`), as one
+    /// whose making threw. A report that already failed keeps its first exception.
+    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        if self.has_pending && self.pending_failure.is_none() {
+            self.pending_failure = Some(exception);
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
     /// The start of a document of kind `kind` where the run stops with an error of NCBI's before any
     /// call wrote it (NCBI's exit flushes the start that `PrintProlog` wrote): appended to `out`
@@ -487,6 +533,7 @@ impl<F: SideFiles> Xml2Document<F> {
             has_pending: std::mem::take(&mut self.has_pending),
             pending_failure: self.pending_failure.take(),
             held: std::mem::take(&mut self.held),
+            pending_hits: std::mem::take(&mut self.pending_hits),
             held_refusal: self.held_refusal.take(),
         }
     }
@@ -502,6 +549,7 @@ impl<F: SideFiles> Xml2Document<F> {
         self.has_pending = carry.has_pending;
         self.pending_failure = carry.pending_failure;
         self.held = carry.held;
+        self.pending_hits = carry.pending_hits;
         self.held_refusal = carry.held_refusal;
     }
 
@@ -523,6 +571,7 @@ impl<F: SideFiles> Xml2Document<F> {
             has_pending: false,
             pending_failure: None,
             held: HeldSearches::default(),
+            pending_hits: Vec::new(),
             held_refusal: None,
             files,
             side: None,
@@ -585,6 +634,11 @@ impl<F: SideFiles> Xml2Document<F> {
         // NCBI makes the held report when this result arrives, before it accumulates this one.
         self.release_held()?;
         self.prolog(out);
+        // The held report is made now: its `Hit`s post here, where the writer did not hand the
+        // model's texts of their loads (`arrive`).
+        if self.delayed && self.has_pending {
+            self.arrive(None);
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
         // A held report whose making raised an exception ends a run of outfmt 13 and 14 where it
         // is written, at the arrival of the next query's first result, which NCBI only
@@ -594,9 +648,9 @@ impl<F: SideFiles> Xml2Document<F> {
             if let Some(exception) = self.pending_failure.take() {
                 self.has_pending = false;
                 self.pending.clear();
-                self.pending_made = MadeReport::default();
+                let made = std::mem::take(&mut self.pending_made);
                 report.clear();
-                return self.failed(exception);
+                return self.failed(made, exception, out.len());
             }
         }
         // The report written now: the one held before this one.
@@ -629,7 +683,7 @@ impl<F: SideFiles> Xml2Document<F> {
         }
         if let Some(exception) = failure {
             report.clear();
-            return self.failed(exception);
+            return self.failed(made, exception, out.len());
         }
         let result = self.write(report, made, out);
         report.clear();
@@ -649,13 +703,15 @@ impl<F: SideFiles> Xml2Document<F> {
     }
 
     /// The report that `start_report_in_parts` started raised `exception` while it was made
-    /// (`CaughtException`), before any of it was written: as `report` handles a failed report.
+    /// (`CaughtException`), before any of it was written: as `report` handles a failed report
+    /// (`report_ended`). Its making posted nothing that waits for it (`report` holds a failed
+    /// making with `MadeReport::default()`), so no post is placed (`failed`).
     pub(crate) fn report_failed(
         &mut self,
         exception: crate::ncbi_exception::NcbiException,
     ) -> Result<()> {
         self.posts.cut = true;
-        self.failed(exception)
+        self.report_ended(exception)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2334-2354
@@ -666,9 +722,28 @@ impl<F: SideFiles> Xml2Document<F> {
     /// forms (outfmt 13 and 14) have opened the report's file, which stays empty, and end the
     /// program with it (`CATCH_ALL`, exit status 255, 2 for a `CSeqDBException` of a subject's
     /// lookup, `cli::NativeError::exception`; the master file stays empty: no epilog)
-    /// after what the making posted (the loads of its subjects): the exception is handed back
-    /// after the posts (`DocumentPosts::ends_run`, by `query_warnings::write_hit_posts`).
-    fn failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()> {
+    /// after what the making posted (`made`: the loads of its `Hit`s before the one that threw, at
+    /// `at` of the output): the exception is handed back after the posts
+    /// (`DocumentPosts::ends_run`, by `query_warnings::write_hit_posts`).
+    fn failed(
+        &mut self,
+        made: MadeReport,
+        exception: crate::ncbi_exception::NcbiException,
+        at: usize,
+    ) -> Result<()> {
+        // A failed report writes no byte: its posts come where it would start.
+        self.posts.posts.extend(
+            made.posts
+                .into_iter()
+                .map(|post| DocumentPost { at, ..post }),
+        );
+        self.report_ended(exception)
+    }
+
+    /// The end of a failed report after its posts (`failed`, `report_failed`): counted as
+    /// written; `exception` is handed back (outfmt 15 and 16) or ends the run after the posts
+    /// (outfmt 13 and 14, whose report file is written empty).
+    fn report_ended(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()> {
         match self.kind {
             Xml2Kind::Single16 | Xml2Kind::Single15 => {
                 self.written += 1;
@@ -694,6 +769,70 @@ impl<F: SideFiles> Xml2Document<F> {
     /// Whether a report is held back until the next one arrives (a `-subject` run).
     pub fn holds_back(&self) -> bool {
         self.delayed
+    }
+
+    /// The writer of the report just held (a database report of psiblast's iterative search,
+    /// whose `Hit`s NCBI makes, and whose lookups it makes, when it makes the report) hands what
+    /// its `Hit`s post besides their loads (`HeldHitText`, in order), for a result that joins it
+    /// after the held report's own (a result that joins a report whose making failed makes no
+    /// `Hit`, `writer::join_search`).
+    pub fn hold_hits(&mut self, hits: Vec<HeldHitText>) {
+        if self.delayed && self.has_pending {
+            self.pending_hits.extend(hits);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2337-2342
+    /// NCBI makes the held report now (the next report's arrival, the epilog): each of its `Hit`s
+    /// loads its subject, which writes the model's text of that load (`arrival`: the first
+    /// format's, `HeldArrival::reads`), then makes its lookups, the first `Hit` that asks with the
+    /// texts of opening the taxonomy database (`HeldArrival::opening`), and posts their messages
+    /// (`hold_hits`); the `Hit` whose load threw (`HeldArrival::thrown`) writes its load's text and
+    /// ends the making. NCBI posts all of it after the report's separator and before its bytes
+    /// (`x_WriteXML2`): one post at the report's start. Nothing is held: nothing is posted.
+    pub fn arrive(&mut self, arrival: Option<&HeldArrival>) {
+        if !(self.delayed && self.has_pending) {
+            return;
+        }
+        let hits = std::mem::take(&mut self.pending_hits);
+        let (reads, opening, thrown) = match arrival {
+            Some(arrival) => (&arrival.reads[..], &arrival.opening[..], arrival.thrown),
+            None => (&[][..], &[][..], None),
+        };
+        let places = reads
+            .iter()
+            .map(|read| read.subject as usize + 1)
+            .max()
+            .unwrap_or(0)
+            .max(hits.len());
+        let mut text = Vec::new();
+        let mut opened = false;
+        for place in 0..places {
+            for read in reads.iter().filter(|read| read.subject as usize == place) {
+                text.extend(read.placed());
+            }
+            if thrown == Some(place) {
+                break;
+            }
+            if let Some(hit) = hits.get(place) {
+                if hit.asks && !opened {
+                    opened = true;
+                    text.extend_from_slice(opening);
+                }
+                text.extend_from_slice(&hit.text);
+            }
+        }
+        if !text.is_empty() {
+            self.pending_made.posts.insert(
+                0,
+                DocumentPost {
+                    at: 0,
+                    text,
+                    cerr: false,
+                },
+            );
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2416
@@ -728,6 +867,7 @@ impl<F: SideFiles> Xml2Document<F> {
         self.pending_made = MadeReport::default();
         self.pending_failure = None;
         self.held = HeldSearches::default();
+        self.pending_hits.clear();
         self.held_refusal = Some(refusal);
         written
     }
@@ -770,13 +910,15 @@ impl<F: SideFiles> Xml2Document<F> {
             return Ok(());
         }
         self.release_held()?;
+        // NCBI makes the held report now: its `Hit`s post here (`arrive`).
+        self.arrive(None);
         self.has_pending = false;
         let pending = std::mem::take(&mut self.pending);
         let made = std::mem::take(&mut self.pending_made);
         self.prolog(out);
         self.separator(out);
         if let Some(exception) = self.pending_failure.take() {
-            return self.failed(exception);
+            return self.failed(made, exception, out.len());
         }
         self.write(&pending, made, out)
     }
@@ -810,6 +952,7 @@ impl<F: SideFiles> Xml2Document<F> {
             // whose exit flushes the start that `PrintProlog` wrote.
             self.has_pending = false;
             self.held_refusal = None;
+            self.pending_hits.clear();
             self.prolog(out);
             return Ok(());
         }
@@ -1035,12 +1178,13 @@ impl<F: SideFiles> Xml2Document<F> {
         // (`CaughtException`, returned after the end); a file form stops here.
         let mut caught = None;
         if self.has_pending {
+            self.arrive(None);
             self.has_pending = false;
             let pending = std::mem::take(&mut self.pending);
             let made = std::mem::take(&mut self.pending_made);
             self.separator(out);
             match self.pending_failure.take() {
-                Some(exception) => match self.failed(exception) {
+                Some(exception) => match self.failed(made, exception, out.len()) {
                     Err(error) if error.is::<crate::report::blast_xml::CaughtException>() => {
                         caught = Some(error)
                     }

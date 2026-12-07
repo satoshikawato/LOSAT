@@ -27,6 +27,10 @@ names, and `side_sha256` lists them as `<name without the fixture id>=<SHA-256>`
 expectation that the run writes no file. A check compares the names and the bytes of the files. An
 argument of the row may name that `<tmp>` as `{pssm_dir}` (`-out_pssm {pssm_dir}/p.asn`), so that any
 other file the run writes there is seen: every name in `<tmp>` other than the PSSM files is reported.
+A row of outfmt 13 or 14, which NCBI runs only with `-out`, names its report `-out {pssm_dir}/<fixture_id>.report`:
+the master `<fixture_id>.report` and its side files `<fixture_id>.report_<n>.json|xml` are files of the row as
+the PSSM files are, listed after them (`.report=...`, `.report_1.json=...`), frozen and compared alike (line PS,
+PS15b-5: the PSSM files that psiblast writes before the error of a held report).
 
 The kinds `pssm-asn` and `pssm-both` (line PS, PS3: psiblast's ASN.1 PSSM, `-out_pssm`) are the same
 with `-out_pssm <tmp>/<fixture_id>.asn` added instead of the ASCII file, or with both added. Their
@@ -280,13 +284,15 @@ class PssmResult:
 
 def pssm_files(directory: Path, row_id: str) -> tuple[list[tuple[str, bytes]], list[str]]:
     """The PSSM files of `row_id` in `directory` (`<row_id>.asn`, `<row_id>.asn.<n>` by n, then
-    `<row_id>.pssm`, `<row_id>.pssm.<n>`) and the other names."""
+    `<row_id>.pssm`, `<row_id>.pssm.<n>`, then the report of a row of outfmt 13 or 14,
+    `<row_id>.report`, `<row_id>.report_<n>.json|xml`) and the other names."""
     found: list[tuple[int, int, str]] = []
     stray = []
+    numbered = (r"\.([1-9][0-9]*)", r"\.([1-9][0-9]*)", r"_([1-9][0-9]*)\.(?:json|xml)")
     for path in directory.iterdir():
-        for group, extension in enumerate(("asn", "pssm")):
+        for group, extension in enumerate(("asn", "pssm", "report")):
             base = f"{row_id}.{extension}"
-            match = re.match(re.escape(base) + r"\.([1-9][0-9]*)$", path.name)
+            match = re.match(re.escape(base) + numbered[group] + "$", path.name)
             if path.name == base:
                 found.append((group, 0, path.name))
                 break

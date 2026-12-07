@@ -2025,9 +2025,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     let mut items = self.begin_list::<{ member::seq_align::SCORE.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
-                        let score = |s: &mut Self| s.align_score(at, &mut align);
-                        if self.pointer(named::SCORE, at, score)?.is_none() {
-                            align.null_score = true;
+                        // `pointer` of each Score, its value read in place (no `Option` per
+                        // Score): the pointer's other forms only where the value fails.
+                        if let Err(error) = self.align_score(at, &mut align) {
+                            let score = |s: &mut Self| s.align_score(at, &mut align);
+                            if self.pointer_form(error, named::SCORE, at, score)?.is_none() {
+                                align.null_score = true;
+                            }
                         }
                     }
                     self.r().end_block()?;
@@ -2076,17 +2080,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         while let Some(index) = self.next_member(&mut members)? {
             if index == 0 {
                 let at = members.at();
-                if let Some(id) = self.pointer(named::OBJECT_ID, at, |s| s.object_id(at))? {
-                    name = match id {
-                        ObjectId::Str(text) => match text.as_slice() {
-                            b"score" => Some("score"),
-                            b"e_value" => Some("e_value"),
-                            b"bit_score" => Some("bit_score"),
-                            b"num_ident" => Some("num_ident"),
-                            _ => None,
-                        },
-                        ObjectId::Id(_) => None,
-                    };
+                // `pointer` of the id, its value read in place as for each Score (`seq_align`).
+                match self.object_id(at) {
+                    Ok(id) => name = Self::score_name(&id),
+                    Err(error) => {
+                        let read = |s: &mut Self| s.object_id(at);
+                        if let Some(id) = self.pointer_form(error, named::OBJECT_ID, at, read)? {
+                            name = Self::score_name(&id);
+                        }
+                    }
                 }
                 continue;
             }
@@ -2135,6 +2137,20 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             return Err(self.r().error("member value missing"));
         }
         Ok(())
+    }
+
+    /// The name of the fields `ParseAlignScores` reads that a Score's id gives, if any.
+    fn score_name(id: &ObjectId) -> Option<&'static str> {
+        match id {
+            ObjectId::Str(text) => match text.as_slice() {
+                b"score" => Some("score"),
+                b"e_value" => Some("e_value"),
+                b"bit_score" => Some("bit_score"),
+                b"num_ident" => Some("num_ident"),
+                _ => None,
+            },
+            ObjectId::Id(_) => None,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:74-81

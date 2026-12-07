@@ -2385,13 +2385,14 @@ fn post_lines(text: &[u8]) -> (String, Vec<usize>) {
     (words, lines)
 }
 
-/// A result that joins the held report is made in the held report's own buffer, after its end,
-/// and its `Search` moves to after the held report's last (`join_search`): no buffer of the writer
-/// grows for it (`joined_document`), and the document is the held report with each joined
-/// `Search` after the one before. A joined `Search` with a control character (16), a byte that is
-/// no UTF-8 (16) or a NaN (15) gives the bytes, the cut where the stream threw and the posts of the
-/// same `Search` held alone, one `Search` later: the stream's lines in its posts count the held
-/// report's lines before it.
+/// A result that joins the held report is made in the held report's own buffer, after its end, and
+/// its `Search` moves to after the held report's last (`join_search`): the writer's report buffer
+/// keeps no room for it (`joined_document` asserts that buffer only: the results have no `Hit`, so
+/// the scratch is not used, and the output is the caller's), and the document is the held report
+/// with each joined `Search` after the one before. A joined `Search` with a control character (16),
+/// a byte that is no UTF-8 (16) or a NaN (15) gives the bytes, the cut where the stream threw and
+/// the posts of the same `Search` held alone, one `Search` later: the stream's lines in its posts
+/// count the held report's lines before it.
 #[test]
 fn a_joined_result_is_made_in_the_held_reports_buffer() {
     let first = invalid_message();

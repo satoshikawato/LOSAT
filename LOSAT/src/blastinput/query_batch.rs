@@ -3402,6 +3402,19 @@ impl QueryBatches {
         self.start_of(query).1..end
     }
 
+    /// The input records of the batch of the searched query `query` (those that NCBI's reader
+    /// adds to the scope with it, `searched_span`'s batch).
+    pub(crate) fn input_span(&self, query: usize) -> std::ops::Range<usize> {
+        let after = self
+            .starts
+            .partition_point(|&(_, searched)| searched <= query);
+        let end = self
+            .starts
+            .get(after)
+            .map_or(self.input_done, |&(input, _)| input);
+        self.start_of(query).0..end
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
     /// The first searched query of the held report whose results the result of the searched query
     /// `query` joins (the query of NCBI's `m_AccumulatedResults[0]`, the report's lead, whose

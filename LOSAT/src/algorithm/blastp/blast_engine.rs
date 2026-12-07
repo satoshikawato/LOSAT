@@ -7206,7 +7206,8 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 /// reported sequences that a query of the maker's batch takes the place of (a database sequence
 /// `lcl|Query_2` in the report of the first of two psiblast queries shows as the second query,
 /// review 30 of line RG item X7-2c, C1) are the records that the held report's walk makes there
-/// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`).
+/// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`), and the scope
+/// that a round's call asks for the `Hit`s it hands on (`ScopeRecords::next`).
 fn held_report_maker(
     batches: &crate::blastinput::query_batch::QueryBatches,
     searched: &[FastaRecord],
@@ -10135,20 +10136,48 @@ pub(super) struct ScopeRecords<'a> {
     /// report follows in the batch, whose reports NCBI makes at that query's first result
     /// (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
     pub(super) dropped: Option<crate::blastinput::query_batch::DroppedRun>,
-    /// The run's batch after this one, whose first result makes the report that the calls of this
-    /// batch hand on after NCBI's loop drops the batch (`db_subject::CallReads::later_found`);
-    /// `None` for the run's last batch, whose held report the epilog makes.
+    /// The batch of the run's first later query whose result makes the report that the calls of
+    /// this batch hand on after NCBI's loop drops the batch (`held_report_maker`, the first of
+    /// another Seq-id than the report's; `db_subject::CallReads::later_found`): the next batch,
+    /// or a later one where the next batch's first query joins the report; `None` where no later
+    /// query does, and the epilog makes the held report.
     pub(super) next: Option<NextBatch>,
 }
 
-/// The run's query batch after a round's (`ScopeRecords::next`): its first searched query
-/// (`query`, of the run's numbering) and its input records (`start..end` of
-/// `ScopeRecords::records`).
+/// The batch of the query whose result makes a round's held report after NCBI drops the round's
+/// batch (`ScopeRecords::next`): that query (`query`, of the run's numbering) and its batch's
+/// input records (`start..end` of `ScopeRecords::records`).
 #[derive(Clone, Copy)]
 pub(super) struct NextBatch {
     pub(super) query: usize,
     pub(super) start: usize,
     pub(super) end: usize,
+}
+
+impl NextBatch {
+    /// The batch whose query makes the held report that ends with the searched query `last` (the
+    /// round's batch's last report, `ScopeRecords::dropped`), of the run's batches `batches` and
+    /// searched queries `searched`: the first later query of another Seq-id than the report's
+    /// (`held_report_maker`, which `refuse_held_xml2_reports` asks too), so the next batch's
+    /// first query, unless that one joins the report, which a later query then makes; `None`
+    /// where no later query does (the epilog makes it). With rounds a batch of several queries
+    /// ends with its first query's report, whose next batch's first query `refuse_rounds_join`
+    /// refuses where it has the Seq-id of that query or of the batch's last report's lead: there
+    /// the two leads have one maker, which `last` (the batch's last query) names.
+    pub(super) fn after(
+        batches: &crate::blastinput::query_batch::QueryBatches,
+        searched: &[FastaRecord],
+        last: usize,
+    ) -> Option<Self> {
+        held_report_maker(batches, searched, last).map(|query| {
+            let input = batches.input_span(query);
+            Self {
+                query,
+                start: input.start,
+                end: input.end,
+            }
+        })
+    }
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call

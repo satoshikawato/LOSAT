@@ -283,10 +283,11 @@ impl<'a> BatchScopes<'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-    /// The scope of the run's next batch (`ScopeRecords::next`), whose first result makes the
-    /// report that a round's call hands on after NCBI's loop drops its batch, for that report's
-    /// `Hit`s (`MakingScope::lookup`). `None` where the call does not know that batch (no rounds,
-    /// or the run's last batch).
+    /// The scope of the batch of the run's later query whose result makes the report that a
+    /// round's call hands on after NCBI's loop drops its batch (`ScopeRecords::next`: the next
+    /// batch's first query, or the first later one of another Seq-id where that one joins the
+    /// report), for that report's `Hit`s (`MakingScope::lookup`). `None` where the call does not
+    /// know that batch (no rounds), or no later query makes the report (the epilog does).
     pub(super) fn later_scope(self) -> Option<MakingScope<'a>> {
         let (scope, next) = self
             .reports
@@ -308,7 +309,8 @@ impl<'a> BatchScopes<'a> {
 
 /// The scope of queries where NCBI makes a held report, asked for each of the report's `Hit`s:
 /// that of the call's query whose report's arrival makes it (`BatchScopes::arrival_scope`), or of
-/// the run's next batch where a round's call hands the report on (`BatchScopes::later_scope`).
+/// the later batch whose query makes it where a round's call hands the report on
+/// (`BatchScopes::later_scope`).
 /// `query`: the run's searched query whose scope it is (`QueryScopes::of_query`); `batch`: the
 /// call's batch of that query (an arrival's), whose records the found query's record is
 /// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
@@ -1959,14 +1961,15 @@ fn arrival_finds<'p>(
 
 /// The `Hit`s of the held report that the call hands on to a later call (`CallReads::later`)
 /// after NCBI's loop drops the call's batch (`CallReads::dropped`) whose Seq-align id the scope of
-/// the run's next batch finds as a query (`MakingScope::lookup` of `BatchScopes::later_scope`,
-/// whose index is made once, at its first `Hit`): those that the calls before handed on and
-/// those of the call's own reports (`titles`' subjects of `hit_lists`). The
-/// prediction of the report's bytes loads nothing of them (`CallReads::later_found`), as the walk
-/// of the later call that makes it (`arrival_finds`) does. Where the making is in the batch
-/// (`dropped` false), the `Hit` whose Seq-align id the scope of its call's query finds as a query
-/// (line RG item X7-2c) shows that query by the find that its rows read
-/// (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
+/// the batch whose query makes that report finds as a query (`MakingScope::lookup` of
+/// `BatchScopes::later_scope`, whose index is made once, at its first `Hit`; not the next batch's
+/// where its first query joins the report, whose results then only hand it on): those that the
+/// calls before handed on and those of the call's own reports (`titles`' subjects of
+/// `hit_lists`). The prediction of the report's bytes loads nothing of them
+/// (`CallReads::later_found`), as the walk of the later call that makes it (`arrival_finds`)
+/// does. Where the making is in the batch (`dropped` false), the `Hit` whose Seq-align id the
+/// scope of its call's query finds as a query (line RG item X7-2c) shows that query by the find
+/// that its rows read (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
 fn later_finds(
     prep: &ReportPrep<'_, '_>,
     call_reads: &crate::report::db_subject::CallReads,

@@ -3926,6 +3926,46 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert!(same_held_id(&shown, &held_query_id(&searched[2])));
 }
 
+/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
+/// scopes of the run (each searched query its own input record), and their searched queries.
+fn scoped_batches(
+    fasta: &[u8],
+    sizes: &[usize],
+) -> (
+    crate::blastinput::query_batch::QueryBatches,
+    Vec<FastaRecord>,
+) {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryBatches, QueryScopeSpan, QueryScopes};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let searched = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST");
+    let mut starts = Vec::new();
+    let mut start = 0;
+    for &size in sizes {
+        let batch = &searched[start..start + size];
+        scopes.add_batch(batch, &vec![false; size], start).unwrap();
+        starts.push((start, start));
+        start += size;
+    }
+    let batches = QueryBatches {
+        warnings: vec![Vec::new(); start],
+        input_done: start,
+        searched_done: start,
+        starts,
+        stop: None,
+        stop_batch: None,
+        query_scopes: Some(scopes),
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    (batches, searched)
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-540
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 /// R7c3 cells `j4`/`j5` (line RG-XT item X7-2c, R7a defect C with rounds): `refuse_rounds_join`
@@ -3935,40 +3975,9 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
 /// first query whose Seq-id matches that lead's (`QueryBatches::report_query`).
 #[test]
 fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead() {
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{QueryBatches, QueryScopeSpan, QueryScopes};
-    let batches_of = |fasta: &[u8], sizes: &[usize]| {
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let searched = read_all(
-            &mut FastaInputSource::from_bytes(fasta, config),
-            &mut |_| Ok(()),
-        )
-        .unwrap();
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST");
-        let mut starts = Vec::new();
-        let mut start = 0;
-        for &size in sizes {
-            let batch = &searched[start..start + size];
-            scopes.add_batch(batch, &vec![false; size], start).unwrap();
-            starts.push((start, start));
-            start += size;
-        }
-        let batches = QueryBatches {
-            warnings: vec![Vec::new(); start],
-            input_done: start,
-            searched_done: start,
-            starts,
-            stop: None,
-            stop_batch: None,
-            query_scopes: Some(scopes),
-            scope_refusal: false,
-            xml_refusals: Vec::new(),
-        };
-        (batches, searched)
-    };
     // [lcl|x, ref|A|, ref|A.1|] [ref|A.2|] (R7c3 `qJ4`): `ref|A.2|` matches the run's lead
     // `ref|A|`, neither the batch's first nor its last (`ref|A.1|`).
-    let (batches, searched) = batches_of(
+    let (batches, searched) = scoped_batches(
         b">lcl|x a\nMKV\n>ref|NP_000001| b\nMKV\n>ref|NP_000001.1| c\nMKV\n\
           >ref|NP_000001.2| d\nMKV\n",
         &[3, 1],
@@ -3981,14 +3990,14 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
         "{error}"
     );
     // [ref|A.1|, lcl|x] [ref|A.2|]: neither the first query nor the run's lead (`lcl|x`) matches.
-    let (batches, searched) = batches_of(
+    let (batches, searched) = scoped_batches(
         b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.2| c\nMKV\n",
         &[2, 1],
     );
     refuse_rounds_join(&batches, &searched, 0..2, "deltablast").unwrap();
     // [ref|A.1|, lcl|x, ref|A|] [lcl|y] (`qL1`): the run's report shows the first query (`S`),
     // whose later rounds it holds, and the next batch's query of another Seq-id makes it.
-    let (batches, searched) = batches_of(
+    let (batches, searched) = scoped_batches(
         b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001| c\nMKV\n>lcl|y d\nMKV\n",
         &[3, 1],
     );
@@ -3998,10 +4007,49 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
     assert_eq!(held_report_maker(&batches, &searched, 2), Some(3));
     // [ref|A.1|] [ref|A|, lcl|x] (R7c `k1`): the second batch's first query joins the report of
     // the first batch's query, which the report shows.
-    let (batches, _) = batches_of(
+    let (batches, _) = scoped_batches(
         b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>lcl|x c\nMKV\n",
         &[1, 2],
     );
     assert_eq!(batches.held_lead(1), 0);
     assert_eq!(batches.report_query(batches.held_lead(1)), 0);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+/// With rounds (one query per batch), the held report that a batch's call hands on is made by the
+/// first later query of another Seq-id (`NextBatch::after`), not by the next batch's first query
+/// where that one joins the report: of [`gb|AB000001|`] [`gb|AB000001|`] [`lcl|q3`], the third
+/// batch's query makes the first batch's report and so the second's, which joins it; with no later
+/// query of another Seq-id the epilog makes it. The maker's batch is given by its input records
+/// (`QueryBatches::input_span`), which may be more than its searched queries.
+#[test]
+fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another_seq_id() {
+    let (mut batches, searched) = scoped_batches(
+        b">gb|AB000001| a\nMKV\n>gb|AB000001| b\nMKV\n>lcl|q3 c\nMKV\n",
+        &[1, 1, 1],
+    );
+    let next = NextBatch::after(&batches, &searched, 0).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    let next = NextBatch::after(&batches, &searched, 1).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    assert!(NextBatch::after(&batches, &searched, 2).is_none());
+    // The second batch's reader read two input records (one that the search drops).
+    batches.starts = vec![(0, 0), (1, 1), (3, 2)];
+    batches.input_done = 4;
+    let next = NextBatch::after(&batches, &searched, 0).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 3, 4));
+    // [gb|AB000001|] [gb|AB000001|]: no later query of another Seq-id.
+    let (batches, searched) =
+        scoped_batches(b">gb|AB000001| a\nMKV\n>gb|AB000001| b\nMKV\n", &[1, 1]);
+    assert!(NextBatch::after(&batches, &searched, 0).is_none());
+    // One round, batches [A, B, C] [C, D, E]: the next batch's `C` joins the report that ends the
+    // first batch, and `D`, of that batch, makes it.
+    let (batches, searched) = scoped_batches(
+        b">lcl|A a\nMKV\n>lcl|B b\nMKV\n>lcl|C c\nMKV\n>lcl|C d\nMKV\n>lcl|D e\nMKV\n\
+          >lcl|E f\nMKV\n",
+        &[3, 3],
+    );
+    let next = NextBatch::after(&batches, &searched, 2).unwrap();
+    assert_eq!((next.query, next.start, next.end), (4, 3, 6));
 }

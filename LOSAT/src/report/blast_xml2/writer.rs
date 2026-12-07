@@ -1444,9 +1444,11 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        // No report is made after the document's end: the buffer that the reports were made in
-        // (emptied, with the room of the report that `Xml2Document::report` wrote last) is freed
-        // before the epilog writes the held report.
+        // No report is made after the document's end: the buffer that the reports were made in is
+        // freed before the epilog writes the held report. It is empty, with the room of the report
+        // that `Xml2Document::report` wrote last where that report was copied after the output
+        // (`framing::take_report`), or with the output's old room where the report's buffer
+        // became the output.
         self.report = Vec::new();
         self.document.epilog(out)
     }

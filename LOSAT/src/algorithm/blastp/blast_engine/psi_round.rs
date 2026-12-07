@@ -2151,17 +2151,9 @@ fn run_queries(
             } else {
                 batches.dropped_run(batch_queries.clone())
             }),
-            next: batches
-                .starts
-                .get(batch + 1)
-                .map(|&(start, query)| super::NextBatch {
-                    query,
-                    start,
-                    end: batches
-                        .starts
-                        .get(batch + 2)
-                        .map_or(batches.input_done, |&(input, _)| input),
-                }),
+            // The batch of the first later query of another Seq-id than the held report's: the
+            // next batch, unless its first query joins the report.
+            next: super::NextBatch::after(batches, searched_queries, batch_queries.end - 1),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {

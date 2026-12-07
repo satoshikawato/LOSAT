@@ -8963,8 +8963,9 @@ pub struct CallReads {
     pub held_found: std::collections::HashSet<(usize, HeldKey)>,
     /// The `Hit`s of the held report that the call hands on (`later`) whose Seq-align id the scope
     /// of the query whose report's arrival makes it in the later call finds as a query, where the
-    /// call knows that scope (psiblast's and deltablast's rounds: the next batch's queries; empty
-    /// elsewhere): `hand_held_on` loads nothing of them ([`CallReads::later_found`]).
+    /// call knows that scope (psiblast's and deltablast's rounds: the queries of the batch of the
+    /// first later query of another Seq-id, which makes it; empty elsewhere): `hand_held_on` loads
+    /// nothing of them ([`CallReads::later_found`]).
     pub later_found: std::collections::HashSet<HeldKey>,
     pub held_made_first: bool,
     pub joins: Vec<bool>,

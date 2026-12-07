@@ -1717,7 +1717,7 @@ impl ReportedSubjects {
             &self.ordinals,
             &ranks,
             &self.parsed,
-            database.program,
+            (database.program, true),
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
         Ok(())

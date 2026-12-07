@@ -173,7 +173,7 @@ fn hits_or_error(
     }
 }
 
-// `CSeq_align::GetSeq_id(0)` of a Dense-seg without ids (Dense_seg.cpp:154-162, cited at
+// `CSeq_align::GetSeq_id` of row 0 of a Dense-seg without ids (Dense_seg.cpp:154-162, cited at
 // `query_row_id`): NCBI's `CSeqalignException` at each alignment that the query's loop reads, so
 // before the refusal of a query without ids and before the scores of the alignments before it
 // (read after the loop); an alignment after the first one of another query is not read. A `NULL`

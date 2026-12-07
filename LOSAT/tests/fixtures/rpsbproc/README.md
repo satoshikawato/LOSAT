@@ -483,12 +483,12 @@ value of another kind ends the run with exit status 3 and NCBI's invalid choice 
 
 ## A Dense-seg without ids, and a score of the other value type
 
-rpsbproc asks each alignment that it reads for its query's id (`CSeq_align::GetSeq_id(0)`); a Dense-seg without ids
-ends the run with exit status 3 and NCBI's `CSeqalignException` (`CDense_seg::GetSeq_id()`). It reads the scores of a
-hit that it keeps in list order, `score` and `num_ident` as integers and `e_value` and `bit_score` as reals: the first
-of them whose value is of the other kind (`real` or `int`) ends the run with exit status 3 and NCBI's invalid choice
-selection (`CScore::C_Value::GetInt()` or `GetReal()`, naming the kind). The rows below are `arch/one.asn` edited
-(`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
+rpsbproc asks each alignment that it reads for its query's id (`CSeq_align::GetSeq_id` of row 0); a Dense-seg without
+ids ends the run with exit status 3 and NCBI's `CSeqalignException` (`CDense_seg::GetSeq_id()`). It reads the scores
+of a hit that it keeps in list order, `score` and `num_ident` as integers and `e_value` and `bit_score` as reals: the
+first of them whose value is of the other kind (`real` or `int`) ends the run with exit status 3 and NCBI's invalid
+choice selection (`CScore::C_Value::GetInt()` or `GetReal()`, naming the kind). The rows below are `arch/one.asn`
+edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
 
 - `denseg_no_ids.asn`: the alignment's `ids` is empty.
 - `denseg_no_ids_second_align.asn` and `denseg_no_ids_before_score_type.asn`: the alignment without ids comes after

@@ -428,6 +428,10 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
         "Empty reference for the search database.",
     ),
     (
+        "Encoding not handled in ncbi::blast::CBlastSeqVectorFromCSeq_data::CBlastSeqVectorFromCSeq_data(const ncbi::objects::CSeq_data&, ncbi::TSeqPos)",
+        "Encoding not handled in the query's Seq-data, choice",
+    ),
+    (
         "Cannot find CBioseq or deflines.",
         "Cannot find the Bioseq or deflines.",
     ),

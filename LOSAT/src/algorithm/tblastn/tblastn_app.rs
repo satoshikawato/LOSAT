@@ -558,7 +558,12 @@ impl TblastnArgs {
             )
         };
         // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`).
-        let result = crate::report::archive::strategy::end_run(strategy.as_ref(), result);
+        let result = crate::report::archive::strategy::end_run(
+            strategy.as_ref(),
+            &mut *diagnostics,
+            archive.as_ref(),
+            result,
+        );
         // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.
         let result = stream.finish(result);
         // NCBI writes an error archive after the archives of the batches before when the
@@ -2348,7 +2353,10 @@ fn search(
     // ("Remote PSI-BL2SEQ is not supported", exit status 1, the strategy file empty; NCBI 2.17.0
     // `tbn.pssm.sub*` of line RG F1d probe 7) before the PSSM's check, which a request with `-db`
     // makes (no request then); LOSAT's refusal of a request whose write NCBI stops in comes next
-    // (no request), the engine's error after the request (`PsiSearch::stop_before_search`).
+    // (no request), the engine's error (or LOSAT's refusal of a value that the engine reads) after
+    // the request, then the query set-up's error (or LOSAT's refusal of a value that only the
+    // search or its reports read, line WQA DECISIONS 153), also after the request: tblastn writes
+    // no PSSM file (`PsiSearch::stop_before_search`).
     let pssm_stop = pssm
         .as_deref()
         .and_then(|psi| psi.stop_before_search(args.strategy.is_some(), database.is_some()));

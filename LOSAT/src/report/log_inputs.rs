@@ -10,9 +10,10 @@
 //! and in LOSAT Web. The files a run reads include those that the strategy of
 //! `-import_search_strategy` names (its database, the repeat filter's database, the window
 //! masker's counts of its taxid and its MegaBLAST index: `import::StrategyReads`, line RG-F item
-//! F2f), which NCBI reads after it has opened the file of `-logfile`, and the library API's inputs
-//! that its argv does not name (`Supplied`).
+//! F2f), which NCBI reads after it has opened the file of `-logfile`; a library call's words name
+//! its inputs as the command line does, those that it holds in memory too (`Supplied`).
 
+use std::cell::LazyCell;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,11 +26,15 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
 };
-use crate::ncbi_app::args::{scan_argv_kinds, string_to_int8, Kind};
+use crate::ncbi_app::args::{
+    program_reading, scan_argv_kinds, string_to_int8, Args, Kind, Reading,
+};
 use crate::ncbi_app::files;
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
+use crate::report::run_files::OpenFiles;
+use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
 use crate::utils::same_file::same_file_target;
@@ -66,6 +71,29 @@ pub(crate) struct RunInputs {
     pub(crate) db_use: DbUse,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
+    /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
+    pub(crate) walk: Option<DirWalk>,
+    /// The reading of the run's arguments that the check made (`None` where the check read none:
+    /// the run ends before its reader), which the run then opens (`ncbi_app::read`).
+    pub(crate) reading: Option<Reading>,
+}
+
+/// The walk of a directory that `blastdbcmd -list DIR` and `blastdbcheck -dir DIR` make for the
+/// databases in it (`seqdb::find::find`): the run reads the alias files
+/// of `-remove_redundant_dbs` and each database that the walk finds, as [`DbUse::walked`] says,
+/// the files that its `-logfile` creates before the walk among them.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DirWalk {
+    dir: Vec<u8>,
+    /// The run's `-dbtype` (`guess`: both types).
+    dbtype: String,
+    recursive: bool,
+    remove_redundant: bool,
+    /// The files other than those of `-logfile` that the run creates before its walk:
+    /// blastdbcmd's `-out`, blastdbcheck's report (the raw name of its `-logfile`). The check's
+    /// walk finds them for the run's walk (`Found::run_walk`), and leaves them out of its own
+    /// decision (`Found::walk`).
+    run_made: Vec<PathBuf>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -81,17 +109,19 @@ pub(crate) struct NamedDatabase {
     pub(crate) db_use: DbUse,
 }
 
-/// The inputs of a library call that its argv does not name, which the call gives as `api::Inputs`
-/// (its argv holds none of `-db`, `-in_pssm`, `-in_msa` and `-import_search_strategy`): the
-/// command line's words for them. The command line gives none (`Supplied::default`).
+/// What a library call's words say of its inputs beyond the command line's: the words
+/// (`api::Search::words`) name every input as the command line does (`-query`, `-subject`, `-db`,
+/// `-in_pssm`, `-in_msa`, `-phi_pattern`, `-import_search_strategy`), and the call holds some of
+/// them in memory, not in the files that the words name. The command line gives none
+/// (`Supplied::default`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Supplied<'a> {
-    /// The database (`Inputs::database`), the command line's `-db`.
-    pub(crate) database: Option<&'a OsStr>,
-    /// The query's PSSM or alignment file, with its option (`in_pssm`, `in_msa`).
-    pub(crate) query_file: Option<(&'static str, &'a Path)>,
+    /// The options whose values name what the call holds in memory (`api::search::IN_MEMORY`), not
+    /// a file that the run reads; empty for the command line.
+    pub(crate) in_memory: &'static [&'static str],
     /// What the strategy of `Inputs::strategy` makes the run read (its import's
-    /// `ImportRun::reads`), the command line's `-import_search_strategy FILE`.
+    /// `ImportRun::reads`), whose bytes the call holds in place of the file of
+    /// `-import_search_strategy`.
     pub(crate) strategy: Option<&'a StrategyReads>,
 }
 
@@ -105,6 +135,8 @@ impl RunInputs {
             dbtype: None,
             db_use,
             new_alias: None,
+            walk: None,
+            reading: None,
         }
     }
 }
@@ -160,47 +192,50 @@ pub(crate) enum MbIndexNames {
 }
 
 /// Checks whether `-logfile` `log_name` on `Disk` would open or create an input file read by the
-/// run of `program` with `words` and `start`, returning `Err(reason)` (without `is not supported`
-/// suffix, matching `RunFiles::log_target`) if refused.
+/// run of `program` with `words`, `start`, what a library call holds in memory of its words'
+/// inputs (`supplied`) and the run's files `files` (whose answer to the opening of an `fPreOpen` key
+/// decides whether the reader accepts the command line: `collect_run_inputs`), returning
+/// `Err(reason)` (without `is not supported` suffix, matching `RunFiles::log_target`) if refused.
+/// Where it is not refused, the reading of the arguments that the check made (`RunInputs::reading`,
+/// with the walk of the run's directory that it made: `Reading::with_walk`), which the run then
+/// opens in place of a reading of its own (`ncbi_app::read`); `None` where the check read none.
 ///
 /// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`), returns
-/// `Ok(())` immediately without scanning `words` or touching the filesystem.
-pub(crate) fn check_disk_logfile<S: AsRef<OsStr>>(
-    program: &str,
-    words: &[S],
-    start: &ApplicationStart,
-    log_name: Option<&OsStr>,
-) -> Result<(), String> {
-    check_disk_logfile_with(program, words, Supplied::default(), start, log_name)
-}
-
-/// [`check_disk_logfile`] of a run that also reads the inputs `supplied` (a library call's).
+/// `Ok(None)` immediately without scanning `words` or touching the filesystem.
 pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
     supplied: Supplied<'_>,
     start: &ApplicationStart,
+    files: &OpenFiles,
     log_name: Option<&OsStr>,
-) -> Result<(), String> {
-    if special_log_target(log_name).is_some() {
-        return Ok(());
-    }
-    let Some(raw_name) = log_name else {
-        return Ok(());
+) -> Result<Option<Reading>, String> {
+    let Some(raw_name) = disk_log_name(log_name) else {
+        return Ok(None);
     };
     let candidates = disk_log_candidates(program, raw_name);
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let inputs = collect_run_inputs(program, words, supplied, start);
-    if matches_any_input(program, &candidates, &inputs, start) {
+    let mut inputs = collect_run_inputs(program, words, supplied, start, files);
+    let mut walked = None;
+    if matches_any_input(program, &candidates, &inputs, start, &mut walked) {
         return Err(format!(
             "a -logfile file '{}' that is also an input file read by this run (appending \
              diagnostics to an input file corrupts it and can cause an endless read loop)",
             raw_name.display()
         ));
     }
-    Ok(())
+    Ok(inputs
+        .reading
+        .take()
+        .map(|reading| reading.with_walk(walked)))
+}
+
+/// The name of `-logfile` `log_name` whose file [`check_disk_logfile_with`] checks: `None` where
+/// it is absent or a special target (`-`, `""`, `/dev/null`: `special_log_target`).
+pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
+    log_name.filter(|_| special_log_target(log_name).is_none())
 }
 
 /// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
@@ -240,35 +275,64 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
     candidates
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-879 (`AppMain` opens `-logfile`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-421 (`x_TryInit`'s `LoadConfig`,
+// before `Init` reads the arguments)
 /// Collects all direct input file paths and BLAST database names that `program` with `words`,
-/// `supplied` and `start` reads. Version requests (`-version`, `-version-full`,
-/// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, so only the
-/// registry inputs recorded by `start` apply.
+/// `supplied` and `start` reads. A configuration load that ends the run (a `-conffile` that is
+/// not a file, a registry file that throws: `ApplicationStart::config_load_ends_run`) ends it
+/// before the arguments are read, so only the registry inputs recorded by `start` apply (NCBI
+/// 2.17.0: `blastp -query q.fa -conffile missing.ini
+/// -logfile q.fa` appends NCBI's `Critical` line to q.fa, exit status 255). Version requests
+/// (`-version`, `-version-full`, `-version-full-xml`, `-version-full-json`) exit before reading
+/// command-line inputs, and so does a command line that the program's argument reader does not
+/// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
+/// open, `-h`, `-help`: `ncbi_app::args::Reading::checked`) and `-dryrun`
+/// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
+/// the registry inputs recorded by `start` apply there too.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
     supplied: Supplied<'_>,
     start: &ApplicationStart,
+    files: &OpenFiles,
 ) -> RunInputs {
     let mut inputs = RunInputs::new(db_use(program, words));
     for path in start.registry_inputs() {
         push_file(&mut inputs.files, path.clone());
     }
-    let word_refs: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
-    if matches!(preparse(&word_refs), Preparsed::Version(_)) {
+    if start.config_load_ends_run() {
         return inputs;
     }
-    match program {
-        "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
-        "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
-        "rpsbproc" => collect_rpsbproc_inputs(words, &mut inputs),
-        "makembindex" => collect_makembindex_inputs(words, &mut inputs),
-        "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
-        _ => collect_general_inputs(program, words, supplied, start, &mut inputs),
+    let word_refs: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
+    let Preparsed::Words {
+        words: read,
+        dryrun,
+        ..
+    } = preparse(&word_refs)
+    else {
+        return inputs;
+    };
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(program) {
+        return inputs;
     }
-    if program == "blastdb_aliastool" {
-        inputs.new_alias = NewAlias::of(words, inputs.dbtype);
+    let Some(reading) = program_reading(program, &read, files) else {
+        return inputs;
+    };
+    if let Some(args) = reading.checked(files) {
+        match program {
+            "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
+            "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
+            "rpsbproc" => collect_rpsbproc_inputs(words, &mut inputs),
+            "makembindex" => collect_makembindex_inputs(words, &mut inputs),
+            "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
+            _ => collect_general_inputs(program, words, args, supplied, start, &mut inputs),
+        }
+        if program == "blastdb_aliastool" {
+            inputs.new_alias = NewAlias::of(words, inputs.dbtype);
+        }
     }
+    inputs.reading = Some(reading);
     inputs
 }
 
@@ -495,7 +559,7 @@ pub(crate) fn masker_read_parts<S: AsRef<OsStr>>(
 /// `program` with `words`: `(for_logfile, for_out)`, each database given as the files that
 /// reading it checks or opens for the run's use ([`db_use`], `seqdb::alias::database_files`, in
 /// the search path of the run's `BLASTDB` setting), the command line's files of `-logfile`
-/// ([`check_disk_logfile`]); in `for_out` too when `databases_for_out`, only the files whose
+/// ([`check_disk_logfile_with`]); in `for_out` too when `databases_for_out`, only the files whose
 /// presence the database's resolution checks (`DatabaseFiles::looked_up`): a missing component,
 /// GI-mask or alias LMDB file that `-out` makes is never read by the run's reading of the
 /// sequences (line WQA D26).
@@ -553,7 +617,7 @@ fn run_blastdb<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Option<Ve
 /// tool's run of `program` with `words` in LOSAT Web, for the use `use_of_run` (the run's
 /// [`db_use`] with what the tool reads besides, `blast_formatter::ArchiveDatabases::use_of`;
 /// `seqdb::alias::database_lookup_files`, in the search path of the run's `BLASTDB` setting): the
-/// command line's files of `-logfile` ([`check_disk_logfile`], `RunInputs::named_databases`).
+/// command line's files of `-logfile` ([`check_disk_logfile_with`], `RunInputs::named_databases`).
 pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
@@ -581,13 +645,14 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
 /// Collects input files for search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`,
 /// `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`) and all remaining tools (`blastdbcmd`,
 /// `blastdb_aliastool`, `blastdbcheck`, `convert2blastmask`, `makeprofiledb`, and any future
-/// programs whose input files use `Kind::InputFile` or `-archive`), with the library call's inputs
-/// `supplied` read as the command line's words for them. A run that imports a strategy
+/// programs whose input files use `Kind::InputFile` or `-archive`), but the inputs that a library
+/// call holds in memory (`supplied`). A run that imports a strategy
 /// ([`StrategyRun`]) reads of the command line only what the import keeps, and also what the
 /// strategy makes it read (`strategy_names`, the library call's `Supplied::strategy`).
 fn collect_general_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
+    args: &Args,
     supplied: Supplied<'_>,
     start: &ApplicationStart,
     inputs: &mut RunInputs,
@@ -601,7 +666,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         db_given,
     } = CommandLine::of(program, words, supplied);
     let mut reads_formatter_rc = false;
-    let mut saw_rpsdb = false;
     let mut kept_dbs: Vec<OsString> = Vec::new();
     // `blastdb_aliastool -seqid_db`: opened as `-seqid_dbtype` says, as both types without it
     // (`convert_seqid_file`), once the scan has read it.
@@ -609,7 +673,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     let mut seqid_dbtype: Option<SeqType> = None;
     let unread = unread_options(program, words);
     let mut visit = |name: &'static str, kind: Kind, value: Option<&OsStr>| {
-        if unread.contains(&name) {
+        if supplied.in_memory.contains(&name) || unread.contains(&name) {
             return;
         }
         if name == "html" {
@@ -691,7 +755,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 });
             }
             "rpsdb" if is_deltablast => {
-                saw_rpsdb = true;
                 push_named_database(
                     &mut inputs.named_databases,
                     value,
@@ -711,12 +774,15 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         }
     };
     scan_argv_kinds(program, words, &mut visit);
-    if let Some(database) = supplied.database {
-        visit("db", Kind::Text, Some(database));
+    // The defaults of the options that name a database (blastdbcmd's `-db` `nr`, deltablast's
+    // `-rpsdb` `cdd_delta`), which the reader `args` gives the run where no given argument
+    // excludes them.
+    for (name, value) in args.defaults() {
+        if (name == "db" && !db_given) || name == "rpsdb" {
+            visit(name, Kind::Text, Some(value));
+        }
     }
-    if let Some((option, path)) = supplied.query_file {
-        visit(option, Kind::InputFile, Some(path.as_os_str()));
-    }
+    inputs.walk = dir_walk(program, args);
     let seqid_db_types: &'static [SeqType] = match seqid_dbtype {
         Some(seqtype) => seqtype_slice(seqtype),
         None => &[SeqType::Protein, SeqType::Nucleotide],
@@ -729,17 +795,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             inputs.db_use,
         );
     }
-    if is_deltablast && !saw_rpsdb {
-        push_named_database(
-            &mut inputs.named_databases,
-            OsStr::new("cdd_delta"),
-            &[SeqType::Protein],
-            DbUse::CDD_DELTA_SEARCH,
-        );
-    }
     if let Some(run) = strategy_run {
-        // Library calls (`Supplied::strategy`) carry no `-import_search_strategy` on argv.
-        inputs.db_use.note_option("import_search_strategy", None);
         let reads = supplied.strategy.cloned().or_else(|| {
             run.path
                 .and_then(|path| strategy_names(program, &path, run.database_given))
@@ -783,6 +839,79 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 push_file(&mut inputs.files, PathBuf::from(ncbi).join(&fmtcfg));
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1199
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1035-1178
+/// The walk that the run of `program` with the arguments `args` (which the reader accepted, so
+/// `-list` came without `-db` and `-show_blastdb_search_path`, `-dir` without `-db`) makes
+/// ([`DirWalk`]): `blastdbcmd -list DIR` (`""` walks the working directory) and `blastdbcheck
+/// -dir DIR` (not empty).
+fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
+    let (dir, made) = match program {
+        // `-out` is opened before the walk, as NCBI's `Run` opens it first (`blastdbcmd::run_body`).
+        "blastdbcmd" => (args.bytes("list")?, args.os_value("out")),
+        // The report's stream, the file of `-logfile` by its raw name, is opened before the
+        // walk (`blastdbcheck::work::run`).
+        "blastdbcheck" => (
+            args.bytes("dir").filter(|dir| !dir.is_empty())?,
+            args.os_value("logfile").filter(|_| args.given("logfile")),
+        ),
+        _ => return None,
+    };
+    Some(DirWalk {
+        dir: dir.into_owned(),
+        dbtype: args.value("dbtype").unwrap_or("guess").to_owned(),
+        recursive: args.given("recursive"),
+        remove_redundant: args.given("remove_redundant_dbs"),
+        run_made: made
+            .filter(|name| !name.is_empty() && *name != "-")
+            .map(PathBuf::from)
+            .into_iter()
+            .collect(),
+    })
+}
+
+impl DirWalk {
+    /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
+    /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
+    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
+    /// `search_path` (made where a database is opened). The walk goes to `walked`, for the run
+    /// (`Found::run_walk`).
+    fn reads_any(
+        &self,
+        candidates: &[PathBuf],
+        db_use: DbUse,
+        search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
+        walked: &mut Option<Found>,
+    ) -> bool {
+        let created: Vec<PathBuf> = candidates.iter().chain(&self.run_made).cloned().collect();
+        let found = walked.insert(find(&self.dir, &self.dbtype, self.recursive, &created));
+        // The walk's list is read where the run reads a file of it: the alias files of
+        // `-remove_redundant_dbs`, the files of the databases that the run opens.
+        let db_use = db_use.walked();
+        let opens = db_use.opens_database();
+        if !self.remove_redundant && !opens {
+            return false;
+        }
+        let walk = found.walk(self.remove_redundant, candidates);
+        if walk
+            .alias_reads
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+        {
+            return true;
+        }
+        opens
+            && walk.dbs.iter().any(|db| {
+                let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
+                let (files, _) =
+                    database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
+                files
+                    .iter()
+                    .any(|file| matches_bytes_path(candidates, file))
+            })
     }
 }
 
@@ -835,8 +964,8 @@ pub struct SearchDatabases<'a> {
 struct StrategyRun {
     /// The file of `-import_search_strategy` (`None` for the library call's strategy).
     path: Option<OsString>,
-    /// `KeptDatabase::has_been_set`: the command line gives `-db` (or the library call
-    /// `Inputs::database`) or `-subject`.
+    /// `KeptDatabase::has_been_set`: the command line gives `-db` or `-subject` (a library
+    /// call's words, `Inputs::database`, too).
     database_given: bool,
 }
 
@@ -851,15 +980,16 @@ struct CommandLine {
     /// `-template_type` or `-template_length` given: the discontiguous template of a run that
     /// imports no strategy (the import drops it, [`run_index`]).
     template: bool,
-    /// The command line gives `-db` (or the library call `Inputs::database`).
+    /// The command line gives `-db` (a library call's words, `Inputs::database`, too).
     db_given: bool,
 }
 
 impl CommandLine {
-    /// The command line of `program` with `words` and the library call's inputs `supplied`.
+    /// The command line of `program` with `words`, of which a library call holds `supplied` in
+    /// memory.
     fn of<S: AsRef<OsStr>>(program: &str, words: &[S], supplied: Supplied<'_>) -> Self {
         let mut path = None;
-        let mut db = supplied.database.map(OsStr::to_os_string);
+        let mut db = None;
         let mut subject_given = false;
         let mut use_index = None;
         let mut task = None;
@@ -870,7 +1000,10 @@ impl CommandLine {
                 return;
             };
             match name {
-                "import_search_strategy" => path = Some(value.to_os_string()),
+                // A library call's strategy is bytes in memory (`Supplied::strategy`), not a file.
+                "import_search_strategy" if !supplied.in_memory.contains(&name) => {
+                    path = Some(value.to_os_string());
+                }
                 "db" => db = Some(value.to_os_string()),
                 "subject" => subject_given = true,
                 "use_index" => use_index = value.to_str().and_then(crate::ncbi_str::string_to_bool),
@@ -896,7 +1029,7 @@ impl CommandLine {
         let imports =
             (path.is_some() && imports_strategies(program)) || supplied.strategy.is_some();
         let strategy = imports.then(|| StrategyRun {
-            path: path.filter(|_| supplied.strategy.is_none()),
+            path,
             database_given: KeptDatabase::has_been_set(db.is_some(), subject_given),
         });
         Self {
@@ -1145,12 +1278,14 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in
-/// `inputs`.
+/// `inputs`. The walk of the run's directory that this makes (`RunInputs::walk`) goes to
+/// `walked`.
 fn matches_any_input(
     program: &str,
     candidates: &[PathBuf],
     inputs: &RunInputs,
     start: &ApplicationStart,
+    walked: &mut Option<Found>,
 ) -> bool {
     for candidate in candidates {
         if inputs
@@ -1165,11 +1300,16 @@ fn matches_any_input(
         && inputs.named_databases.is_empty()
         && inputs.mb_index.is_none()
         && inputs.new_alias.is_none()
+        && inputs.walk.is_none()
     {
         return false;
     }
-    let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
-    let search_path = SearchPath::from_environment(registry_blastdb.as_deref());
+    // Made where a file of a database is looked for along it: a walk whose run opens none of the
+    // databases it finds (`-list_outfmt %f`) reads no file there.
+    let search_path = LazyCell::new(|| {
+        let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
+        SearchPath::from_environment(registry_blastdb.as_deref())
+    });
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs
         .databases
@@ -1199,6 +1339,11 @@ fn matches_any_input(
             .any(|file| matches_bytes_path(candidates, file))
     }) {
         return true;
+    }
+    if let Some(walk) = &inputs.walk {
+        if walk.reads_any(candidates, inputs.db_use, &search_path, walked) {
+            return true;
+        }
     }
     inputs
         .mb_index

@@ -1,0 +1,171 @@
+
+@OUT@/o.xml 329
+<?xml version="1.0"?>
+<BlastXML2
+xmlns="http://www.ncbi.nlm.nih.gov"
+xmlns:xi="http://www.w3.org/2003/XInclude"
+xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd">
+	<xi:include href="o_1.xml"/>
+</BlastXML2>
+
+@OUT@/o_1.xml 8677
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastOutput2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+  <report>
+    <Report>
+      <program>blastn</program>
+      <version>BLASTN 2.17.0+</version>
+      <reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</reference>
+      <search-target>
+        <Target>
+          <subjects>s1</subjects>
+          <subjects>s2</subjects>
+          <subjects>s3</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <expect>10</expect>
+          <sc-match>1</sc-match>
+          <sc-mismatch>-2</sc-mismatch>
+          <gap-open>0</gap-open>
+          <gap-extend>0</gap-extend>
+          <filter>L;m;</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>s1</query-id>
+              <query-title>subject one</query-title>
+              <query-len>400</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>s1</id>
+                      <title>subject one</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>739.78</bit-score>
+                      <score>400</score>
+                      <evalue>0</evalue>
+                      <identity>400</identity>
+                      <query-from>1</query-from>
+                      <query-to>400</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>400</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>400</align-len>
+                      <gaps>0</gaps>
+                      <qseq>TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC</qseq>
+                      <hseq>TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>s2</id>
+                      <title>subject two</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>684.381</bit-score>
+                      <score>370</score>
+                      <evalue>0</evalue>
+                      <identity>390</identity>
+                      <query-from>1</query-from>
+                      <query-to>400</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>400</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>400</align-len>
+                      <gaps>0</gaps>
+                      <qseq>TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC</qseq>
+                      <hseq>TTGCCTATCCGCTGGCGAGACGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCCATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTAGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGAATTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTAGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCAGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCAGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTACCAAGCAATGCGTAAGTGC</hseq>
+                      <midline>|||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>3</num>
+                  <description>
+                    <HitDescr>
+                      <id>s3</id>
+                      <title>subject three</title>
+                    </HitDescr>
+                  </description>
+                  <len>200</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>370.45</bit-score>
+                      <score>200</score>
+                      <evalue>1.13836e-106</evalue>
+                      <identity>200</identity>
+                      <query-from>201</query-from>
+                      <query-to>400</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>200</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>200</align-len>
+                      <gaps>0</gaps>
+                      <qseq>AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC</qseq>
+                      <hseq>AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAAAATCATGACCCGTTCACGTCGACGTCGTCCCGTACCGCGGGCTGACAGCTCCCAAGCAATGCGTAAGTGC</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>12</hsp-len>
+                  <eff-space>374032</eff-space>
+                  <kappa>0.46</kappa>
+                  <lambda>1.28</lambda>
+                  <entropy>0.85</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+            <Search>
+              <query-id>s1</query-id>
+              <query-title>subject one</query-title>
+              <query-len>400</query-len>
+              <hits></hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>12</hsp-len>
+                  <eff-space>374032</eff-space>
+                  <kappa>0.46</kappa>
+                  <lambda>1.28</lambda>
+                  <entropy>0.85</entropy>
+                </Statistics>
+              </stat>
+              <message>No hits found</message>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>

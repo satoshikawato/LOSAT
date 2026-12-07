@@ -1614,6 +1614,9 @@ struct LoaderState {
     pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
     /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
     key_buf: Vec<u8>,
+    /// Whether the lookups now are of a hit that NCBI's report does not look up
+    /// (`LoaderRun::unregistered`): they register no handle.
+    unread: bool,
 }
 
 impl LoaderState {
@@ -1762,6 +1765,17 @@ impl LoaderRun {
         self.state.borrow_mut().flush_pending();
     }
 
+    /// `f`, whose lookups are of a hit that NCBI's report does not look up
+    /// (`Subjects::index_unread`): they register no handle in the loaders' maps (`resolve`),
+    /// which the earlier objects' handles of a later object would show (`earlier_unpacked`;
+    /// line RG-F3 item WKF, review R-WKF-1 H1 and H2, archive MU).
+    fn unregistered<T>(&self, f: impl FnOnce() -> T) -> T {
+        let before = std::mem::replace(&mut self.state.borrow_mut().unread, true);
+        let out = f();
+        self.state.borrow_mut().unread = before;
+        out
+    }
+
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
     /// map holds the id's handle, whose lookup in the database gave `found` (an OID, or none):
     /// the OID of the latest load of an earlier object that registered it (the loads are in the
@@ -1804,20 +1818,22 @@ impl LoaderRun {
         let mut state = self.state.borrow_mut();
         let slot = state.slot(name, protein);
         if state.earlier[slot].is_empty() {
-            if found.is_some() || may_lack_found_key(id) {
+            if (found.is_some() || may_lack_found_key(id)) && !state.unread {
                 state.pending_handles.push((slot, id.clone()));
             }
             return Ok(None);
         }
         state.key_buf.clear();
         if !write_found_key(id, &mut state.key_buf) {
-            state.note_handle_slot(slot, None);
+            if !state.unread {
+                state.note_handle_slot(slot, None);
+            }
             return Ok(None);
         }
         let registered = state.earlier[slot].get(state.key_buf.as_slice()).copied();
         let Some(registered) = registered else {
             // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
-            if found.is_some() {
+            if found.is_some() && !state.unread {
                 let key = FoundKey(state.key_buf.clone());
                 state.note_handle_slot(slot, Some(key));
             }
@@ -2480,14 +2496,16 @@ pub(super) fn first_read_texts(
     )
 }
 
-/// What the handles note of a subject's load at its admission (`Subjects::subject_index`).
+/// What a subject's admission notes of its load (`Subjects::subject_index`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Note {
-    /// The load's definition lines' ids (`ScopeBioseqs::note_load`).
+    /// The load (`LoaderRun::note_source`) and its definition lines' ids in the handles
+    /// (`ScopeBioseqs::note_load`).
     Load,
-    /// Nothing: the prefetch's pieces noted them before.
+    /// The load; not the handles: the prefetch's pieces noted them before.
     Noted,
-    /// Nothing yet: NCBI's report does not look the hit up (`Subjects::index_unread`).
+    /// Nothing yet: NCBI's report does not look the hit up, so does not load it
+    /// (`Subjects::index_unread`).
     Unread,
 }
 
@@ -2518,8 +2536,8 @@ pub(super) struct Subjects<'db> {
     /// The Seq-align subject ids that `index_unread` found, each with its subject index: ids of
     /// hits that NCBI's report never looks up. A read of one (`index_of`) looks it up anew.
     unread_at: FxHashMap<ParsedSeqId, usize>,
-    /// The subjects that `index_unread` admitted whose load the handles have not noted, where
-    /// they are kept: their first read notes it (`subject_index`).
+    /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
+    /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
 }
 
@@ -2572,10 +2590,11 @@ impl<'db> Subjects<'db> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
     /// `index_of` of the Seq-align subject id `id` of a hit that NCBI's report never looks up
     /// (the pairwise report's hits past its description table and alignments, without the
-    /// prefetch): the subject, loaded as `index_of` loads it, but without the handles of the
-    /// lookup and of the load and without a moment (`looked_at`), which only NCBI's lookups
-    /// make; a later read of the id (`index_of`, another query's shown hit) looks it up anew,
-    /// at its own moment (line RG-F3 item WKF, review R-WKF-1 H1, archive MTL).
+    /// prefetch): the subject, placed as `index_of` places it (`loaded_source`), but without
+    /// the handles of the lookup, without a moment (`looked_at`) and without a load in the
+    /// loaders or the handles, which only NCBI's lookups make; a later read of the id
+    /// (`index_of`, another query's shown hit) looks it up anew, at its own moment, and loads
+    /// it then (line RG-F3 item WKF, review R-WKF-1 H1 and H2, archives MTL and MU).
     pub(super) fn index_unread(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2588,7 +2607,9 @@ impl<'db> Subjects<'db> {
         if let Some(&index) = self.unread_at.get(id) {
             return Ok(index);
         }
-        let source = self.loaded_source(inputs, scope, id)?;
+        let source = inputs
+            .loaders
+            .unregistered(|| self.loaded_source(inputs, scope, id))?;
         let index = self.subject_index(inputs, scope, source, Note::Unread)?;
         self.unread_at.insert(id.clone(), index);
         Ok(index)
@@ -2817,8 +2838,8 @@ impl<'db> Subjects<'db> {
 
     /// The subject index of the sequence `source`: a database sequence that no subject is yet is
     /// a load of the object, in the order of NCBI's loads (`LoaderRun::note_source`), whose
-    /// handles the scope notes as `note` says; a subject that `index_unread` admitted has its
-    /// load noted at its first read.
+    /// handles the scope notes as `note` says; a subject that `index_unread` admitted is loaded
+    /// at its first read.
     fn subject_index(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2828,27 +2849,38 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let sequence = source.sequence(scope);
         if let Some(&index) = self.by_sequence.get(&sequence) {
-            if note == Note::Load && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
-                scope.note_load(&self.sources[index]);
+            if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
+                Self::note(inputs, scope, &self.sources[index], note);
             }
             return Ok(index);
         }
         let facts = source_facts(inputs, scope, &source)?;
-        if let Some(database) = inputs.database {
-            inputs.loaders.note_source(database, &source);
-        }
         match note {
-            Note::Load => scope.note_load(&source),
-            Note::Noted => {}
-            Note::Unread if scope.keeps_handles() => {
+            Note::Unread => {
                 self.unnoted.insert(self.sources.len());
             }
-            Note::Unread => {}
+            Note::Load | Note::Noted => Self::note(inputs, scope, &source, note),
         }
         self.by_sequence.insert(sequence, self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
         Ok(self.sources.len() - 1)
+    }
+
+    /// The load of the subject `source` in the loaders and, as `note` says, its ids in the
+    /// handles.
+    fn note(
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        source: &SubjectSource,
+        note: Note,
+    ) {
+        if let Some(database) = inputs.database {
+            inputs.loaders.note_source(database, source);
+        }
+        if note == Note::Load {
+            scope.note_load(source);
+        }
     }
 
     /// The object's readers of the database `db`, opened at the first load.

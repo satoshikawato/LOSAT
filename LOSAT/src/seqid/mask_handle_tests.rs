@@ -954,3 +954,36 @@ fn unpacked_accessions_keep_the_first_note_of_each_tree_and_accession() {
         UnpackedAccessions::of_ids(&[sp("P01234", "N"), gb("ABXY", "")])
     );
 }
+
+/// `unpacked_accession_of_key` reads from a handle key (`mask_handle_key_into`) the tree and
+/// accession that `unpacked_accession` gives for its id (in the key's lower case), and nothing for
+/// a packed accession, a name alone or an id of another tree.
+#[test]
+fn unpacked_accession_of_key_reads_the_key_of_each_unpacked_id() {
+    let ids = [
+        P::Genbank(tx("ABXY", None, "NAMEY", "")),
+        P::Genbank(tx("ABXY", Some(2), "", "")),
+        P::Swissprot(tx("P01234", Some(1), "NAME_HUMAN", "")),
+        P::Pir(tx("CD99", None, "", "rel")),
+        P::Prf(tx("", None, "AB12", "")),
+        P::Genbank(tx("AB000011", Some(1), "", "")),
+        lstr("ABXY"),
+        P::Gi(6),
+    ];
+    for id in &ids {
+        let mut key = Vec::new();
+        assert_eq!(mask_handle_key_into(id, &mut key), Ok(true), "{id:?}");
+        let read = unpacked_accession_of_key(&key)
+            .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()));
+        assert_eq!(read, unpacked_accession(id), "{id:?}");
+    }
+    let mut key = Vec::new();
+    assert_eq!(mask_handle_key_into(&ids[0], &mut key), Ok(true));
+    assert_eq!(
+        unpacked_accession_of_key(&key),
+        Some((handle_tree(&ids[0]), &b"abxy"[..]))
+    );
+    // A key cut inside its accession (tree, `L`, alternative, presence, length, two letters).
+    assert_eq!(unpacked_accession_of_key(&key[..10]), None);
+    assert_eq!(unpacked_accession_of_key(&[]), None);
+}

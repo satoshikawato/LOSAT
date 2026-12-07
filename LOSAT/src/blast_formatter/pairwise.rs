@@ -594,10 +594,9 @@ pub(super) fn print_object(
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
-        // Under a sort, the hits that the report reads are the sorted first `shown_hits`: known
-        // before the lookups where the handles at a lookup decide its answer (without them a
-        // lookup of a hit that NCBI does not read notes nothing either way).
-        let sorted_read = if sort.sorts() && scope.keeps_handles() && !prefetched {
+        // Under a sort, the hits that the report reads (and so loads) are the sorted first
+        // `shown_hits`, known before the lookups; after the prefetch every hit is loaded.
+        let sorted_read = if sort.sorts() && !prefetched {
             sorted_read_hits(
                 iter_set(&alignments[set.clone()], ungapped && !set.is_empty()),
                 sort,

@@ -1047,3 +1047,45 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
         );
     }
 }
+
+/// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
+/// accessions of the ids that the earlier objects' loads and found lookups registered, not the
+/// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;
+/// review R-WKF-1 H1 and H2, archives MG0 and MU).
+#[test]
+fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], name: Option<&[u8]>| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        name: name.map(<[u8]>::to_vec),
+        ..Default::default()
+    };
+    let namex = ParsedSeqId::Genbank(text(b"AB34", Some(b"NAMEX")));
+    let namey = ParsedSeqId::Genbank(text(b"ABXY", Some(b"NAMEY")));
+    let looked = ParsedSeqId::Pir(text(b"CD99", Some(b"CDNAME")));
+    let packed = ParsedSeqId::Genbank(text(b"AB000011", None));
+    let tree = |id: &ParsedSeqId| crate::seqid::mask_handle::unpacked_accession(id).unwrap().0;
+    let database: LoaderDatabase = (b"db".to_vec(), true);
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 3, [&namex, &packed]);
+    // A lookup that NCBI's report does not make registers nothing; a made one does.
+    run.unregistered(|| run.resolve_in(&database, &namey, Some(4), format))
+        .unwrap();
+    assert!(!run.state.borrow().unread);
+    run.resolve_in(&database, &looked, Some(5), format).unwrap();
+    assert!(run.earlier_unpacked().is_empty());
+    run.next_object();
+    let mut earlier = run.earlier_unpacked();
+    earlier.sort();
+    let mut expected = vec![
+        (tree(&namex), b"AB34".to_vec().into_boxed_slice()),
+        (tree(&looked), b"CD99".to_vec().into_boxed_slice()),
+    ];
+    expected.sort();
+    assert_eq!(earlier, expected);
+    // Object 2 notes a load: object 3 starts with it too; object 2 itself does not.
+    run.note_load_in(&database, 4, [&namey]);
+    assert_eq!(run.earlier_unpacked().len(), 2);
+    run.next_object();
+    assert_eq!(run.earlier_unpacked().len(), 3);
+}

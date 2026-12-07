@@ -1,0 +1,96 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 520 total letters
+
+
+
+Query= AB000011 q1 query one
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000011 q1 query one                                                 60.0    1e-40
+
+
+>AB000011 q1 query one
+Length=120
+
+ Score = 60.0 bits (60),  Expect = 1e-40
+ Identities = 30/30 (100%), Gaps = 0/30 (0%)
+ Strand=Plus/Plus
+
+Query  1   CGCAGTTGGGTATTGTCCGAGCAATCCGCT  30
+           ||||||||||||||||||||||||||||||
+Sbjct  1   CGCAGTTGGGTATTGTCCGAGCAATCCGCT  30
+
+
+ Score = 50.0 bits (50),  Expect = 1e-30
+ Identities = 40/40 (100%), Gaps = 0/40 (0%)
+ Strand=Plus/Plus
+
+Query  81   TGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  81   TGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+
+
+ Score = 40.0 bits (40),  Expect = 1e-20
+ Identities = 3/120 (3%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  1    MKVLAAGIVGLLLAQSPAWAEEKKTSLDAVRAEAEKRLKE--------------------  60
+                     |         |    |                                   
+Sbjct  1    CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  60
+
+Query  61   ------------------------------------------------------------  120
+                                                                        
+Sbjct  61   AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 43401
+
+
+Query= AB000011.1 q1 query one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 43401
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 520
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

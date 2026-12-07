@@ -9313,13 +9313,20 @@ impl BioseqShape {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
+        let repr = match inst.member(member::seq_inst::REPR.index()) {
+            Some(Value::Enum(v)) => *v,
+            _ => 0,
+        };
+        Self::of_parts(mol, repr, length)
+    }
+
+    /// The shape of an `inst` whose `mol` is `mol`, `repr` `repr` (each 0 where unset) and
+    /// length `length` (`of_inst`).
+    pub(crate) fn of_parts(mol: i32, repr: i32, length: u64) -> Self {
         BioseqShape {
             is_aa: mol == 3,
             is_na: matches!(mol, 1 | 2 | 4),
-            repr: match inst.member(member::seq_inst::REPR.index()) {
-                Some(Value::Enum(v)) => *v,
-                _ => 0,
-            },
+            repr,
             length,
         }
     }

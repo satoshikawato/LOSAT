@@ -2864,18 +2864,13 @@ pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
 pub(crate) fn bioseq_titles(bioseq: Bioseq<'_>) -> std::result::Result<BioseqTitles, &'static str> {
     use crate::writedb::asn_source::LoneTitleEnd;
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    let inst = bioseq.value().field(member::bioseq::INST).value;
-    crate::writedb::asn_source::lone_bioseq_titles(
-        bioseq.value().value,
-        &ids,
-        inst,
-        bioseq.length(),
-    )
-    .map_err(|end| match end {
-        LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
-        LoneTitleEnd::Makeblastdb => {
-            "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
-             as an entry of its own, or ends there)"
+    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, &ids).map_err(|end| {
+        match end {
+            LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
+            LoneTitleEnd::Makeblastdb => {
+                "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
+                 as an entry of its own, or ends there)"
+            }
         }
     })
 }

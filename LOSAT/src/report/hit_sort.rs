@@ -89,6 +89,10 @@ pub(crate) struct HspScores {
     /// throws: `blast_formatter`'s `ReadAlign::table_values`): the sort by percent identity, which
     /// reads those of each hit's first HSP, records it (`SortedHits::unconverted_read`).
     pub(crate) unread_table: bool,
+    /// The scores of the HSP's Seq-align do not read (`GetAlnScores` throws: `blast_formatter`'s
+    /// `ReadAlign::scores`, a value of the other kind): each comparator that reads them records it
+    /// (`SortedHits::unconverted_read`); `bits`, `evalue` and `num_ident` are then not read.
+    pub(crate) unread_scores: bool,
 }
 
 /// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
@@ -103,6 +107,8 @@ pub(crate) enum FailedRead {
     /// `GetSeqAlignSetCalcParamsFromASN` of a hit whose first HSP's `seq_` scores do not read
     /// (`HspScores::unread_table`): their error.
     Scores,
+    /// `GetAlnScores` of an HSP whose scores do not read (`HspScores::unread_scores`): their error.
+    AlnScores,
 }
 
 impl HspScores {
@@ -166,6 +172,7 @@ impl HspScores {
             untranslated: false,
             unread_rows: [false; 2],
             unread_table: false,
+            unread_scores: false,
         }
     }
 
@@ -213,6 +220,7 @@ impl HspScores {
             untranslated: false,
             unread_rows: [false; 2],
             unread_table: false,
+            unread_scores: false,
         }
     }
 
@@ -440,7 +448,8 @@ pub(crate) struct SortedHits {
     /// The first HSP (its hit, its index among the hit's HSPs) of which a comparator read what
     /// NCBI cannot read: `GetAlignmentLength` while the HSP is unconverted
     /// (`HspScores::unconverted`) or `GetSeqRange` of a row that does not read
-    /// (`HspScores::unread_rows`), with what it read. NCBI's sort throws that read's error there,
+    /// (`HspScores::unread_rows`), or `GetAlnScores` of one whose scores do not read
+    /// (`HspScores::unread_scores`), with what it read. NCBI's sort throws that read's error there,
     /// so the order is then never used.
     pub(crate) unconverted_read: Option<(usize, usize, FailedRead)>,
 }
@@ -471,10 +480,17 @@ pub(crate) fn sort_query_hits(
     let mut order: Vec<usize> = (0..hits.len()).collect();
     match sort.hits {
         Some(2) => list_sort(&mut order, |&a, &b| {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1597-1622
+            // `GetAlnScores` of each of `a`'s HSPs, then of `b`'s, in their order.
+            for hit in [a, b] {
+                for &k in &orders[hit] {
+                    read_scores(&read, hits, (hit, k));
+                }
+            }
             total_score(&hits[a], &orders[a]) >= total_score(&hits[b], &orders[b])
         }),
         Some(1) => list_sort(&mut order, |&a, &b| {
-            hit_by_score_descending(hits, &mut orders, a, b)
+            hit_by_score_descending(hits, &mut orders, a, b, &read)
         }),
         Some(3) => list_sort(&mut order, |&a, &b| {
             hit_by_percent_identity_descending(
@@ -500,7 +516,7 @@ pub(crate) fn sort_query_hits(
                         }
                     }
                 }
-                hit_by_query_coverage_descending(hits, &orders, a, b)
+                hit_by_query_coverage_descending(hits, &orders, a, b, &read)
             });
         }
         _ => {}
@@ -513,19 +529,29 @@ pub(crate) fn sort_query_hits(
             Some(2) => list_sort(hsp_order, |&x, &y| {
                 read_range(&read, hits, (hit, x), 0);
                 read_range(&read, hits, (hit, y), 0);
+                // The E-values of equal starts (`GetAlnScores`).
+                if hsps[x].query_sort_start == hsps[y].query_sort_start {
+                    read_scores(&read, hits, (hit, x));
+                    read_scores(&read, hits, (hit, y));
+                }
                 hsp_by_query_start_ascending(&hsps[x], &hsps[y])
             }),
             Some(3) => list_sort(hsp_order, |&x, &y| {
-                read_length(&read, hits, (hit, x), translation);
-                read_length(&read, hits, (hit, y), translation);
+                read_percent_identity(&read, hits, (hit, [x, y]), translation);
                 hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
             }),
             Some(1) => list_sort(hsp_order, |&x, &y| {
+                read_scores(&read, hits, (hit, x));
+                read_scores(&read, hits, (hit, y));
                 hsp_by_score_descending(&hsps[x], &hsps[y])
             }),
             Some(4) => list_sort(hsp_order, |&x, &y| {
                 read_range(&read, hits, (hit, x), 1);
                 read_range(&read, hits, (hit, y), 1);
+                if hsps[x].subject_from == hsps[y].subject_from {
+                    read_scores(&read, hits, (hit, x));
+                    read_scores(&read, hits, (hit, y));
+                }
                 hsp_by_subject_start_ascending(&hsps[x], &hsps[y])
             }),
             _ => {}
@@ -572,6 +598,35 @@ fn read_range(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+/// Notes that a comparator reads `GetAlnScores` of HSP `k` of hit `hit`: `read` keeps the first
+/// read of an HSP whose scores do not read (`HspScores::unread_scores`,
+/// `SortedHits::unconverted_read`).
+fn read_scores(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, k): (usize, usize),
+) {
+    if read.get().is_none() && hits[hit][k].unread_scores {
+        read.set(Some((hit, k, FailedRead::AlnScores)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1272
+/// The reads of `SortHspByPercentIdentityDescending` of HSPs `x` and `y` of hit `hit`:
+/// `GetAlnScores` of `x`, of `y`, then `GetAlignmentLength` of `x`, of `y`.
+fn read_percent_identity(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, [x, y]): (usize, [usize; 2]),
+    translation: bool,
+) {
+    read_scores(read, hits, (hit, x));
+    read_scores(read, hits, (hit, y));
+    read_length(read, hits, (hit, x), translation);
+    read_length(read, hits, (hit, y), translation);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1597-1622
 /// The sum of the bit scores of the HSPs `order` of `hsps`, added in that order from 0
 /// (`SortHitByTotalScoreDescending` compares two with `>=`).
@@ -587,13 +642,18 @@ fn hit_by_score_descending(
     orders: &mut [Vec<usize>],
     a: usize,
     b: usize,
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
 ) -> bool {
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {
+            read_scores(read, hits, (hit, x));
+            read_scores(read, hits, (hit, y));
             hsp_by_score_descending(&hsps[x], &hsps[y])
         });
     }
+    read_scores(read, hits, (a, orders[a][0]));
+    read_scores(read, hits, (b, orders[b][0]));
     hits[a][orders[a][0]].bits > hits[b][orders[b][0]].bits
 }
 
@@ -625,14 +685,16 @@ fn hit_by_percent_identity_descending(
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {
-            read_length(read, hits, (hit, x), translation);
-            read_length(read, hits, (hit, y), translation);
+            read_percent_identity(read, hits, (hit, [x, y]), translation);
             hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
         });
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+    // `GetSeqAlignSetCalcPercentIdent` of each HSP: its length, then its scores.
     for hit in [a, b] {
         for &k in &orders[hit] {
             read_length(read, hits, (hit, k), translation);
+            read_scores(read, hits, (hit, k));
         }
     }
     let percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
@@ -656,12 +718,15 @@ fn hit_by_query_coverage_descending(
     orders: &[Vec<usize>],
     a: usize,
     b: usize,
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
 ) -> bool {
     let cov1 = query_coverage(&hits[a]);
     let cov2 = query_coverage(&hits[b]);
     if cov1 > cov2 {
         true
     } else if cov1 == cov2 {
+        read_scores(read, hits, (a, orders[a][0]));
+        read_scores(read, hits, (b, orders[b][0]));
         hits[a][orders[a][0]].evalue < hits[b][orders[b][0]].evalue
     } else {
         false

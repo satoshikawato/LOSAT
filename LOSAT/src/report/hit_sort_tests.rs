@@ -26,6 +26,7 @@ fn hsp(
         untranslated: false,
         unread_rows: [false; 2],
         unread_table: false,
+        unread_scores: false,
     }
 }
 

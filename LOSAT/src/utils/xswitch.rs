@@ -209,11 +209,13 @@ use std::ops::RangeInclusive;
 /// in the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCLUTCAP` (BLASTX's units with a compressed lookup table searched at most K at a time,
 /// `blastx/x_bx_mem.rs`) joined the set in the pull request that added it, after it was verified
-/// and timed with it on and off.
-/// `LOSAT_X_BXW4CAP` (BLASTX's units with the 4-letter lookup table of `-word_size 4` searched at
-/// most K at a time, built-in K = 1, each built on the threads K leaves it, `blastx/x_bx_mem.rs`)
-/// joined the set in the pull request that added it, after it was verified and timed with it on and
-/// off; a rule the Owner approved as a deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
+/// and timed with it on and off; it left the set on 2026-11-30, folded into `LOSAT_X_BXW4CAP`
+/// (Owner: the compressed table keeps to K = 1 as the 4-letter table; line RG item X-bxmem-r).
+/// `LOSAT_X_BXW4CAP` (BLASTX's units with the 4-letter lookup table of `-word_size 4`, and since
+/// 2026-11-30 with the compressed lookup table, searched at most K at a time, built-in K = 1, each
+/// built on the threads K leaves it, `blastx/x_bx_mem.rs`) joined the set in the pull request that
+/// added it, after it was verified and timed with it on and off; a rule the Owner approved as a
+/// deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
 /// `LOSAT_X_BXCLUTPOOL` (BLASTX's flat compressed lookup tables built on vectors kept between
 /// builds, `tblastx/lookup/x_clut_direct.rs`) joined the set in the pull request that added it,
 /// after it was verified and timed with it on and off.
@@ -288,6 +290,8 @@ use std::ops::RangeInclusive;
 /// the time and raised the max RSS by 9.1 %. It left `STRICT_SET` and its code was deleted; a run
 /// ignores the variable and searches the blocks one at a time, as it did with `=0`.
 pub(crate) const STRICT_SET: &[&str] = &[
+    "LOSAT_X_ARCHDUST",
+    "LOSAT_X_ARCHPACK",
     "LOSAT_X_BNCSR",
     "LOSAT_X_BNCSRPACK",
     "LOSAT_X_BNDBCUT",
@@ -307,6 +311,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNRANKONCE",
     "LOSAT_X_BNSEEDLISTS",
+    "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",
     "LOSAT_X_BNSTREAM",
     "LOSAT_X_BNTABPAR",
@@ -348,7 +353,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXCHUNKCROSS",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
-    "LOSAT_X_BXCLUTCAP",
     "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",

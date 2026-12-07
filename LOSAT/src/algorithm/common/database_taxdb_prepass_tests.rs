@@ -2231,6 +2231,40 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
             (got, want) => panic!("{name} {ordinal}: {got:?}, want {want:?}"),
         }
     }
+    // Line RG-KB item 12i-b: in `pord_vx` the lookup of `gnl|BL_ORD_ID|6` of sequence 3 gives
+    // sequence 6, whose header holds only its ordinal id (`bioseq_lines`: its line
+    // `gnl|BL_ORD_ID|6`). NCBI's data loader keeps it and its Bioseq holds the id, so the
+    // reports write it for sequence 3 (the holder; the subject's own record refuses, above), and
+    // its record is read by its line. `gnl|BL_ORD_ID|6` of `pord_v5` alone gives no sequence.
+    for (name, holder) in [("ids/pord_vx", Some(6)), ("ids/pord_v5", None)] {
+        let db = db_search(name, None, &cwd);
+        let headers = HeaderReader::new(&db, false);
+        let ReportedHeader::Parsed(subject) = read_header(&headers, 3, 0, "BLASTP").unwrap() else {
+            panic!("{name}: sequence 3 has parsed Seq-ids");
+        };
+        let resolution = headers.resolution(&subject, 3);
+        assert_eq!(
+            resolution.gives_build,
+            if holder.is_some() {
+                crate::report::db_subject::GivenBuild::Bioseq
+            } else {
+                crate::report::db_subject::GivenBuild::Unread
+            },
+            "{name}"
+        );
+        assert_eq!(resolution.gives_keys.is_some(), holder.is_some(), "{name}");
+        if let Some(holder) = holder {
+            assert!(subject.lookup_gives_holder(db.sequence(holder)), "{name}");
+            let record = sequence_record(&db, holder, "BLASTP").unwrap();
+            assert_eq!(record.alignment_fasta(), b"gnl|BL_ORD_ID|6", "{name}");
+            // The walk of a pairwise report reads the same lines for the holder that no report
+            // names (`holder_lines`): its description line writes the holder's title.
+            let lines = holder_lines(&db, db.sequence(holder)).expect(name);
+            let mut id = Vec::new();
+            crate::seqid::label::fasta(&lines.deflines[0].ids[0], &mut id);
+            assert_eq!(id, b"gnl|BL_ORD_ID|6", "{name}");
+        }
+    }
     // The first sequence of `nord_v5` holds `gnl|BL_ORD_ID|3`: the database has parsed Seq-ids.
     let search = SearchPath::new(&cwd, None, None);
     for name in ["nord_v5", "nord_v4"] {
@@ -2866,7 +2900,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             .collect();
         let ordinals: Vec<u32> = (0..db.num_seqs()).collect();
         let reported: std::collections::BTreeSet<usize> = ranks.iter().copied().collect();
-        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, "BLASTN").map(|_| ())
+        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, ("BLASTN", true)).map(|_| ())
     };
     for taxdb in ["offset_last_past_end", "good", "bad_magic"] {
         let db = open(taxdb);
@@ -2895,7 +2929,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             &ordinals,
             &reported,
             no_parsed,
-            "BLASTN",
+            ("BLASTN", true),
         );
         assert!(result.is_ok(), "{ranks:?}");
     }
@@ -4883,7 +4917,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &ordinals,
         &reported,
         &wrapped_open,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_open.open.is_empty());
@@ -4912,7 +4946,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &[0, 1, 2],
         &[0usize].into_iter().collect(),
         &wrapped_nc,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_nc.open.is_empty());
@@ -4948,7 +4982,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &all_ordinals,
         &all_reported,
         &wrapped_col,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .err()
     .expect("secondary XML2/JSON on colliding volume must refuse");

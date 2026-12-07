@@ -1070,7 +1070,7 @@ fn aborts(first: RunError, then: &WriteDbError) -> RunError {
     RunError::Refused(format!(
         "an error ({}) after which the database's writer stops with another ({}; NCBI's \
          makeprofiledb aborts there)",
-        first.text(),
+        crate::wording::quoted_ncbi_message(first.text().as_bytes()),
         String::from_utf8_lossy(message)
     ))
 }

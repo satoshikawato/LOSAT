@@ -2476,18 +2476,30 @@ fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     let mut reads = PssmReads::default();
     reads.read.insert(2, None);
     reads.read.insert(4, Some(b"\0READ\0".to_vec()));
-    let own = || Ok(b"OWN".to_vec());
+    let own = || Ok(std::borrow::Cow::Borrowed(&b"OWN"[..]));
     assert_eq!(reads.letters(0, 2, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
-    assert_eq!(reads.letters(0, 4, own).unwrap(), Some(b"READ".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
+    assert_eq!(
+        reads.letters(0, 4, own).unwrap().as_deref(),
+        Some(&b"READ"[..])
+    );
     let held =
         std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
-    assert_eq!(reads.letters(0, 2, own).unwrap(), Some(b"HOLDER".to_vec()));
+    // A read held already is lent, not copied.
+    let holder = reads.letters(0, 2, own).unwrap();
+    assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
+    assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
     assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
     assert_eq!(reads.letters(1, 2, own).unwrap(), None);
     assert_eq!(reads.letters(1, 3, own).unwrap(), None);
-    assert_eq!(reads.letters(0, 3, own).unwrap(), Some(b"OWN".to_vec()));
+    assert_eq!(
+        reads.letters(0, 3, own).unwrap().as_deref(),
+        Some(&b"OWN"[..])
+    );
 }
 
 #[test]
@@ -2505,4 +2517,36 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
     // Only the call's first `queries` queries.
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
+}
+
+#[test]
+fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
+    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
+    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
+    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
+    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
+    use crate::report::db_subject::{HeldKey, HeldMade, HitLoads};
+    let database = open("prot_v4");
+    let made = |hits: Vec<HeldKey>| {
+        HitLoads::making(vec![HeldMade {
+            at: 0,
+            hits,
+            thrown: Some(0),
+        }])
+    };
+    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
+    let error = database
+        .check_held_in(&[], &carried_first, Some("DELTABLAST"))
+        .expect_err("a carried Hit that throws first is refused");
+    let words = error.to_string();
+    assert!(
+        words.contains("-show_domain_hits")
+            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
+        "{words}"
+    );
+    assert!(database.check_held_in(&[], &carried_first, None).is_ok());
+    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
+    assert!(database
+        .check_held_in(&[], &own_first, Some("DELTABLAST"))
+        .is_ok());
 }

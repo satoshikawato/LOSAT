@@ -1135,3 +1135,151 @@ fn a_match_without_alignments_gives_the_empty_list_where_dbl_max_passes() {
     assert_eq!(redone(f64::NAN, false), None);
     assert_eq!(redone(f64::INFINITY, true), None);
 }
+
+// PS8a-5: the range of a protein subject (`subject_range`) holds its letters between two 0 bytes,
+// masked by SEG where the subject may be biased, as NCBI's range of each pass; a later pass
+// rebuilds it in the same buffer (`redo_one_match` gives it back to the pool at the end).
+#[test]
+fn the_protein_range_is_rebuilt_in_its_buffer() {
+    use super::super::{Align, XDropRedo};
+    let consensus = encode(PROFILE);
+    let info = info_of(&consensus);
+    let biased = low_complexity_between();
+    let intervals = crate::utils::seg::SegMasker::new(10, 1.8, 2.1).mask_sequence(&biased);
+    assert!(!intervals.is_empty());
+    let mut masked = biased.clone();
+    for interval in &intervals {
+        masked[interval.start..interval.end].fill(aa_char_to_ncbistdaa(b'X'));
+    }
+    let between = |letters: &[u8]| [&[0u8][..], letters, &[0u8][..]].concat();
+    let matching = redo_match(&info, consensus.len(), 20_000, 10.0);
+    let run = run_of(&consensus);
+    let window = Align::incoming::<XDropRedo>(&hsp((0, 30), (10, 40), 90));
+    let mut data = Vec::new();
+    let mut maybe_biased = true;
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&masked));
+    assert!(maybe_biased);
+    let buffer = data.as_ptr();
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&masked));
+    assert_eq!(data.as_ptr(), buffer);
+    // A subject that SEG did not mask before is not masked again.
+    maybe_biased = false;
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&biased));
+    assert_eq!(data.as_ptr(), buffer);
+}
+
+// PS8a-5: where the window's first alignment may be near identical, the test reads the range
+// (`std::mem::take` into NCBI's range type) and gives the same buffer back: a near-identical
+// alignment leaves the letters unmasked and `subject_maybe_biased` as it was; any other alignment
+// is masked by SEG, as `subject_range` masks without the test.
+#[test]
+fn the_near_identical_test_reads_the_range_and_gives_its_buffer_back() {
+    use super::super::{Align, XDropRedo};
+    let text = format!("{}QQQQQQQQQQQQQQ{}", &PROFILE[..36], &PROFILE[36..]);
+    let consensus = encode(&text);
+    let info = info_of(&consensus);
+    let subject = encode(&format!("HRDYCWTENI{text}YCHWRDTN"));
+    let intervals = crate::utils::seg::SegMasker::new(10, 1.8, 2.1).mask_sequence(&subject);
+    assert!(!intervals.is_empty());
+    let mut masked = subject.clone();
+    for interval in &intervals {
+        masked[interval.start..interval.end].fill(aa_char_to_ncbistdaa(b'X'));
+    }
+    let between = |letters: &[u8]| [&[0u8][..], letters, &[0u8][..]].concat();
+    let n = consensus.len() as i32;
+    let matching = redo_match(&info, consensus.len(), 20_000, 10.0);
+    let run = run_of(&consensus);
+    let mut data = Vec::new();
+    let mut maybe_biased = true;
+    let identical = Align::incoming::<XDropRedo>(&hsp((0, n), (10, 10 + n), 300));
+    matching.subject_range(
+        &run,
+        &subject,
+        &identical,
+        true,
+        &mut maybe_biased,
+        &mut data,
+    );
+    assert_eq!(data, between(&subject));
+    assert!(maybe_biased);
+    let buffer = data.as_ptr();
+    // The query's first 30 letters over the subject's stretch of Q: not near identical, so SEG
+    // masks the range.
+    let other = Align::incoming::<XDropRedo>(&hsp((0, 30), (40, 70), 300));
+    matching.subject_range(&run, &subject, &other, true, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&masked));
+    assert!(maybe_biased);
+    assert_eq!(data.as_ptr(), buffer);
+    matching.subject_range(
+        &run,
+        &subject,
+        &identical,
+        true,
+        &mut maybe_biased,
+        &mut data,
+    );
+    assert_eq!(data, between(&subject));
+    assert_eq!(data.as_ptr(), buffer);
+}
+
+// PS8a-5: the Smith-Waterman redo builds the subject's range in its window
+// (`range_between_sentinels`). A window of `X_MAPPED_FROM` bytes or more (a long subject's, from
+// the pool or mapped) goes back to the pool when the match is done, whether the match made
+// alignments, its range has no true amino acid (the early return), or the search has no
+// composition-based statistics; a shorter window stays for the next match.
+#[test]
+fn the_windows_long_buffer_goes_back_to_the_pool_after_each_match() {
+    use crate::utils::x_mapped::{x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
+    let consensus = encode(PROFILE);
+    let info = info_of(&consensus);
+    let n = consensus.len() as i32;
+    let rows = blosum62_rows(&consensus);
+    let letters = two_copies();
+    let all_x = vec![aa_char_to_ncbistdaa(b'X'); letters.len()];
+    for (scale, subject, aligned) in [
+        (RedoScale::COMPO, &letters, true),
+        (RedoScale::COMPO, &all_x, false),
+        (RedoScale::UNADJUSTED, &letters, true),
+    ] {
+        let redo = |sw: &mut PssmSwScratch| {
+            let mut run = run_at_scale(&consensus, rows.clone(), info.gapped_k, scale);
+            psiblast_match(&info, n, 20_000, 10.0, None)
+                .redo_match_smith_waterman_pssm(
+                    &mut run,
+                    scale,
+                    sw,
+                    &mut BlastCompoHeap::new(500, 0.002),
+                    7,
+                    &[hsp((0, n), (10, 10 + n), 300)],
+                    subject,
+                )
+                .unwrap()
+                .is_some()
+        };
+        let mut sw = PssmSwScratch::new();
+        assert_eq!(redo(&mut sw), aligned);
+        assert_eq!(sw.window.len(), subject.len() + 2);
+        let kept = sw.window.as_ptr();
+        assert_eq!(redo(&mut sw), aligned);
+        assert_eq!(sw.window.as_ptr(), kept);
+        // Retry briefly in case a parallel test took the buffer from `X_BYTES` in between.
+        let mut entered_pool = false;
+        for _ in 0..3 {
+            let mut sw = PssmSwScratch::new();
+            sw.window = Vec::with_capacity(X_MAPPED_BYTES);
+            let addr = sw.window.as_ptr() as usize;
+            assert_eq!(redo(&mut sw), aligned);
+            assert_eq!(sw.window.capacity() == 0, X_MAPPED_ALLOCATOR);
+            entered_pool = !X_MAPPED_ALLOCATOR
+                || x_pool_idle_bytes() < subject.len() + 2
+                || X_BYTES.contains_idle(addr);
+            if entered_pool {
+                break;
+            }
+        }
+        assert!(entered_pool, "a long window must reach X_BYTES's idle list");
+    }
+}

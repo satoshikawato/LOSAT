@@ -1,0 +1,93 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= NM_912002.1 q own_ref pos2
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb1 kc12c own_ref better                                             1109    0.0  
+NM_912002.1 q own_ref pos2                                            665     0.0  
+
+
+
+NM_912002.1  1    TACATGAAATGCACCTGGCACCTGTGCAACATGCACAAAATCAACCCGCCGTTCAAAACC  60
+kcb1         1    ............................................................  60
+
+NM_912002.1  61   TGGGTTGACTACACCAAAGCTCCGTACAACCAGAAATACCGTCACGTTATGGTTGTTTGG  120
+kcb1         61   ............................................................  120
+
+NM_912002.1  121  CTGCCGATGACCGGTGTTCGTTGCATCTCTTGGGTTATCTTCACCGAAACCGTTGGTCGT  180
+kcb1         121  ............................................................  180
+
+NM_912002.1  181  GCTGACGTTCACACCCACGAATCTCAGTCTGAACGTGACCAGATGATCGCTCAGGGTCGT  240
+kcb1         181  ............................................................  240
+
+NM_912002.1  241  CCGCAGGCTGAACACCACTGGCGTCTGGAATACGCTCTGTGGAAATACGACTGCCGTCTG  300
+kcb1         241  ............................................................  300
+
+NM_912002.1  301  CGTGGTATCACCTCTCCGTGCTCTCCGCTGCCGTACTACCCGCAGGACGGTTGCATGGAC  360
+kcb1         301  ............................................................  360
+
+NM_912002.1  361  TGGGAAATGACCCAGTGGTGGTACACCATCAACACCGACAAATGGTTCAACACCGGTCTG  420
+kcb1         361  ............................................................  420
+
+NM_912002.1  421  CCGTGCTGCAAATCTACCGACTGGCGTGAAGACATGCACAAATGGACCAACAAAGACACC  480
+kcb1         421  ............................................................  480
+
+NM_912002.1  481  CACGAATGCACCTCTaaaaaaaTGCTGTGCGGTCGTCGTCAGACCAAAGGTGACATGCGT  540
+kcb1         481  ............................................................  540
+
+NM_912002.1  541  TTCGCTTGGCCGCTGTGCCGTTTCTTCACCGAAGACTGCGCTGGTCGTCTGATGTGCCAG  600
+kcb1         541  ............................................................  600
+
+NM_912002.1  601  CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  660
+NM_912002.1  1    TACATGA.ATGC.CCTGG.ACCTGTGCAACATGCACA.A..CAA..C..CGTTC.AA.C.  60
+
+NM_912002.1  661  TGGATGCACAAAGACATCGAATGGGACCGTTGGACCGCTAAAATGATGACCATGCACTAC  720
+NM_912002.1  61   ...G.TG..T.CAC..AA.CTCC.T..AACCA..AATACCGTCACG.T.TGG.TGTT.GG  120
+
+NM_912002.1  721  ACCGGTTGCGAACGTTGGTGCGAAAACACCATGGGTAAAACCGCTTGCTACACCGTTAAC  780
+NM_912002.1  121  CTGCCGATGACCG..GTTC.TTGC.T.T.TTG..T..TCTT.A.CGAAAC.GTT.G.CGT  180
+
+NM_912002.1  781  GCTATGAAACAGCTGGAAGTTATGAACAACTGGCTGCTGTCTGACTACATCCAGAACTCT  840
+NM_912002.1  181  ...GACGTT..CACCC.C.AATCTC.GTCTGAA.GTGACCAGATGAT.GCT...GGTCG.  240
+
+NM_912002.1  841  GACCGTTGCGTTTGCTTCATGGGTAACGACTTCTCTATGGAAATGACCAAAATCAAATGG  900
+NM_912002.1  241  CCG.AGGCT.AACA.CA.TG.C..CTG..A.A.G..C..TGG.AATA.G.CTG.CGTCT.  300
+
+NM_912002.1  901  GACTGGCACATCATCTACCTGCCGCGTCGTGAATACTTCCGTCTGCGTATCTACACCGGT  960
+NM_912002.1  301  CGTG.TAT..C.TCTCCGTGCT.T.CG.TGCCG....A..CG.A.GACGGT.G..TG.AC  360
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 8788500
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -39,6 +39,12 @@ pub fn main_entry() -> Result<()> {
             std::process::exit(1);
         }
     }
+    if result.is_ok() {
+        let status = crate::cli::log_end(0);
+        if status != 0 {
+            std::process::exit(status);
+        }
+    }
     result
 }
 
@@ -57,16 +63,21 @@ fn run_main_entry() -> Result<()> {
         std::env::set_current_dir(&cwd)?;
     }
     // No NCBI counterpart: one stderr line per diagnostic variable that a build without the
-    // diagnostics feature ignores (utils/xdiag.rs).
+    // diagnostics feature ignores (utils/xdiag.rs), a line of LOSAT's own (`diag_line!`: a line
+    // that cannot be written is dropped and the run goes on; NCBI's `cerr` is not marked bad, so
+    // the run's own posts are written, or fail, as they would without the variable; line RG-T
+    // item W2h).
     for line in crate::utils::xdiag::ignored_notices() {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     let startup_trace = crate::utils::xdiag::var("LOSAT_STARTUP_TRACE")
         .ok()
         .as_deref()
         == Some("1");
+    // Diagnostic (LOSAT_STARTUP_TRACE): its lines are LOSAT's diagnostics (`diag_line!`: a line
+    // that cannot be written is dropped, and the report and NCBI's posts are not touched).
     if startup_trace {
-        eprintln!("[startup] enter main");
+        crate::report::ostream::diag_line!("[startup] enter main");
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
     // `losat blastdbcmd` reads its command line with NCBI's argument reader
@@ -163,8 +174,12 @@ fn run_main_entry() -> Result<()> {
         let option = argv
             .get(2)
             .is_some_and(|word| word.to_string_lossy().starts_with('-'));
+        // Its usage and error lines are LOSAT's own (`diag_line!`: a failed write on a full
+        // device or into a pipe whose reader has gone is dropped, where `eprintln!` panicked);
+        // the run ends with exit status 1 either way (line RG's RGCUT-1, Owner 2026-12-04
+        // Q-RGCUT=A; line RG-T item W2h).
         if argv.len() > 3 || option {
-            eprintln!("usage: losat --install-shims [DIR]");
+            crate::report::ostream::diag_line!("usage: losat --install-shims [DIR]");
             std::process::exit(1);
         }
         match crate::cli::install_shims(argv.get(2).map(std::ffi::OsString::as_os_str)) {
@@ -177,7 +192,7 @@ fn run_main_entry() -> Result<()> {
                 return Ok(());
             }
             Err(message) => {
-                eprintln!("losat --install-shims: {message}");
+                crate::report::ostream::diag_line!("losat --install-shims: {message}");
                 std::process::exit(1);
             }
         }
@@ -188,8 +203,10 @@ fn run_main_entry() -> Result<()> {
     // makes F.
     // Line WQA D23 (`Q-D23=A`): refuse a `-logfile` pointing to any input file read by this run
     // before opening or creating it, preventing input corruption and endless read loops.
+    // The check reads the arguments where it looks at the run's inputs (`checked`), and the run's
+    // reader below takes that reading (`ncbi_app::read`).
     let argv_is_rpsbproc = argv.get(1).is_some_and(|word| word == "rpsbproc");
-    let mut target = match &start {
+    let (mut target, checked) = match &start {
         Some(start) => {
             let refusal_name = crate::cli::reader::tool(start.program())
                 .map_or(start.program(), |tool| tool.refusal_name);
@@ -199,7 +216,7 @@ fn run_main_entry() -> Result<()> {
                 start,
                 crate::blastinput::ncbi_environment::log_file(&argv[2..]),
             ) {
-                Ok(target) => target,
+                Ok(opened) => opened,
                 Err(reason) => {
                     let message = crate::seqmasks_io::run::unsupported(&reason, refusal_name);
                     if argv_is_rpsbproc {
@@ -210,7 +227,10 @@ fn run_main_entry() -> Result<()> {
                 }
             }
         }
-        None => crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+        None => (
+            crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
+        ),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001 (`-version` and the full
     // versions are read before the program's arguments and before the configuration load,
@@ -242,10 +262,18 @@ fn run_main_entry() -> Result<()> {
                 if diag.closed() {
                     std::process::exit(diag.write_failure());
                 }
+                if diag.log_end() == crate::report::ostream::StreamEnd::Failed {
+                    crate::blastinput::ncbi_environment::note_log_write_failed();
+                }
                 loaded
             }
             None => start.write_config_load(&mut target, &mut std::io::stderr()),
         };
+        // A post of the load that the file of `-logfile` did not take ends a run that ends well
+        // as a failed write (`cli::log_end`; line RG-T item W2i).
+        if target.write_failed() {
+            crate::blastinput::ncbi_environment::note_log_write_failed();
+        }
         match loaded {
             Ok(None) => {}
             Ok(Some(status)) => std::process::exit(status),
@@ -291,15 +319,19 @@ fn run_main_entry() -> Result<()> {
         &mut diag,
         Some(crate::cli::xml_help_text),
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     );
     let args = match read {
         // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb),
         // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
         Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
-        Err(
-            crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
-        ) => std::process::exit(status),
+        // A help text printed after a post of the load that the file of `-logfile` did not take
+        // ends as a run that ends well (`cli::log_end`).
+        Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
+            std::process::exit(crate::cli::log_end(status))
+        }
+        Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296
@@ -311,8 +343,9 @@ fn run_main_entry() -> Result<()> {
     // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the registry's `[DEBUG]`, `[Diag]`,
     // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
     // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
-    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments.
-    if dryrun && start.program() != "rpsbproc" {
+    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments
+    // (`ncbi_environment::dry_run_reads_inputs`).
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(start.program()) {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }
@@ -359,7 +392,7 @@ fn run_main_entry() -> Result<()> {
         _ => drop(target),
     }
     if startup_trace {
-        eprintln!("[startup] after the options are read");
+        crate::report::ostream::diag_line!("[startup] after the options are read");
     }
     // The search programs write an error's text before its error archive, where NCBI's
     // `CATCH_ALL` posts it (`cli::post_native_error`).

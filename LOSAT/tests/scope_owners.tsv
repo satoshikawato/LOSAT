@@ -61,6 +61,7 @@ not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 40
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
@@ -78,6 +79,8 @@ not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of ot
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
+typed	made	HitLoads::made (the held XML2 and JSON reports a call makes, line PS item PS15b-5); also the own made() of run_files.rs, tabular.rs and query_batch_tables.rs	feature/ps-ps15b5
+typed	repeat	QueryScopes::repeat and QueryScopesFrom::repeat (the earlier record of a repeated query id); std's str::repeat and slice::repeat	feature/rg-kb7d
 not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
 not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
 not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-

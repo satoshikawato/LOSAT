@@ -718,9 +718,8 @@ pub(super) fn run_local(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     // `CATCH_ALL`'s silent end (`cli::NativeError::silent_end`: a `CEofException` of the `-in_pssm`
     // reader's, `pssm_search::in_pssm`, or of a header record's,
-    // `common::database::database_error_of`; the object manager's failed write after its
-    // diagnostic stream failed): NCBI's run returns 0 without a word, so the call succeeds with
-    // what it wrote (tblastn's error archive of the saved messages,
+    // `common::database::database_error_of`): NCBI's run returns 0 without a word, so the call
+    // succeeds with what it wrote (tblastn's error archive of the saved messages,
     // `report::archive::silent_end_lines`, or nothing).
     if crate::cli::is_silent_end(&error) {
         return Ok(RunEnd::WithoutPost);
@@ -986,7 +985,7 @@ pub fn run(
 ) -> Result<(), Error> {
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
@@ -1038,7 +1037,8 @@ pub fn run(
             posted?;
         }
         Ok(())
-    })
+    })?;
+    log.end()
 }
 
 /// `posts`, the `-html` posts of the reports of a call's later search (`ReportOutputs::html_posts`),
@@ -1089,7 +1089,7 @@ pub fn run_to_file(
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
     // `-logfile` file, as its other errors (`RunLog::failed`).
@@ -1126,7 +1126,8 @@ pub fn run_to_file(
             result
         };
         result.map(drop).map_err(|error| sink.failed(&error))
-    })
+    })?;
+    log.end()
 }
 
 /// What one search of `run_collect` gathered.
@@ -1348,6 +1349,7 @@ pub fn run_collect(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     if start.dry_run() {
+        start.take_log().end()?;
         return Ok(Outcome {
             reports: formats
                 .iter()
@@ -1438,6 +1440,7 @@ pub fn run_collect(
             });
         }
     }
+    log.end()?;
     Ok(Outcome {
         reports: reports
             .into_iter()

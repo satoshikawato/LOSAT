@@ -11,14 +11,15 @@
 //! given as locations are the database's or the subjects' sequences of their ids, loaded at their
 //! blocks in the same scope (`located_queries`). What LOSAT does not find as NCBI's scope would
 //! is refused by name before the object's first byte: a subject or a located query that neither
-//! the database nor the subjects hold (NCBI asks its servers; for a local id it writes rows
-//! without the query's sequence, or follows the null Bioseq handle), and the forms that this
+//! the database nor the subjects hold (NCBI asks its servers; for a local or SRA Seq-id,
+//! `asks_no_server`, it writes rows without the query's sequence, or follows the null Bioseq
+//! handle), and the forms that this
 //! driver does not cover (`Refusal::NotCovered`), such as ids that NCBI's scope could find
 //! elsewhere. The translated programs' Std-seg Seq-aligns are read as the others
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -63,12 +64,13 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
-use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::id_scope::{Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
+use crate::seqid::relation::{loaded_find, LoadedFind, UNSURE_FIND};
 use crate::seqid::ParsedSeqId;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
@@ -154,7 +156,7 @@ pub(super) struct ScopeInputs<'a> {
 
 impl<'a> ObjectInputs<'a> {
     /// The scope's inputs of the tabular formats.
-    fn scope(&self) -> ScopeInputs<'a> {
+    pub(super) fn scope(&self) -> ScopeInputs<'a> {
         ScopeInputs {
             database: self.database,
             taxdb: self.taxdb,
@@ -538,10 +540,9 @@ enum ScopeSequence {
     /// other lines make other Bioseqs (the data loader's blob id is the OID and the id asked
     /// for).
     Database { ordinal: u32, line: usize },
-    /// A query location's local id that no place holds, by the key of NCBI's Seq-id handle
-    /// (`defline_set::handle_superset_key`, exact for a local id: `lcl|9` as a string and as a
-    /// number are one).
-    Unresolved(Vec<u8>),
+    /// A query location's Seq-id that no place holds and NCBI asks no server for
+    /// (`asks_no_server`), by the key of NCBI's Seq-id handle ([`FoundKey`]).
+    Unresolved(FoundKey),
 }
 
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
@@ -551,13 +552,24 @@ enum ScopeSequence {
 enum QuerySequence<'r> {
     Bioseq(Bioseq<'r>),
     Database(u32),
-    /// A query location of a local id that neither the database nor the `-subject` Bioseqs hold:
-    /// the scope's last loader (NCBI's servers) gives no Bioseq for a local id.
+    /// A query location of a Seq-id that neither the database nor the `-subject` Bioseqs hold and
+    /// that the scope's last loader, GenBank's, asks NCBI's servers not for (`asks_no_server`): it
+    /// gives no Bioseq.
     Unresolved,
+}
+
+/// A query's letters as the rows read them (`QueryEntry::letters`).
+pub(super) enum QueryLetters<'r> {
+    /// A query Bioseq of the request.
+    Bioseq(Bioseq<'r>),
+    /// The letters of a query location's database sequence whole (IUPAC, or the protein's FASTA
+    /// letters).
+    Database(Vec<u8>),
 }
 
 /// One query of the request as the rows show it: its Bioseq, or the database's Bioseq of a query
 /// given as a location (`located_query`).
+#[derive(Clone)]
 pub(super) struct QueryEntry<'r> {
     sequence: QuerySequence<'r>,
     /// The ids of a database query's Bioseq (its definition line's, `GetId()`), by which the rows'
@@ -637,11 +649,33 @@ impl<'r> QueryEntry<'r> {
         self
     }
 
+    /// The Seq-id of a query given as a location (`None` for a query Bioseq and a row's query).
+    pub(super) fn location(&self) -> Option<&ParsedSeqId> {
+        self.location.as_ref()
+    }
+
     /// The query's Bioseq in the request (`None` for a query given as a location).
     pub(super) fn bioseq(&self) -> Option<Bioseq<'r>> {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => Some(bioseq),
             QuerySequence::Database(_) | QuerySequence::Unresolved => None,
+        }
+    }
+
+    /// Where the rows read the query's letters: its Bioseq of the request (which the caller
+    /// reads, whole or through its sequence map), or the letters of a query location's database
+    /// sequence whole, read here (`database_letters`); `None` for a location that no place holds
+    /// or without the database `db`.
+    pub(super) fn letters(
+        &self,
+        db: Option<&SeqDb>,
+    ) -> Option<std::result::Result<QueryLetters<'r>, crate::seqdb::SeqDbError>> {
+        match (self.sequence, db) {
+            (QuerySequence::Bioseq(bioseq), _) => Some(Ok(QueryLetters::Bioseq(bioseq))),
+            (QuerySequence::Database(ordinal), Some(db)) => {
+                Some(database_letters(db, ordinal).map(QueryLetters::Database))
+            }
+            _ => None,
         }
     }
 
@@ -659,8 +693,8 @@ impl<'r> QueryEntry<'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
-    /// The query location of the local id `id` that neither the database nor the `-subject`
-    /// Bioseqs hold (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
+    /// The query location of the Seq-id `id` that neither the database nor the `-subject` Bioseqs
+    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
     /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
     /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
     /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
@@ -679,9 +713,20 @@ impl<'r> QueryEntry<'r> {
         }
     }
 
+    /// The ids of a query given as a location: its database Bioseq's (its definition line's) or
+    /// the Seq-id of a location that no place holds; empty for a query Bioseq of the request.
+    pub(super) fn located_ids(&self) -> &[ParsedSeqId] {
+        &self.located_ids
+    }
+
     /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
     pub(super) fn found(&self) -> bool {
         !matches!(self.sequence, QuerySequence::Unresolved)
+    }
+
+    /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).
+    pub(super) fn is_sequence_of(&self, other: &QueryEntry<'_>) -> bool {
+        self.scope_sequence() == other.scope_sequence()
     }
 
     /// The sequence that NCBI's scope gives for the query, the same for two locations of one
@@ -699,11 +744,9 @@ impl<'r> QueryEntry<'r> {
                     .as_ref()
                     .map_or(0, |subject| subject.bioseq_line()),
             },
-            QuerySequence::Unresolved => {
-                let mut key = Vec::new();
-                crate::seqid::defline_set::handle_superset_key(&self.located_ids[0], &mut key);
-                ScopeSequence::Unresolved(key)
-            }
+            QuerySequence::Unresolved => ScopeSequence::Unresolved(
+                FoundKey::of(&self.located_ids[0]).expect("a local or SRA Seq-id has a handle key"),
+            ),
         }
     }
 
@@ -923,9 +966,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// the id's handle): a row of the id finds it again. Else it asks its places in order: the
     /// request's query Bioseqs (`queries_holding`, the earlier of two equal ones); the
     /// database's (`QueryLookups::database`); without a database the `-subject` Bioseqs, which
-    /// hold a query location's sequence; last NCBI's servers, which give nothing for a local id
-    /// (a location that no place holds, `QueryEntry::unresolved`).
-    fn row_query<'db>(
+    /// hold a query location's sequence; last GenBank's loader, which asks NCBI's servers for
+    /// none of an id of `asks_no_server` and gives nothing (a location that no place holds,
+    /// `QueryEntry::unresolved`).
+    pub(super) fn row_query<'db>(
         &self,
         id: &ParsedSeqId,
         lookups: &mut QueryLookups<'r>,
@@ -1453,7 +1497,7 @@ pub(super) struct QueryLookups<'r> {
 
 impl<'r> QueryLookups<'r> {
     /// The lookups of the rows of an object, before any.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         QueryLookups {
             found: FxHashMap::default(),
             last_found: None,
@@ -1472,7 +1516,11 @@ impl<'r> QueryLookups<'r> {
 
     /// The query of the index `at` that `ScopeBioseqs::row_query` gives, of the queries
     /// `queries`.
-    fn entry<'s>(&'s self, queries: &'s [QueryEntry<'r>], at: usize) -> &'s QueryEntry<'r> {
+    pub(super) fn entry<'s>(
+        &'s self,
+        queries: &'s [QueryEntry<'r>],
+        at: usize,
+    ) -> &'s QueryEntry<'r> {
         queries
             .get(at)
             .unwrap_or_else(|| &self.rows[at - queries.len()])
@@ -1487,6 +1535,30 @@ impl<'r> QueryLookups<'r> {
                 ..
             } => &subject.bioseq_defline().ids,
             _ => &[],
+        }
+    }
+
+    /// Whether NCBI's scope finds a loaded sequence whose Bioseq has the ids `held` for the id
+    /// `id` (`seqid::relation::loaded_find`, with the handles of every loaded sequence's ids):
+    /// refused where the other handles of the run decide (`seqid::relation::UNSURE_FIND`).
+    fn loaded_finds(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        subjects: &[SubjectSource],
+        held: &[ParsedSeqId],
+        id: &ParsedSeqId,
+    ) -> std::result::Result<bool, Cow<'static, str>> {
+        let registered = || {
+            self.loaded
+                .iter()
+                .flat_map(move |&from| self.ids(scope, subjects, from))
+        };
+        match loaded_find(held, registered, id) {
+            LoadedFind::Found => Ok(true),
+            LoadedFind::NotFound => Ok(false),
+            LoadedFind::Unsure => Err(Cow::Owned(format!(
+                "a query id and a loaded sequence {UNSURE_FIND}"
+            ))),
         }
     }
 
@@ -1529,7 +1601,7 @@ impl<'r> QueryLookups<'r> {
     /// Where the database's loader gives it, its load takes the scope's places as a subject's
     /// (`Subjects::load_query`). The index of `entry` of the block's query (its header, length
     /// and load texts), kept in `blocks`.
-    fn block_query<'db>(
+    pub(super) fn block_query<'db>(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
         q: usize,
@@ -1597,9 +1669,9 @@ impl<'r> QueryLookups<'r> {
     /// the sequences that it has loaded (`loaded_sequence`) or else the one that the database's
     /// loader gives for `id`
     /// (`database_sequence`), loaded from then on; a sequence that no query is becomes a row's
-    /// query (`rows`, `database_query`). A local id that the database does not hold is a query
-    /// location's that no place holds (`QueryEntry::unresolved`); another, NCBI's ask of its
-    /// servers (refused by `database_sequence`).
+    /// query (`rows`, `database_query`). An id of `asks_no_server` that the database does not hold
+    /// is a query location's that no place holds (`QueryEntry::unresolved`); another, NCBI's ask
+    /// of its servers (refused by `database_sequence`).
     fn database<'db>(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -1620,7 +1692,7 @@ impl<'r> QueryLookups<'r> {
             Some(&at) => Some(LoadedFrom::Subject(at)),
             None => self
                 .loaded_sequence(scope, &subjects.sources, id)
-                .map_err(|what| refused_in(inputs.format, what))?,
+                .map_err(|what| refused_in(inputs.format, &what))?,
         };
         match loaded {
             Some(LoadedFrom::Query(at)) => return Ok(at),
@@ -1642,7 +1714,7 @@ impl<'r> QueryLookups<'r> {
             None => {}
         }
         let (lookup, headers, _) = subjects.readers(db)?;
-        let source = if matches!(id, ParsedSeqId::Local(_)) {
+        let source = if asks_no_server(id) {
             let Some(resolved) =
                 lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
             else {
@@ -1699,33 +1771,40 @@ impl<'r> QueryLookups<'r> {
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
-    ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
+    ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
         if let Some(at) = self.loaded_ids.first_holding(id) {
             return Ok(Some(self.loaded[at]));
         }
         match self.loaded_ids.finds(id) {
             None => return Ok(None),
-            Some(Finds::One(at)) => return Ok(Some(self.loaded[at])),
+            // Found by a weak key alone (no load holds `id` itself), which the exact rule of the
+            // pair narrows (`loaded_find`).
+            Some(Finds::One(at)) => {
+                let held = self.ids(scope, subjects, self.loaded[at]);
+                return Ok(self
+                    .loaded_finds(scope, subjects, held, id)?
+                    .then_some(self.loaded[at]));
+            }
             Some(Finds::Several) => {}
         }
         if !id
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
         {
-            return Err(
+            return Err(Cow::Borrowed(
                 "a query id that two loaded database sequences match, by an id that is \
                         not an accession without a version",
-            );
+            ));
         }
         // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
         // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
         // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
-        // only those that the id matches weakly hold an id that `scope_finds` takes, as no load
+        // only those that the id matches weakly hold an id that `loaded_find` takes, as no load
         // holds the id itself.
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         for (at, &from) in self.loaded.iter().enumerate() {
             for id_held in self.ids(scope, subjects, from) {
-                if scope_finds(id_held, id)
+                if self.loaded_finds(scope, subjects, std::slice::from_ref(id_held), id)?
                     && !held.iter().any(|&(other, _)| one_handle(other, id_held))
                 {
                     held.push((id_held, at));
@@ -1755,11 +1834,11 @@ impl<'r> QueryLookups<'r> {
             .as_slice()
         {
             [(_, at)] => Ok(Some(self.loaded[*at])),
-            _ => Err(
+            _ => Err(Cow::Borrowed(
                 "a query id that two loaded database sequences of the same latest version match, \
                  by an accession without a version, where NCBI BLAST+'s choice between them \
                  depends on memory addresses",
-            ),
+            )),
         }
     }
 }
@@ -1800,6 +1879,17 @@ impl SubjectSource {
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
         }
+    }
+
+    /// Whether the subject is the sequence of NCBI's scope that `query` is (one Bioseq to
+    /// `CAlnMix`, `x_IdentifyAlnMixSeq`): a query Bioseq among its own subjects, a query
+    /// location's database sequence or `-subject` Bioseq as a subject.
+    pub(super) fn is_sequence_of(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        query: &QueryEntry<'_>,
+    ) -> bool {
+        self.sequence(scope) == query.scope_sequence()
     }
 }
 
@@ -2242,16 +2332,17 @@ fn lookup_database_oid(
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// The database sequence that NCBI's BLAST database data loader serves for the Seq-id `id` (a
-/// Seq-align subject id, or a query location's): the first OID of the restricted database's
+/// Seq-align subject id, or a row's query id): the first OID of the restricted database's
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
-/// search programs' Seq-align id). Not found is NCBI's ask of its servers
-/// (`Refusal::NotInDatabase`); a lookup that throws, a header with a UTF8String, a parsed header
-/// whose Bioseq NCBI's lookup or loader may not give as it is (`ParsedSubject::found`,
-/// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
-/// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
-/// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
-/// it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
+/// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
+/// `asks_no_server` no sequence and no ask (`Refusal::NotInDatabase`); a lookup that throws, a
+/// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
+/// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
+/// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
+/// `seqid::relation::loaded_find`) are refused; an id that an earlier load registered gives that
+/// load's OID (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
+/// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
@@ -2262,9 +2353,32 @@ fn database_sequence(
     format: FormatsName,
 ) -> Result<SubjectSource> {
     let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
-        return Err(Refusal::NotInDatabase(String::from_utf8_lossy(name).into_owned()).into());
+        let mut fasta = Vec::new();
+        crate::seqid::label::fasta(id, &mut fasta);
+        return Err(Refusal::NotInDatabase {
+            database: String::from_utf8_lossy(name).into_owned(),
+            id: String::from_utf8_lossy(&fasta).into_owned(),
+            no_server: asks_no_server(id),
+        }
+        .into());
     };
     database_sequence_of(db, headers, id, resolved, format)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_scope_src.cpp:249-260
+/// Whether NCBI's last loader of a Seq-id, GenBank's, asks NCBI's servers for none of the
+/// sequence of `id`: a local id, or a general id of the database `SRA` in any case
+/// (`gnl|SRA|...`, `gnl|sra|...`). For such an id that neither the database nor the `-subject`
+/// Bioseqs hold, NCBI's scope finds no sequence and makes no server call; for another, it asks
+/// NCBI's servers. The one test of this for every Seq-id that the scope looks up (subjects,
+/// query locations, rows' query ids).
+fn asks_no_server(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => true,
+        ParsedSeqId::General(tag) => tag.db.eq_ignore_ascii_case(b"SRA"),
+        _ => false,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
@@ -2286,16 +2400,7 @@ fn database_sequence_of(
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
-        if subject.found().is_some()
-            || subject.unfetchable()
-            || subject.bioseq_load_throws()
-            || subject.scope_finds_none()
-            || !subject
-                .bioseq_defline()
-                .ids
-                .iter()
-                .any(|held| scope_finds(held, id))
-        {
+        if load_given_elsewhere(subject, id) {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
@@ -2304,6 +2409,28 @@ fn database_sequence_of(
         ordinal,
         header,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// Whether NCBI's lookup or loader may not give the database sequence `subject` as it is for the
+/// id `id` of its load ([`database_sequence_of`]'s refusal, `SCOPE_ELSEWHERE`): the lookup gives
+/// another sequence or none (`ParsedSubject::found`), the formatters do not find its definition
+/// line (`unfetchable`), the load throws (`bioseq_load_throws`), the handle is empty
+/// (`scope_finds_none`), or NCBI's scope does not get its Bioseq for `id`, or gets it or not by
+/// the rest of the run's handles (`seqid::relation::loaded_find`, line RG-KB item 12i-c).
+fn load_given_elsewhere(subject: &ParsedSubject, id: &ParsedSeqId) -> bool {
+    subject.found().is_some()
+        || subject.unfetchable()
+        || subject.bioseq_load_throws()
+        || subject.scope_finds_none()
+        || match loaded_find(
+            &subject.bioseq_defline().ids,
+            || subject.deflines().iter().flat_map(|line| line.ids.iter()),
+            id,
+        ) {
+            LoadedFind::Found => false,
+            LoadedFind::NotFound | LoadedFind::Unsure => true,
+        }
 }
 
 /// One subject of the object's rows, by subject index.
@@ -2367,37 +2494,14 @@ fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
     !matches!(bioseq.molecule(), 1 | 2 | 4)
 }
 
-/// Whether the descriptors `descr` (a Bioseq's or a Bioseq-set's, `None` for none) hold a
-/// BioSource or an Org-ref, whose taxid `sequence::GetTaxId` reads.
+/// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
+/// whose taxid `sequence::GetTaxId` reads.
 fn taxon_descriptor(descr: Option<V<'_>>) -> bool {
     descr.is_some_and(|descr| {
         descr
             .items()
             .any(|desc| matches!(desc.choice().0, "source" | "org"))
     })
-}
-
-/// Whether the queries' Bioseq-set, or a set inside it, has a BioSource or an Org-ref
-/// (`taxon_descriptor`), which `sequence::GetTaxId` of a query Bioseq inside reads.
-pub(super) fn query_sets_taxon(queries: &Queries) -> bool {
-    let Some(set) = queries.bioseq_set() else {
-        return false;
-    };
-    let mut todo = vec![set];
-    while let Some(set) = todo.pop() {
-        if taxon_descriptor(set.get(member::bioseq_set::DESCR)) {
-            return true;
-        }
-        todo.extend(
-            set.field(member::bioseq_set::SEQ_SET)
-                .items()
-                .filter_map(|entry| match entry.choice() {
-                    ("set", inner) => Some(inner),
-                    _ => None,
-                }),
-        );
-    }
-    false
 }
 
 impl BioseqRecords {
@@ -2408,16 +2512,15 @@ impl BioseqRecords {
     /// `-subject` sequences. The local id of a subject id is kept where `s_ReplaceLocalId`'s flag
     /// (`m_ParseSubjectDefline` unset) is set: always for a database object, with `-parse_deflines`
     /// for a `-subject` object (bl2seq's). Where the rows print the taxonomy (`taxonomy`), a
-    /// Bioseq with a BioSource or an Org-ref of its own or of a set around it (`sets_taxon`, the
-    /// queries') is refused: NCBI shows its taxid (`x_SetTaxInfo`'s `GetTaxId`), which LOSAT does
-    /// not read.
+    /// Bioseq with a BioSource or an Org-ref of its own is refused: NCBI shows its taxid
+    /// (`x_SetTaxInfo`'s `GetTaxId`), which LOSAT does not read. Those of the sets around a query
+    /// Bioseq are not read: NCBI's scope holds each query Bioseq alone (`Queries::bioseqs`).
     pub(super) fn of(
         sources: &[SubjectSource],
         scope: &ScopeBioseqs<'_, '_>,
         believe: bool,
         database: bool,
         taxonomy: bool,
-        sets_taxon: bool,
         formats: FormatsName,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
@@ -2431,7 +2534,7 @@ impl BioseqRecords {
             protein: Vec::new(),
         };
         for source in sources {
-            let (bioseq, parse_local, in_taxon_set) = match *source {
+            let (bioseq, parse_local) = match *source {
                 SubjectSource::Database { .. } => {
                     records.ids.push(None);
                     records.parsed.push(None);
@@ -2443,18 +2546,15 @@ impl BioseqRecords {
                     records.protein.push(false);
                     continue;
                 }
-                SubjectSource::Bioseq(at) => (scope.subjects[at], believe, false),
+                SubjectSource::Bioseq(at) => (scope.subjects[at], believe),
                 SubjectSource::Query(at) => (
                     scope.queries[at].bioseq().expect("a query Bioseq"),
                     database || believe,
-                    sets_taxon,
                 ),
             };
-            if taxonomy
-                && (in_taxon_set || taxon_descriptor(bioseq.value().get(member::bioseq::DESCR)))
-            {
+            if taxonomy && taxon_descriptor(bioseq.value().get(member::bioseq::DESCR)) {
                 return Err(refused(
-                    "a subject Bioseq with a BioSource or an Org-ref (or in a set with one), \
+                    "a subject Bioseq with a BioSource or an Org-ref, \
                      whose taxid NCBI BLAST+ shows",
                 ));
             }
@@ -2652,32 +2752,6 @@ fn subject_entries<'d>(
     Ok(entries)
 }
 
-/// Whether the queries' Bioseq-set, or a set inside it, has a title: `GetTitle` of a query's
-/// handle (`s_ReplaceLocalId`) reads the titles of the sets around the Bioseq after its own.
-pub(super) fn set_titles(queries: &Queries) -> bool {
-    let Some(set) = queries.bioseq_set() else {
-        return false;
-    };
-    let mut todo = vec![set];
-    while let Some(set) = todo.pop() {
-        let titled = set
-            .get(member::bioseq_set::DESCR)
-            .is_some_and(|descr| descr.items().any(|desc| desc.choice().0 == "title"));
-        if titled {
-            return true;
-        }
-        todo.extend(
-            set.field(member::bioseq_set::SEQ_SET)
-                .items()
-                .filter_map(|entry| match entry.choice() {
-                    ("set", inner) => Some(inner),
-                    _ => None,
-                }),
-        );
-    }
-    false
-}
-
 /// The object's report (`PrintFormattedOutput` of a tabular format after the results are
 /// read): the prolog, the prefetch, each query's report, the epilog. Every refusal of the
 /// archive by LOSAT comes before the object's first byte but that of a row where NCBI has no
@@ -2699,9 +2773,6 @@ pub(super) fn print_object(
             "a program other than blastn, blastp, blastx, tblastn, tblastx, psiblast, \
              deltablast, PHI-BLAST of a protein query, rpsblast and rpstblastn",
         ));
-    }
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
     }
     let spec = TabularSpec::of_formatter(inputs.choice).expect("a tabular format");
     let commented = spec.kind == TabularKind::Commented;
@@ -2764,32 +2835,15 @@ pub(super) fn print_object(
         }
     };
 
-    let queries: Vec<QueryEntry<'_>> = match &request.queries {
-        Queries::SeqLocList(_) => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
-            // A location that no place holds: NCBI's load asks its servers (refused). For a local
-            // id they give nothing: outfmt 7's header follows the null Bioseq handle (refused),
-            // the other formats write the query's rows without its sequence (the rows of
-            // tests/blast_formatter from of10_loc_lcl_c on, and of6_loc_lcl_c).
-            match located_queries(
-                &inputs.scope(),
-                &request.subject.bioseqs(),
-                &request.queries,
-            )? {
-                Located::Found(queries) if commented && !queries.iter().all(QueryEntry::found) => {
-                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
-                }
-                Located::Found(queries) => queries,
-                Located::Elsewhere => return Err(refused(LOCATED_ELSEWHERE)),
-            }
-        }
-        _ => request
-            .queries
-            .bioseqs()
-            .into_iter()
-            .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
-            .collect(),
-    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
+    // A location that no place holds: NCBI's load asks its servers (refused). For an id of
+    // `asks_no_server` it gives nothing: outfmt 7's header follows the null Bioseq handle (refused), the other formats
+    // write the query's rows without its sequence (the rows of tests/blast_formatter from
+    // of10_loc_lcl_c on, and of6_loc_lcl_c).
+    let queries = object_queries(inputs, request, inputs.formats())?;
+    if commented && !queries.iter().all(QueryEntry::found) {
+        return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
+    }
     let subject_bioseqs = request.subject.bioseqs();
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -2950,7 +3004,6 @@ pub(super) fn print_object(
         inputs.believe,
         inputs.database.is_some(),
         spec.needs().taxonomy,
-        query_sets_taxon(&request.queries),
         inputs.formats(),
     )?;
     let db = inputs.database.map(|(_, db)| db);
@@ -3272,18 +3325,19 @@ const LOCATED_ELSEWHERE: &str =
      sequences NCBI BLAST+ asks its servers for";
 
 /// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where a query location's
-/// local id is in neither the database nor the subjects and NCBI reads the query's Bioseq: the
-/// null Bioseq handle that its scope gives (outfmt 7's header, `-outfmt 11`'s archive).
+/// id of `asks_no_server` is in neither the database nor the subjects and NCBI reads the query's
+/// Bioseq: the null Bioseq handle that its scope gives (outfmt 7's header, `-outfmt 11`'s
+/// archive).
 pub(super) const LOCAL_ELSEWHERE: &str =
-    "the Bioseq of a query location of a local id that neither the database nor the subjects \
-     hold";
+    "the Bioseq of a query location of a local or SRA Seq-id that neither the database nor the \
+     subjects hold";
 
 /// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where such a query's row
 /// prints its frame on the minus strand of a translated alignment: the length of its null Bioseq
 /// handle (`GetFrame`).
 const UNRESOLVED_FRAME: &str =
-    "the query frame on the minus strand of a query location of a local id that neither the \
-     database nor the subjects hold";
+    "the query frame on the minus strand of a query location of a local or SRA Seq-id that \
+     neither the database nor the subjects hold";
 
 /// Where `CAlnVec::GetBioseqHandle` throws for a row whose Seq-id the scope does not resolve.
 const UNRESOLVED_ROW_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
@@ -3302,11 +3356,41 @@ fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
     crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
 }
 
+/// The queries of the object of the request `request` as every output format but `-outfmt 11`
+/// takes them (`ObjectInputs`): its query Bioseqs, or the sequences that NCBI's scope gives for
+/// the locations of a `seq-loc-list` (`located_queries`, refused in the formats `format` where
+/// NCBI asks its servers for one).
+pub(super) fn object_queries<'r>(
+    inputs: &ObjectInputs<'_>,
+    request: &'r Request,
+    format: FormatsName,
+) -> Result<Vec<QueryEntry<'r>>> {
+    match &request.queries {
+        Queries::SeqLocList(_) => match located_queries(
+            &ScopeInputs {
+                format,
+                ..inputs.scope()
+            },
+            &request.subject.bioseqs(),
+            &request.queries,
+        )? {
+            Located::Found(queries) => Ok(queries),
+            Located::Elsewhere => Err(refused_in(format, LOCATED_ELSEWHERE)),
+        },
+        _ => Ok(request
+            .queries
+            .bioseqs()
+            .into_iter()
+            .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
+            .collect()),
+    }
+}
+
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).
 pub(super) enum Located<'r> {
-    /// The sequence of each location, in order; a location of a local id that neither the
-    /// database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`): NCBI's
-    /// scope asks its last loader (GenBank's) for it, which gives nothing for a local id.
+    /// The sequence of each location, in order; a location of an id of `asks_no_server` that
+    /// neither the database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`):
+    /// NCBI's scope asks its last loader (GenBank's) for it, which gives nothing for such an id.
     Found(Vec<QueryEntry<'r>>),
     /// A location of another Seq-id that neither holds: NCBI's scope asks its last loader,
     /// NCBI's servers, for it.
@@ -3360,9 +3444,7 @@ pub(super) fn located_queries<'r>(
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
-                None if matches!(id, ParsedSeqId::Local(_)) => {
-                    out.push(QueryEntry::unresolved(id, believe, false))
-                }
+                None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, false)),
                 None => return Ok(Located::Elsewhere),
                 Some(Finds::Several) => {
                     return Err(refused_in(
@@ -3384,7 +3466,7 @@ pub(super) fn located_queries<'r>(
         let id = id?;
         let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
         else {
-            if !matches!(id, ParsedSeqId::Local(_)) {
+            if !asks_no_server(id) {
                 return Ok(Located::Elsewhere);
             }
             out.push(QueryEntry::unresolved(id, believe, !protein));
@@ -4724,12 +4806,16 @@ impl<'r> LetterCache<'r> {
         let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
-        if let QuerySequence::Database(ordinal) = query.sequence {
-            if self.located.as_ref().is_none_or(|(at, _)| *at != q_idx) {
-                let (_, db) = inputs.database.expect("a database query");
-                let letters = database_letters(db, ordinal).map_err(db_failed)?;
-                self.located = Some((q_idx, letters));
-            }
+        if matches!(query.sequence, QuerySequence::Database(_))
+            && self.located.as_ref().is_none_or(|(at, _)| *at != q_idx)
+        {
+            let db = inputs.database.map(|(_, db)| db);
+            let Some(QueryLetters::Database(letters)) =
+                query.letters(db).transpose().map_err(db_failed)?
+            else {
+                unreachable!("a database query's letters come from the archive's database");
+            };
+            self.located = Some((q_idx, letters));
         }
         let held = match *source {
             SubjectSource::Database { ordinal, .. } => {

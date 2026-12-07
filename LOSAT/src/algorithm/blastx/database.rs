@@ -1041,7 +1041,12 @@ impl ReportedSubjects {
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
-        // Seq-align id alone.
+        // Seq-align id alone. The organism report (outfmt 18), which sets `taxonomy` alone, leaves
+        // out a subject whose handle is empty (`BioseqReads::empty_handle`).
+        let bioseq_reads = crate::report::db_subject::BioseqReads {
+            taxonomy,
+            empty_handle: tabular_reads || pairwise || structured || taxids,
+        };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
@@ -1089,7 +1094,7 @@ impl ReportedSubjects {
                 );
                 if reports && reads {
                     subject
-                        .fetched_with_scope(taxonomy, load, seen_by_scope)
+                        .fetched_with_scope(bioseq_reads, load, seen_by_scope)
                         .map_err(|reason| {
                             shared::parsed_refusal(
                                 database.db.oid(ordinal),
@@ -1712,7 +1717,7 @@ impl ReportedSubjects {
             &self.ordinals,
             &ranks,
             &self.parsed,
-            database.program,
+            (database.program, true),
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
         Ok(())

@@ -1725,8 +1725,8 @@ pub(crate) enum Steps<'a> {
 /// run writes its working directory; line NP WW4b1 R2, 2026-11-28) the file system for a file of
 /// the run's directory and the model of a user's Linux for a name outside it and a device
 /// (`report::run_files`: `/dev/stdout` the run's standard output, `/dev/stderr` its standard
-/// error, the null device and `/dev/full` lost, `/tmp/mk.log` a file of the run that the host gets,
-/// as for windowmasker; docs/web/abi_v2.md §4). `steps` is the build or LOSAT Web's check
+/// error, the null device lost, `/dev/full` failing its writes, `/tmp/mk.log` a file of the run
+/// that the host gets, as for windowmasker; docs/web/abi_v2.md §4). `steps` is the build or LOSAT Web's check
 /// (`Steps`); `streams` are the standard input, output and error.
 pub(crate) fn run_in(
     args: &MakedbArgs,
@@ -2159,8 +2159,9 @@ impl<W: Write> Write for Noted<'_, W> {
 /// What the run writes for `error` at its end: its message and a line feed. NCBI's end is its
 /// general handler's `LOG_POST`, of which a failed diagnostic stream of the main thread writes the
 /// line feed alone (`cli::catch_all_text`; the object manager fails it on the ASN.1 input,
-/// `objmgr::annot_index`); the end of the failed write of an object's text writes nothing
-/// (`WriteDbError::Native`). LOSAT's refusals keep their words.
+/// `objmgr::annot_index`), as for the failed write of an object's text, which LOSAT ends as a
+/// failed write, exit status 6 (`WriteDbError::Native`; NCBI writes nothing and exits 0; Owner
+/// decision RGCUT-1, 2026-12-04, Q-RGCUT=A). LOSAT's refusals keep their words.
 fn catch_all_report(error: &MakedbError) -> Vec<u8> {
     if let MakedbError::Build(WriteDbError::Native(native)) = error {
         return crate::cli::catch_all_text(&native.message).to_vec();

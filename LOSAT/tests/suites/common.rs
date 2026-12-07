@@ -7,8 +7,12 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
+#[path = "../archive_dust.rs"]
+mod archive_dust;
 #[path = "../archive_replaced_bytes.rs"]
 mod archive_replaced_bytes;
+#[path = "../archive_seq_data.rs"]
+mod archive_seq_data;
 #[path = "../balanced_title.rs"]
 mod balanced_title;
 #[path = "../blastdb_aliastool_fixtures.rs"]
@@ -39,6 +43,8 @@ mod blastx_library_db_hold;
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
 mod cli_smoke;
+#[path = "../closed_pipe.rs"]
+mod closed_pipe;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]

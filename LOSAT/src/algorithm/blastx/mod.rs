@@ -91,6 +91,9 @@ mod tabular;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:289-291
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
 pub mod native;
+// The earlier query record of a repeat, held in the fewest bytes that the repeat reads
+// (`native::batch_views`; line RG-KB item 7d).
+mod held_record;
 // LOSAT Web's entry (web ABI v2): one search, every requested output format.
 mod local;
 pub use local::{check_options, run_local, run_local_database};

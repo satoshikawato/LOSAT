@@ -10,10 +10,12 @@
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
 //! sequences hold ([`IdLookups::Held`]: a search's hits, `blastdbcheck`, blast_formatter). A pair
-//! that has both files is one that makeblastdb wrote for a kind that the volume holds; where only
-//! one file is there (the other is what `-logfile` would make), whether the sequences hold that
-//! kind is read from the volume's headers, and `blastdbcmd`'s kinds from its `-entry_batch`, only
-//! for a file that `-logfile` names ([`super::PendingRead`]). A version 5 volume keeps its string
+//! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
+//! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
+//! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
+//! reads, whether the sequences hold that kind is read from the volume's headers, and
+//! `blastdbcmd`'s kinds from its `-entry_batch`, only for a file that `-logfile` names
+//! ([`super::PendingRead`]); every other file of a complete pair counts as read. A version 5 volume keeps its string
 //! ids in its LMDB file and opens no string index. The LMDB lookup files of a version 5 volume are
 //! counted with an option or an alias file's list that asks for their kind, the masks with a mask
 //! option ([`MaskUse`]), the RPS files for the RPS searches (their frequency ratios only with
@@ -112,8 +114,8 @@ enum Reader {
 }
 
 /// The id kinds that the sequences of a volume hold, read from its headers
-/// (`SeqDb::volume_held_id_kinds`) for a file of a half id-index pair that `-logfile` names
-/// ([`IndexRead::IfHeld`]).
+/// (`SeqDb::volume_held_id_kinds`) for a file of an id-index pair that `-logfile` names
+/// ([`IndexRead::IfHeld`], [`IndexRead::UnlessUnheld`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeldIdKinds {
     pub(super) string: bool,
@@ -152,6 +154,12 @@ pub(super) enum IndexRead {
     /// `-logfile` can make, so the headers are read only for a file that `-logfile` names
     /// ([`super::PendingRead`]).
     IfHeld,
+    /// The file of a complete pair under [`IdLookups::Held`]: counted as read (LOSAT Web stages
+    /// it), except that a `-logfile` naming it is no input of the run where the volume's
+    /// sequences hold no id of its kind ([`HeldIdKinds::open`]; the pair can be complete only
+    /// because an earlier run's log made it). The headers are read only for a file that
+    /// `-logfile` names, as for [`IndexRead::IfHeld`] ([`super::PendingRead`]).
+    UnlessUnheld,
 }
 
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
@@ -762,7 +770,8 @@ impl DbUse {
     /// A run opens an id index only where the other file of its pair (`mate`) is there: with
     /// neither file, the file that `-logfile` makes leaves the pair incomplete, and the lookup
     /// reads neither. [`IdLookups::Asked`] opens the file then; [`IdLookups::Held`] opens a file of
-    /// a pair that has both files ([`IndexRead::Yes`]) and the missing file of a half pair where
+    /// a pair that has both files ([`IndexRead::UnlessUnheld`]: unless `-logfile` names the file
+    /// and the volume's sequences hold no id of its kind) and the missing file of a half pair where
     /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). Version 5 volumes keep
     /// string and trace ids in LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an
     /// alias `TILIST`. A tool that none of the others is opens every file.
@@ -803,7 +812,7 @@ impl DbUse {
             IdLookups::None => IndexRead::No,
             _ if !has(mate) => IndexRead::No,
             IdLookups::Asked => IndexRead::Yes,
-            IdLookups::Held if has(ext) => IndexRead::Yes,
+            IdLookups::Held if has(ext) => IndexRead::UnlessUnheld,
             IdLookups::Held => IndexRead::IfHeld,
         }
     }

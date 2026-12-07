@@ -1465,8 +1465,16 @@ fn database_reads_named(
         }
     })
     .unwrap_or_default();
+    // A file of a complete id-index pair is one of `files`, taken out for the headers to decide
+    // where a candidate names it (`PendingRead::in_files`).
+    let decided: std::collections::HashSet<&[u8]> = pending
+        .iter()
+        .filter(|read| read.in_files())
+        .map(crate::seqdb::PendingRead::file)
+        .collect();
     let named = files
         .iter()
+        .filter(|file| !decided.contains(file.as_slice()))
         .any(|file| matches_bytes_path(candidates, file))
         || pending
             .iter()

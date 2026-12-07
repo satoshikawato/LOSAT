@@ -1266,7 +1266,8 @@ pub(crate) fn database_files(
 /// same last path component, which the run's own check of the name then compares in full) and
 /// that the run reads ([`super::PendingRead::read`]; an `-entry_batch` that LOSAT Web does not
 /// read counts every kind): a run without such a `-logfile` reads no header for them (line WQA
-/// D41).
+/// D41). A file of a complete id-index pair (`PendingRead::in_files`) is among the files already
+/// and leaves them where the `-logfile` names it and the run does not read it.
 pub(crate) fn database_lookup_files(
     dbname: &[u8],
     seqtype: SeqType,
@@ -1288,12 +1289,22 @@ pub(crate) fn database_lookup_files(
         }
     };
     if let Some(log) = log.map(last_component) {
-        looked_up.extend(
-            pending
-                .into_iter()
-                .filter(|read| last_component(read.file()) == log && read.read(|| true))
-                .map(|read| read.file().to_vec()),
-        );
+        let mut added = Vec::new();
+        let mut dropped = std::collections::HashSet::new();
+        for read in pending
+            .iter()
+            .filter(|read| last_component(read.file()) == log)
+        {
+            match (read.in_files(), read.read(|| true)) {
+                (false, true) => added.push(read.file().to_vec()),
+                (true, false) => {
+                    dropped.insert(read.file());
+                }
+                _ => {}
+            }
+        }
+        looked_up.retain(|file| !dropped.contains(file.as_slice()));
+        looked_up.extend(added);
     }
     looked_up
 }

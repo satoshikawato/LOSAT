@@ -30,17 +30,26 @@ fn reads(rows: &[(&'static str, IndexRead)], want: IndexRead) -> Vec<&'static st
         .collect()
 }
 
-// Line WQA D41 (DECISIONS 78): an id index file is opened only where the other file of its pair
-// is there. A search (Held) opens a file of a complete pair, and the missing file of a half pair
-// only where the volume's headers hold that kind (`IfHeld`, decided later); a lookup that an
-// option asks (Asked) opens a file whose mate is there, whether the file is there or not. A
-// version 5 volume opens no string index and no trace-id index (but for an alias `TILIST`).
+// Line WQA D41 (DECISIONS 78, 163): an id index file is opened only where the other file of its
+// pair is there. A search (Held) opens a file of a complete pair unless the volume's headers hold
+// no id of its kind (`UnlessUnheld`, decided later, for a `-logfile` that names it), and the
+// missing file of a half pair only where the headers hold that kind (`IfHeld`, decided later); a
+// lookup that an option asks (Asked) opens a file whose mate is there, whether the file is there
+// or not. A version 5 volume opens no string index and no trace-id index (but for an alias
+// `TILIST`).
 #[test]
 fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
-    use IndexRead::{IfHeld, No, Yes};
+    use IndexRead::{IfHeld, No, UnlessUnheld, Yes};
     let search = use_of("blastp", &[]);
     let complete = ["si", "sd", "ni", "nd", "ti", "td"];
-    assert_eq!(reads(&id_reads(search, false, &complete), Yes), complete);
+    assert_eq!(
+        reads(&id_reads(search, false, &complete), UnlessUnheld),
+        complete
+    );
+    assert_eq!(
+        reads(&id_reads(search, false, &complete), Yes),
+        Vec::<&str>::new()
+    );
     // Half pairs: the missing file waits for the headers; the file whose mate is missing is not
     // opened.
     let half = id_reads(search, false, &["sd", "ni", "td"]);
@@ -51,13 +60,13 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     assert_eq!(reads(&id_reads(search, false, &[]), No), complete);
     // Version 5: only the GI index.
     let v5 = id_reads(search, true, &complete);
-    assert_eq!(reads(&v5, Yes), ["ni", "nd"]);
+    assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
     // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
     for program in ["blastdbcheck", "blast_formatter"] {
         let held = id_reads(use_of(program, &[]), false, &["sd", "ni", "nd"]);
         assert_eq!(reads(&held, IfHeld), ["si"], "{program}");
-        assert_eq!(reads(&held, Yes), ["ni", "nd"], "{program}");
+        assert_eq!(reads(&held, UnlessUnheld), ["ni", "nd"], "{program}");
     }
 
     // Asked: blastdbcmd's -entry asks the kinds of its ids.
@@ -104,10 +113,9 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let mut tilist = DbUse::of_program("blastp");
     tilist.note_list(IdListKind::Ti);
     let tilist = tilist.resolved();
-    assert_eq!(
-        reads(&id_reads(tilist, true, &complete), Yes),
-        ["ni", "nd", "ti", "td"]
-    );
+    let rows = id_reads(tilist, true, &complete);
+    assert_eq!(reads(&rows, Yes), ["ti", "td"]);
+    assert_eq!(reads(&rows, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(tilist, true, &["ti"]), Yes), ["td"]);
 
     // A tool that none of the others is opens every file.

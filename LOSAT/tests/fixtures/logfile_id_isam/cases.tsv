@@ -9,7 +9,7 @@ n5-str-D-search	same	n5	-	blastn -db db -query q.fa -outfmt 6 -logfile db.nsd	2
 n5-ti-P-entry	same	n5	-	blastdbcmd -db db -entry gnl|ti|5001 -logfile db.nti	2
 n4-gi-I-entry-acc	same	n4	rm:db.nni	blastdbcmd -db db -entry AB000001.1 -logfile db.nni	2
 n4-str-J-entry-gi	same	n4	rm:db.nsd	blastdbcmd -db db -entry 1001 -logfile db.nsd	2
-nogi4-gi-I-search	same	nogi4	add:db.nnd=n4/db.nnd	blastn -db db -query q.fa -outfmt 6 -logfile db.nni	1
+nogi4-gi-I-search	same	nogi4	add:db.nnd=n4/db.nnd	blastn -db db -query q.fa -outfmt 6 -logfile db.nni	2
 n4-ti-I0-search	same	n4	add:db.ntd=ti/h.nnd	blastn -db db -query q.fa -outfmt 6 -logfile ctl.log	2
 n4-ti-J0-entry	same	n4	add:db.nti=ti/h.nni	blastdbcmd -db db -entry gnl|ti|5001 -logfile ctl.log	2
 n4-str-I0-entry	same	n4	rm:db.nsi	blastdbcmd -db db -entry AB000001.1 -logfile ctl.log	2

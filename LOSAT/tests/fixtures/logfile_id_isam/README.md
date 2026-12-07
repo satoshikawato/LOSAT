@@ -31,8 +31,8 @@ Row naming: `<form>-<kind>-<state>-<run>`; state `P` = both files of the pair of
 index's name, `D` = the same, the log takes the data file's name, `I` = the index absent and the data file present
 (the log takes the index's name), `J` = the data file absent and the index present (the log takes the data file's
 name), `I0`/`J0` = the same half pair with the log elsewhere (`ctl.log`).
-- `same` (18 rows; `nogi4-gi-I-search` has `runs` 1: run 1 makes the log `db.nni`, which completes a GI pair on a database
-  whose headers hold no GI, and LOSAT counts a complete pair as read, so it refuses run 2 where NCBI does not read it): LOSAT gives NCBI's exit status, standard output, standard error and log bytes in both runs: pair
+- `same` (18 rows; in `nogi4-gi-I-search` run 1 makes the log `db.nni`, which completes a GI pair on a database whose
+  headers hold no GI; NCBI reads no GI index there, so run 2 runs, and LOSAT does not refuse it, DECISIONS 163): LOSAT gives NCBI's exit status, standard output, standard error and log bytes in both runs: pair
   absent on both sides (P/D, including the natural states: a version 4 database has no TI pair, version 5 no string
   pair), a half pair of a kind the run does not look up (`n4-gi-I-entry-acc`, `n4-str-J-entry-gi`,
   `nogi4-gi-I-search`), half pairs with the log elsewhere (I0/J0), `-filtering_db` whose repeat search reads no id

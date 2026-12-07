@@ -1981,14 +1981,19 @@ pub(crate) struct DbReadPaths {
 /// has none, as at every start of a LOSAT Web run) reads no header and no batch file for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PendingRead {
-    /// The missing file `.<mol><ext>` of a half id-index pair of `volume`, which a run that looks
-    /// up the ids that the sequences hold opens where the volume's headers hold that kind
-    /// (`db_use::IndexRead::IfHeld`).
+    /// The file `.<mol><ext>` of an id-index pair of `volume` that a run which looks up the ids
+    /// that the sequences hold opens where the volume's headers hold that kind: the missing file
+    /// of a half pair (`db_use::IndexRead::IfHeld`), or a file of a complete pair
+    /// (`db_use::IndexRead::UnlessUnheld`, `complete`).
     Headers {
         file: Vec<u8>,
         volume: Vec<u8>,
         seqtype: SeqType,
         ext: &'static str,
+        /// The file's pair is complete, so the file is in `DbReadPaths::files` and stays there
+        /// unless the run's `-logfile` names it and the headers hold no id of its kind
+        /// (`db_use::IndexRead::UnlessUnheld`).
+        complete: bool,
     },
     /// A file that `blastdbcmd` opens where its `-entry_batch` asks the kinds of ids that decide
     /// it (an id index, or the header and sequence files of a volume where it finds the ids):
@@ -1998,6 +2003,12 @@ pub(crate) enum PendingRead {
 }
 
 impl PendingRead {
+    /// Whether the file is one of `DbReadPaths::files` that the headers can take out of the
+    /// read set for a `-logfile` that names it (a file of a complete pair).
+    pub(crate) fn in_files(&self) -> bool {
+        matches!(self, PendingRead::Headers { complete: true, .. })
+    }
+
     /// The file.
     pub(crate) fn file(&self) -> &[u8] {
         match self {
@@ -2470,7 +2481,8 @@ impl SeqDb {
     /// each volume's `.nog`, or each volume's columns), and the component files of each of
     /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has (line
     /// WQA D41: the missing file of a half pair that the volume's headers decide goes to the
-    /// second set, [`PendingRead::Headers`], unread). A run that opens no database
+    /// second set, [`PendingRead::Headers`], unread; a file of a complete pair goes to both, and
+    /// the headers can take it out for a `-logfile` that names it). A run that opens no database
     /// ([`DbUse::opens_database`]) reads none of them. The id lists of the alias files (`GILIST`,
     /// `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look their ids up
     /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
@@ -2540,12 +2552,19 @@ impl SeqDb {
                 match db_use.reads_id_index(ext, version5, &has) {
                     db_use::IndexRead::No => {}
                     db_use::IndexRead::Yes => push_mol_extensions(&mut files, volume, mol, &[ext]),
-                    db_use::IndexRead::IfHeld => pending.push(PendingRead::Headers {
-                        file: [volume.as_slice(), b".", mol, ext.as_bytes()].concat(),
-                        volume: volume.clone(),
-                        seqtype,
-                        ext,
-                    }),
+                    kind @ (db_use::IndexRead::IfHeld | db_use::IndexRead::UnlessUnheld) => {
+                        let complete = kind == db_use::IndexRead::UnlessUnheld;
+                        if complete {
+                            push_mol_extensions(&mut files, volume, mol, &[ext]);
+                        }
+                        pending.push(PendingRead::Headers {
+                            file: [volume.as_slice(), b".", mol, ext.as_bytes()].concat(),
+                            volume: volume.clone(),
+                            seqtype,
+                            ext,
+                            complete,
+                        });
+                    }
                 }
             }
             match lmdb_file {
@@ -2580,7 +2599,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
     /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
     /// its sequences hold, and stops once all three have been seen: only for the missing file of
-    /// a half id-index pair that `-logfile` names ([`PendingRead::read`]). Falls back to
+    /// an id-index pair that `-logfile` names ([`PendingRead::read`]). Falls back to
     /// [`db_use::HeldIdKinds::ALL`] if the volume or a header cannot be read.
     fn volume_held_id_kinds(volume: &[u8], seqtype: SeqType) -> db_use::HeldIdKinds {
         let base = path_of_bytes(volume);

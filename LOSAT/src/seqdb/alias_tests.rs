@@ -634,12 +634,84 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
             "{log:?}: {got:?}"
         );
     }
-    // A pair with both files is counted without the headers.
+    // A pair with both files is counted without the headers, and stays so for every `-logfile`
+    // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
     let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    assert!(complete.pending.is_empty(), "{:?}", complete.pending);
-    let got = files(None);
-    assert!(got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()));
+    assert!(complete.found.contains(&nni), "{:?}", complete.found);
+    for log in [None, Some(b"v.nni".as_slice()), Some(b"v.nnd".as_slice())] {
+        let got = files(log);
+        assert!(
+            got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()),
+            "{log:?}: {got:?}"
+        );
+    }
+}
+
+// DECISIONS 163: a file of a complete id-index pair that a `-logfile` names is no input of a
+// search where the volume's headers hold no id of its kind (the log of an earlier run completed
+// the pair); every other file of the pair, and the pair for a `-logfile` that names another file
+// or none (LOSAT Web staging), stays counted. `n4` holds GIs, `nogi4` does not (its ids are
+// `gnl|x|..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
+#[test]
+fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_headers_lack() {
+    use super::database_lookup_files;
+    let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/logfile_id_isam/db");
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d41-complete-pair");
+    for form in ["n4", "nogi4"] {
+        std::fs::create_dir_all(dir.join(form)).unwrap();
+        for entry in std::fs::read_dir(fixtures.join(form)).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), dir.join(form).join(entry.file_name())).unwrap();
+        }
+    }
+    for ext in ["nni", "nnd"] {
+        std::fs::copy(
+            fixtures.join("n4").join(format!("db.{ext}")),
+            dir.join("nogi4").join(format!("db.{ext}")),
+        )
+        .unwrap();
+    }
+    let base = dir.as_os_str().as_encoded_bytes();
+    let search = DbUse::of_program("blastn");
+    let files = |form: &str, log: Option<&[u8]>| -> Vec<String> {
+        let name = [base, b"/", form.as_bytes(), b"/db"].concat();
+        let mut got: Vec<String> =
+            database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+                .into_iter()
+                .map(|file| String::from_utf8(file).unwrap())
+                .filter_map(|file| file.rsplit('/').next().map(str::to_owned))
+                .filter(|file| matches!(&file[3..], "nsi" | "nsd" | "nni" | "nnd"))
+                .collect();
+        got.sort();
+        got
+    };
+    let all = ["db.nnd", "db.nni", "db.nsd", "db.nsi"];
+    for form in ["n4", "nogi4"] {
+        for log in [
+            None,
+            Some(b"o/db.nin".as_slice()),
+            Some(b"db.nti".as_slice()),
+        ] {
+            assert_eq!(files(form, log), all, "{form} {log:?}");
+        }
+    }
+    // The headers hold GIs: the GI pair stays whichever of its files `-logfile` names.
+    for log in [&b"db.nni"[..], b"db.nnd", b"o/db.nni"] {
+        assert_eq!(files("n4", Some(log)), all, "n4 {log:?}");
+    }
+    // No GI in the headers: a `-logfile` naming a file of the GI pair does not count it; the
+    // string pair (held) stays.
+    assert_eq!(
+        files("nogi4", Some(b"db.nni")),
+        ["db.nnd", "db.nsd", "db.nsi"]
+    );
+    assert_eq!(
+        files("nogi4", Some(b"x/db.nnd")),
+        ["db.nni", "db.nsd", "db.nsi"]
+    );
+    assert_eq!(files("nogi4", Some(b"db.nsi")), all);
 }
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and

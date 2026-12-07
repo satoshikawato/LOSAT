@@ -345,12 +345,7 @@ impl BlastpDatabase {
                 // writes the query's record, for a carried `Hit` and a call's own alike; also in
                 // a report that a later `Hit` fails, whose writer asks each `Hit` before the one
                 // that throws for its record (`held_report::write_held_report`).
-                let found = making.and_then(|making| {
-                    making
-                        .arrival
-                        .iter()
-                        .find(|find| find.at == made.at && find.hit == key)
-                });
+                let found = making.and_then(|making| making.arrival.get(&(made.at, key)));
                 if let Some(find) = found {
                     let record = MadeRecord::of_found(
                         (made.at, key, find.ordinal),
@@ -2380,25 +2375,29 @@ enum LoaderShown {
     Ordinal(OrdinalShown),
 }
 
-/// Where a call makes the report of the `Hit`s that the calls before handed on
-/// (`BlastpDatabase::check_held_in`): the carried `Hit`s for which the scope of the call's query
-/// whose report's arrival makes the held report finds a query (`arrival`,
-/// `report_prep::arrival_finds`).
+/// Where a call, or the rounds' epilog, makes held reports (`BlastpDatabase::check_held_in`): the
+/// `Hit`s of those reports, carried ones that the calls before handed on and the call's own, for
+/// which the scope where a report is made finds a query (`arrival`: `report_prep::arrival_finds`,
+/// the epilog's `report_prep::epilog_finds`).
 pub(super) struct HeldMaking<'m> {
-    pub(super) arrival: &'m [ArrivalFind<'m>],
+    pub(super) arrival: &'m ArrivalFinds<'m>,
 }
 
+/// The `Hit`s of the held reports that a call makes, each by the arrival that makes its report
+/// and the `Hit` (`HeldMade::at`, `HeldKey`), whose Seq-align id the scope there finds as a query
+/// (`ArrivalFind`); one look-up per `Hit` of a made report (`BlastpDatabase::check_held_in`).
+pub(super) type ArrivalFinds<'m> =
+    std::collections::HashMap<(usize, crate::report::db_subject::HeldKey), ArrivalFind<'m>>;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
-/// A `Hit` of a held report (`hit`: one that the calls before handed on, at its place of
-/// `CallReads::held_in`, or one of the call's own reports) whose Seq-align id the scope of the
-/// call's query whose report's arrival (`at`) makes the report finds as a query
-/// (`report_prep::BatchScopes::arrival_found`, the one lookup): the `Hit`'s subject and its
+/// A `Hit` of a held report (one that the calls before handed on, at its place of
+/// `CallReads::held_in`, or one of the call's own reports; `ArrivalFinds`' key) whose Seq-align id
+/// the scope of the call's query whose report's arrival makes the report finds as a query
+/// (`report_prep::MakingScope::arrival_found`, the one lookup): the `Hit`'s subject and its
 /// ordinal id, and that query's record (`None`: several queries of the batch, which LOSAT refuses,
 /// `MadeRecord::of_found`).
 #[derive(Clone)]
 pub(super) struct ArrivalFind<'m> {
-    pub(super) at: usize,
-    pub(super) hit: crate::report::db_subject::HeldKey,
     pub(super) subject: std::sync::Arc<crate::report::db_subject::ParsedSubject>,
     pub(super) ordinal: u32,
     pub(super) query: Option<crate::report::query_bioseq::QueryRecordRef<'m>>,

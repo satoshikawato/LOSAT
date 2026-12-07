@@ -8788,7 +8788,8 @@ pub struct HitLoads {
     /// Whether every `Hit` of the call's own held reports at the subject was one whose Seq-align
     /// id the scope of the arrival that makes its report finds as a query (`true`;
     /// `CallReads::held_found`, `CallReads::later_found`), or a load read it (`false`): an entry
-    /// only for subjects with such a `Hit`. A `true` one is loaded by no report there
+    /// only where the call finds a subject, for subjects with such a `Hit` (a `false` one where a
+    /// `true` may be). A `true` one is loaded by no report there
     /// (`HitLoad::Unread`, [`HitLoads::own_load`]); the reports write the found query's record
     /// (`held_report::MadeRecord`).
     made_found: std::collections::HashMap<usize, bool>,
@@ -10181,6 +10182,10 @@ impl HitLoads {
     ) {
         let mut made = run.map(|_| walk.made_later(call.dropped));
         let mut thrown = false;
+        // A load of a subject here vetoes its `true` (`made_found`, as the walk's end does for
+        // `loaded`); where the walk found no subject and this report finds none
+        // (`CallReads::later_found`), no `true` is there to veto, so nothing is noted.
+        let vetoes = !call.later_found.is_empty() || !self.made_found.is_empty();
         for (hit, keys) in pending.iter() {
             if thrown {
                 passed.extend(keys.iter().copied());
@@ -10209,8 +10214,10 @@ impl HitLoads {
             };
             thrown = exception.is_some();
             if let HeldKey::Key(key) = *hit {
-                for &copy in keys {
-                    self.made_found.insert(copy, false);
+                if vetoes {
+                    for &copy in keys {
+                        self.made_found.insert(copy, false);
+                    }
                 }
                 match load {
                     HitLoad::Shown(shown) => {

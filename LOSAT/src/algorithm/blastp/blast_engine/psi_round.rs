@@ -2729,13 +2729,7 @@ fn epilog_held_loads(
         epilog_in_scope: in_scope,
         held_in: held.hits.clone(),
         held_found: making
-            .map(|making| {
-                making
-                    .arrival
-                    .iter()
-                    .map(|find| (find.at, find.hit))
-                    .collect()
-            })
+            .map(|making| making.arrival.keys().copied().collect())
             .unwrap_or_default(),
         ..Default::default()
     };

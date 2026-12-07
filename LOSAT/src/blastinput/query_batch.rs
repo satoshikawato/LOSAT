@@ -1045,10 +1045,19 @@ impl<'a> GeneratedQueries<'a> {
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
     ) -> Option<crate::seqid::relation::Found> {
+        Self::found_by(|| self.scope(), subject)
+    }
+
+    /// The query or queries that the scope `scope` finds for `subject` as `found` does: the
+    /// lookup of a scope that the caller keeps (`MakingScope` of the held reports' making).
+    pub(crate) fn found_by<'s>(
+        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<crate::seqid::relation::Found> {
         if !subject.alignment_id_is_local() {
             return None;
         }
-        self.scope().found(subject.reported_keys())
+        scope().found(subject.reported_keys())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-460

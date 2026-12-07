@@ -343,9 +343,10 @@ impl HeldSearch {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-/// The form in which a held report's `Hit` that an earlier call found writes the record that the
-/// walk where NCBI makes the report gives it, other than the one that call wrote ([`MadeRecord`]):
-/// the record's names and length (`Hit_len`). Its HSPs stay as kept: the report's query is
+/// The form in which a held report's `Hit` writes the record that the walk where NCBI makes the
+/// report gives it ([`MadeRecord`]): one that an earlier call found, where it is another record
+/// than the one that call wrote, or one of the making call's own whose Seq-align id the scope
+/// there finds as a query; the record's names and length (`Hit_len`). Its HSPs stay as kept: the report's query is
 /// dropped there (`KeptRecords` refuses another), where NCBI's `catch` writes of each HSP the
 /// Seq-align's scores and engine count of identities alone (`KeptHsps::Caught`), which no record
 /// changes.

@@ -71,7 +71,8 @@ pub(crate) struct BlastpXml<'a> {
     /// (`StructuredXml::hold_hits`) and are posted at that arrival (`StructuredXml::arrive`), after
     /// the model's texts of the loads (`QueryWarnings::held_arrival`).
     pub held_hits: bool,
-    /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`), with
+    /// The held database reports that NCBI makes in the call (`db_subject::HitLoads::made`, `at`
+    /// ascending: the arrivals in the order of the call's reports, then its epilog's), with
     /// what each `Hit`'s load gave there (every call's, `BlastpReports::held_of`'s walk): the
     /// document keeps the results of a held report and writes it where NCBI makes it
     /// (`make_kept`), or hands them on (`hand_on_kept`); a report whose `Hit` that the calls
@@ -82,8 +83,10 @@ pub(crate) struct BlastpXml<'a> {
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
     /// `Hit`s' and those of the kept `Search`es of that database.
     pub held_of: HeldOf,
-    /// The records that the call's walk gave the kept `Hit`s where it makes their report, other
-    /// than the ones that the calls that found them wrote (`held_report::MadeRecord`, by place).
+    /// The records that the call's walk gave the `Hit`s of the held reports where it makes them,
+    /// carried ones (other than the records that the calls that found them wrote) and the call's
+    /// own (`held_report::MadeRecord`, by `(at, HeldKey)`), in the order of `made`: `at`
+    /// ascending, so that a report's records are one slice (`make_kept`).
     pub made_records: &'a [MadeRecord],
     /// Whether the document ends with this call.
     pub epilog: bool,
@@ -668,7 +671,8 @@ impl<'c> MadeSearch<'c> {
 /// What a held report reads where a call makes it (`BlastpXml::made`): the call's subjects and
 /// the names that it made of them before the first byte for the call's `Hit`s; for those that a
 /// call before kept, what they keep (`held_report::KeptRecords`, with the records that the call's
-/// walk made of them, `made_records`).
+/// walk made of the report's `Hit`s, `made_records`: the report's slice of
+/// `BlastpXml::made_records`).
 struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
@@ -948,19 +952,21 @@ fn make_kept<W: StructuredXml>(
         thrown: None,
         exception: None,
     };
-    let made = made.iter().find(|made| made.at == at).unwrap_or(&none);
+    // `made` and `made_records` follow the walk's made reports, `at` ascending (`BlastpXml::made`,
+    // `BlastpXml::made_records`): this report's are found by `at`.
+    let made = made
+        .get(made.partition_point(|made| made.at < at))
+        .filter(|made| made.at == at)
+        .unwrap_or(&none);
     // The records that the walk made for this report's `Hit`s (a `Hit` of the call's own may be
     // in reports made at several arrivals).
-    let made_records: Vec<MadeRecord> = xml
-        .made_records
-        .iter()
-        .filter(|record| record.at == at)
-        .cloned()
-        .collect();
+    let made_records =
+        &xml.made_records[xml.made_records.partition_point(|record| record.at < at)..];
+    let made_records = &made_records[..made_records.partition_point(|record| record.at == at)];
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        made_records: &made_records,
+        made_records,
         query_dropped: document
             .run_params()
             .is_some_and(|params| params.query_dropped),

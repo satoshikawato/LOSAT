@@ -1582,52 +1582,45 @@ impl<S: AsnSource> Reader<S> {
         let MemberId::Name(id) = id else {
             return Err(self.not_supported("a member or variant named by its tag"));
         };
-        let text = self.bytes(id.clone());
-        // The names are distinct: looked up from the one after the last member read, which is
-        // nearly always the member read, then before it (a member out of order).
-        let (names, next) = (members.frame.names, members.frame.next);
-        let found = names.get(next..).and_then(|after| {
-            after
-                .iter()
-                .position(|name| name.as_bytes() == text)
-                .map(|at| next + at)
-        });
-        let Some(index) = found.or_else(|| {
-            names
-                .iter()
-                .take(next)
-                .position(|name| name.as_bytes() == text)
-        }) else {
-            let message = format!("unexpected member {}", String::from_utf8_lossy(text));
-            return Err(self.error(message));
+        // The names are distinct: the member read is nearly always the one after the last member
+        // read; any other name is looked up among them all (`member_not_next`).
+        let next = members.frame.next;
+        let index = match members.frame.names.get(next) {
+            Some(name) if name.as_bytes() == self.bytes(id.clone()) => next,
+            _ => self.member_not_next(&members.frame, id, built)?,
         };
-        if index != members.frame.next {
-            self.member_not_next(&members.frame, index, id, built)?;
-        }
         members.frame.next = index + 1;
         #[cfg(debug_assertions)]
         built.shadow_resolve(members.frame.value_type());
         Ok(Some(index))
     }
 
-    /// [`next_member`](Self::next_member) of the member `index` (its name at `id`) where it is
-    /// not the one after the last member read: before it, the member is out of order (an error);
-    /// after it, the members between are passed (`missing_members`).
+    /// [`next_member`](Self::next_member) of the member named at `id` where it is not the one
+    /// after the last member read: its index among the names, after the members between are
+    /// passed (`missing_members`); a name not there, or before it (out of order), is an error.
     #[cold]
     #[inline(never)]
     fn member_not_next(
         &mut self,
         frame: &Frame<'_>,
-        index: usize,
         id: Range<usize>,
         built: &mut Built,
-    ) -> Result<()> {
+    ) -> Result<usize> {
+        let text = self.bytes(id);
+        let Some(index) = frame
+            .names
+            .iter()
+            .position(|name| name.as_bytes() == text)
+        else {
+            let message = format!("unexpected member {}", String::from_utf8_lossy(text));
+            return Err(self.error(message));
+        };
         if index < frame.next {
-            let text = self.bytes(id);
             let message = format!("member {} out of order", String::from_utf8_lossy(text));
             return Err(self.error(message));
         }
-        self.missing_members(frame, index, built)
+        self.missing_members(frame, index, built)?;
+        Ok(index)
     }
 
     /// [`missing_members`](Self::missing_members) after the last member read at the end of the

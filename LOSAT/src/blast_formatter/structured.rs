@@ -978,15 +978,20 @@ impl Document {
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
         let prefetches = prefetches(prefetch_limit, sets);
-        let prefetched = prefetches
-            && prefetch_object(
-                sets,
-                alignments,
-                &mut subjects,
-                &inputs,
-                &scope,
-                Some(&mut made),
-            )?;
+        let prefetch = prefetches
+            .then(|| {
+                prefetch_object(
+                    sets,
+                    alignments,
+                    &mut subjects,
+                    &inputs,
+                    &scope,
+                    Some(&mut made),
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let prefetched = prefetch.loaded;
         let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
@@ -1131,9 +1136,6 @@ impl Document {
         } else {
             Vec::new()
         };
-        if prefetches && !prefetched {
-            post_line(output, diag, &prefetch_warning_of(None));
-        }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:455-456
         // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
@@ -1152,6 +1154,10 @@ impl Document {
             None => None,
         };
         post_line(output, diag, &load_texts);
+        // The prefetch's warning follows its loads.
+        if prefetch.threw {
+            post_line(output, diag, &prefetch_warning_of(None));
+        }
 
         // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
         psi_round(args.iteration, sets.len())?;

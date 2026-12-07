@@ -306,8 +306,10 @@ struct PlannedQuery<'a> {
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
-    /// from it on are never converted (`PairwiseEdge::unconverted`).
-    end: Option<(usize, crate::ncbi_exception::NcbiException)>,
+    /// from it on are never converted (`PairwiseEdge::unconverted`). Boxed: few queries have one,
+    /// and the plan of every query of the object is held at once, so each holds one pointer
+    /// rather than an exception's bytes.
+    end: Option<Box<(usize, crate::ncbi_exception::NcbiException)>>,
     /// The first subject (`s_idx`) whose Seq-aligns no part of the report reads (past both
     /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those that
     /// does not convert is never converted (`PairwiseEdge::unconverted`), where it is read
@@ -375,7 +377,7 @@ impl PlannedQuery<'_> {
                 .map(|found| self.placeholders[found].1.as_ref());
         }
         self.end
-            .as_ref()
+            .as_deref()
             .is_some_and(|(end, _)| i >= *end)
             .then_some(None)
     }
@@ -1173,7 +1175,7 @@ pub(super) fn print_object(
             hsp_queries: Vec::new(),
             hits,
             joined_aligns,
-            end,
+            end: end.map(Box::new),
             unread_from,
             placeholders,
             query_id: first_query_id,
@@ -1532,7 +1534,7 @@ pub(super) fn print_object(
         // (`PlannedQuery::end`); the query's report ends there.
         config.unconverted = pq
             .end
-            .as_ref()
+            .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));

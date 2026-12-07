@@ -575,6 +575,10 @@ fn x_test_idle() -> usize {
     1 << 30
 }
 
+/// No NCBI counterpart: the pools of the full table's blocks of the tests that give no table
+/// back (they stay empty).
+static X_TEST_BLOCKS: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
+
 /// No NCBI counterpart: every buffer the pool of `pools` lent a build went back to it or was
 /// forgotten (`XPool::x_disown`, a `targets` buffer that moved as it grew), and the build freed
 /// every idle buffer of the pool when its lists were made.
@@ -617,6 +621,7 @@ fn pooled_buffers_give_the_tables_of_vectors_of_their_own() {
     let pools = XWideBuffers {
         targets: &TARGETS,
         room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
+        blocks: &X_TEST_BLOCKS,
     };
     let mut seed = 0x3b17_5eed_0000_000au64;
     let one = vec![frames(&mut seed, 6, 200)];
@@ -700,6 +705,7 @@ fn a_range_past_its_lent_room_gives_the_same_table() {
     let pools = XWideBuffers {
         targets: &TARGETS,
         room,
+        blocks: &X_TEST_BLOCKS,
     };
     let mut seed = 0x3b17_5eed_0000_000bu64;
     let query = vec![vec![frame(residues(&mut seed, 60), vec![], 1)]];
@@ -738,6 +744,7 @@ fn a_build_leaves_no_buffer_to_the_next() {
     let pools = XWideBuffers {
         targets: &TARGETS,
         room,
+        blocks: &X_TEST_BLOCKS,
     };
     let mut idle: Vec<u32> = Vec::with_capacity(room);
     TARGETS.give(&mut idle);
@@ -760,4 +767,88 @@ fn a_build_leaves_no_buffer_to_the_next() {
         // The pool lent nothing and holds no idle buffer.
         assert_none_lent_none_idle(at, pools);
     }
+}
+
+// A dropped full table's mapped backbone and overflow (`XWideBlocks::x_give_back`) go to the next
+// build, which takes them (the same addresses) and makes the same table; pools that no build has
+// asked for a block keep nothing; a kept overflow is shrunk or grown to the capacity a new one
+// would have. Elsewhere than glibc nothing is kept.
+#[test]
+fn a_dropped_table_s_blocks_go_to_the_next_build() {
+    static TARGETS: XPool<u32> = XPool::new(x_test_idle);
+    static BLOCKS: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
+    static UNTAKEN: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
+    let pools = XWideBuffers {
+        targets: &TARGETS,
+        room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
+        blocks: &BLOCKS,
+    };
+    // Every word a neighbour: each cell holds the 5 words of the 8 letters, all in the overflow
+    // (5 x 28^4 entries, 12 MiB).
+    let mut seed = 0x3b17_5eed_0000_000eu64;
+    let query = vec![vec![frame(residues(&mut seed, 8), vec![], 1)]];
+    let matrix = ScoringMatrix::Blosum62;
+    let params = crate::stats::lookup_protein_params_ungapped(matrix);
+    let (full, _) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
+        &query,
+        i32::MIN,
+        &params,
+        true,
+        matrix,
+        4,
+    );
+    assert!(full.overflow.len() * std::mem::size_of::<i32>() >= X_GROUP_MAPPED_FROM);
+    let prepared = XPairLutQuery::x_prepare_for(&query, i32::MIN, true, matrix, 4)
+        .expect("the joint builder covers 4 letters")
+        .prepared;
+    let q = XPairLutQuery::x_from_prepared(prepared, i32::MIN, matrix, 4);
+    let serial = crate::utils::threading::SearchPool::x_serial();
+    let build = || serial.install(|| q.x_build_full_wide_with(XWideOn::Here(1), Some(pools)));
+    let mut first = build();
+    x_assert_same_table_as("first build:", &first, &full);
+    let blocks = (first.backbone.as_ptr(), first.overflow.as_ptr());
+    let capacities = (first.backbone.capacity(), first.overflow.capacity());
+    UNTAKEN.x_give_back(&mut first);
+    assert_eq!(
+        (first.backbone.capacity(), first.overflow.capacity()),
+        capacities,
+        "pools no build asked keep nothing"
+    );
+    BLOCKS.x_give_back(&mut first);
+    assert_eq!(
+        (
+            first.backbone.capacity() == 0,
+            first.overflow.capacity() == 0
+        ),
+        (X_MAPPED_ALLOCATOR, X_MAPPED_ALLOCATOR),
+        "the mapped blocks are kept"
+    );
+    drop(first);
+    let mut second = build();
+    x_assert_same_table_as("second build:", &second, &full);
+    if !X_MAPPED_ALLOCATOR {
+        return;
+    }
+    assert_eq!(
+        (second.backbone.as_ptr(), second.overflow.as_ptr()),
+        blocks,
+        "the next build takes the kept blocks"
+    );
+    assert_eq!(
+        BLOCKS.backbones.x_idle().len() + BLOCKS.overflows.x_idle().len(),
+        0
+    );
+    // A kept overflow larger than a new one is shrunk to its capacity, a smaller one grown.
+    let floor = X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>());
+    second.overflow = Vec::with_capacity(2 * floor);
+    second.overflow.resize(2 * floor, 7);
+    BLOCKS.x_give_back(&mut second);
+    let shrunk = BLOCKS.x_overflow(1 << 16, true);
+    assert_eq!((shrunk.len(), shrunk.capacity()), (0, floor));
+    second.overflow = shrunk;
+    BLOCKS.x_give_back(&mut second);
+    let grown = BLOCKS.x_overflow(3 * floor, true);
+    assert_eq!(grown.len(), 0);
+    assert!(grown.capacity() >= 3 * floor);
+    assert!(BLOCKS.overflows.x_idle().is_empty());
 }

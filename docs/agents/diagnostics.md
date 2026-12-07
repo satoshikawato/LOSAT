@@ -7970,7 +7970,13 @@ Scheduling (each value computed by one thread with the original function; order 
   is: mapped at its own size, the first backbone's free raised the threshold to 14 MiB, the later ones came from the
   arenas of the threads that built them, and with the lists, cells and counts no longer freed there, glibc did not
   trim the arenas and the freed backbones stayed resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
-  proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). Address space: a build on T threads holds at most T
+  proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). A dropped BLASTX or BLASTP full table gives that backbone
+  and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, only once a
+  build of the process has asked for them), which takes them instead of mapping and faulting new ones and grows or
+  shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a `munmap` at each drop (BLASTX
+  `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds at 16 threads: wall 0.97 of dev's, faults 0.65; BLASTP
+  `-word_size 4`, 300 yeast proteins at 8 threads, wall 0.997 of dev's; max RSS at or below dev's on all eleven rows
+  measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
   `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells (1 MiB
   each or more), one buffer of counts (32 MiB or more) and the full table's backbone and overflow (32 MiB or more
   each, the overflow from 64 KiB), all but the table freed by the build's end; only the touched pages are resident.
@@ -7984,12 +7990,14 @@ Scheduling (each value computed by one thread with the original function; order 
   at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and 205 with
   `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB); the time
   and memory with the switch on and off are pending (the pull request's A/B). Other allocators and wasm keep no
-  idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints `[X_STATS] WIDEPOOL pooled= own= lent=` at exit:
-  the joint builds that took the pool's buffers, those that made their own (`=0`), and the lists' buffers the pool
-  lent. The tables equal those of `=0` in every field (unit tests
+  idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints `[X_STATS] WIDEPOOL pooled= own= lent= kept=
+  reused=` at exit: the joint builds that took the pool's buffers, those that made their own (`=0`), the lists'
+  buffers the pool lent, the backbones and overflows of dropped tables kept for the next build, and those a build
+  took. The tables equal those of `=0` in every field (unit tests
   `pooled_buffers_give_the_tables_of_vectors_of_their_own` and the others of
-  `tblastx/lookup/x_pair_lut_wide_tests.rs`); reports: `tests/blastx_unit_cap.rs`
-  (`four_letter_tables_give_the_report_without_their_cap`).
+  `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
+  `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
+  (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped

@@ -256,3 +256,41 @@ fn pool_lends_near_buffers_forgets_kept_ones_and_clears() {
     assert!(pool.take(1).is_none());
     assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
 }
+
+// `x_take_largest` (a full table's overflow for the next build, `x_pair_lut_wide.rs`
+// `XWideBlocks::x_overflow`): the idle buffer of the largest capacity, emptied, its touched bytes
+// out of the pool's count, not recorded as lent; then the next largest; then none.
+#[test]
+fn pool_lends_its_largest_idle_buffer_unrecorded() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    assert!(pool.x_take_largest().is_none());
+    let (mut small, mut large): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    x_reserve_mapped(&mut small, X_MAPPED_FROM);
+    x_reserve_mapped(&mut large, 2 * X_MAPPED_BYTES);
+    small.resize(X_MAPPED_FROM, 1);
+    large.resize(3 * X_MAPPED_FROM, 2);
+    let (small_addr, large_addr) = (small.as_ptr(), large.as_ptr());
+    // The larger buffer is given first: the order does not choose.
+    pool.give(&mut large);
+    pool.give(&mut small);
+    if !X_MAPPED_ALLOCATOR {
+        assert!(pool.x_take_largest().is_none());
+        return;
+    }
+    assert_eq!(pool.state.lock().unwrap().idle_touched, 4 * X_MAPPED_FROM);
+    let taken = pool.x_take_largest().expect("the larger buffer");
+    assert_eq!((taken.as_ptr(), taken.len()), (large_addr, 0));
+    assert!(taken.capacity() >= 2 * X_MAPPED_BYTES);
+    {
+        let st = pool.state.lock().unwrap();
+        assert_eq!(st.idle_touched, X_MAPPED_FROM);
+        assert!(
+            st.lent.is_empty(),
+            "the taken buffer is not recorded as lent"
+        );
+    }
+    let next = pool.x_take_largest().expect("the smaller buffer");
+    assert_eq!((next.as_ptr(), next.len()), (small_addr, 0));
+    assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
+    assert!(pool.x_take_largest().is_none());
+}

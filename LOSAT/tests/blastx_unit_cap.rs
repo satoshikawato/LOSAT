@@ -156,16 +156,17 @@ fn blastx(query: &Path, args: &[&str], threads: u32, env: &[(&str, &str)]) -> Ve
     output.stdout
 }
 
-/// `blastx` with `LOSAT_X_STATS`: the report and `[pooled, own, lent]` of the one
+/// `blastx` with `LOSAT_X_STATS`: the report and `[pooled, own, lent, kept, reused]` of the one
 /// `[X_STATS] WIDEPOOL` line (`LOSAT_X_WIDEPOOL`, `src/algorithm/tblastx/lookup/x_pair_lut_wide.rs`:
-/// the joint builds that took the pool's buffers, those that made their own, and the lists'
-/// buffers the pool lent).
+/// the joint builds that took the pool's buffers, those that made their own, the lists' buffers
+/// the pool lent, the backbones and overflows of dropped tables kept for the next build, and those
+/// a build took).
 fn blastx_wide_pool(
     query: &Path,
     args: &[&str],
     threads: u32,
     env: &[(&str, &str)],
-) -> (Vec<u8>, [u64; 3]) {
+) -> (Vec<u8>, [u64; 5]) {
     let output = losat()
         .arg("blastx")
         .arg("-query")
@@ -183,7 +184,7 @@ fn blastx_wide_pool(
         .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
         .collect();
     assert_eq!(lines.len(), 1, "{env:?}: one WIDEPOOL line:\n{stderr}");
-    let counts = ["pooled", "own", "lent"].map(|field| {
+    let counts = ["pooled", "own", "lent", "kept", "reused"].map(|field| {
         lines[0]
             .split_whitespace()
             .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
@@ -438,7 +439,8 @@ fn four_letter_tables_give_the_report_without_their_cap() {
     );
     // The builds took the pool's buffers by default only (`[X_STATS] WIDEPOOL`), and the pool lent
     // some where it keeps any (64-bit Linux with glibc): a build's ranges, more than its threads,
-    // take the lists' buffers the ranges before gave back.
+    // take the lists' buffers the ranges before gave back. There too, by default only, a dropped
+    // table's mapped backbone and overflow are kept, and the next batch's build takes them.
     let keeps = cfg!(all(
         target_os = "linux",
         target_env = "gnu",
@@ -449,7 +451,7 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         (ALL_OFF, false),
         (&[("LOSAT_X_WIDEPOOL", "0")][..], false),
     ] {
-        let (report, [builds, own, lent]) = blastx_wide_pool(&query, &args, 4, env);
+        let (report, [builds, own, lent, kept, reused]) = blastx_wide_pool(&query, &args, 4, env);
         assert!(report == reference, "{env:?}: report differs");
         if pooled {
             assert!(
@@ -457,10 +459,15 @@ fn four_letter_tables_give_the_report_without_their_cap() {
                 "{env:?}: {builds} pooled, {own} own"
             );
             assert_eq!(lent > 0, keeps, "{env:?}: {lent} lent");
+            assert_eq!(
+                (kept > 0, reused > 0),
+                (keeps, keeps),
+                "{env:?}: {kept} kept, {reused} reused"
+            );
         } else {
             assert!(
-                builds == 0 && own > 0 && lent == 0,
-                "{env:?}: {builds} pooled, {own} own, {lent} lent"
+                builds == 0 && own > 0 && lent == 0 && kept == 0 && reused == 0,
+                "{env:?}: {builds} pooled, {own} own, {lent} lent, {kept} kept, {reused} reused"
             );
         }
     }

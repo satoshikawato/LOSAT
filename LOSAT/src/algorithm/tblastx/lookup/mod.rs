@@ -196,6 +196,9 @@ pub(crate) use backbone::{x_assert_same_table_as, x_same_table};
 pub(crate) use backbone::{
     x_bx_pooled_for, x_give_back_pooled, x_give_back_pooled16, x_hits_per_cell_hundredths, XBxTable,
 };
+// The mapped backbone and overflow of a dropped table of 4-letter words, kept for the next build
+// of those tables (BLASTX and BLASTP; x_pair_lut_wide.rs).
+pub(crate) use x_pair_lut::x_pair_lut_wide::x_wide_give_back;
 
 // EXPERIMENT (LOSAT_X_TBXLUT): TBLASTX's full table built in place
 // (lookup/x_lut_direct.rs); no NCBI counterpart for the re-export itself.

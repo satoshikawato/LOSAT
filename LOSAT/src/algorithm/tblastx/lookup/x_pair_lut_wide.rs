@@ -77,11 +77,13 @@
 //! and the table at once. A range's lists as made (`targets`) come from a pool shared by all
 //! threads and go back to it at the range's end, for the next range of the build's step 2; the
 //! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`). The lists' cells by
-//! stripe and the counts of step 3 are the build's own, freed when its tables are written.
+//! stripe and the counts of step 3 are the build's own, freed when its tables are written. A
+//! dropped full table of BLASTX or BLASTP gives its mapped backbone and overflow to the next build
+//! (`X_WIDE_BLOCKS`).
 
 use super::*;
 use crate::utils::x_mapped::{
-    x_floored_capacity, x_pool_idle_bytes, x_unthresholded_capacity, XPool,
+    x_floored_capacity, x_pool_idle_bytes, x_unthresholded_capacity, XPool, X_MAPPED_BYTES,
 };
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
@@ -767,6 +769,122 @@ fn x_wide_blocks(
 /// their own before the pools; ws node 0, 2026-12-07, n = 1).
 static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
+/// No NCBI counterpart (placement only; NCBI frees a table with its search): the mapped backbone
+/// and overflow of a dropped full table (`x_wide_give_back`), kept for the next build's step 3b,
+/// which takes them (`XWideBlocks::x_backbone`, `x_overflow`; every full table of a search has a
+/// backbone of the same size), so that a build neither maps a new backbone nor faults its pages
+/// again, nor unmaps one when its table is dropped. Mapped anew each build, the backbone (913k
+/// cells, 14,272 KiB) cost 3,568 faults a build and one `munmap` at each drop, on the thread that
+/// dropped it (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: +0.23 M faults
+/// at 16 threads). With both pools that search took 0.963-0.969 of dev's wall at 16 threads
+/// (1.090 with the backbone's pool alone) and 0.65 of its faults, with a max RSS at or below
+/// dev's on all eleven rows measured (ws node 1, n = 5, 2026-12-07). The overflow of a full table
+/// is mapped on dev too (62-92 MiB in that search); step 3b grows or shrinks the kept one in place
+/// to the capacity a new one would have (glibc moves a mapped block with `mremap`; a shrunk
+/// block's tail is unmapped).
+static X_WIDE_BLOCKS: XWideBlocks = XWideBlocks::new(x_wide_one_backbone, x_wide_one_overflow);
+
+// The idle bounds of `X_WIDE_BLOCKS`: 16 MiB of backbones (one backbone of 913k cells, 14,272
+// KiB) and 128 MiB of overflows (the search of `X_WIDE_BLOCKS` has overflows of 62-92 MiB; a
+// larger one is freed when it is given, as before the pools).
+fn x_wide_one_backbone() -> usize {
+    16 << 20
+}
+fn x_wide_one_overflow() -> usize {
+    128 << 20
+}
+
+/// No NCBI counterpart (placement only): the pools of full tables' mapped backbones and overflows
+/// (`X_WIDE_BLOCKS` in a search; the unit tests give their own), and whether a build has asked
+/// them for a block (`takes`). Only then does `x_give_back` keep a dropped table's blocks, so that
+/// a process whose builds never take them (`LOSAT_X_WIDEPOOL=0`; the tables of other builders,
+/// such as BLASTX's word-size-3 table at one thread or the reference builder) frees them with the
+/// table, as before the pools.
+pub(crate) struct XWideBlocks {
+    backbones: XPool<BackboneCell>,
+    overflows: XPool<i32>,
+    takes: std::sync::atomic::AtomicBool,
+}
+
+impl XWideBlocks {
+    /// Pools whose idle backbones and overflows may hold `backbone_bytes()` and
+    /// `overflow_bytes()` touched bytes.
+    const fn new(backbone_bytes: fn() -> usize, overflow_bytes: fn() -> usize) -> Self {
+        Self {
+            backbones: XPool::new(backbone_bytes),
+            overflows: XPool::new(overflow_bytes),
+            takes: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    // Whether step 3b's block of `len` `T`s is mapped by itself (`x_group_capacity`), so that it
+    // is taken from the pools; asking for one marks them (`takes`).
+    fn x_mapped_block<T>(&self, len: usize, mapped: bool) -> bool {
+        let block = mapped && len.saturating_mul(std::mem::size_of::<T>()) >= X_GROUP_MAPPED_FROM;
+        if block {
+            self.takes.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        block
+    }
+
+    /// A dropped full table's mapped backbone and overflow (each one whose capacity is at least
+    /// glibc's ceiling, `X_MAPPED_BYTES`, as step 3b makes them; the table is left with empty
+    /// vectors there) go to the pools, where a build has taken from them (`takes`) and no panic
+    /// unwinds.
+    fn x_give_back(&self, table: &mut BlastAaLookupTable) {
+        if std::thread::panicking() || !self.takes.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if table.backbone.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<BackboneCell>())
+        {
+            self.backbones.give(&mut table.backbone);
+            x_count_wide_pool(3);
+        }
+        if table.overflow.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>()) {
+            self.overflows.give(&mut table.overflow);
+            x_count_wide_pool(3);
+        }
+    }
+
+    // Step 3b's backbone: a kept one where it is a mapped block, else a new one.
+    fn x_backbone(&self, len: usize, mapped: bool) -> Vec<BackboneCell> {
+        if self.x_mapped_block::<BackboneCell>(len, mapped) {
+            if let Some(v) = self.backbones.take(len) {
+                x_count_wide_pool(4);
+                return v;
+            }
+        }
+        Vec::with_capacity(x_group_capacity::<BackboneCell>(len, mapped))
+    }
+
+    // Step 3b's overflow: the largest kept one where it is a mapped block, grown or shrunk in
+    // place to the capacity a new one would have (never below it), else a new one.
+    fn x_overflow(&self, len: usize, mapped: bool) -> Vec<i32> {
+        let cap = x_group_capacity::<i32>(len, mapped);
+        if self.x_mapped_block::<i32>(len, mapped) {
+            if let Some(mut v) = self.overflows.x_take_largest() {
+                if v.capacity() < cap {
+                    v.reserve_exact(cap);
+                } else if v.capacity() > cap {
+                    v.shrink_to(cap);
+                }
+                x_count_wide_pool(4);
+                return v;
+            }
+        }
+        Vec::with_capacity(cap)
+    }
+}
+
+/// No NCBI counterpart (placement only; NCBI frees the table with its search): a dropped full
+/// table's mapped backbone and overflow go to `X_WIDE_BLOCKS` for the next build
+/// (`XWideBlocks::x_give_back`). Called where BLASTX drops a table it did not build pooled
+/// (`seed.rs` `impl Drop for Lookup`) and where BLASTP drops its table of 4-letter words after a
+/// block's preliminary stage (`blast_engine.rs` `x_lookup_after_prelim`).
+pub(crate) fn x_wide_give_back(table: &mut BlastAaLookupTable) {
+    X_WIDE_BLOCKS.x_give_back(table);
+}
+
 /// No NCBI counterpart (placement only): where a build's lists take their buffers
 /// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pool of `targets`
 /// (`X_WIDE_LISTS` in a search; the unit tests give their own), and the room a new `targets`
@@ -785,6 +903,8 @@ static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 struct XWideBuffers<'p> {
     targets: &'p XPool<u32>,
     room: usize,
+    // the pools of the full table's backbone and overflow (`X_WIDE_BLOCKS` in a search)
+    blocks: &'p XWideBlocks,
 }
 
 /// No NCBI counterpart: the buffers of a build: the pool of the builder while
@@ -793,18 +913,22 @@ fn x_wide_buffers() -> Option<XWideBuffers<'static>> {
     crate::utils::xswitch::on("LOSAT_X_WIDEPOOL").then(|| XWideBuffers {
         targets: &X_WIDE_LISTS,
         room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
+        blocks: &X_WIDE_BLOCKS,
     })
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
 /// The joint builds whose lists took the pool's buffers and whose cells and counts took
 /// `x_floored_capacity` (`[0]`, `LOSAT_X_WIDEPOOL` on), those that made `Vec`s of their own
-/// (`[1]`), and the lists' buffers the pool lent (`[2]`).
-static X_WIDE_POOL_STATS: [std::sync::atomic::AtomicU64; 3] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// (`[1]`), the lists' buffers the pool lent (`[2]`), the backbones and overflows of dropped
+/// tables kept for the next build (`[3]`, `XWideBlocks::x_give_back`) and those a build took
+/// (`[4]`).
+static X_WIDE_POOL_STATS: [std::sync::atomic::AtomicU64; 5] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
-/// Counts one pooled build (`which` 0), one build of its own (1) or one buffer lent by a pool (2)
-/// for the `[X_STATS] WIDEPOOL` line (`LOSAT_X_STATS` set).
+/// Counts one pooled build (`which` 0), one build of its own (1), one buffer lent by a pool (2),
+/// one block of a dropped table kept (3) or one kept block taken (4) for the `[X_STATS] WIDEPOOL`
+/// line (`LOSAT_X_STATS` set).
 fn x_count_wide_pool(which: usize) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some()) {
@@ -812,7 +936,7 @@ fn x_count_wide_pool(which: usize) {
     }
 }
 
-/// The `[X_STATS] WIDEPOOL pooled= own= lent=` line (printed by `main` at exit) with
+/// The `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` line (printed by `main` at exit) with
 /// `LOSAT_X_STATS`, when the joint builder built any table (the counters count only with
 /// `LOSAT_X_STATS`; the test here is the one `utils/xexit.rs` asks of every report).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
@@ -820,12 +944,12 @@ pub(crate) fn x_wide_pool_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
         return;
     }
-    let [pooled, own, lent] = X_WIDE_POOL_STATS
+    let [pooled, own, lent, kept, reused] = X_WIDE_POOL_STATS
         .each_ref()
         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     if pooled + own > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] WIDEPOOL pooled={pooled} own={own} lent={lent}"
+            "[X_STATS] WIDEPOOL pooled={pooled} own={own} lent={lent} kept={kept} reused={reused}"
         );
     }
 }
@@ -1284,11 +1408,17 @@ impl XPairLutQuery {
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
-                    backbone: Vec::with_capacity(x_group_capacity::<BackboneCell>(
-                        backbone_len,
-                        mapped,
-                    )),
-                    overflow: Vec::with_capacity(x_group_capacity::<i32>(overflow_size, mapped)),
+                    backbone: match buffers {
+                        Some(b) => b.blocks.x_backbone(backbone_len, mapped),
+                        None => Vec::with_capacity(x_group_capacity::<BackboneCell>(
+                            backbone_len,
+                            mapped,
+                        )),
+                    },
+                    overflow: match buffers {
+                        Some(b) => b.blocks.x_overflow(overflow_size, mapped),
+                        None => Vec::with_capacity(x_group_capacity::<i32>(overflow_size, mapped)),
+                    },
                     pv: vec![0u32; pv_size],
                     backbone_len,
                     overflow_size,

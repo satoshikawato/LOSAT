@@ -346,6 +346,19 @@ impl<T: Copy> XPool<T> {
         drop(freed);
     }
 
+    /// No NCBI counterpart: the idle buffer of the largest capacity, emptied; `None` when there
+    /// is none. It is not recorded as lent, since its user may move it (`reserve_exact` /
+    /// `shrink_to`: a full table's overflow, `x_pair_lut_wide.rs` `XWideBlocks::x_overflow`),
+    /// and its touched bytes count again from what it holds when it is given back.
+    pub(crate) fn x_take_largest(&self) -> Option<Vec<T>> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
+        let (mut v, touched) = st.idle.remove(i);
+        st.idle_touched -= touched;
+        v.clear();
+        Some(v)
+    }
+
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.

@@ -538,6 +538,10 @@ impl Encoder for JsonEncoder<'_> {
         &self.out[self.dropped..]
     }
 
+    fn held_count(&self) -> usize {
+        self.out.len() - self.dropped
+    }
+
     /// Each end of line of a call is at the indentation that the call leaves: `end_block` and
     /// `end_list` lower it before their end of line, `start_block` and `begin_list` raise it
     /// before any (`variant`'s comes after its `{`), and `end_document`'s two are both at the

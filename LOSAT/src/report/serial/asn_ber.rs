@@ -383,6 +383,10 @@ impl Encoder for AsnBinaryEncoder<'_> {
         &self.out[self.dropped..]
     }
 
+    fn held_count(&self) -> usize {
+        self.out.len() - self.dropped
+    }
+
     fn drop_held(&mut self, count: usize) {
         drop_front(self.out, 0, &mut self.dropped, count);
     }

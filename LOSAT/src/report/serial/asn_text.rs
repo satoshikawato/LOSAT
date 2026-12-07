@@ -445,6 +445,10 @@ impl Encoder for AsnTextEncoder<'_> {
         &self.out[self.start..]
     }
 
+    fn held_count(&self) -> usize {
+        self.out.len() - self.start
+    }
+
     /// Each call writes at most one indented end of line (`eol`), at the indentation that it
     /// leaves: `end_block` lowers it before its end of line, and `start_block` raises it after
     /// the `{`, with none. (A wrap's end of line, in a string or octets, has no indentation; the

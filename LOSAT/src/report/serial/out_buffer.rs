@@ -542,20 +542,33 @@ impl OutBuffer {
         written: &mut Vec<u64>,
     ) {
         self.byte_block_from = usize::MAX;
-        if !(posts.is_empty() && self.add_in_room(piece, bytes)) {
+        if !(posts.is_empty() && self.add_in_room(piece, bytes.len(), || bytes)) {
             self.put_calls(piece, bytes, eol_indent, posts, written);
         }
     }
 
-    /// `put` of a call without posts whose bytes end before the end of the buffer's room: adds
-    /// them and says so. `put`'s first test, which `encoder::Traced` makes itself before it calls
-    /// `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`) stays.
+    /// `put` of a call without posts whose `count` bytes end before the end of the buffer's room:
+    /// adds them and says so. `put`'s first test, which `encoder::Traced` makes itself before it
+    /// calls `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`)
+    /// stays. The room needs only the count; the bytes (`bytes`) are read under debug_assertions,
+    /// for the guard (`check_room`).
     #[inline(always)]
-    pub(super) fn add_in_room(&mut self, piece: Piece, bytes: &[u8]) -> bool {
-        if self.used + bytes.len() < self.capacity && Self::puts_its_bytes(self.stream, piece) {
+    pub(super) fn add_in_room<'b>(
+        &mut self,
+        piece: Piece,
+        count: usize,
+        bytes: impl FnOnce() -> &'b [u8],
+    ) -> bool {
+        if self.used + count < self.capacity && Self::puts_its_bytes(self.stream, piece) {
             #[cfg(debug_assertions)]
-            self.check_room(piece, bytes);
-            self.used += bytes.len();
+            {
+                let bytes = bytes();
+                debug_assert_eq!(bytes.len(), count, "the count differs from the bytes");
+                self.check_room(piece, bytes);
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = bytes;
+            self.used += count;
             return true;
         }
         false

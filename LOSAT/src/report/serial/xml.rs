@@ -1248,6 +1248,10 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         &self.out[self.start..]
     }
 
+    fn held_count(&self) -> usize {
+        self.out.len() - self.start
+    }
+
     fn drop_held(&mut self, count: usize) {
         drop_front(self.out, self.origin, &mut self.start, count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).

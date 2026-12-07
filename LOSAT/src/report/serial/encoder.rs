@@ -601,6 +601,13 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
+    /// The number of bytes `held`. An encoder whose bytes held start at an offset in its buffer
+    /// (after the bytes that `drop_held` keeps, `drop_front`) counts them without that slice:
+    /// `Traced` asks around every call (`Traced::call`), where the slice's bounds check would
+    /// cost each call. The default is `held`'s length.
+    fn held_count(&self) -> usize {
+        self.held().len()
+    }
     /// The indentation after every end of line that the last call wrote, for `Traced`'s model
     /// of NCBI's buffer, which then skips that many spaces without counting them; `None` where
     /// the model counts them (the ends of line of one call may differ in indentation, as XML's
@@ -1137,23 +1144,27 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let held = self.inner.held();
-        let (before, last) = (held.len(), Self::byte_before(held, piece));
+        let (before, last) = (self.inner.held_count(), Self::byte_before(&self.inner, piece));
         write(&mut self.inner);
         if !self.follow_in_room(piece, before, last) {
             self.follow(piece, before, last, &[], &mut Vec::new());
         }
     }
 
-    /// The byte before a call of `piece` (the last of `held`), which `start` compares after the
-    /// call: for a call that may change it (`Stream::changes_byte_before`), and under
+    /// Whether a call of `piece` may change the byte before its bytes
+    /// (`Stream::changes_byte_before`).
+    #[inline(always)]
+    fn changes_byte_before(piece: Piece) -> bool {
+        E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
+    }
+
+    /// The byte before a call of `piece` (the last of `inner`'s `held`), which `start` compares
+    /// after the call: for a call that may change it (`changes_byte_before`), and under
     /// debug_assertions for every call (`start`'s guard).
     #[inline(always)]
-    fn byte_before(held: &[u8], piece: Piece) -> Option<u8> {
-        if cfg!(debug_assertions)
-            || E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
-        {
-            held.last().copied()
+    fn byte_before(inner: &E, piece: Piece) -> Option<u8> {
+        if cfg!(debug_assertions) || Self::changes_byte_before(piece) {
+            inner.held().last().copied()
         } else {
             None
         }
@@ -1166,7 +1177,7 @@ impl<E: Encoder, P> Traced<E, P> {
     #[inline(always)]
     fn start(held: &[u8], piece: Piece, before: usize, last: Option<u8>) -> usize {
         let changed = before > 0 && held.get(before - 1).copied() != last;
-        if E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece)) {
+        if Self::changes_byte_before(piece) {
             if changed {
                 return before - 1;
             }
@@ -1179,15 +1190,21 @@ impl<E: Encoder, P> Traced<E, P> {
     /// `follow` of a call without posts in the common case, inline: the call's bytes start at
     /// `before` and end inside the room of NCBI's buffer (`out_buffer::OutBuffer::add_in_room`,
     /// `put`'s first test). Whether it followed the call; else `follow` does. Without a model of
-    /// the buffer there is nothing to follow.
+    /// the buffer there is nothing to follow. Where the call cannot change the byte before its
+    /// bytes (`changes_byte_before`), they start at `before` (`start`, which also guards that
+    /// under debug_assertions), and the room needs only their count (`Encoder::held_count`).
     #[inline(always)]
     fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
         let Some(buffer) = self.buffer.as_mut() else {
             return true;
         };
-        let held = self.inner.held();
-        Self::start(held, piece, before, last) == before
-            && buffer.add_in_room(piece, &held[before..])
+        if (cfg!(debug_assertions) || Self::changes_byte_before(piece))
+            && Self::start(self.inner.held(), piece, before, last) != before
+        {
+            return false;
+        }
+        let inner = &self.inner;
+        buffer.add_in_room(piece, inner.held_count() - before, || &inner.held()[before..])
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
@@ -1240,8 +1257,10 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let held = self.inner.held();
-        let (before, last) = (held.len(), Self::byte_before(held, Piece::Str));
+        let (before, last) = (
+            self.inner.held_count(),
+            Self::byte_before(&self.inner, Piece::Str),
+        );
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
         if replaced.is_empty() {

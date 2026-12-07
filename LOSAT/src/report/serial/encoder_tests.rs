@@ -513,7 +513,7 @@ fn drop_front_removes_the_bytes_dropped_once_they_outnumber_those_held() {
 /// its own partial `flush_to` (after a drop that kept the bytes dropped and after one that
 /// removed them): after drops of every size, those that leave more bytes held than dropped and
 /// those that leave fewer, it holds what a removal from the front of its buffer leaves (`held`,
-/// `buffered`), its document ends as the one written with no drop, and the buffer keeps what
+/// `held_count`, `buffered`), its document ends as the one written with no drop, and the buffer keeps what
 /// preceded the document where the encoder holds none of it (ASN.1 text, XML), or nothing (the
 /// binary and JSON streams hold and hand it on with the document). A drop after every element
 /// of a `Traced` gives the bytes and the posts, with their lines or offsets, of one hand-on at
@@ -585,6 +585,7 @@ fn encoders_drop_the_bytes_handed_on_by_an_offset() {
                 assert_eq!(&bytes[at..], &held[..count], "{name}: element {i}");
                 assert_eq!(enc.held(), &held[count..], "{name}: element {i}");
                 assert_eq!(enc.buffered(), held.len() - count, "{name}: element {i}");
+                assert_eq!(enc.held_count(), held.len() - count, "{name}: element {i}");
             });
             enc.flush_to(&mut bytes, true).unwrap();
         }

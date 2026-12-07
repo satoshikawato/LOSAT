@@ -801,6 +801,16 @@ impl Classes for Built {
 /// built the pointer's type before `ReadPointer` is given it (`GetPointedType`), and reading the
 /// pointer builds nothing more. rpsbproc, the program that keeps it (`Classes`), builds no class
 /// before it reads its input: its registry starts empty.
+///
+/// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
+/// it reads where it reads it, so a value notes its own class as its read starts
+/// ([`begin`](Self::begin), [`begin_list`](Self::begin_list), a constant of the program: no walk
+/// of the table per value), where NCBI's reader asks for it as the member, variant or element that
+/// holds it is read; a pointer notes its declared type before it reads `:name`, and a value that
+/// the typed reader reads notes its type first ([`ahead`](Self::ahead)), so the registry holds
+/// the same classes whenever `:name` looks in it. A debug build also keeps the classes noted where
+/// NCBI's reader asks (`shadow`) and checks the two equal wherever the registry is read
+/// ([`class_named`](Self::class_named), [`check`](Self::check)).
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:132-136
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-263
 // NCBI reference (598d8ae6): c++/include/serial/serialimpl.hpp:287-309
@@ -811,62 +821,86 @@ impl Classes for Built {
 // NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
 // NCBI reference (598d8ae6): c++/include/serial/impl/stltypes.hpp:98-108
 #[derive(Clone, Debug)]
-pub(crate) struct Built([u64; BUILT_WORDS]);
+pub(crate) struct Built {
+    /// The classes built (bit `ty` of the table).
+    classes: [u64; BUILT_WORDS],
+    /// Per SEQUENCE of the table, the first of its trailing members that its reads have passed at
+    /// its end, each OPTIONAL and its type asked for ([`missing`](Self::missing)): an end after
+    /// it passes nothing new (`asn_text_reader::Reader::next_member`).
+    passed: [u8; TYPE_COUNT],
+    /// The classes noted where NCBI's reader asks for them (debug builds).
+    #[cfg(debug_assertions)]
+    shadow: [u64; BUILT_WORDS],
+}
 
-const BUILT_WORDS: usize = super::table::TYPES.len().div_ceil(64);
+const TYPE_COUNT: usize = super::table::TYPES.len();
+
+const BUILT_WORDS: usize = TYPE_COUNT.div_ceil(64);
+
+/// The members of each type of the table (`Built::passed` before any end is read).
+const MEMBER_COUNTS: [u8; TYPE_COUNT] = {
+    let mut counts = [0; TYPE_COUNT];
+    let mut ty = 0;
+    while ty < TYPE_COUNT {
+        let count = super::member_count(ty as u16);
+        assert!(count <= u8::MAX as usize);
+        counts[ty] = count as u8;
+        ty += 1;
+    }
+    counts
+};
 
 impl Default for Built {
     fn default() -> Self {
-        Built([0; BUILT_WORDS])
+        Built {
+            classes: [0; BUILT_WORDS],
+            passed: MEMBER_COUNTS,
+            #[cfg(debug_assertions)]
+            shadow: [0; BUILT_WORDS],
+        }
+    }
+}
+
+/// Bit `class` of `words` ([`NO_TYPE`] sets none).
+#[inline(always)]
+fn set(words: &mut [u64; BUILT_WORDS], class: u16) {
+    let class = usize::from(class);
+    if let Some(word) = words.get_mut(class / 64) {
+        *word |= 1 << (class % 64);
     }
 }
 
 impl Built {
-    #[inline(always)]
-    fn note(&mut self, ty: u16) {
-        let ty = usize::from(ty);
-        if let Some(word) = self.0.get_mut(ty / 64) {
-            *word |= 1 << (ty % 64);
-        }
-    }
-
     fn has(&self, ty: u16) -> bool {
         let ty = usize::from(ty);
-        self.0
+        self.classes
             .get(ty / 64)
             .is_some_and(|word| word & (1 << (ty % 64)) != 0)
+    }
+
+    /// The class `class` built, where NCBI's reader asks for it.
+    #[inline(always)]
+    fn note(&mut self, class: u16) {
+        set(&mut self.classes, class);
+        #[cfg(debug_assertions)]
+        set(&mut self.shadow, class);
     }
 
     /// NCBI's `GetTypeInfo` of the type `ty` (none for [`NO_TYPE`]): the class it is, the class
     /// that its aliases lead to, or the class of the elements of an anonymous list (the list's
     /// type information is built on its element's, as a `CRef<>`'s on the type it points to) is
-    /// built; a type of another kind builds no class.
-    pub(crate) fn resolve(&mut self, mut ty: u16) {
-        while let Some(info) = super::table::TYPES.get(usize::from(ty)) {
-            match info.kind {
-                Kind::Alias(target) => ty = target,
-                Kind::List { element, .. } if info.name().is_empty() => ty = element,
-                Kind::Sequence(_) | Kind::Choice(_) | Kind::List { .. } => return self.note(ty),
-                _ => return,
-            }
-        }
+    /// built; a type of another kind builds no class (`asn_types::class_of`).
+    pub(crate) fn resolve(&mut self, ty: u16) {
+        self.note(super::class_of(ty));
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:289-306
     // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:428-440
     /// A value of the type `ty` read or skipped: a named list (NCBI's implicit class) reads or
     /// skips its list as the class's one member (`ReadImplicitMember`, `SkipImplicitMember`), whose
-    /// type is the list of its elements.
+    /// type is the list of its elements (`asn_types::element_class_of`).
     pub(crate) fn value(&mut self, ty: u16) {
-        if usize::from(ty) >= super::table::TYPES.len() {
-            return;
-        }
-        let info = super::type_info(alias_target(ty));
-        if let Kind::List { element, .. } = info.kind {
-            if !info.name().is_empty() {
-                self.resolve(element);
-            }
-        }
+        self.note(super::element_class_of(ty));
     }
 
     /// The member `member` absent where a read passes it (`ReadMissingMember`): an OPTIONAL
@@ -880,12 +914,84 @@ impl Built {
 
     /// The class of the registry named `name` (`GetClassInfoByName`).
     pub(crate) fn class_named(&self, name: &[u8]) -> Option<u16> {
-        (0..super::table::TYPES.len() as u16).find(|&ty| {
+        self.check();
+        (0..TYPE_COUNT as u16).find(|&ty| {
             let info = super::type_info(ty);
             self.has(ty) && !info.name().is_empty() && info.name().as_bytes() == name
         })
     }
+
+    /// The start of a value of the type `TY` that a hand grammar reads: [`resolve`](Self::resolve)
+    /// of `TY`, a constant (NCBI's reader asked for it where the value's member, variant or
+    /// element was read: `shadow_resolve`).
+    #[inline(always)]
+    pub(crate) fn begin<const TY: u16>(&mut self) {
+        let class = const { super::class_of(TY) };
+        if class != NO_TYPE {
+            set(&mut self.classes, class);
+        }
+    }
+
+    /// The start of a list of the type `TY` that a hand grammar reads: [`begin`](Self::begin) and
+    /// [`value`](Self::value) of `TY` (`shadow_value`).
+    #[inline(always)]
+    pub(crate) fn begin_list<const TY: u16>(&mut self) {
+        self.begin::<TY>();
+        let class = const { super::element_class_of(TY) };
+        if class != NO_TYPE {
+            set(&mut self.classes, class);
+        }
+    }
+
+    /// [`resolve`](Self::resolve) of the type `ty` of a value that the typed reader is given, or
+    /// of a pointer's declared type not known before it is read, by the hand grammar at the value
+    /// (NCBI's reader asked for it where its member, variant or element was read).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn ahead(&mut self, ty: u16) {
+        set(&mut self.classes, super::class_of(ty));
+    }
+
+    /// The first trailing member of the SEQUENCE `ty` that its reads have passed at its end (0 for
+    /// [`NO_TYPE`], whose members are not known).
+    #[inline(always)]
+    pub(crate) fn passed(&self, ty: u16) -> usize {
+        self.passed.get(usize::from(ty)).map_or(0, |&at| usize::from(at))
+    }
+
+    /// The trailing members of the SEQUENCE `ty` from `from` passed at its end.
+    pub(crate) fn pass(&mut self, ty: u16, from: usize) {
+        if let Some(at) = self.passed.get_mut(usize::from(ty)) {
+            *at = (*at).min(from as u8);
+        }
+    }
+
+    /// [`resolve`](Self::resolve) where NCBI's reader asks for it and the hand grammar notes it
+    /// elsewhere (debug builds).
+    #[cfg(debug_assertions)]
+    pub(crate) fn shadow_resolve(&mut self, ty: u16) {
+        set(&mut self.shadow, super::class_of(ty));
+    }
+
+    /// [`value`](Self::value) where NCBI's reader asks for it and the hand grammar notes it
+    /// elsewhere (debug builds).
+    #[cfg(debug_assertions)]
+    pub(crate) fn shadow_value(&mut self, ty: u16) {
+        set(&mut self.shadow, super::element_class_of(ty));
+    }
+
+    /// That the classes noted by the hand grammar are those noted where NCBI's reader asks for
+    /// them (debug builds; at each `:name` and at the end of each object of the hand grammar).
+    #[inline(always)]
+    pub(crate) fn check(&self) {
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            self.classes, self.shadow,
+            "the classes noted at the values are those that NCBI's reader asks for"
+        );
+    }
 }
+
 
 /// A value being read that waits for a value inside it (`TypedReader::read_value`).
 enum Open {

@@ -1,0 +1,26 @@
+id	class	form	edits	argv	runs
+n4-ti-P-entry	same	n4	-	blastdbcmd -db db -entry gnl|ti|5001 -logfile db.nti	2
+n4-ti-P-search	same	n4	-	blastn -db db -query q.fa -outfmt 6 -logfile db.nti	2
+n4-ti-P-fmt	same	n4	-	blast_formatter -archive arch.asn -outfmt 6 -logfile db.nti	2
+n4-ti-D-entry	same	n4	-	blastdbcmd -db db -entry gnl|ti|5001 -logfile db.ntd	2
+p4-ti-P-search	same	p4	-	blastp -db db -query q.fa -outfmt 6 -logfile db.pti	2
+n5-str-P-entry	same	n5	-	blastdbcmd -db db -entry AB000001.1 -logfile db.nsi	2
+n5-str-D-search	same	n5	-	blastn -db db -query q.fa -outfmt 6 -logfile db.nsd	2
+n5-ti-P-entry	same	n5	-	blastdbcmd -db db -entry gnl|ti|5001 -logfile db.nti	2
+n4-gi-I-entry-acc	same	n4	rm:db.nni	blastdbcmd -db db -entry AB000001.1 -logfile db.nni	2
+n4-str-J-entry-gi	same	n4	rm:db.nsd	blastdbcmd -db db -entry 1001 -logfile db.nsd	2
+nogi4-gi-I-search	same	nogi4	add:db.nnd=n4/db.nnd	blastn -db db -query q.fa -outfmt 6 -logfile db.nni	1
+n4-ti-I0-search	same	n4	add:db.ntd=ti/h.nnd	blastn -db db -query q.fa -outfmt 6 -logfile ctl.log	2
+n4-ti-J0-entry	same	n4	add:db.nti=ti/h.nni	blastdbcmd -db db -entry gnl|ti|5001 -logfile ctl.log	2
+n4-str-I0-entry	same	n4	rm:db.nsi	blastdbcmd -db db -entry AB000001.1 -logfile ctl.log	2
+n4-str-J0-check	same	n4	rm:db.nsd	blastdbcheck -db db -logfile ctl.log	2
+n4-str-I-entry	refuse	n4	rm:db.nsi	blastdbcmd -db db -entry AB000001.1 -logfile db.nsi	2
+n4-str-J-search	refuse	n4	rm:db.nsd	blastn -db db -query q.fa -outfmt 6 -logfile db.nsd	2
+n5-gi-J-entry	refuse	n5	rm:db.nnd	blastdbcmd -db db -entry 1001 -logfile db.nnd	2
+p4-gi-I-search	refuse	p4	rm:db.pni	blastp -db db -query q.fa -outfmt 6 -logfile db.pni	2
+n4-ti-I-search	refuse	n4	add:db.ntd=ti/h.nnd	blastn -db db -query q.fa -outfmt 6 -logfile db.nti	2
+n4-str-J-check	refuse	n4	rm:db.nsd	blastdbcheck -db db -logfile db.nsd	2
+nogi4-gi-I-entry-gi	refuse	nogi4	add:db.nnd=n4/db.nnd	blastdbcmd -db db -entry 1001 -logfile db.nni	2
+n5-filt-halfpair-nsd	same	n5	filt:n4;frm:db.nsd	blastn -db db -query q.fa -outfmt 6 -filtering_db f/db -logfile f/db.nsd	2
+n5-blastn-log-pin	same	n5	-	blastn -db db -query q.fa -outfmt 6 -logfile db.pin	2
+n5-blastn-log-pal	same	n5	-	blastn -db db -query q.fa -outfmt 6 -logfile db.pal	2

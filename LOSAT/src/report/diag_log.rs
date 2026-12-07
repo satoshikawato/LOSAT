@@ -50,6 +50,52 @@ enum Post {
     /// make. They show on the diagnostics as any post; the archive's handle does not hold them
     /// for an archive written after the first format (`ArchiveHandle::unheld`).
     FirstFormat(Posts),
+    /// The place of a file that NCBI saves among the posts (`Posts::save`).
+    Save(SaveMark),
+}
+
+/// A save of a file that NCBI makes at one place among its posts (`Posts::save`): made once, by
+/// the first write of the posts that hold it (a clone of the posts holds the same save).
+#[derive(Clone)]
+struct SaveMark(std::sync::Arc<std::sync::Mutex<Option<SaveFn>>>);
+
+/// A save of `SaveMark`, given the run's diagnostics for its posts.
+type SaveFn =
+    Box<dyn FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()> + Send>;
+
+impl std::fmt::Debug for SaveMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SaveMark")
+    }
+}
+
+impl PartialEq for SaveMark {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SaveMark {}
+
+/// The end of a run by a save among the posts (`Posts::save`) that failed: the save's error,
+/// carried by the posts' write error to the command line's end (`cli::NativeError::caught`).
+#[derive(Debug)]
+pub struct SaveEnd(pub anyhow::Error);
+
+impl std::fmt::Display for SaveEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for SaveEnd {}
+
+/// The error of a failed save among posts that `error` carries (`SaveEnd`), where it carries one.
+pub fn save_end(error: &std::io::Error) -> Option<&anyhow::Error> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<SaveEnd>())
+        .map(|end| &end.0)
 }
 
 /// Where NCBI writes the search strategy request of the batch whose first query (the run's) is
@@ -81,6 +127,20 @@ impl Posts {
     /// any `803.7` posts and write-failure diagnostics with the stream's writes.
     pub fn request(export: crate::report::archive::strategy::StrategyExport, first: usize) -> Self {
         Self(vec![Post::Request(RequestMark { export, first })])
+    }
+
+    /// The place where NCBI saves a file (psiblast's `SavePssmToFile` of a query's PSSM, after
+    /// the query's report and its other posts): writing these posts there (`write`) makes the
+    /// save, once, its posts among the run's diagnostics (`RunDiagnostics`); a failed save ends
+    /// the posts' write with its error (`SaveEnd`).
+    pub fn save(
+        save: impl FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()>
+            + Send
+            + 'static,
+    ) -> Self {
+        Self(vec![Post::Save(SaveMark(std::sync::Arc::new(
+            std::sync::Mutex::new(Some(Box::new(save))),
+        )))])
     }
 
     /// The posts of `lines`, each line a warning.
@@ -215,7 +275,8 @@ impl Posts {
                 | Post::Request(_)
                 | Post::Loads(_)
                 | Post::Later(_)
-                | Post::Cerr(_) => self.0.push(post.clone()),
+                | Post::Cerr(_)
+                | Post::Save(_) => self.0.push(post.clone()),
             }
         }
     }
@@ -245,9 +306,11 @@ impl Posts {
                 }
                 Post::Lines(lines) => posts.lines(lines),
                 Post::FirstFormat(own) => posts.first_format(&own.placed_in(ledger)),
-                Post::Whole { .. } | Post::Request(_) | Post::Later(_) | Post::Cerr(_) => {
-                    posts.0.push(post.clone())
-                }
+                Post::Whole { .. }
+                | Post::Request(_)
+                | Post::Later(_)
+                | Post::Cerr(_)
+                | Post::Save(_) => posts.0.push(post.clone()),
             }
         }
         posts
@@ -274,7 +337,7 @@ impl Posts {
     /// them can make one: `placed` first where it decides).
     pub fn has_text(&self) -> bool {
         self.0.iter().any(|post| match post {
-            Post::Request(_) | Post::Later(_) => false,
+            Post::Request(_) | Post::Later(_) | Post::Save(_) => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
@@ -293,7 +356,7 @@ impl Posts {
                 }
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
-                Post::Request(_) | Post::Later(_) => {}
+                Post::Request(_) | Post::Later(_) | Post::Save(_) => {}
             }
         }
         text
@@ -318,6 +381,17 @@ impl Posts {
                         .release_through(mark.first, diagnostics, archive)?
                 }
                 (Post::Later(_), _) => {}
+                (Post::Save(SaveMark(save)), _) => {
+                    let save = save
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take();
+                    if let Some(save) = save {
+                        let mut posts =
+                            crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive);
+                        save(&mut posts).map_err(|error| std::io::Error::other(SaveEnd(error)))?;
+                    }
+                }
                 (Post::Loads(reads), _) => {
                     for read in reads {
                         diagnostics.write_all(&read.placed())?;

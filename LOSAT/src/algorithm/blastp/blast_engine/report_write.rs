@@ -548,8 +548,8 @@ fn write_xml_of<const PHI: bool>(
                     for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
                         warnings.before_query(query, &mut std::io::sink())?;
                     }
-                    // The warnings after the last query's report, before the epilog
-                    // (`blast_xml::write_blastp_xml`).
+                    // No query fails: the warnings after the last query's report too, before the
+                    // epilog, as the reports' writer writes them (`blast_xml::write_blastp_xml`).
                     if failing.is_none() {
                         warnings.after_last_query(query_records.len(), &mut std::io::sink())?;
                     }

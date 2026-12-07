@@ -1348,6 +1348,16 @@ impl BlastpArgs {
                     mode,
                     &options.matrix_name,
                 );
+                // The XML and JSON reports' query definition that NCBI makes from the query's
+                // annotations, refused where NCBI's report would read it: the query set-up's
+                // stop, after round 1's files (line WQA DECISIONS 153, row 22). The format is the
+                // command line's, or one of the library API's, which
+                // `blast_engine::resolve_for_formats` resolves apart.
+                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                    &mut search,
+                    &[choice.number],
+                    "PSIBLAST",
+                );
                 Some(std::sync::Arc::new(search))
             }
             None => None,

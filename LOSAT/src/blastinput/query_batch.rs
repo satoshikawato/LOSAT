@@ -1149,13 +1149,6 @@ pub(crate) fn believed_queries(
 /// that the scope finds as another (`IdScope::differs`): empty, with no allocation, in an ordinary
 /// run, whose reports then ask nothing.
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the programs use it in their steps of line RG-XT item X7-6"
-    )
-)]
 pub(crate) struct SubjectFinds {
     /// The subject indices of the records found, ascending.
     finds: Vec<u32>,

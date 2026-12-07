@@ -540,11 +540,8 @@ fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
 /// `WorstRank` best id as `GetBareId`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
 fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
-    let Some(best) = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score) else {
-        return String::new();
-    };
     let mut out = Vec::new();
-    crate::seqid::label::bare(best, &mut out);
+    crate::seqid::label::seq_id_string(ids, &mut out);
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -1333,6 +1330,7 @@ impl Document {
                 result,
                 masks: &q_masks,
                 joins_held: false,
+                found: false,
             };
 
             self.head.report_data()?;
@@ -1488,6 +1486,7 @@ impl Document {
                 result: ResultSet::Searched,
                 masks: &[],
                 joins_held: false,
+                found: false,
             };
             self.head.report_data()?;
             self.buf.clear();
@@ -1786,6 +1785,7 @@ fn write_held(
         result,
         masks: &masks,
         joins_held: place.joins_held,
+        found: false,
     };
     let mut hit_posts = HitPosts::default();
     // The parts of the report written so far (`HitSink::drain`).

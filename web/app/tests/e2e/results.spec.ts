@@ -2445,7 +2445,7 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   for (const format of [0, 6, 0] as const) {
     await page.getByTestId(`format-${format}`).click();
     await expect(output).toHaveAttribute('data-shown', `1:${format}`);
-    const view = await output.evaluate(async (element) => {
+    const view = await output.evaluate(async (element, format) => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       // The page marks the blocks that a selection spans when it hears that the selection changed: the
       // browser queues that event as a task, and WebKit can let more than two frames go by before it runs
@@ -2468,12 +2468,27 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
       const text = element.textContent ?? '';
       const { skippedBlocks } = window as unknown as { skippedBlocks: WeakMap<EventTarget, boolean> };
       const skipped = (block: Element) => skippedBlocks.get(block) === true;
+      // The browser tells a block whether it skips its contents in an event that it queues after a
+      // rendering update, as it queues `selectionchange`, so it too can come frames later. A block's
+      // state is read once its first event has come; one that does not come ends the test with the
+      // block's name.
+      const toldSkipped = async (block: Element, what: string) => {
+        if (!skippedBlocks.has(block)) {
+          let timer = 0;
+          await new Promise((resolve, reject) => {
+            block.addEventListener('contentvisibilityautostatechange', resolve, { once: true });
+            timer = window.setTimeout(() => reject(new Error(`no contentvisibilityautostatechange within 10 s for ${what}`)), 10_000);
+          }).finally(() => window.clearTimeout(timer));
+        }
+        return skipped(block);
+      };
       const marked = () => element.querySelectorAll('.output-chunk-selected').length;
       const style = getComputedStyle(element);
       const lineHeight = blocks[0]!.getBoundingClientRect().height / (blocks[0]!.textContent!.split('\n').length - 1);
       const selection = document.getSelection()!;
       const lastLine = text.trimEnd().split('\n').at(-1)!;
-      const lastSkipped = blocks.length > 2 ? skipped(blocks.at(-1)!) : null;
+      // Checked for outfmt 0, whose last block is far below the view (the blocks are new with each format).
+      const lastSkipped = format === 0 && blocks.length > 2 ? await toldSkipped(blocks.at(-1)!, 'the last block of outfmt 0') : null;
       // Two lines over the boundary of the first two blocks: those two are laid out, the last not.
       const range = document.createRange();
       range.setStart(blocks[0]!.firstChild!, blocks[0]!.textContent!.length - 2);
@@ -2501,7 +2516,7 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
         found,
         markedAfter: marked(),
       };
-    });
+    }, format);
     expect(view.blocks).toBeGreaterThan(1);
     if (format === 0) {
       expect(view.lastSkipped).toBe(true);

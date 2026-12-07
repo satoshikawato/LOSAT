@@ -325,7 +325,9 @@ pub(crate) fn for_each_batch(
                 if !call.masks[index].is_empty() {
                     masks.push(MaskEntry {
                         id: call.queries[index].local_id.clone(),
-                        best: call.queries[index].believed().map(|ids| ids.best.clone()),
+                        best: call.queries[index]
+                            .seq_loc_believed()
+                            .map(|ids| ids.best.clone()),
                         frame: Frame::NotSet,
                         intervals: call.masks[index].clone(),
                     });

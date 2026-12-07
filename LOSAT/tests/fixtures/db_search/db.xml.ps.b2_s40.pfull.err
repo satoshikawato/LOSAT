@@ -1,0 +1,5 @@
+Error: (802.5) [psiblast] CObjectOStream: error at byte 2027: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) [psiblast] COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) [psiblast] byte 2027: cannot close output stream
+Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialException::eIoError) byte 2027: cannot close output stream
+Warning: [psiblast] Query_1 rnd random: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics Frequency ratios for PSSM are all zeros, frequency ratios for BLOSUM62 will be used during traceback in composition based statistics 

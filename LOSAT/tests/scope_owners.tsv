@@ -111,3 +111,5 @@ not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subjec
 not-a-site	record_reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's RecordReads: a call's reads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	first.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's FormatReads: the first format's RecordReads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's FormatReads: a later format's RecordReads in the run's subject indices)	feature/dbid-s7dl
+not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
+not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c

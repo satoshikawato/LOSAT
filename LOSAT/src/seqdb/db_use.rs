@@ -130,6 +130,9 @@ struct CmdRequest {
     /// `-remove_redundant_dbs`, `-list_outfmt`), which `Run` answers before it opens a database
     /// and which exclude `-db` (a usage error then).
     discovery: bool,
+    /// `-list`'s lines open each database they list (`-list_outfmt` with a letter that reads it,
+    /// `blastdbcmd::list::list_outfmt_opens`; not the default `%f %p`).
+    list_opens: bool,
 }
 
 impl CmdRequest {
@@ -144,6 +147,7 @@ impl CmdRequest {
         metadata: false,
         tax_info: false,
         discovery: false,
+        list_opens: false,
     };
 
     fn note(&mut self, name: &str, value: Option<&OsStr>) {
@@ -174,11 +178,13 @@ impl CmdRequest {
             "info" => self.info = true,
             "metadata" => self.metadata = true,
             "tax_info" => self.tax_info = true,
-            "show_blastdb_search_path"
-            | "list"
-            | "recursive"
-            | "remove_redundant_dbs"
-            | "list_outfmt" => self.discovery = true,
+            "list_outfmt" => {
+                self.discovery = true;
+                self.list_opens = value.is_some_and(crate::blastdbcmd::list_outfmt_opens);
+            }
+            "show_blastdb_search_path" | "list" | "recursive" | "remove_redundant_dbs" => {
+                self.discovery = true
+            }
             _ => {}
         }
     }
@@ -552,6 +558,20 @@ impl DbUse {
         }
     }
 
+    /// The use of each database that the run's walk of a directory finds (`blastdbcmd -list`,
+    /// `blastdbcheck -dir`, `seqdb::find::find`): `blastdbcmd` opens one
+    /// only for the letters of its `-list_outfmt` that read it, and reads none of its sequences;
+    /// `blastdbcheck` checks each as it checks its `-db`.
+    pub(crate) fn walked(self) -> Self {
+        match self.reader {
+            Reader::BlastDbCmd(request) => Self {
+                opens: request.list_opens,
+                ..Self::OPENING
+            },
+            _ => self,
+        }
+    }
+
     /// The masks that the run reads ([`MaskUse::files`]).
     pub(super) fn masks(self) -> MaskUse {
         self.masks
@@ -583,7 +603,7 @@ impl DbUse {
 
     /// Whether the run opens the database at all ([`DbUse::resolved`]): not with `blastdbcmd`'s
     /// discovery options or a blast_formatter `-outfmt` that the formatter refuses first.
-    pub(super) fn opens_database(self) -> bool {
+    pub(crate) fn opens_database(self) -> bool {
         self.resolved().opens
     }
 

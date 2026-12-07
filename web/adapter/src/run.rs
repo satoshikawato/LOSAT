@@ -611,14 +611,15 @@ pub fn has_file_query(words: &[&str]) -> bool {
     query_file(words).is_some()
 }
 
-/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`) and `-save_each_pssm`
-/// of a `psiblast` argv, for `start_json`.
+/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`; `/dev/stdout` and
+/// `/dev/stderr` for the standard streams, `RunFiles::pssm_host_name`) and `-save_each_pssm` of a
+/// `psiblast` argv, for `start_json`.
 fn pssm_output_files(words: &[&str]) -> (Option<String>, Option<String>, bool) {
     let Ok((_, Commands::Psiblast(args))) = parse_words(words) else {
         return (None, None, false);
     };
     let host_name = |raw: Option<&std::path::Path>| {
-        raw.and_then(|name| RunFiles::output_host_name(name.as_os_str()))
+        raw.and_then(|name| RunFiles::pssm_host_name(name.as_os_str()))
             .and_then(|bytes| String::from_utf8(bytes).ok())
     };
     (
@@ -6614,7 +6615,7 @@ mod tests {
 
     // Line RG item T7-W (review 3 W3 of line RG T7, dev too): with `-sorthits`, NCBI BLAST+ 2.17.0
     // pads a description table whose last total is above 99999 bits without end
-    // (showdefline.cpp:940-944), which the CLI refuses in outfmt 0 (`TotalScoreRefusal`, in the
+    // (showdefline.cpp:940-944), which the CLI refuses in outfmt 0 (`SortColumnRefusal::Total`, in the
     // middle of the report), while its `-outfmt 6`, field list and 5 are NCBI's (the 60 kb self hit
     // here: `1.108e+05` bits, NCBI's row). The queries before it write more than 1 MiB of outfmt
     // 0, so a chunk of stream 0 has reached the host when it fails: a run whose argv asks for
@@ -6873,7 +6874,7 @@ mod tests {
         }
     }
 
-    /// The refusal of a `-sorthits` total above 99999 bits (`TotalScoreRefusal`).
+    /// The refusal of a `-sorthits` total above 99999 bits (`SortColumnRefusal::Total`).
     const SORTHITS_REFUSAL: &str =
         "-sorthits: the total score of the description table's last subject is wider than its column";
 

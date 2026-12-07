@@ -2188,6 +2188,23 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
         .unwrap(),
         r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":false,"query_file":"seed.pssm","out_pssm":"out.asn","out_ascii_pssm":"out.ascii","save_each_pssm":true}"#
     );
+    // A PSSM file that is a standard stream is the run's
+    // stream 8 file of that stream, as `-logfile /dev/stdout` is.
+    assert_eq!(
+        start_json(&[
+            "psiblast",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-out_pssm",
+            "/dev/fd/1",
+            "-out_ascii_pssm",
+            "/dev/stderr",
+        ])
+        .unwrap(),
+        r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":false,"query_file":null,"out_pssm":"/dev/stdout","out_ascii_pssm":"/dev/stderr","save_each_pssm":false}"#
+    );
     assert_eq!(
         start_json(&["tblastn", "-in_pssm", "seed.pssm", "-db", "nt"]).unwrap(),
         r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":true,"query_file":"seed.pssm","out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}"#

@@ -919,6 +919,10 @@ impl NativeError {
         if crate::report::ostream::is_strategy_write_fault(io) {
             return Some(NativeError::write_failure());
         }
+        // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
+        if let Some(end) = crate::report::diag_log::save_end(io) {
+            return NativeError::caught(end).map(std::borrow::Cow::into_owned);
+        }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }
 
@@ -1009,6 +1013,17 @@ pub(crate) fn create_out_file(path: &std::path::Path) -> anyhow::Result<std::fs:
 /// (`report::ostream::cerr_post`); the C++ runtime's text before an abort (exit -6, `std::terminate`)
 /// is written to C's `stderr` whatever `cerr`'s state.
 pub fn exit_on_native_error(error: &anyhow::Error) {
+    exit_on_native_error_deleting(error, ());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
+/// `exit_on_native_error` of an application whose argument object writes at its deletion,
+/// `app_object` (psiblast's and deltablast's `-out_ascii_pssm` stream, `pssm::PssmVersions`):
+/// NCBI's `CATCH_ALL` posts in `Run`, and the application object, its arguments with it, is
+/// deleted after `AppMain` returns, before the process exits; `std::terminate` (a negative exit)
+/// deletes nothing. A run that did not end with a `NativeError` deletes `app_object` here.
+pub fn exit_on_native_error_deleting<T>(error: &anyhow::Error, app_object: T) {
     if let Some(e) = NativeError::caught(error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
@@ -1021,6 +1036,7 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if e.exit < 0 {
             std::process::abort();
         }
+        drop(app_object);
         // An end without a post (`NativeError::silent_end`, exit status 0) ends as a run that
         // ends well, after its posts to the file of `-logfile` (`log_end`).
         std::process::exit(log_end(e.exit));

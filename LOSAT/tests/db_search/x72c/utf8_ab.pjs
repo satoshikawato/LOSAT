@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "utf8_ab",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "utf8_ab",
+  "number-of-letters": 38,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T21:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49530,
+  "bytes-to-cache": 145,
+  "files": [
+    "utf8_ab.pdb",
+    "utf8_ab.phr",
+    "utf8_ab.pin",
+    "utf8_ab.pog",
+    "utf8_ab.pos",
+    "utf8_ab.pot",
+    "utf8_ab.psq",
+    "utf8_ab.ptf",
+    "utf8_ab.pto"
+  ]
+}

@@ -107,6 +107,107 @@ fn every_probed_query_set_is_written_as_ncbi_wrote_it() {
     assert!(checked >= 100, "{checked} cases");
 }
 
+/// The definition lines of probe I-D58a (fix-d58/probe, NCBI BLAST+ 2.17.0 on ws, 2026-12-08:
+/// the `Query=` lines of NCBI's report of each query set): the descriptors of the sets of an
+/// entry join its Bioseqs' through the generator (a set's title only for a PDB query, the first
+/// BioSource the innermost set's), and the queries set is no parent.
+#[test]
+fn the_sets_of_an_entry_are_its_bioseqs_parents() {
+    const SOURCE: &str = "source { org { taxname \"Homo sapiens\" } }";
+    let protein = |ids: &str, descr: &str| {
+        let descr = if descr.is_empty() {
+            String::new()
+        } else {
+            format!("descr {{ {descr} }}, ")
+        };
+        format!("seq {{ id {{ {ids} }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let q1 = |descr: &str| protein("local str \"Q1\"", descr);
+    let set = |descr: &str, entries: &[String]| {
+        format!(
+            "set {{ descr {{ {descr} }}, seq-set {{ {} }} }}",
+            entries.join(", ")
+        )
+    };
+    let cases = [
+        // d58_title, d58_other, d58_source: one nested set.
+        (String::new(), vec![set("title \"settitle\"", &[q1("")])], ">lcl|Q1 unnamed protein product\n"),
+        (String::new(), vec![set("molinfo { biomol peptide }, comment \"c\"", &[q1("")])], ">lcl|Q1 unnamed protein product\n"),
+        (String::new(), vec![set(SOURCE, &[q1("")])], ">lcl|Q1 unnamed protein product [Homo sapiens]\n"),
+        // d58t_title, d58t_source: the queries set's own descriptors.
+        ("descr { title \"settitle\" }, ".to_string(), vec![q1("")], ">lcl|Q1 unnamed protein product\n"),
+        (format!("descr {{ {SOURCE} }}, "), vec![q1("")], ">lcl|Q1 unnamed protein product\n"),
+        // x_own_source, x_own_title_set_source, x_two_levels, x_inner_source_first.
+        (String::new(), vec![q1(SOURCE)], ">lcl|Q1 unnamed protein product [Homo sapiens]\n"),
+        (String::new(), vec![set(SOURCE, &[q1("title \"abc def\"")])], ">lcl|Q1 abc def\n"),
+        (
+            String::new(),
+            vec![set("source { org { taxname \"Mus musculus\" } }", &[set("title \"inner\"", &[q1("")])])],
+            ">lcl|Q1 unnamed protein product [Mus musculus]\n",
+        ),
+        (
+            String::new(),
+            vec![set("source { org { taxname \"Mus musculus\" } }", &[set(SOURCE, &[q1("")])])],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\n",
+        ),
+        // x_set_unverified, x_pdb_set_title.
+        (
+            String::new(),
+            vec![set("user { type str \"Unverified\", data { { label str \"Type\", data str \"Organism\" } } }", &[q1("")])],
+            ">lcl|Q1 UNVERIFIED_ORG: unnamed protein product\n",
+        ),
+        (
+            String::new(),
+            vec![set("title \"settitle\"", &[protein("pdb { mol \"1ABC\", chain-id \"A\" }", "")])],
+            ">pdb|1ABC|A settitle\n",
+        ),
+        // x_two_entries: a set's descriptors reach its own entry's Bioseqs only.
+        (
+            String::new(),
+            vec![set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product\n",
+        ),
+    ];
+    for (top, entries, want) in cases {
+        let text = format!(
+            "Bioseq-set ::= {{ {top}seq-set {{ {} }} }}",
+            entries.join(", ")
+        );
+        let got = render(text.as_bytes()).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        let want = format!("{want}ACDE\n");
+        assert_eq!(String::from_utf8_lossy(&got), want, "{text}");
+    }
+}
+
+/// A nucleotide query whose descriptors hold an `AutodefOptions` user object is titled by
+/// `CAutoDef` (probe I-D58a `n_set_autodef`: `Homo sapiens sequence`), which the import does not
+/// model: refused. A protein's is not read (`GenerateDefline` runs `CAutoDef` for nucleotides).
+#[test]
+fn an_autodef_user_object_is_refused_for_a_nucleotide_query_only() {
+    const AUTODEF: &str = "user { type str \"AutodefOptions\", data { { label str \"FeatureListType\", data str \"List All Features\" } } }";
+    for (inst, want) in [
+        ("mol dna, length 4, seq-data iupacna \"ACGT\"", None),
+        (
+            "mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+            Some(">lcl|Q1 unnamed protein product\nACDE\n"),
+        ),
+    ] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ set {{ descr {{ {AUTODEF} }}, seq-set {{ seq {{ id {{ local str \"Q1\" }}, inst {{ repr raw, {inst} }} }} }} }} }} }}"
+        );
+        match (render(text.as_bytes()), want) {
+            (Err(RenderError::Unsupported(part)), None) => {
+                assert_eq!(
+                    part,
+                    "a nucleotide query with an AutodefOptions user object"
+                );
+            }
+            (Ok(bytes), Some(want)) => assert_eq!(String::from_utf8_lossy(&bytes), want),
+            (other, _) => panic!("{inst}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn fills_of_a_long_seq_data_end_at_1024_letter_steps() {
     // `reference out of range` names the end of the first fill past the data: 2000 letters of

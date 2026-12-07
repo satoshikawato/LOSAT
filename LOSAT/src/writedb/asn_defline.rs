@@ -9108,79 +9108,32 @@ pub(crate) fn generate_asn_bioseq_title(
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
-    let is_seg = repr == seq_repr::SEG;
-    let is_delta = repr == seq_repr::DELTA;
-    let is_virtual = repr == seq_repr::VIRTUAL;
-    let is_map = repr == seq_repr::MAP;
-    let topo = match inst.member(member::seq_inst::TOPOLOGY.index()) {
-        Some(Value::Enum(v)) => *v,
-        _ => topology::LINEAR,
-    };
-
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
-    let sid = classify_seq_ids_full(ids, is_virtual, &mut |w| {
-        post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
-    });
-
-    let mut inp = DeflineInput {
-        is_na,
-        is_aa,
-        topology: topo,
-        length,
-        is_seg,
-        is_delta,
-        is_virtual,
-        is_map,
-        is_nc: sid.is_nc,
-        is_nm: sid.is_nm,
-        is_nr: sid.is_nr,
-        is_nz: sid.is_nz,
-        is_wp: sid.is_wp,
-        third_party: sid.third_party,
-        wgs_master: sid.wgs_master,
-        tsa_master: sid.tsa_master,
-        general_str: sid.general_str,
-        general_id: sid.general_id,
-        is_pdb: sid.is_pdb,
-        pdb_chain_id: sid.pdb_chain_id,
-        pdb_chain: sid.pdb_chain,
-        is_patent: sid.is_patent,
-        patent_sequence: sid.patent_sequence,
-        patent_country: sid.patent_country,
-        patent_number: sid.patent_number,
-        ..DeflineInput::default()
-    };
-
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    inp.has_autodef = match scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)
-    {
-        Ok(has_autodef) => has_autodef,
-        Err(()) => {
-            let muted = crate::ncbi_exception::main_diag_failbit();
-            if muted {
-                for post in &posts {
-                    warn(post);
-                }
+    let Ok(inp) = bioseq_defline_input(
+        ids,
+        bio_descr,
+        ancestors,
+        inst,
+        (is_aa, is_na),
+        repr,
+        length,
+        may_have_autodef,
+        &mut |w| post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec())),
+    ) else {
+        let muted = crate::ncbi_exception::main_diag_failbit();
+        if muted {
+            for post in &posts {
+                warn(post);
             }
-            return Err(super::asn_source::null_pointer(muted));
         }
+        return Err(super::asn_source::null_pointer(muted));
     };
-
-    if is_map {
-        if let Some(enz) = extract_map_r_enzyme(inst) {
-            inp.r_enzyme = enz;
-        }
-    }
-    inp.use_pdb_compound_for_defline =
-        compute_use_pdb_compound(inp.is_pdb, inp.is_na, inp.length, inp.comment);
-    if is_delta {
-        inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
-    }
 
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
@@ -9296,6 +9249,82 @@ pub(crate) fn generate_asn_bioseq_title(
             )))
         }
     }
+}
+
+/// `CDeflineGenerator::x_SetFlags` of a typed ASN.1 Bioseq (its Seq-ids `ids`, `descr`
+/// `bio_descr`, `inst`, molecule `(is_aa, is_na)`, `repr` and `length`) under the sets whose
+/// descriptors `ancestors` lists, innermost first (`CSeqdesc_CI`: the Bioseq's own descriptors,
+/// then each parent's), with `CSeq_id::IdentifyAccession`'s warnings to `on_warning`: the input
+/// of the generator before the features. `Err(())`: a descriptor stated as NULL, which ends the
+/// run. The one owner of the descriptors' reading for every program that titles such a Bioseq
+/// (makeblastdb's ASN.1 input, the queries of `-import_search_strategy`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bioseq_defline_input<'a>(
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
+    (is_aa, is_na): (bool, bool),
+    repr: i32,
+    length: u64,
+    may_have_autodef: bool,
+    on_warning: &mut dyn FnMut(crate::seqid::accguide::SeqIdWarning),
+) -> Result<DeflineInput<'a>, ()> {
+    let is_seg = repr == seq_repr::SEG;
+    let is_delta = repr == seq_repr::DELTA;
+    let is_virtual = repr == seq_repr::VIRTUAL;
+    let is_map = repr == seq_repr::MAP;
+    let topo = match inst.member(member::seq_inst::TOPOLOGY.index()) {
+        Some(Value::Enum(v)) => *v,
+        _ => topology::LINEAR,
+    };
+
+    let sid = classify_seq_ids_full(ids, is_virtual, on_warning);
+
+    let mut inp = DeflineInput {
+        is_na,
+        is_aa,
+        topology: topo,
+        length,
+        is_seg,
+        is_delta,
+        is_virtual,
+        is_map,
+        is_nc: sid.is_nc,
+        is_nm: sid.is_nm,
+        is_nr: sid.is_nr,
+        is_nz: sid.is_nz,
+        is_wp: sid.is_wp,
+        third_party: sid.third_party,
+        wgs_master: sid.wgs_master,
+        tsa_master: sid.tsa_master,
+        general_str: sid.general_str,
+        general_id: sid.general_id,
+        is_pdb: sid.is_pdb,
+        pdb_chain_id: sid.pdb_chain_id,
+        pdb_chain: sid.pdb_chain,
+        is_patent: sid.is_patent,
+        patent_sequence: sid.patent_sequence,
+        patent_country: sid.patent_country,
+        patent_number: sid.patent_number,
+        ..DeflineInput::default()
+    };
+
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)?;
+
+    if is_map {
+        if let Some(enz) = extract_map_r_enzyme(inst) {
+            inp.r_enzyme = enz;
+        }
+    }
+    inp.use_pdb_compound_for_defline =
+        compute_use_pdb_compound(inp.is_pdb, inp.is_na, inp.length, inp.comment);
+    if is_delta {
+        inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
+    }
+    Ok(inp)
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

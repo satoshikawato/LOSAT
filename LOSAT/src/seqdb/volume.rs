@@ -3312,7 +3312,10 @@ fn stored_bases(packed: &[u8]) -> u64 {
 /// line RG-D2, Owner-delegated 2026-11-30): NCBI reads every offset as `Int4`, so a run at base
 /// 2^31 or later of a sequence of 2^31 bases or more, which NCBI cannot search, is read where it
 /// is stored. Every offset of a shorter sequence that lies inside it is below 2^31, where the
-/// two readings are equal.
+/// two readings are equal; a `length` of 0 (no offset inside) reads every offset as `Int4`,
+/// which is how `x_decode_ambiguity_runs` places those of a sequence of 2^31 bases or fewer.
+/// Inlined, so that a constant `length` folds the comparison out of the caller's loop.
+#[inline(always)]
 fn ambiguity_entry(words: &[u32], index: usize, new_format: bool, length: u64) -> (u8, i64, i64) {
     let word = words[index];
     let ncbi4na = ((word >> 28) & 0xF) as u8;
@@ -3360,13 +3363,36 @@ fn decode_ambiguity_runs(
 /// `decode_ambiguity_runs` with the read past the data of `Na8` (NCBI's read past its vector,
 /// `AMBIGUITY_OVERRUN`) given as the runs of every entry the data hold (all start before `end`)
 /// and where a rebuild reads past them (`AmbiguityReach`), for the readers of NCBI's slices,
-/// which read the data up to their own end. `Na4`'s read past them is the error.
+/// which read the data up to their own end. `Na4`'s read past them is the error. The placement
+/// of the offsets (`ambiguity_entry`, D-LS-AMB) is chosen here once per sequence, not per entry:
+/// every offset that lies inside a sequence of 2^31 bases or fewer is below 2^31, where the
+/// stored and NCBI's `Int4` readings are equal, so its entries are read as `Int4` with no
+/// comparison with `length` (NCBI's reading); only those of a longer sequence are compared with
+/// its length (`x_decode_placed_ambiguity_runs`).
 fn x_decode_ambiguity_runs(
     words: &[u32],
     rebuild: RebuildDna,
     end: usize,
     length: u64,
 ) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), &'static str> {
+    if length > 1 << 31 {
+        x_decode_placed_ambiguity_runs::<true>(words, rebuild, end, length)
+    } else {
+        x_decode_placed_ambiguity_runs::<false>(words, rebuild, end, length)
+    }
+}
+
+/// `x_decode_ambiguity_runs` of a sequence of `length` bases whose offsets are placed by
+/// `ambiguity_entry` with that length where `LONG` (a sequence longer than 2^31 bases), with a
+/// length of 0 (each offset NCBI's `Int4`) elsewhere. The two give the same runs for every
+/// sequence of 2^31 bases or fewer; one source, two instances.
+fn x_decode_placed_ambiguity_runs<const LONG: bool>(
+    words: &[u32],
+    rebuild: RebuildDna,
+    end: usize,
+    length: u64,
+) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), &'static str> {
+    let length = if LONG { length } else { 0 };
     let mut runs = Vec::new();
     let Some(&first) = words.first() else {
         return Ok((runs, None));

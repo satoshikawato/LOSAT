@@ -1,4 +1,6 @@
-use super::super::super::{advance_diag_table_offset, x_diag_lv::LvSeeds};
+use super::super::super::{
+    advance_diag_table_offset, x_diag_lv::LvSeeds, QueryContext, UngappedData,
+};
 use super::super::copy_hash;
 use super::*;
 
@@ -126,19 +128,120 @@ fn reference<const MEMO: bool>(
     hits
 }
 
+/// A hit of context 0 whose seed's query offset is `index` (the hit's identity here).
 fn hit_of(index: usize) -> UngappedHit {
-    UngappedHit {
-        context_idx: 0,
+    let ctx = QueryContext {
         query_idx: 0,
-        query_frame: 1,
-        query_context_offset: 0,
-        seed_q_off: index as u32,
-        seed_s_off: 0,
-        qs: 0,
-        qe: 0,
-        ss: 0,
-        se: 0,
+        frame: 1,
+        query_offset: 0,
+        len: 0,
+        masks: Vec::new(),
+    };
+    let ungapped = UngappedData {
+        q_start: 0,
+        s_start: 0,
+        length: 0,
         score: 0,
+    };
+    UngappedHit::saved(0, &ctx, index, 0, &ungapped)
+}
+
+// No NCBI counterpart (X_HITS_MAX, decision X-68-3): the merge of a stage whose hits would fill
+// the list (here this thread's bound of 50, `XHitsMaxGuard`) puts them after the list's own
+// through `x_push_ungapped`, which stops at the bound: the list ends full, with no panic, its
+// capacity within the bound, also where a partition is full (its keys past its hits have none,
+// as a fold that `x_push_ungapped` refused leaves them). A stage one below the bound keeps the
+// strips' order, its capacity cut at the bound. On the code before the bound the list took every
+// hit (and a full partition's keys with no hit ended in an index panic).
+#[test]
+fn a_stage_that_would_fill_the_list_leaves_it_full() {
+    let _bound = super::super::super::XHitsMaxGuard::set(50);
+    // partitions of `sizes` hits (keys ascending in strip 0), `extra` keys with no hit in the
+    // first, and `before` hits already in a list of capacity `capacity`
+    let run = |sizes: &[usize], extra: usize, before: usize, capacity: usize| {
+        let mut states: Vec<PartState> = sizes.iter().map(|_| PartState::new()).collect();
+        let mut index = 0usize;
+        for (p, &size) in sizes.iter().enumerate() {
+            for _ in 0..size {
+                states[p].out.hit_keys.push(index as u64);
+                states[p].hits.push(hit_of(index));
+                index += 1;
+            }
+        }
+        for k in 0..extra {
+            states[0].out.hit_keys.push((index + k) as u64);
+        }
+        let mut hits: Vec<UngappedHit> = Vec::with_capacity(capacity);
+        hits.extend((0..before).map(|i| hit_of(1_000_000 + i)));
+        let mut hash = DiagHashTable::new(16);
+        let occ0 = hash.occupancy;
+        let (mut order, mut apps) = (Vec::new(), Vec::new());
+        merge(
+            &mut hash,
+            &mut hits,
+            &mut states,
+            occ0,
+            1,
+            &mut order,
+            &mut apps,
+        );
+        assert!(hits.capacity() <= 50, "capacity {}", hits.capacity());
+        hits.iter()
+            .map(|hit| hit.seed_q_off as usize)
+            .collect::<Vec<usize>>()
+    };
+    let full = run(&[15, 15, 15], 0, 10, 10);
+    assert_eq!(full.len(), 50);
+    assert!(full[..10].iter().all(|&q| q >= 1_000_000));
+    let full = run(&[50, 3], 10, 0, 0);
+    assert_eq!(full.len(), 50);
+    let below = run(&[15, 15, 15], 0, 4, 30);
+    assert_eq!(below.len(), 49);
+    let mut want: Vec<usize> = (0..4).map(|i| 1_000_000 + i).collect();
+    want.extend(0..45);
+    assert_eq!(below, want);
+}
+
+// No NCBI counterpart (LOSAT_X_BNMAPPED; review R2 F2 of RG-X C4): the merge of a stage grows
+// its list as `Vec` does (`x_reserve_ungapped` with `mapped` false), as before the bound, not to
+// a mapped buffer's capacity: 40,000 hits (1.25 MiB, past the 1 MiB from which a mapped buffer
+// takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
+// threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
+// a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
+// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,704.
+#[test]
+fn the_merge_grows_its_list_as_vec_does() {
+    let strips = 4;
+    let mut states: Vec<PartState> = (0..2).map(|_| PartState::new()).collect();
+    for index in 0..40_000usize {
+        let st = &mut states[index % 2];
+        st.out
+            .hit_keys
+            .push((((index / 10_000) as u64) << 32) | (index % 10_000) as u64);
+        st.hits.push(hit_of(index));
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut on_pool = Vec::new();
+    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &states, strips, 4));
+    let mut here = Vec::new();
+    hits_by_strips_here(&mut here, &states, strips, &mut Vec::new());
+    let mut merged = Vec::new();
+    let mut hash = DiagHashTable::new(16);
+    let occ0 = hash.occupancy;
+    merge(
+        &mut hash,
+        &mut merged,
+        &mut states,
+        occ0,
+        strips,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    for (name, hits) in [("pool", &on_pool), ("here", &here), ("merge", &merged)] {
+        assert_eq!((hits.len(), hits.capacity()), (40_000, 40_000), "{name}");
     }
 }
 

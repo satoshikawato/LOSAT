@@ -490,6 +490,14 @@ impl QuerySections for RoundSections<'_> {
                 &group.subject_order[..group.subject_order.len().min(report.num_descriptions)],
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+                // `blast_formatter` takes a row from its subject's first Seq-align's scores in a
+                // round as in any other report (`x_GetScoreInfoForTable`); a search's rounds
+                // carry none (`table_values` empty).
+                crate::report::pairwise::GivenRows::of(
+                    &self.config.table_values,
+                    &group.subject_hit_indices,
+                ),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
                 // its `config.sort` sorts nothing; blast_formatter hands its own

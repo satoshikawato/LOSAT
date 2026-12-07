@@ -1,21 +1,17 @@
-//! Whether two names are one file, for the hosts that give no device and inode numbers: the
-//! check that an `-export_search_strategy` file (`report::archive::strategy`) and a psiblast
-//! `-out_pssm` file (`algorithm::psiblast::pssm`) are not the `-out` file.
+//! Whether two names are one file: the check that a `-logfile` file is not one of the run's
+//! input files ([`same_file_target`], `report::log_inputs`), and the canonical path of a
+//! directory ([`canonical_path`], `writedb::gi_mask`).
 //!
-//! No NCBI counterpart: NCBI opens each of these files through a stream of its own and never
-//! asks whether two of them are one file; LOSAT refuses the pairs whose bytes NCBI leaves in the
-//! order of its buffers' flushes.
-//!
-//! Unix compares the device and inode of the files, and does not use this module.
-//! Elsewhere (Windows, WASI) two names are the same file when they have the same canonical
-//! path ([`canonical_path`]: [`std::fs::canonicalize`]). WASI has no `canonicalize` in Rust's
-//! standard library (`Unsupported`) and its device and inode numbers are an unstable interface
-//! (`std::os::wasi::fs::MetadataExt`, `wasi_ext`), so there the path is made absolute against
-//! the current directory (`/` of the preopened file system until the program changes it) and
-//! resolved name by name as `realpath(3)` resolves it, through symbolic links (line NP WW4b1,
-//! 2026-11-27). That form sees every spelling of one path and its symbolic links, but not a hard
-//! link to the file (a second name of the same file): such an alias of the `-out` file is not
-//! refused on WASI.
+//! Unix compares the device and inode of existing files. Elsewhere (Windows, WASI) two names
+//! are the same file when they have the same canonical path ([`canonical_path`]:
+//! [`std::fs::canonicalize`]; Windows compares its file identifiers first). WASI has no
+//! `canonicalize` in Rust's standard library (`Unsupported`) and its device and inode numbers
+//! are an unstable interface (`std::os::wasi::fs::MetadataExt`, `wasi_ext`), so there the path
+//! is made absolute against the current directory (`/` of the preopened file system until the
+//! program changes it) and resolved name by name as `realpath(3)` resolves it, through symbolic
+//! links (line NP WW4b1, 2026-11-27). That form sees every spelling of one path and its
+//! symbolic links, but not a hard link to the file (a second name of the same file): such an
+//! alias is not one file on WASI.
 
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -190,6 +186,24 @@ fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
         info.nFileIndexHigh,
         info.nFileIndexLow,
     ))
+}
+
+/// The name of the file that opening `log_path` for writing creates (`create(true)`): the last
+/// name of its target through dangling symbolic links, `None` where the target exists or the path
+/// names no file. A name to look for, which [`same_file_target`] of `log_path` and the entry
+/// confirms (of two missing paths it compares their targets): where nothing is at `log_path`, not
+/// even a link, its target is `log_path`, whose last name this is without resolving its folder.
+pub(crate) fn created_file_name(log_path: &Path) -> Option<std::ffi::OsString> {
+    match std::fs::symlink_metadata(log_path) {
+        Err(_) => return log_path.file_name().map(std::ffi::OsStr::to_os_string),
+        Ok(_) if std::fs::metadata(log_path).is_ok() => return None,
+        Ok(_) => {}
+    }
+    Some(
+        resolve_missing_target(log_path)?
+            .file_name()?
+            .to_os_string(),
+    )
 }
 
 /// Resolves a non-existent file path (possibly through dangling symlinks or a symlinked parent

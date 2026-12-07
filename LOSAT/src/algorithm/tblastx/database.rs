@@ -354,7 +354,7 @@ impl TblastxDatabase {
             &reported.ordinals,
             &ranks,
             &reported.parsed,
-            self.program,
+            (self.program, true),
         )?;
         Ok(XmlTaxa {
             taxids,

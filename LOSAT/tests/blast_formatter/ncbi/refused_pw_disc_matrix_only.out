@@ -1,0 +1,50 @@
+RMBLASTN 2.17.0+
+
+
+Reference: Robert M. Hubley, Arian Smit
+RMBlast - RepeatMasker Search Engine
+2010 <http://www.repeatmasker.org>
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 400 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+
+> s1 subject one
+Length=400
+
+ Score = 117
+
+ Identities = 119/120 (99%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+
+Query  61   AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+             |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 400
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 0 0
+Gap Penalties: Existence: 0, Extension: 0

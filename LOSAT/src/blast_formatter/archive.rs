@@ -50,7 +50,7 @@ use crate::report::archive::read::{
 };
 use crate::report::archive::writer::FLUSH_BYTES;
 use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
-use crate::report::query_warnings::{write_posts_to, HitPosts};
+use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
@@ -447,6 +447,22 @@ impl<'o> Output<'o> {
         query: usize,
         diag: &mut Diag,
     ) -> anyhow::Result<()> {
+        self.write_structured_part(report, hits, query, &mut PartCarry::default(), true, diag)
+    }
+
+    /// `write_structured` of a part of a query's report written as soon as it is final in NCBI's
+    /// order (`blast_xml::writer::HitSink::drain`), after the parts before it, which ended in
+    /// `carry` (`query_warnings::write_posts_part`); what follows the report's end is the `last`
+    /// part's.
+    pub(super) fn write_structured_part(
+        &mut self,
+        report: &[u8],
+        hits: &HitPosts,
+        query: usize,
+        carry: &mut PartCarry,
+        last: bool,
+        diag: &mut Diag,
+    ) -> anyhow::Result<()> {
         let stream = self.report(diag);
         let mut sink = PostSink {
             posts: self.posts.clone(),
@@ -461,7 +477,7 @@ impl<'o> Output<'o> {
             OutStream::Report(stream) => stream,
             OutStream::Caller(caller) => caller,
         };
-        let written = write_posts_to(report, hits, query, writer, &mut sink, None);
+        let written = write_posts_part(report, hits, query, writer, &mut sink, None, carry, last);
         self.drain_posts(diag);
         written
     }
@@ -821,7 +837,7 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
         };
-        document.object(&args, &mut self.output, diag)
+        document.object(&args, None, &mut self.output, diag)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737
@@ -1058,7 +1074,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 subjects,
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
-            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
+            let (mut doc, obj1) =
+                super::structured::Document::open(open_args, &mut self.output, diag)?;
             let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
@@ -1075,7 +1092,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
-            let outcome = doc.object(&obj_args, &mut self.output, diag);
+            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;
@@ -1444,25 +1461,40 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 /// not match the one before; a `disc` Seq-align counts as one more and is kept without the
 /// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
 pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Result<Vec<A>, Stop> {
-    let mut kept = Vec::with_capacity(set.len());
+    let kept = prune_seqalign_len(set, number, |_, _| {})?;
+    Ok(set[..kept].to_vec())
+}
+
+/// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which
+/// it hands to `kept` with its subject id (`None` for a `disc` one) and whether that id starts a
+/// new subject (it does not match the subject id of the Seq-align before; a `disc` one is not
+/// compared and starts one).
+pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
+    set: &[A],
+    number: u32,
+    mut kept: impl FnMut(Option<&'a ParsedSeqId>, bool),
+) -> Result<usize, Stop> {
     let mut previous: Option<&ParsedSeqId> = None;
     let mut count: u32 = 0;
-    for &align in set {
+    for (at, &align) in set.iter().enumerate() {
         if align.disc() {
             count = count.wrapping_add(1);
+            kept(None, true);
         } else {
             let subject = align.subject_id()?;
-            if previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes) {
+            let new_subject =
+                previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes);
+            if new_subject {
                 count = count.wrapping_add(1);
             }
             if count > number {
-                break;
+                return Ok(at);
             }
             previous = Some(subject);
+            kept(Some(subject), new_subject);
         }
-        kept.push(align);
     }
-    Ok(kept)
+    Ok(set.len())
 }
 
 /// A Seq-align as `PruneSeqalign` reads it: an archive's node (formats 8, 9 and 12) or one that

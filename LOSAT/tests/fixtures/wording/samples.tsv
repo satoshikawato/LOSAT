@@ -68,6 +68,7 @@ Error: CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only.
 Error: CBlastDbBlob::ReadString: Unterminated string.\n	Error: Database column data: Unterminated string.\n
 Error: CBlastDbBlob::ReadVarInt: eof while reading integer.\n	Error: Database column data: eof while reading integer.\n
 Error: CBlastDbBlob::x_ReadRaw: hit end of data\n	Error: Database column data: hit end of data\n
+Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objtools/blast/seqdb_reader/seqdbatlas.cpp", line 77: Error: (CSeqDBException::eInvalid) BLASTDB::ncbi::SeqDB_ThrowException() - Validation failed: [start < end] at /home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:128\n	Error: Validation failed: a range of bytes read from a database file is empty\n
 Error: CDense_seg::GetSeqStart(): Row is empty\n	Error: Dense-seg start: Row is empty\n
 Error: CDense_seg::GetSeqStop(): Row is empty\n	Error: Dense-seg stop: Row is empty\n
 Error: CDense_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Dense-seg: can not get seq-id for the row requested.\n

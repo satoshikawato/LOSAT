@@ -590,12 +590,18 @@ fn identifier_len(text: &[u8]) -> usize {
 /// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a destructor (`~COStreamBuffer`), a
 /// text of the C++ library (`std::`, `basic_ios::`, `vector::reserve`, `this->size()`), an
 /// enumerator of NCBI's serial frames (`eFrameClass`), NCBI's exception header or its
-/// `[Error in ` tag.
+/// `[Error in ` tag, the C++ condition of NCBI's check of a database file (`Validation failed: [`).
 fn names_internals_at(text: &[u8], at: usize) -> bool {
     let rest = &text[at..];
-    if [b"[Error in ".as_slice(), b"NCBI C++", b"std::", b"this->"]
-        .iter()
-        .any(|start| rest.starts_with(start))
+    if [
+        b"[Error in ".as_slice(),
+        b"NCBI C++",
+        b"std::",
+        b"this->",
+        b"Validation failed: [",
+    ]
+    .iter()
+    .any(|start| rest.starts_with(start))
         || (rest.starts_with(b"eFrame") && rest.get(6).is_some_and(u8::is_ascii_uppercase))
     {
         return true;
@@ -669,6 +675,7 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         "vector::reserve",
         "basic_string::substr: __pos (which is 9) > this->size() (which is 4)",
         ") > this->size() (which is 4)",
+        "Validation failed: [m_Title.size()] at <NCBI's build tree>/seqdbcol.cpp:263",
     ] {
         assert!(names_internals(text.as_bytes()), "{text:?}");
     }
@@ -680,6 +687,7 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         "Query_1 x_ray",
         "Query_1(): Seq-align",
         "NC_000001()",
+        "Validation failed: a range of bytes read from a database file is empty",
     ] {
         assert!(!names_internals(text.as_bytes()), "{text:?}");
     }

@@ -48,33 +48,8 @@ fn v4_oids(name: &str) -> impl Fn(&str) -> String {
 #[cfg(unix)]
 #[test]
 fn the_version_check_of_an_accession_notes_its_utf8_string_reads() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db");
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-vcheck-utf8-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    for ext in ["pin", "psq", "psd", "psi"] {
-        std::fs::copy(
-            source.join(format!("d4.{ext}")),
-            dir.join(format!("d4.{ext}")),
-        )
-        .unwrap();
-    }
     // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
-    let index = std::fs::read(dir.join("d4.pin")).unwrap();
-    let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
-    let mut at = 8;
-    for _ in 0..2 {
-        at += 4 + word(at);
-    }
-    let first_header = at + 4 + 8 + 4;
-    let mut header = std::fs::read(source.join("d4.phr")).unwrap();
-    let title = word(first_header + 4) + 6;
-    assert_eq!(header[title], 0x1a);
-    header[title] = 0x0c;
-    std::fs::write(dir.join("d4.phr"), header).unwrap();
+    let dir = crate::utils::test_dir::d4_with_utf8_title("vcheck-utf8");
     let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
     let lookup = db.id_lookup().unwrap();
     // A version that no sequence holds: the candidates' headers (`XP_800001.1` and `.2`, OIDs 1
@@ -94,7 +69,6 @@ fn the_version_check_of_an_accession_notes_its_utf8_string_reads() {
         vec![1]
     );
     assert!(lookup.take_utf8().is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

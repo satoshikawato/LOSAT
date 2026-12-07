@@ -112,7 +112,13 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// Whether the first format's held database reports make their lookups where NCBI makes each
+    /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
+    pub(super) held_reads: bool,
     pub(super) engine_counts: &'a EngineCounts,
+    /// The lists before the formatters' cut, with their engine counts, where the search's other
+    /// formats cut them (`report_prep::UncutLists`, LOSAT_X_PSIARCH): the archive's.
+    pub(super) uncut: Option<&'a super::report_prep::UncutLists>,
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
@@ -256,9 +262,15 @@ pub(super) fn write_archive(
         database,
         hit_lists,
         engine_counts,
+        uncut,
         call_batches,
         ..
     } = *view;
+    // The search's lists as it made them: the uncut ones where its other formats cut them
+    // (`WriteArchive` reads the results that the formatters cut a copy of, `PruneSeqalign`).
+    let (hit_lists, engine_counts) = uncut.map_or((hit_lists, engine_counts), |uncut| {
+        (uncut.hit_lists.as_slice(), &uncut.engine_counts)
+    });
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:280-282
     // One BLAST archive per query batch of the call (`archive`).
     let handle = args
@@ -477,6 +489,7 @@ fn write_xml_of<const PHI: bool>(
         rps_multi_volume,
         xml_matrix_failure,
         xml_only_xml2,
+        held_reads,
         ..
     } = *view;
     // The XML2 and JSON documents of outfmt 15 and 16 (`blast_xml2`) take the path
@@ -543,6 +556,11 @@ fn write_xml_of<const PHI: bool>(
                 if let Some(warnings) = warnings.as_mut() {
                     for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
                         warnings.before_query(query, &mut std::io::sink())?;
+                    }
+                    // No query fails: the warnings after the last query's report too, before the
+                    // epilog, as the reports' writer writes them (`blast_xml::write_blastp_xml`).
+                    if failing.is_none() {
+                        warnings.after_last_query(query_records.len(), &mut std::io::sink())?;
                     }
                 }
                 if failing.is_some()
@@ -662,7 +680,8 @@ fn write_xml_of<const PHI: bool>(
         crate::algorithm::common::database::TaxdbNotes,
     ) = match (xml2_kind, listed_titles.as_ref(), database) {
         (Some(_), Some(titles), Some(database)) => {
-            titles.read_taxids(database, hit_lists, hit_loads)?
+            // A held report's lookups are made at its arrival (`held_reads`).
+            titles.read_taxids(database, hit_lists, hit_loads, !held_reads)?
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), Default::default()),
     };
@@ -681,6 +700,12 @@ fn write_xml_of<const PHI: bool>(
                 parsed: listed_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
+                found: crate::report::blast_xml::FoundHits {
+                    query_bioseqs: listed_titles
+                        .as_ref()
+                        .map_or_else(Default::default, database::ListedTitles::seen),
+                    protein: true,
+                },
             }
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
@@ -769,6 +794,14 @@ fn write_xml_of<const PHI: bool>(
         searched: xml_searched,
         program: formatter_app.name(),
         program_type: formatter_app.program_type(),
+        // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
+        held_hits: xml2_kind.is_some()
+            && database.is_some()
+            && crate::report::blast_xml2::reports_held(
+                false,
+                args.xml2_program_type()
+                    .is_some_and(crate::report::record::ProgramType::is_iterative),
+            ),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -784,6 +817,8 @@ fn write_xml_of<const PHI: bool>(
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
+        dropped_queries: &args.dropped_queries,
+        searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
@@ -840,23 +875,13 @@ fn write_xml_of<const PHI: bool>(
             warnings.as_mut(),
         )?,
         Some(kind) => {
-            // A psiblast round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm`
-            // and `-in_msa` (a later round searches a PSSM of either, `PsiRoundIo::fasta_query`).
-            let fasta_queries = reports
-                .psi_round
-                .map_or(args.psi_search.is_none(), |io| io.fasta_query);
-            // Its report is made after NCBI drops its batch where it is the batch's last report
-            // (`ScopeRecords::dropped`).
-            let last_of_batch = reports
-                .scope_records
-                .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
                 blastp_xml2_run(
                     args,
                     database.is_some(),
                     subject_records,
-                    (fasta_queries, last_of_batch),
+                    xml2_call_queries(args, reports, ranges),
                 ),
                 args.out.as_deref(),
                 side_sink.as_ref(),
@@ -864,7 +889,13 @@ fn write_xml_of<const PHI: bool>(
             // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
             // document of the calls before it and hands its state on (`Xml2Carries`).
             if let Some(carries) = reports.xml2_carries {
-                document.document_mut().resume(carries.take(format_index));
+                let mut carry = carries.xml2.take(format_index);
+                // The report that the calls before held fails where a `Hit` of it threw at this
+                // call's arrival (`HitLoads::held_failure`).
+                if let Some(exception) = hit_loads.held_failure() {
+                    carry.fail_held(exception.clone());
+                }
+                document.document_mut().resume(carry);
             }
             blast_xml::write_blastp_xml(
                 &xml,
@@ -875,7 +906,9 @@ fn write_xml_of<const PHI: bool>(
                 warnings.as_mut(),
             )?;
             if let Some(carries) = reports.xml2_carries {
-                carries.put(format_index, document.document_mut().take_carry());
+                carries
+                    .xml2
+                    .put(format_index, document.document_mut().take_carry());
             }
         }
     }
@@ -1054,12 +1087,13 @@ fn write_phi_xml(
 /// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
 /// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped
 /// its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm`
-/// or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
+/// or `-in_msa`; `last_of_batch`: the call's report is made after NCBI drops its batch, a query of
+/// the batch's trailing joined run, `BlastpReports::made_after_drop`).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,
     subject_records: &[FastaRecord],
-    (fasta_queries, last_of_batch): (bool, bool),
+    queries: (bool, bool),
 ) -> crate::report::blast_xml2::Xml2Run {
     let program_type = args.xml2_program_type();
     crate::report::blast_xml2::Xml2Run {
@@ -1088,13 +1122,41 @@ pub(super) fn blastp_xml2_run(
         query_gencode: None,
         db_gencode: None,
         program_type,
-        query_dropped: crate::report::blast_xml2::queries_dropped(
-            !database,
-            program_type.is_some_and(crate::report::record::ProgramType::is_iterative),
-            fasta_queries,
-            last_of_batch,
-        ),
+        query_dropped: xml2_query_dropped(args, database, queries),
     }
+}
+
+/// `Xml2Run::query_dropped` of `blastp_xml2_run`'s inputs (`blast_xml2::queries_dropped`): the
+/// one rule of the call's XML2 and JSON reports and of the rows that they read
+/// (`prefetch_call`: no query found for a subject there).
+pub(super) fn xml2_query_dropped(
+    args: &ResolvedBlastpArgs,
+    database: bool,
+    (fasta_queries, last_of_batch): (bool, bool),
+) -> bool {
+    crate::report::blast_xml2::queries_dropped(
+        !database,
+        args.xml2_program_type()
+            .is_some_and(crate::report::record::ProgramType::is_iterative),
+        fasta_queries,
+        last_of_batch,
+    )
+}
+
+/// The call's queries as `blastp_xml2_run` reads them: whether they are FASTA queries (a psiblast
+/// round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm` and `-in_msa`; a later
+/// round searches a PSSM of either, `PsiRoundIo::fasta_query`), and whether the call's report is
+/// made after NCBI drops its batch, where it is in the batch's last report
+/// (`BlastpReports::made_after_drop`).
+pub(super) fn xml2_call_queries(
+    args: &ResolvedBlastpArgs,
+    reports: &BlastpReports<'_>,
+    ranges: &BlastpRanges<'_>,
+) -> (bool, bool) {
+    let fasta_queries = reports
+        .psi_round
+        .map_or(args.psi_search.is_none(), |io| io.fasta_query);
+    (fasta_queries, reports.made_after_drop(ranges))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562
@@ -1110,7 +1172,10 @@ pub(super) fn write_xml2_round_end(
         crate::report::blast_xml2::Xml2Kind,
         crate::report::blast_xml2::Xml2Run,
     ),
-    carry: crate::report::blast_xml2::Xml2Carry,
+    (carry, arrival): (
+        crate::report::blast_xml2::Xml2Carry,
+        Option<&crate::report::blast_xml2::HeldArrival>,
+    ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<()> {
@@ -1122,6 +1187,8 @@ pub(super) fn write_xml2_round_end(
         side_sink.as_ref(),
     );
     document.document_mut().resume(carry);
+    // NCBI makes the held report at the epilog (`Xml2Document::arrive`).
+    document.document_mut().arrive(arrival);
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     let mut buf = Vec::new();
     let written = crate::report::blast_xml::StructuredXml::finish(&mut document, &mut buf);
@@ -1521,6 +1588,7 @@ pub(super) fn write_pairwise(
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
+        table_values: Vec::new(),
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`

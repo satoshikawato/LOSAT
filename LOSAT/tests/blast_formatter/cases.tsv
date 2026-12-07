@@ -3543,3 +3543,8 @@ bsrc_m1a_5	-archive in/bsrc_m1_autodef.asn -outfmt 5
 bsrc_m1a_6t	-archive in/bsrc_m1_autodef.asn -outfmt '6 sseqid stitle salltitles'
 bsrc_m1h_0	-archive in/bsrc_m1_htgs.asn -outfmt 0
 bsrc_m1h_5	-archive in/bsrc_m1_htgs.asn -outfmt 5
+# Rows from bsrc_k2_0n1 on (2026-12-07, line WQA-AR item D59, fix round 1 of review R-D59r1, agent I-D59j; NCBI BLAST+ 2.17.0 official release under unshare -cn as above): a Bioseq whose title LOSAT's makeblastdb does not make either is refused only where the report makes that title. in/bsrc_k2_two.asn by fix-d59/e/mk_k2.py (edit of in/bn.asn), as NCBI blast_formatter -outfmt 11 writes it back: a titled Subject_1 best hit and Subject_2, a circular Escherichia coli Bioseq with an empty AutodefOptions user object, genes gA and gB over the origin on minus and a CDS over it on both-rev, whose automatic title NCBI picks by the order of Seq-id handles in memory (LOSAT's makeblastdb keeps it as a title alternative, asn_source_tests s2_br), second hit. NCBI shows that title in -outfmt 0, 5 and 6, which LOSAT refuses (tabular_tests a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown); these rows do not make it.
+bsrc_k2_0n1	-archive in/bsrc_k2_two.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
+bsrc_k2_5m1	-archive in/bsrc_k2_two.asn -outfmt 5 -max_target_seqs 1
+bsrc_k2_6q	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid evalue bitscore'
+bsrc_k2_18	-archive in/bsrc_k2_two.asn -outfmt 18

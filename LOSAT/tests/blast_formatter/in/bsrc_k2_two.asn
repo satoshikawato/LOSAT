@@ -95,9 +95,71 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           annot {
             {
               data ftable {
-                { data gene { locus "gA" }, location mix { int { from 0, to 29, strand minus, id local str "Subject_2" }, int { from 370, to 399, strand minus, id local str "Subject_2" } } },
-                { data gene { locus "gB" }, location mix { int { from 0, to 39, strand minus, id local str "Subject_2" }, int { from 360, to 399, strand minus, id local str "Subject_2" } } },
-                { data cdregion { }, location mix { int { from 0, to 19, strand both-rev, id local str "Subject_2" }, int { from 380, to 399, strand both-rev, id local str "Subject_2" } }, xref { { data prot { name { "myprot" } } } } }
+                {
+                  data gene {
+                    locus "gA"
+                  },
+                  location mix {
+                    int {
+                      from 0,
+                      to 29,
+                      strand minus,
+                      id local str "Subject_2"
+                    },
+                    int {
+                      from 370,
+                      to 399,
+                      strand minus,
+                      id local str "Subject_2"
+                    }
+                  }
+                },
+                {
+                  data gene {
+                    locus "gB"
+                  },
+                  location mix {
+                    int {
+                      from 0,
+                      to 39,
+                      strand minus,
+                      id local str "Subject_2"
+                    },
+                    int {
+                      from 360,
+                      to 399,
+                      strand minus,
+                      id local str "Subject_2"
+                    }
+                  }
+                },
+                {
+                  data cdregion {
+                  },
+                  location mix {
+                    int {
+                      from 0,
+                      to 19,
+                      strand both-rev,
+                      id local str "Subject_2"
+                    },
+                    int {
+                      from 380,
+                      to 399,
+                      strand both-rev,
+                      id local str "Subject_2"
+                    }
+                  },
+                  xref {
+                    {
+                      data prot {
+                        name {
+                          "myprot"
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }

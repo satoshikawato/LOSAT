@@ -9020,6 +9020,151 @@ fn a_split_walk_without_holders_records_no_own_load() {
     assert_eq!(scopes, [None]);
 }
 
+// (f4) Review rv2 N-r2-2 (line DBID hlb fix 2): a lookup that throws reads nothing, so neither the
+// walk's `loaded` nor a scope's own loads keep it (`HitLoads::note_unwritten`, `make_held`'s and
+// `hand_held_on`'s throw): a later load of the scope that gives another sequence writes its
+// holder, in the first scope as in a later one, whether or not the subject is watched.
+#[test]
+fn a_throw_before_the_first_holder_of_a_scope_keeps_no_holder_unwritten() {
+    let holder = holder_load(1, 1);
+    let h = DbSequence::of_unrestricted(1);
+    let loaded = rustc_hash::FxHashSet::default();
+    let mut one = writing_loads();
+    one.note_unwritten(0);
+    one.show(0, holder);
+    one.note_shown(0, holder, &loaded);
+    assert_eq!(one.written_holder(0), Some((h, 1)));
+    for watched in [&[][..], &[0]] {
+        let mut loads = writing_loads();
+        loads.scoped.watched = watched.iter().copied().collect();
+        loads.next_scope(1);
+        loads.note_unwritten(0);
+        assert!(loads.scoped.own.is_empty());
+        loads.show(0, holder);
+        loads.note_shown(0, holder, &loaded);
+        loads.scoped.end = 2;
+        assert!(loads.scoped.unsure.is_empty());
+        assert_eq!(loads.written_holder_in(1, 0), Some((h, 1)), "{watched:?}");
+        // A throw after the holder writes none, as in the call's record.
+        loads.note_unwritten(0);
+        assert_eq!(loads.written_holder_in(1, 0), None);
+        assert_eq!(loads.written_holder(0), None);
+    }
+}
+
+/// The reports `reports` (each a batch and its rows' subjects and identities) of A and B
+/// ([`walk_of_a_and_b_in`]) in a table where a row without identities reads its subject's
+/// length alone (`slen`, `RunThrow::bioseq_rows`: [`ScopeWalk::light`]): the call's walks
+/// (`HitLoads::walk_call`, with the scopes' records) where `watched` is `None`, else its one
+/// walk that records the own loads of the subjects `watched` (`HitLoads::after_in`).
+fn walk_rows_of_a_and_b(
+    reports: &[(usize, &[(usize, usize)])],
+    watched: Option<&[usize]>,
+) -> HitLoads {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let run = Some(RunThrow {
+        bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
+        ..RunThrow::every_row(AfterThrow::WritesRow)
+    });
+    let identities = |report: usize, entry: usize| reports[report].1[entry].1;
+    let reads: Vec<(ReportRead, ReportKeys)> = reports
+        .iter()
+        .map(|&(batch, rows)| {
+            (
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(batch),
+                    prefetch_fails: false,
+                },
+                rows.iter()
+                    .map(|&(key, _)| Some(key))
+                    .collect::<Vec<_>>()
+                    .into(),
+            )
+        })
+        .collect();
+    let Some(watched) = watched else {
+        return HitLoads::walk_call(
+            LoadsBefore::none(),
+            run,
+            reads,
+            parsed,
+            identities,
+            (&CallReads::default(), NO_HOLDER_LINES),
+            (false, true),
+        )
+        .0;
+    };
+    HitLoads::after_in(
+        &std::cell::Cell::new(false),
+        &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
+        (run.into(), &CallReads::default(), NO_HOLDER_LINES),
+        &reads,
+        parsed,
+        identities,
+        Some(watched.iter().copied().collect()),
+    )
+}
+
+// (f5) Review rv2 N-r2-6 (line DBID hlb fix 2): (f) through the call's walks end to end. Batch 0's
+// report reads nothing; in batch 1's scope a row reads A's length alone, which the lookup answers
+// with A itself (no blob loaded in the run, `ScopeWalk::light`), then a report loads B and A,
+// which B's blob gives. The first walk records no own load and tells A unsure; the second
+// records the light read as the scope's own load of A, so the scope writes no holder for A, as
+// a call of one scope does not.
+#[test]
+fn the_calls_second_walk_keeps_a_later_scopes_holder_unwritten_after_its_own_load() {
+    let reports: [(usize, &[(usize, usize)]); 3] =
+        [(0, &[]), (1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])];
+    let first = walk_rows_of_a_and_b(&reports, Some(&[]));
+    assert!(first.scoped.split);
+    assert!(matches!(first.load_in(2, 0), HitLoad::Shown(_)));
+    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+    let b = DbSequence::of_unrestricted(1);
+    assert_eq!(
+        first.written_holder_in(2, 0).map(|(holder, _)| holder),
+        Some(b)
+    );
+    let loads = walk_rows_of_a_and_b(&reports, None);
+    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
+    assert_eq!(loads.scope_of(2), 1);
+    assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
+    assert_eq!(loads.written_holder_in(2, 0), None);
+    assert!(!loads.writes_shown_records_in(2, 0));
+    // The same loads in a call of one scope: no holder (the walk's `loaded`).
+    let one = walk_rows_of_a_and_b(&[(1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])], None);
+    assert!(!one.scoped.split);
+    assert_eq!(one.written_holder(0), None);
+}
+
+// (f6) Review rv2 N-r2-1 (line DBID hlb fix 2): A shown with B's holder in two batches, with no
+// load that reads A itself (the call's written holder holds), is not unsure: the call is walked
+// once, and each scope writes the holder.
+#[test]
+fn a_holder_shown_in_two_batches_is_walked_once() {
+    let reports: [(usize, &[(usize, usize)]); 2] = [(0, &[(1, 5), (0, 5)]), (1, &[(1, 5), (0, 5)])];
+    let first = walk_rows_of_a_and_b(&reports, Some(&[]));
+    assert!(first.scoped.split);
+    assert!(matches!(first.load_in(1, 0), HitLoad::Shown(_)));
+    assert!(first.scoped.unsure.is_empty());
+    let b = DbSequence::of_unrestricted(1);
+    let loads = walk_rows_of_a_and_b(&reports, None);
+    for report in 0..2 {
+        assert_eq!(
+            loads.written_holder_in(report, 0).map(|(holder, _)| holder),
+            Some(b)
+        );
+    }
+    assert_eq!(loads.written_holder(0).map(|(holder, _)| holder), Some(b));
+}
+
 /// The scopes and holders that `HitLoads::record_scopes` gives for subject `key` of the reports
 /// `reports`.
 fn record_scopes(

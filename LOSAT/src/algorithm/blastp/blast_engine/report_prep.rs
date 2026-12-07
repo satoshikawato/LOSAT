@@ -2266,6 +2266,23 @@ pub(super) fn refuse_unreportable(
     let parsed = listed_titles
         .as_ref()
         .map_or(records_parsed, |titles| titles.parsed.as_slice());
+    // A query whose scope finds its own Bioseq, or another query's, for a reported subject of a
+    // database search (line RG item X7-3, `ListedTitles::found_at`): the section's writer reads
+    // the found query's record in that subject's place (`HeldLetters::found_records`), and so do
+    // the models below (`HeldLetters::found_section_records`, one producer); asked only where the
+    // scope finds some reported subject (`finds_queries`).
+    let own_found = database
+        .and(listed_titles.as_ref())
+        .filter(|_| finds_queries);
+    let found_at = |query: usize, rank: usize| own_found?.found_at(query, rank);
+    let found_records = |q_idx: usize| {
+        HeldLetters::found_section_records(
+            q_idx,
+            hit_lists.get(q_idx).and_then(Option::as_ref),
+            own_found.map(|_| &found_at as &dyn Fn(_, _) -> _),
+            args.show_gis,
+        )
+    };
     // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
     // query-anchored section can crash on it (`empty_alignments::refuse_merge_frees`), unless
     // the search ends with an exception first (`-subject`'s mapper).
@@ -2278,7 +2295,7 @@ pub(super) fn refuse_unreportable(
             pairwise_hits.as_deref().map(Vec::as_slice),
             rows_of,
             subject_titles,
-            parsed,
+            (parsed, &found_records),
             super::empty_alignments::subject_start_exception(
                 hit_lists,
                 ranges.subject_placements,
@@ -2288,12 +2305,8 @@ pub(super) fn refuse_unreportable(
         )?;
     }
     // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
-    // for a reported subject (line RG item X7-3, `ListedTitles::found_at`: that subject's rows
-    // in the query's section are the query's, `HeldLetters::found_is_query`); asked only where
-    // the scope finds some reported subject (`finds_queries`).
-    let own_found = database
-        .and(listed_titles.as_ref())
-        .filter(|_| finds_queries);
+    // for a reported subject (`own_found`: that subject's rows in the query's section are the
+    // query's, `HeldLetters::found_is_query`), whose own record may find no Bioseq.
     if let (Some(view), true) = (anchored_view, args.parse_deflines) {
         for (q_idx, record) in query_records.iter().enumerate() {
             let is_query = |s_idx: u32| match own_found {
@@ -2318,6 +2331,7 @@ pub(super) fn refuse_unreportable(
                 Some(hits) => std::borrow::Cow::Borrowed(hits.as_slice()),
                 None => std::borrow::Cow::Owned(rows_of(q_idx..q_idx + 1)?),
             };
+            let found = found_records(q_idx);
             let aborts = crate::report::pairwise::blastp_section_aborts(
                 view,
                 args.sort,
@@ -2325,7 +2339,7 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
-                parsed,
+                (parsed, crate::report::pairwise::FoundRecords::new(&found)),
                 is_query,
                 |_| crate::report::query_anchored::SeqKey::Query,
             )?;
@@ -3116,6 +3130,75 @@ impl HeldLetters {
         }
     }
 
+    /// The HSP lists of the hits `hit_list` of the call's query `query` whose subject's Bioseq
+    /// the scope of that query finds as a query (`found(query, rank)`,
+    /// `database::ListedTitles::found_at`), with the subject's rank, that Bioseq and whether it is
+    /// the query's own: the one producer of the found pairs that the reports read
+    /// (`found_pairs`) and that the models of the query-anchored section asked before them read
+    /// (`found_section_records`).
+    #[allow(clippy::type_complexity)]
+    fn found_hits<'h, 'f: 'h>(
+        query: usize,
+        hit_list: &'h BlastpHitList,
+        found: &'h dyn Fn(
+            usize,
+            usize,
+        ) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+    ) -> impl Iterator<
+        Item = (
+            &'h crate::algorithm::blastp::hsp::BlastpHspList,
+            usize,
+            &'f crate::report::shown_bioseq::FoundBioseq,
+            bool,
+        ),
+    > + 'h {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        hit_list.hsplist_array[..count]
+            .iter()
+            .filter_map(move |hsp_list| {
+                let rank = hsp_list.hsps.first()?.s_idx as usize;
+                let (bioseq, own) = found(query, rank)?;
+                Some((hsp_list, rank, bioseq, own))
+            })
+    }
+
+    /// The records that the reports of the call's query `query` (its hits `hit_list`) write in
+    /// the places of the subjects whose Bioseq that query's scope finds as a query (`found`;
+    /// `found_hits` and `pairwise::found_record`, as `found_pairs` makes them), by (query, subject
+    /// index), ascending: the records that the query-anchored section's writer reads there
+    /// (`HeldLetters::found_records`, `pairwise::FoundRecords::parsed_of`), for the models of that
+    /// section asked before the reports (`pairwise::blastp_section_aborts`,
+    /// `blastp_section_frees`), which skip a subject whose Bioseq NCBI's scope does not get by
+    /// the record in its place. Empty where the scope finds no reported subject (`found` `None`).
+    /// The writer's other records in a subject's place keep the subject's own answer there: a
+    /// found query's title (`ListedTitles::described_records`, `ParsedSubject::set_described_as`
+    /// on the subject's record) and a holder's that a scoped batch writes for a subject whose
+    /// Bioseq NCBI's scope gets (`ReportedPrefetch::scoped_records`).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn found_section_records<'f>(
+        query: usize,
+        hit_list: Option<&BlastpHitList>,
+        found: Option<
+            &dyn Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+        >,
+        show_gis: bool,
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        let (Some(hit_list), Some(found)) = (hit_list, found) else {
+            return Vec::new();
+        };
+        let mut records: Vec<_> = Self::found_hits(query, hit_list, found)
+            .map(|(_, rank, bioseq, _)| {
+                (
+                    (query as u32, rank as u32),
+                    crate::report::pairwise::found_record(bioseq, show_gis),
+                )
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+
     /// The found queries' residues of the pairs of `hit_lists` whose subject the scope finds as
     /// a query (`found(query, rank)`), by (query, rank), each to the end of the positions that the
     /// rows read of the pair's HSPs (`subject_read_end`, `shown_residues`): the Bioseq's letters
@@ -3143,14 +3226,7 @@ impl HeldLetters {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp_list in &hit_list.hsplist_array[..count] {
-                let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
-                    continue;
-                };
-                let Some((bioseq, own)) = found(query, rank) else {
-                    continue;
-                };
+            for (hsp_list, rank, bioseq, own) in Self::found_hits(query, hit_list, found) {
                 let end = hsp_list
                     .hsps
                     .iter()

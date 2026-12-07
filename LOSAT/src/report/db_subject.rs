@@ -8746,17 +8746,24 @@ struct CallScopes {
     start: u32,
     /// The subjects of `watched` that a load of the current scope (after the first) read as
     /// themselves (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
-    /// (`HitLoads::note_shown`), as the walk's `loaded` does for the first scope. Emptied at each
-    /// scope's entry and dropped as the walk ends; empty where the call is of one scope.
+    /// (`HitLoads::note_shown`), as the walk's `loaded` does for the first scope. The loads that
+    /// `loaded` records alone: a lookup that throws reads nothing (`HitLoads::note_unwritten`).
+    /// Emptied at each scope's entry and dropped as the walk ends; empty where the call is of one
+    /// scope.
     own: rustc_hash::FxHashSet<usize>,
     /// The subjects whose own loads `own` records: those of `unsure` after the call's first walk
     /// (`HitLoads::walk_call` walks it again for them), none in that first walk, so that a walk
     /// whose loads give no other sequence records no load. Dropped as the walk ends.
     watched: rustc_hash::FxHashSet<usize>,
     /// The subjects for which a load of a scope after the first gave another sequence first in
-    /// that scope after a load of the call read them, not `watched`: the walk does not know
-    /// whether that load was of the same scope (2a's open point O-6), and the call is walked
-    /// again with these `watched` (`HitLoads::walk_call`).
+    /// that scope after a load of the call read them itself, not `watched`: the walk does not
+    /// know whether that load was of the same scope (2a's open point O-6), and the call is walked
+    /// again with these `watched` (`HitLoads::walk_call`). The rule: a holder first in a later
+    /// scope is unsure where the walk's `loaded` holds the subject (every load that `own` would
+    /// record is in `loaded`) and the call's record had no holder written for it before
+    /// (`HitLoads::written`: a written holder tells that no load of the call read the subject
+    /// itself, since `note_own` clears it and an own load before the first holder keeps it from
+    /// being written); a subject shown with one holder in several batches is walked once.
     unsure: rustc_hash::FxHashSet<usize>,
     /// The subjects that hold an entry in some scope's record (`entries`), so that a subject
     /// without one is told by one lookup ([`HitLoads::record_scopes`], `HitLoads::scopes_of`).
@@ -9296,9 +9303,11 @@ impl HitLoads {
     /// batch's prefetch after the reports; `holders` reads the database's lines of a holder that
     /// no report names ([`HolderLines`]).
     ///
-    /// The call's record alone ([`HitLoads::merged`]; no scope's, `CallScopes`), for a caller that
-    /// reads no other: TBLASTN until line DBID hlb step 2e. [`HitLoads::of_noted`] keeps each
-    /// scope's record.
+    /// The call's record alone (no scope's, `CallScopes`), for TBLASTN until line DBID hlb step 2e:
+    /// its checks read [`HitLoads::merged`], and its writer's query-anchored rows
+    /// (`report::pairwise`'s `TblastnSections::alignments`, `section_hsps` with these loads) read
+    /// [`HitLoads::anchored_row_in`] by report, which a call without scope records answers with
+    /// the call's row (as before line DBID hlb). [`HitLoads::of_noted`] keeps each scope's record.
     pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,
@@ -9419,7 +9428,10 @@ impl HitLoads {
 
     /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
     /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
-    /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]).
+    /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
+    /// alone, as `of_call`'s: the reports of a `RunLoads` walk are those of one batch (BLASTN's
+    /// and TBLASTX's `report_loads` give each the batch of their `LoadsBefore`), whose readers
+    /// read that one scope's record ([`HitLoads::merged`]).
     fn after<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -9439,14 +9451,15 @@ impl HitLoads {
             &reports,
             &parsed,
             &identities,
-            Some(Default::default()),
+            None,
         )
     }
 
     /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
     /// `Some`, whose subjects are those whose own loads the scopes after the first record
     /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
-    /// [`HitLoads::merged`], `HitLoads::of_call`).
+    /// [`HitLoads::merged`], `HitLoads::of_call`, or the one scope of a `RunLoads` walk,
+    /// `HitLoads::after`).
     fn after_in<'p>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -10053,8 +10066,15 @@ impl HitLoads {
         loaded: &rustc_hash::FxHashSet<usize>,
     ) {
         let holder = shown.written();
-        self.written
-            .entry(key)
+        let call_entry = self.written.entry(key);
+        // A holder written so far (`Some(Some(_))`): no load of the call before read the subject
+        // itself (`note_own` clears it, and one before the first holder keeps it from being
+        // written), so none of this scope did (`CallScopes::unsure`).
+        let own_before = !matches!(
+            call_entry,
+            std::collections::hash_map::Entry::Occupied(ref entry) if entry.get().is_some()
+        );
+        call_entry
             .and_modify(|written| {
                 if *written != holder {
                     *written = None;
@@ -10073,12 +10093,13 @@ impl HitLoads {
                 Some(written) => written,
                 None => holder.filter(|_| !own),
             });
-            // A load of the call read the subject before, of this scope or of one before: where
-            // the walk did not record the scope's own loads of it, it walks again
+            // A load of the call read the subject itself before, of this scope or of one before:
+            // where the walk did not record the scope's own loads of it, it walks again
             // (`CallScopes::unsure`, `HitLoads::walk_call`). Only at a scope's first holder.
             if first
                 && holder.is_some()
                 && !own
+                && own_before
                 && loaded.contains(&key)
                 && !records.watched.contains(&key)
             {
@@ -10087,8 +10108,8 @@ impl HitLoads {
         }
     }
 
-    /// A load that gives the subject `key` itself (or throws, or loads nothing): no holder is
-    /// written for it ([`HitLoads::written`]).
+    /// A load that gives the subject `key` itself (or loads nothing), which the walk's `loaded`
+    /// records: no holder is written for it ([`HitLoads::written`], `HitLoads::note_unwritten`).
     fn note_own(&mut self, key: usize) {
         // The scope's record (`CallScopes::own`): the own loads in a scope after the first of the
         // subjects `watched`, so that a later load of the same scope that gives another sequence
@@ -10097,11 +10118,20 @@ impl HitLoads {
         // call can come after its own load in that scope). None in the call's first walk, which
         // tells the subjects to watch (`CallScopes::unsure`): a walk whose loads give no other
         // sequence pays a test of two empty tables here (no hash, no heap).
+        if self.scoped.split && self.scoped.watched.contains(&key) {
+            self.scoped.own.insert(key);
+        }
+        self.note_unwritten(key);
+    }
+
+    /// A load of the subject `key` after which no holder is written for it in the call's record
+    /// or its scope's ([`HitLoads::written`]): one that gives the subject itself (`note_own`), or
+    /// one whose lookup throws (`make_held`, `hand_held_on`), which reads nothing: as the walk's
+    /// `loaded` leaves it out, `CallScopes::own` does, and a later load of the scope that gives
+    /// another sequence writes its holder (as in the first scope).
+    fn note_unwritten(&mut self, key: usize) {
         if self.scoped.split {
             let current = self.scoped.current;
-            if self.scoped.watched.contains(&key) {
-                self.scoped.own.insert(key);
-            }
             if let Some(entry) = self.scoped.entries.get_mut(&(current, key)) {
                 if entry.written.is_some() {
                     entry.written = Some(None);
@@ -10275,9 +10305,9 @@ impl HitLoads {
             };
             match hit {
                 HeldKey::Key(key) => {
-                    // No holder is written where the `Hit`'s load throws (`note_own`, as
-                    // `hand_held_on`'s).
-                    self.note_own(key);
+                    // No holder is written where the `Hit`'s load throws (`note_unwritten`, as
+                    // `hand_held_on`'s); `loaded` leaves it out, as `CallScopes::own` does.
+                    self.note_unwritten(key);
                     self.throws.insert(key, exception);
                     passed.extend(keys.into_iter().filter(|&other| other != key));
                 }
@@ -10347,8 +10377,9 @@ impl HitLoads {
                         self.note_shown(key, shown, loaded);
                     }
                     // A load that throws writes no holder, as where the call makes the report
-                    // (`make_held`).
-                    _ => self.note_own(key),
+                    // (`make_held`). These loads are of the later call's walk (`made`), which the
+                    // walk's `loaded` leaves out, as `CallScopes::own` does (`note_unwritten`).
+                    _ => self.note_unwritten(key),
                 }
                 if let Some(exception) = exception {
                     self.throws.insert(key, exception);
@@ -11633,8 +11664,11 @@ impl HitLoads {
     }
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
-    /// those of the one scope of a call whose reports are of one query batch (BLASTX's, BLASTN's
-    /// and TBLASTX's [`HitLoads`]); TBLASTN's checks read them until line DBID hlb step 2e.
+    /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
+    /// BLASTN's and TBLASTX's `RunLoads::loads`); TBLASTN's checks read them until line DBID hlb
+    /// step 2e, and its writer's query-anchored rows read the same call's rows by report
+    /// (`TblastnSections::alignments` -> [`HitLoads::anchored_row_in`]: `HitLoads::of_call` keeps
+    /// no scope's record).
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,

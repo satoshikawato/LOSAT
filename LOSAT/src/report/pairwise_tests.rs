@@ -2104,7 +2104,7 @@ fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sec
         !blastp_section_hsps(
             1,
             &group,
-            (&parsed, Some((&loads, found))),
+            (&parsed, found, Some(&loads)),
             |_| false,
             |_| crate::report::query_anchored::SeqKey::Query,
             false,
@@ -2213,8 +2213,16 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     assert_eq!(group(&apart).aligned(1), [0]);
     assert_eq!(group(&apart).subject_hits[&0].len(), 1);
     let frees = |num_alignments: usize, parsed: &Parsed| {
-        blastp_section_frees(view, sort, num_alignments, 0, &rows, &titles, parsed)
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            num_alignments,
+            0,
+            &rows,
+            &titles,
+            (parsed, FoundRecords::default()),
+        )
+        .expect("a merge")
     };
     assert!(frees(1, &joined[..]));
     assert!(!frees(1, &apart[..]));

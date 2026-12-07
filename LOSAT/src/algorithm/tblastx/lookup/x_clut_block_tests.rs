@@ -1954,20 +1954,21 @@ fn a_refused_growth_of_a_blocks_later_wave_hits_ends_it_out_of_memory() {
 // The starts, hits and PV come from a spare with room for them, and the records (blocks of 64
 // entries; their list, 24 bytes a block; the offsets' appends, 8 bytes each) are smaller (the
 // asserts), so that the limit is the starts' last growth: the next power of two of the offsets
-// with a word.
+// with a word. The threshold (28) leaves an offset few words: at 16 it has about 22 on average,
+// and the records' list outgrows the starts.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn a_refused_growth_of_batch_0s_word_starts_ends_the_block_out_of_memory() {
-    let (query, batch_locs, want) = x_growth_block(6, 1600, 2000, false);
+    let (query, batch_locs, want) = x_growth_block(6, 2800, 2000, false);
     let header = XHeader::new(6).expect("word size 6");
     let scores = ScoringMatrix::Blosum62
         .score_matrix(header.alphabet)
         .expect("matrix");
     let info = CompressedNeighborInfo::new(&scores, header.alphabet);
-    let words = XWords::new(&header, 1600, &scores, &info);
+    let words = XWords::new(&header, 2800, &scores, &info);
     let mut word_starts = 0usize;
     x_for_each_offset(6, &query, &batch_locs[0], |offset, word| {
         word_starts += usize::from(words.word_start(word, offset).is_some());
@@ -1986,6 +1987,6 @@ fn a_refused_growth_of_batch_0s_word_starts_ends_the_block_out_of_memory() {
             Vec::with_capacity(total),
             Vec::with_capacity(want.pv.len()),
         )));
-        x_one_block(6, 1600, &query, &batch_locs, &spare)
+        x_one_block(6, 2800, &query, &batch_locs, &spare)
     });
 }

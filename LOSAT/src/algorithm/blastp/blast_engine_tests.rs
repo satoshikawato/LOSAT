@@ -442,7 +442,7 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
     assert_eq!(
-        unknown_matrix_message(&records),
+        unknown_matrix_message(&records, |_| None),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \
@@ -595,7 +595,7 @@ fn make_blastp_args() -> BlastpArgs {
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
-        scope_refusal: None,
+        batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,

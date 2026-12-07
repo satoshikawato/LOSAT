@@ -983,13 +983,27 @@ fn a_letter_past_ncbistdaa_fails_a_debug_build() {
 }
 
 /// A window length for the incremental scan's tests: often 0 to 5, otherwise up to `high` (with
-/// up to 260 rows and columns, `checkpoint_rows` 1 to 4: a checkpoint every row below 72 rows).
+/// up to 260 rows and columns, segments of 1 to 4 rows: a checkpoint every row below 72 rows; one
+/// strip, `tile_shape`).
 fn window_length(random: &mut XorShift, high: u64) -> usize {
     if random.below(4) == 0 {
         random.below(6) as usize
     } else {
         random.below(high + 1) as usize
     }
+}
+
+/// Tiles that a test forces on a window of `rows` by `columns` (`ScanRecord::resize_tiles`, which
+/// the window's scans keep while the record fits it): segments of 1 to `rows` rows by strips of 1
+/// to `columns` subject positions, often 1 to 8.
+fn random_tiles(random: &mut XorShift, rows: usize, columns: usize) -> (usize, usize) {
+    let step = 1 + random.below(rows.max(1) as u64) as usize;
+    let widest = if random.below(2) == 0 {
+        columns.clamp(1, 8)
+    } else {
+        columns.max(1)
+    };
+    (step, 1 + random.below(widest as u64) as usize)
 }
 
 /// A round's push as the round loop makes it after an alignment that ends at `end`
@@ -1013,20 +1027,22 @@ fn round_push(random: &mut XorShift, m: usize, n: usize, end: SwEnd, last: (i32,
     [q0, q1.max(q0), s0, s1]
 }
 
-// The recording scan of the changed rows only (the round loop's scans after the first of a window
+// The recording scan of the changed tiles only (the round loop's scans after the first of a window
 // that can scan again) gives the scan of every row that records nothing
 // (`smith_waterman_score_only`, the one `LOSAT_X_SWINC=0` runs) in every round of random windows,
-// and its segment bests and recorded columns (decoded) are those of the recording scan of every
-// row: with the round loop's pushes, ranges that overlap, adjoin or hold no row, scores of few
+// and its tile bests, recorded columns (decoded) and cuts are those of the recording scan of every
+// tile: with the round loop's pushes, ranges that overlap, adjoin or hold no row, scores of few
 // values for ties, and one scratch across windows of every size, whose buffers keep the values of
 // larger windows past the live one's; on small windows the result is also NCBI's whole-matrix
 // recurrence's. Windows 0 to 1499 have up to 260 rows and columns (steps 1 to 4), the next
 // `WIDE` 300 to 1,500 rows and 1,000 to 4,000 columns (steps 13 to 125), and the last `ESCAPING`
 // scores scaled by 1,000 and gap openings of 70,000 or more, so that column 0 of every checkpoint
-// is kept whole (its score at least 0, its gap score at most 3,000 - (open + extend)). Both cell
-// types (`Lane0` on a CPU with AVX2, `i32`) scan, the scans after a window's first compute fewer
-// rows than the scans of every row, and some of them stop at a checkpoint with the recorded
-// columns before the window's last row.
+// is kept whole (its score at least 0, its gap score at most 3,000 - (open + extend)). Every odd
+// window scans in tiles that the test forces (`random_tiles`: strips of 1 subject position up to
+// the window's width, segments of 1 row up to its height), the others on the record's law (one
+// strip). Both cell types (`Lane0` on a CPU with AVX2, `i32`) scan, the scans after a window's
+// first compute fewer cells than the scans of every row, and some of them keep tiles below the
+// changed rows or right of the changed columns.
 #[test]
 fn the_incremental_scan_equals_the_full_scan_in_every_round() {
     const SMALL: usize = 1500;
@@ -1039,8 +1055,8 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         SwScratch::new(),
         SwScratch::new(),
     );
-    let (mut later_scans, mut scans) = (0, 0);
-    let (mut later_rows, mut later_full_rows, mut early_stops) = (0, 0, 0);
+    let (mut later_scans, mut scans, mut tiled_scans) = (0, 0, 0);
+    let (mut later_cells, mut later_full_cells, mut early_stops) = (0, 0, 0);
     let mut escaping_checkpoints = 0;
     for window in 0..SMALL + WIDE + ESCAPING {
         let (wide, escaping) = (window >= SMALL, window >= SMALL + WIDE);
@@ -1075,6 +1091,16 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
             (-3, 3, 2)
         };
         let rows = random_rows(&mut random, m, window % 3 == 0, scores);
+        // The round loop ends each window's record (`ScanRecord::finish`); the tiles forced here
+        // are kept by the window's scans, which find the record fitting it.
+        let tiles = (window % 2 == 1).then(|| random_tiles(&mut random, m, n));
+        for scratch in [&mut auto_scratch, &mut lanes_scratch, &mut full_scratch] {
+            scratch.record.finish();
+            if let Some((step, strip)) = tiles {
+                scratch.record.resize_tiles(m, n, step, strip);
+            }
+        }
+        let (step, strip) = tiles.unwrap_or_else(|| tile_shape(m, n));
         let mut incremental = [ForbiddenRanges::new(), ForbiddenRanges::new()];
         let mut full = ForbiddenRanges::new();
         for forbidden in incremental.iter_mut().chain([&mut full]) {
@@ -1084,16 +1110,15 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         let mut last = (0, 0);
         for round in 0..1 + random.below(9) {
             if round > 0 {
-                assert_ne!(incremental[0].changed, RowSpan::ALL);
+                assert_ne!(incremental[0].changed, ChangedCells::ALL);
                 later_scans += 1;
             }
             scans += 1;
-            // The row the scan starts at, the checkpoint before the first changed row (none
+            // The row the scan starts at, the first of the segment of the first changed row (none
             // changed: no row).
             let changed = incremental[0].changed;
-            let step = checkpoint_rows(m, n);
-            let start = (changed.first < m).then_some(changed.first / step * step);
-            let (auto, auto_rows) = smith_waterman_score_only_recorded(
+            let start = (changed.rows.first < m).then_some(changed.rows.first / step * step);
+            let (auto, auto_cells) = smith_waterman_score_only_recorded(
                 &subject,
                 m,
                 pssm(&rows),
@@ -1102,7 +1127,7 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
                 &incremental[0],
                 &mut auto_scratch,
             );
-            let (lanes, lanes_rows) = recorded_scan::<i32, _>(
+            let (lanes, lanes_cells) = recorded_scan::<i32, _>(
                 &subject,
                 m,
                 pssm(&rows),
@@ -1111,8 +1136,8 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
                 &incremental[1],
                 &mut lanes_scratch,
             );
-            // `full` is never `scanned`: every row changed at every scan.
-            let (full_end, full_rows) = smith_waterman_score_only_recorded(
+            // `full` is never `scanned`: every cell changed at every scan.
+            let (full_end, full_cells) = smith_waterman_score_only_recorded(
                 &subject,
                 m,
                 pssm(&rows),
@@ -1130,40 +1155,42 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
                 &full,
                 &mut plain_scratch,
             );
-            let context = format!("window {window} m {m} n {n} round {round}");
+            let context =
+                format!("window {window} m {m} n {n} tiles {step} x {strip} round {round}");
             assert_eq!(auto, every_row, "{context}");
             assert_eq!(lanes, every_row, "{context}");
             assert_eq!(full_end, every_row, "{context}");
-            assert_eq!(full_rows, m, "{context}");
-            assert_eq!(auto_rows, lanes_rows, "{context}");
-            assert!(auto_rows <= m, "{context}: {auto_rows} rows");
+            assert_eq!(full_cells, m * n, "{context}");
+            assert_eq!(auto_cells, lanes_cells, "{context}");
+            assert!(auto_cells <= m * n, "{context}: {auto_cells} cells");
             if round > 0 {
-                later_rows += auto_rows;
-                later_full_rows += m;
-                // Fewer rows than from the start to the window's end: the scan stopped at a
-                // checkpoint whose columns equal the recorded ones.
-                if start.is_some_and(|start| auto_rows < m - start) {
+                later_cells += auto_cells;
+                later_full_cells += m * n;
+                // Fewer cells than from the start's segment to the window's end: the scan kept
+                // tiles whose inputs equal the recorded ones.
+                if start.is_some_and(|start| auto_cells < (m - start) * n) {
                     early_stops += 1;
                 }
             }
             let full_record = &full_scratch.record;
-            assert_eq!(full_record.step, step, "{context}");
-            let checkpoints = recorded_columns(full_record);
+            assert_eq!(
+                (full_record.step, full_record.strip),
+                (step, strip),
+                "{context}"
+            );
+            if full_record.strips > 1 {
+                tiled_scans += 1;
+            }
             for scratch in [&auto_scratch, &lanes_scratch] {
-                assert_eq!(
-                    scratch.record.segment_bests[..m.div_ceil(step)],
-                    full_record.segment_bests[..m.div_ceil(step)],
-                    "{context}"
-                );
-                assert_eq!(recorded_columns(&scratch.record), checkpoints, "{context}");
+                assert_same_record(&scratch.record, full_record, &context);
             }
             if escaping && n > 0 {
-                for (checkpoint, escapes) in
-                    full_record.escapes[..checkpoints.len()].iter().enumerate()
-                {
+                let checkpoints = recorded_columns(full_record);
+                for (checkpoint, columns) in checkpoints.iter().enumerate() {
+                    // Column 0 of the checkpoint, the first of its first strip, is kept whole.
                     assert_eq!(
-                        escapes.first(),
-                        checkpoints[checkpoint].first(),
+                        full_record.escapes[checkpoint * full_record.strips].first(),
+                        columns.first(),
                         "{context} checkpoint {checkpoint}"
                     );
                 }
@@ -1197,23 +1224,61 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         }
     }
     // Most windows had rounds after their first, which scan from the record and so compute fewer
-    // rows than the scans of every row.
+    // cells than the scans of every row.
     assert!(later_scans > 1000, "{later_scans} of {scans} scans");
     assert!(
-        later_rows < later_full_rows,
-        "{later_rows} of {later_full_rows} rows after the first rounds"
+        tiled_scans > 1000,
+        "{tiled_scans} of {scans} scans in strips"
+    );
+    assert!(
+        later_cells < later_full_cells,
+        "{later_cells} of {later_full_cells} cells after the first rounds"
     );
     assert!(
         early_stops > 0,
-        "{early_stops} of {later_scans} later scans stopped early"
+        "{early_stops} of {later_scans} later scans kept tiles past the changed ones"
     );
     assert!(escaping_checkpoints > 0);
 }
 
-/// The columns of the checkpoints of the record's window, decoded (`ScanRecord::load`).
+/// Asserts that `record` holds for its window what `full`, the record of scans of every tile of
+/// the same window, holds: the same tiles, tile bests, checkpoints (decoded) and cuts.
+fn assert_same_record(record: &ScanRecord, full: &ScanRecord, context: &str) {
+    let shape = |record: &ScanRecord| {
+        (
+            record.rows,
+            record.columns,
+            record.step,
+            record.strip,
+            record.segments,
+            record.strips,
+        )
+    };
+    assert_eq!(shape(record), shape(full), "{context}");
+    let tiles = |record: &ScanRecord| {
+        (0..record.segments * record.strips)
+            .map(|tile| record.tile_best(tile))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tiles(record), tiles(full), "{context}");
+    assert_eq!(
+        recorded_columns(record),
+        recorded_columns(full),
+        "{context}"
+    );
+    let words = |record: &ScanRecord, at: usize, len: usize| record.words[at..][..len].to_vec();
+    let cuts = 3 * full.strips.saturating_sub(1) * full.rows;
+    assert_eq!(
+        words(record, record.cuts_at, cuts),
+        words(full, full.cuts_at, cuts),
+        "{context}"
+    );
+}
+
+/// The columns of the checkpoints of the record's window, decoded strip by strip
+/// (`ScanRecord::load`).
 fn recorded_columns(record: &ScanRecord) -> Vec<Vec<SwGapInfo>> {
-    let checkpoints = record.rows.saturating_sub(1) / record.step;
-    (0..checkpoints)
+    (0..record.segments.saturating_sub(1))
         .map(|checkpoint| {
             let mut columns = vec![
                 SwGapInfo {
@@ -1222,46 +1287,568 @@ fn recorded_columns(record: &ScanRecord) -> Vec<Vec<SwGapInfo>> {
                 };
                 record.columns
             ];
-            record.load(checkpoint, &mut columns);
+            for (strip, strip_columns) in columns.chunks_mut(record.strip).enumerate() {
+                record.load(checkpoint, strip, strip_columns);
+            }
             columns
         })
         .collect()
 }
 
-// The spacing of the record's checkpoints (`checkpoint_rows`) keeps, in every window, at most
-// `6 + ceil(16384 / columns)` checkpoints, at least one in a window of 2 rows or more, below
-// `28 * columns + 65,536` bytes of coded columns, and at most `7 + ceil(16384 / columns)` segment
-// bests; a record of 34,350 x 34,350 (titin's length) holds 7 checkpoints in 961,896 bytes.
-#[test]
-fn checkpoint_rows_bounds_the_record() {
-    assert_eq!(
-        (size_of::<CodedColumn>(), size_of::<SegmentBest>()),
-        (4, 12)
-    );
-    for columns in [1, 2, 100, 2730, 2731, 16_384, 16_385, 34_350, 100_000] {
-        let most = 6 + 16_384_usize.div_ceil(columns);
-        for rows in (0..=2000).chain([34_350, 100_000, 1_000_000]) {
-            let step = checkpoint_rows(rows, columns);
-            let checkpoints = rows.saturating_sub(1) / step;
-            let context = format!("{rows} x {columns}: step {step}, {checkpoints} checkpoints");
-            assert!(step >= 1, "{context}");
-            assert!(checkpoints <= most, "{context}");
-            assert!(rows < 2 || checkpoints >= 1, "{context}");
-            assert!(
-                checkpoints * columns * 4 < 28 * columns + 65_536,
-                "{context}"
-            );
-            assert!(rows.div_ceil(step) <= most + 1, "{context}");
+/// The scans of a window's rounds on one scratch, with the scan of every tile (`full`, a scratch
+/// whose ranges always changed everywhere) and the scan of every row beside each: the rounds'
+/// ends, and the cells that the scans after the first computed.
+struct WindowRounds {
+    incremental: ForbiddenRanges,
+    full: ForbiddenRanges,
+    scratch: SwScratch,
+    full_scratch: SwScratch,
+    plain_scratch: SwScratch,
+}
+
+impl WindowRounds {
+    fn new(m: usize) -> Self {
+        let ranges = || {
+            let mut forbidden = ForbiddenRanges::new();
+            forbidden.initialize(m);
+            forbidden.clear();
+            forbidden
+        };
+        Self {
+            incremental: ranges(),
+            full: ranges(),
+            scratch: SwScratch::new(),
+            full_scratch: SwScratch::new(),
+            plain_scratch: SwScratch::new(),
         }
     }
-    let mut record = ScanRecord::default();
-    record.resize(34_350, 34_350);
-    let bytes = record.checkpoints.len() * size_of::<CodedColumn>()
-        + record.segment_bests.len() * size_of::<SegmentBest>();
+
+    /// One round's scan, checked against the scan of every row and the record of every tile: its
+    /// end and the cells it computed.
+    fn scan(
+        &mut self,
+        subject: &[u8],
+        rows: &[[i32; BLASTAA_SIZE]],
+        context: &str,
+    ) -> (SwEnd, usize) {
+        let m = rows.len();
+        let (end, cells) = smith_waterman_score_only_recorded(
+            subject,
+            m,
+            pssm(rows),
+            11,
+            1,
+            &self.incremental,
+            &mut self.scratch,
+        );
+        self.incremental.scanned();
+        let (full_end, full_cells) = smith_waterman_score_only_recorded(
+            subject,
+            m,
+            pssm(rows),
+            11,
+            1,
+            &self.full,
+            &mut self.full_scratch,
+        );
+        let every_row = smith_waterman_score_only(
+            subject,
+            m,
+            pssm(rows),
+            11,
+            1,
+            &self.full,
+            &mut self.plain_scratch,
+        );
+        assert_eq!(end, every_row, "{context}");
+        assert_eq!(full_end, every_row, "{context}");
+        assert_eq!(full_cells, m * subject.len(), "{context}");
+        assert_same_record(&self.scratch.record, &self.full_scratch.record, context);
+        (end, cells)
+    }
+
+    fn push(&mut self, q0: i32, q1: i32, s0: i32, s1: i32) {
+        self.incremental.push(q0, q1, s0, s1);
+        self.full.push(q0, q1, s0, s1);
+    }
+}
+
+// A window wider than 16,384 subject positions on the record's own law (40 rows by 70,000
+// subject positions: 2 segments of 25 and 15 rows by 5 strips of 14,000 positions),
+// through rounds whose pushes forbid each round's alignment (its last rows, a few subject
+// positions up to its end): each scan's end, tile bests, checkpoints and cuts are those of the scan
+// of every tile, and every scan after the first computes fewer cells than the rows from the first
+// changed row's segment over every column, keeping the strips right of the changed columns.
+#[test]
+fn a_wide_window_scans_its_changed_tiles_only() {
+    let (m, n) = (40, 70_000);
+    let mut random = XorShift(0x7715_e5c0_0000_0001);
+    let subject: Vec<u8> = (0..n).map(|_| 1 + random.below(4) as u8).collect();
+    let rows = random_rows(&mut random, m, false, (-3, 2, 1));
+    let mut rounds = WindowRounds::new(m);
+    let (mut end, cells) = rounds.scan(&subject, &rows, "round 0");
+    assert_eq!(cells, m * n);
+    let record = &rounds.scratch.record;
     assert_eq!(
-        (record.step, record.checkpoints.len() / 34_350, bytes),
-        (4294, 7, 961_896)
+        (record.step, record.strip, record.segments, record.strips),
+        (25, 14_000, 2, 5)
     );
+    for round in 1..12 {
+        assert!(end.score > 0, "round {round}");
+        let (q1, s1) = (end.query_end as i32 + 1, end.match_end as i32);
+        let (q0, s0) = (
+            (q1 - 1 - random.below(6) as i32).max(0),
+            (s1 - random.below(30) as i32).max(0),
+        );
+        rounds.push(q0, q1, s0, s1);
+        let first_row = q0 as usize / 25 * 25;
+        let context = format!("round {round}: push [{q0}, {q1}) x [{s0}, {s1}]");
+        let (next, cells) = rounds.scan(&subject, &rows, &context);
+        assert!(cells < (m - first_row) * n, "{context}: {cells} cells");
+        end = next;
+    }
+}
+
+// Two cells of the best score in different strips of a window on the record's law (6 rows by
+// 70,000 subject positions: 2 segments of 5 and 1 rows by 5 strips of 14,000 positions): the scan
+// ends at the first of them in the window's order (query positions, then subject positions)
+// whichever strip holds it, as NCBI's scan of every row does (strict `>` from the first cell,
+// smith_waterman.c:326-330), and so does a later scan that computes one of the strips again. A
+// motif that query rows 0 to 3 match and one that rows 1 to 4 match, each of 4 letters of 5, both
+// ending in segment 0 (rows 0 to 4): the first at subject position 30,000 (strip 2) ends at row 3,
+// before the second at position 100 (strip 0), which ends at row 4 and whose tile comes first
+// where the tile bests are combined, so that the rows decide (`TileBest::before`); placed the
+// other way, the first still wins, at position 103. The first motif twice, at positions 30,000
+// and 100, ends at row 3 in both strips: the first in subject order wins, at position 103.
+// Forbidding the winner leaves the other.
+#[test]
+fn ties_across_strips_keep_the_first_cell_of_the_window() {
+    // Rows 0 to 3 match the motif 1 2 3 4, rows 1 to 4 the motif 5 6 7 8, row 5 no letter; letter
+    // 9 matches none.
+    let rows = [
+        row(&[1], 5, -10),
+        row(&[2, 5], 5, -10),
+        row(&[3, 6], 5, -10),
+        row(&[4, 7], 5, -10),
+        row(&[8], 5, -10),
+        row(&[], 5, -10),
+    ];
+    for (motifs, first, other) in [
+        ([(30_000, 1), (100, 5)], (3, 30_003), (4, 103)),
+        ([(100, 1), (30_000, 5)], (3, 103), (4, 30_003)),
+        ([(30_000, 1), (100, 1)], (3, 103), (3, 30_003)),
+    ] {
+        let mut subject = vec![9; 70_000];
+        for (at, motif) in motifs {
+            for k in 0..4 {
+                subject[at + k] = motif + k as u8;
+            }
+        }
+        let context = format!("motifs (position, first letter) {motifs:?}");
+        let mut rounds = WindowRounds::new(rows.len());
+        let (found, _) = rounds.scan(&subject, &rows, &context);
+        let record = &rounds.scratch.record;
+        assert_eq!(
+            (record.step, record.strip, record.segments, record.strips),
+            (5, 14_000, 2, 5),
+            "{context}"
+        );
+        assert_eq!(
+            (found.score, found.query_end, found.match_end),
+            (20, first.0, first.1),
+            "{context}"
+        );
+        // Forbid the winner's alignment (rows 0 to 3, the motif 1 2 3 4): the other one ends the
+        // next scan.
+        let at = first.1 as i32 - 3;
+        rounds.push(0, 4, at, at + 3);
+        let (found, cells) = rounds.scan(&subject, &rows, &context);
+        assert_eq!(
+            (found.score, found.query_end, found.match_end),
+            (20, other.0, other.1),
+            "{context}"
+        );
+        assert!(
+            cells < rows.len() * subject.len(),
+            "{context}: {cells} cells"
+        );
+    }
+}
+
+/// The words (`ScanRecord::words`) and the tile bests (`ScanRecord::bests`) of a window of `rows`
+/// by `columns` in tiles of `step` by `strip`, at least as many tiles as the first form's segments,
+/// the lengths that `ScanRecord::resize_tiles` gives them: coded columns, cuts with the top edge of
+/// the strip after each and that strip's first score at each checkpoint, and three words for each
+/// tile past the first form's segments; a best for each of those segments.
+fn tiled_lengths(rows: usize, columns: usize, step: usize, strip: usize) -> (usize, usize) {
+    let (segments, strips) = (rows.div_ceil(step), columns.div_ceil(strip));
+    let checkpoints = segments.saturating_sub(1);
+    let kept = rows.div_ceil(first_form_step(rows, columns));
+    let words = checkpoints * columns
+        + (3 * rows + 1 + checkpoints) * strips.saturating_sub(1)
+        + 3 * (segments * strips - kept);
+    (words, kept)
+}
+
+/// The bytes of the words and the tile bests of `tiled_lengths`.
+fn tiled_bytes(rows: usize, columns: usize, step: usize, strip: usize) -> u64 {
+    let (words, bests) = tiled_lengths(rows, columns, step, strip);
+    (words * size_of::<u32>() + bests * size_of::<TileBest>()) as u64
+}
+
+/// The lists of escaped columns (`ScanRecord::escapes`) of the record of a window of `rows` by
+/// `columns` in tiles of `step` by `strip`: one for each strip of each checkpoint.
+fn tiled_lists(rows: usize, columns: usize, step: usize, strip: usize) -> usize {
+    rows.div_ceil(step).saturating_sub(1) * columns.div_ceil(strip)
+}
+
+/// The rows of a segment of the record's first form (checkpoints alone, every column one strip),
+/// as the record kept it before the tiles: `ceil(rows / (7 + ceil(16384 / columns)))`, at least 1.
+fn first_form_step(rows: usize, columns: usize) -> usize {
+    rows.div_ceil(7 + 16_384_usize.div_ceil(columns.max(1)))
+        .max(1)
+}
+
+// The record's law (`tile_shape`) over a grid of windows (every number of rows up to 2,000, long
+// queries and titin's length, by widths around 16,384, the edges of earlier laws at 18,724 and
+// 131,072, the 8 strips at 114,688 and a 1.2 M subject): `record_bytes` is the bytes of the
+// record's words; a window of at most 16,384 columns or of at most 1 row is the first form (one
+// strip, its segments), and a window of 2 rows or more and more than `max(16384, 12 * rows)`
+// columns never is; strips are of nearly equal width (the last narrower by the rounding), at most
+// `max(16384, 12 * rows)` positions where there are 2 or more, and no more than strips of 16,384
+// would make; the tiles are at least as many as the first form's segments, each of at most
+// `u * strips` rows (`u` the first form's), and at most `strips - 1` more; and in every window the
+// words and tile bests take no more bytes than the first form's, the words (with the tile bests
+// past the first form's segments) no more than its coded columns, and the lists of escaped columns
+// are no more than the first form's, nor the strips' first scores (`strips - 1` a checkpoint)
+// more than 6.
+// Named windows: titin x titin,
+// a 400- and a 1-letter query against 1,201,040 letters, windows where earlier laws of this record
+// kept more than the first form (34,350 x 20,000; 100,000 x 131,073; 400 x 17,000) and those of
+// `a_thread_keeps_no_more_than_the_first_form_over_its_windows` (34,350 x 25,000 and 26,000).
+#[test]
+fn the_tile_law_bounds_the_record() {
+    assert_eq!(
+        (
+            size_of::<CodedColumn>(),
+            size_of::<TileBest>(),
+            size_of::<CutCarry>(),
+            size_of::<Triple>()
+        ),
+        (4, 12, 12, 12)
+    );
+    for columns in [
+        1, 2, 30, 100, 2730, 2731, 16_383, 16_384, 16_385, 17_000, 18_724, 18_725, 20_000, 25_000,
+        26_000, 34_350, 65_536, 70_000, 100_000, 114_688, 114_689, 131_072, 131_073, 1_201_040,
+    ] {
+        for rows in (0..=2000).chain([7_000, 20_000, 34_350, 100_000, 1_000_000]) {
+            let (step, strip) = tile_shape(rows, columns);
+            let (segments, strips) = (rows.div_ceil(step), columns.div_ceil(strip));
+            let context = format!("{rows} x {columns}: tiles {step} x {strip}");
+            assert!(step >= 1 && strip >= 1, "{context}");
+            let bytes = record_bytes(rows, columns, step, strip);
+            assert_eq!(bytes, tiled_bytes(rows, columns, step, strip), "{context}");
+            let unit = first_form_step(rows, columns);
+            let first_form = tiled_bytes(rows, columns, unit, columns);
+            if columns <= 16_384 || rows <= 1 {
+                assert_eq!((step, strips), (unit, 1), "{context}");
+            } else if columns > 16_384.max(12 * rows) {
+                assert!(strips >= 2, "{context}");
+            }
+            assert_eq!(strip, columns.div_ceil(strips), "{context}");
+            assert!(strips == 1 || strip <= 16_384.max(12 * rows), "{context}");
+            assert!(strips <= columns.div_ceil(16_384), "{context}");
+            assert!(segments * strips >= rows.div_ceil(unit), "{context}");
+            assert!(
+                segments * strips < rows.div_ceil(unit) + strips,
+                "{context}"
+            );
+            assert!(step.min(rows) <= unit * strips, "{context}");
+            assert!(bytes <= first_form, "{context}: {bytes} > {first_form}");
+            let (words, _) = tiled_lengths(rows, columns, step, strip);
+            assert!(
+                words <= tiled_lengths(rows, columns, unit, columns).0,
+                "{context}"
+            );
+            assert!(segments.saturating_sub(1) * (strips - 1) <= 6, "{context}");
+            assert!(
+                tiled_lists(rows, columns, step, strip)
+                    <= tiled_lists(rows, columns, unit, columns),
+                "{context}"
+            );
+        }
+    }
+    for ((rows, columns), shape, first_form) in [
+        ((34_350, 34_350), (8588, 17_175, 4, 2, 824_512), 961_896),
+        ((400, 1_201_040), (400, 16_231, 1, 74, 351_580), 33_629_216),
+        ((1, 1_201_040), (1, 1_201_040, 1, 1, 12), 12),
+        ((34_350, 20_000), (4294, 20_000, 8, 1, 560_096), 560_096),
+        (
+            (100_000, 131_073),
+            (25_000, 65_537, 4, 2, 2_772_988),
+            3_670_140,
+        ),
+        ((400, 17_000), (100, 8500, 4, 2, 208_912), 476_096),
+        ((34_350, 25_000), (4294, 25_000, 8, 1, 700_096), 700_096),
+        ((34_350, 26_000), (8588, 13_000, 4, 2, 724_312), 728_096),
+    ] {
+        let mut record = ScanRecord::default();
+        record.resize(rows, columns);
+        assert_eq!(
+            (
+                record.step,
+                record.strip,
+                record.segments,
+                record.strips,
+                record.words.len() * size_of::<u32>() + record.bests.len() * size_of::<TileBest>()
+            ),
+            shape
+        );
+        let unit = first_form_step(rows, columns);
+        assert_eq!(tiled_bytes(rows, columns, unit, columns), first_form);
+    }
+}
+
+// One thread's record through a sequence of windows (one `ScanRecord`, as the thread's scratch
+// keeps it, `finish` after each window), in use (the buffers' lengths, whose capacities
+// `a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests` tests): its words
+// never take more than the first form's largest coded columns over the windows so far, its tile
+// bests in their buffer never more than the first form's most segment bests, and its lists of
+// escaped columns never more than the first form's most (the buffers that the first form kept,
+// each at its largest). With the coded columns, the cuts and the tile bests each in a buffer of
+// its own and the cuts and coded columns apart, a titin-length query against a subject of 25,000
+// positions and then one of 26,000 used 1,112,296 bytes of them (the first window's checkpoints
+// beside the second window's cuts), the first form 728,096; with the coded columns, the cuts and
+// the strips' edges in one buffer, 724,216 and 96 of tile bests. A thread whose most tiles come
+// from a window of several strips and its largest words from another (34,350 x 25,000, then 2 x
+// 175,000: 11 tiles where the first form keeps 2 segment bests, and 8 for the first window) keeps
+// the tile bests past the first form's segments among its words, as many bytes as the first form.
+// Then random threads of 2 to 4 windows, queries of up to 6,000 positions against subjects of up
+// to 120,000.
+#[test]
+fn a_thread_keeps_no_more_than_the_first_form_over_its_windows() {
+    let named: [&[(usize, usize)]; 9] = [
+        &[(34_350, 25_000), (34_350, 26_000)],
+        &[(34_350, 26_000), (34_350, 25_000)],
+        &[(34_350, 25_000), (34_350, 34_350)],
+        &[(400, 16_384), (400, 16_400)],
+        &[(1_365, 16_384), (1_365, 16_400)],
+        &[(5_000, 16_384), (5_000, 17_000)],
+        &[(100_000, 20_000), (20_000, 20_000)],
+        &[(1, 1_201_040), (400, 16_384), (400, 1_201_040), (2, 70_000)],
+        &[(34_350, 25_000), (2, 175_000)],
+    ];
+    let mut random = XorShift(0x0b2b_7e5d_0000_0011);
+    let threads: Vec<Vec<(usize, usize)>> = (0..64)
+        .map(|_| {
+            (0..2 + random.below(3))
+                .map(|_| (random.below(6_001) as usize, random.below(120_001) as usize))
+                .collect()
+        })
+        .collect();
+    for windows in named.into_iter().chain(threads.iter().map(Vec::as_slice)) {
+        let mut record = ScanRecord::default();
+        let (mut codes, mut bests, mut lists) = (0, 0, 0);
+        for &(rows, columns) in windows {
+            record.resize(rows, columns);
+            let segments = rows.div_ceil(first_form_step(rows, columns));
+            let checkpoints = segments.saturating_sub(1);
+            codes = codes.max(checkpoints * columns);
+            bests = bests.max(segments);
+            lists = lists.max(checkpoints);
+            let context = format!("{windows:?}: {rows} x {columns}");
+            assert!(
+                record.words.len() <= codes,
+                "{context}: {} words, the first form {codes}",
+                record.words.len()
+            );
+            assert!(
+                record.bests.len() <= bests,
+                "{context}: {} tile bests, the first form {bests}",
+                record.bests.len()
+            );
+            assert!(record.escapes.len() <= lists, "{context}");
+            record.finish();
+        }
+    }
+    let thread = |windows: &[(usize, usize)]| {
+        let mut record = ScanRecord::default();
+        for &(rows, columns) in windows {
+            record.resize(rows, columns);
+            record.finish();
+        }
+        (
+            record.words.len() * size_of::<u32>(),
+            record.bests.len() * size_of::<TileBest>(),
+        )
+    };
+    assert_eq!(thread(&[(34_350, 25_000), (34_350, 26_000)]), (724_216, 96));
+    assert_eq!(thread(&[(34_350, 25_000), (2, 175_000)]), (700_000, 96));
+}
+
+/// The record of checkpoints alone (the record's first form), as the scan kept it before its
+/// tiles: its segment bests, its coded columns and its lists, each grown at a window's first scan
+/// to the window's (and kept for the thread's later windows).
+#[derive(Default)]
+struct FirstForm {
+    bests: Vec<TileBest>,
+    codes: Vec<u32>,
+    lists: Vec<Vec<SwGapInfo>>,
+}
+
+impl FirstForm {
+    /// Sizes the record for a window of `rows` by `columns`, as the scan did before its tiles.
+    fn resize(&mut self, rows: usize, columns: usize) {
+        let segments = rows.div_ceil(first_form_step(rows, columns));
+        let checkpoints = segments.saturating_sub(1);
+        if self.bests.len() < segments {
+            self.bests.resize(segments, TileBest::default());
+        }
+        if self.codes.len() < checkpoints * columns {
+            self.codes.resize(checkpoints * columns, 0);
+        }
+        if self.lists.len() < checkpoints {
+            self.lists.resize_with(checkpoints, Vec::new);
+        }
+    }
+}
+
+// A thread whose windows are all of one strip (every window of at most 16,384 columns or of 1
+// row, and others where `tile_shape` takes the first form) keeps exactly the buffers of the first
+// form (`FirstForm`): its segment bests, its coded columns and its lists, grown at each window's
+// first scan (`ScanRecord::resize_tiles`), and nothing else. After every window the lengths and
+// capacities are the first form's, so the record makes allocations of the same sizes (the order of
+// the three buffers' growth is the code's, not asserted here). The windows of
+// a tblastn search (190 x 379, then 190 x 380: one buffer of coded columns and tile bests grew from
+// 71,828 to 143,656 bytes, where the first form's coded columns grew from 71,252 to 142,504 bytes
+// beside 576 bytes of segment bests), each window of a blastp search that lengthened a buffer of
+// the first form, and random threads of up to 8 windows.
+#[test]
+fn a_thread_of_one_strip_windows_keeps_the_first_forms_buffers() {
+    let window = |random: &mut XorShift| match random.below(4) {
+        0 => (random.below(2) as usize, random.below(1_201_041) as usize),
+        1 => [(34_350, 20_000), (34_350, 25_000), (100_000, 20_000)][random.below(3) as usize],
+        _ => (random.below(6_001) as usize, random.below(16_385) as usize),
+    };
+    let mut random = XorShift(0x0b2b_7e5d_0000_0013);
+    let threads: Vec<Vec<(usize, usize)>> = (0..256)
+        .map(|_| {
+            (0..1 + random.below(8))
+                .map(|_| window(&mut random))
+                .collect()
+        })
+        .collect();
+    let named: [&[(usize, usize)]; 2] = [
+        &[(190, 379), (190, 380)],
+        &[
+            (897, 788),
+            (897, 514),
+            (897, 815),
+            (897, 1_041),
+            (897, 88),
+            (897, 2_345),
+            (897, 4_023),
+            (897, 6_062),
+            (4_245, 87),
+        ],
+    ];
+    let buffers = |bests: &Vec<TileBest>, words: &Vec<u32>, lists: &Vec<Vec<SwGapInfo>>| {
+        [bests.len(), bests.capacity(), words.len(), words.capacity()]
+            .into_iter()
+            .chain([lists.len(), lists.capacity()])
+            .collect::<Vec<_>>()
+    };
+    for windows in named.into_iter().chain(threads.iter().map(Vec::as_slice)) {
+        let (mut record, mut first) = (ScanRecord::default(), FirstForm::default());
+        for &(rows, columns) in windows {
+            record.resize(rows, columns);
+            first.resize(rows, columns);
+            let context = format!("{windows:?}: {rows} x {columns}");
+            assert!(record.strips <= 1, "{context}");
+            assert_eq!(
+                buffers(&record.bests, &record.words, &record.escapes),
+                buffers(&first.bests, &first.codes, &first.lists),
+                "{context}"
+            );
+            record.finish();
+        }
+        if windows == named[0] {
+            assert_eq!((record.words.len(), record.bests.len()), (47 * 380, 48));
+        }
+    }
+}
+
+// A thread's record through windows of several strips and of one (`tile_shape`'s tiles) keeps
+// the first form's capacities of the coded columns, of the lists and of the segment bests after
+// every window: it reserves the first two before its words and lists grow
+// (`ScanRecord::resize_tiles`) and grows its tile bests' buffer to the first form's segments, and
+// none of the three is ever longer than the first form's, so they reallocate where the first
+// form's did, to the same capacities. Without the reserve, a 5,000-position query against 16,385
+// positions in 2 strips (64,156 words, where the first form kept 114,695 coded columns) and then
+// against 7,250 in one strip (65,250 words) doubled its words to 128,312 (513,248 bytes, the first
+// form's 458,780), and so did 3,000 x 16,385 then 3,000 x 6,500, 20,000 x 16,385 then 20,000 x
+// 13,750 and titin x titin then 50,000 x 30,000. With a tile best for each tile in their own
+// buffer, 400 x 1,201,040 kept 74 tile bests where the first form keeps 8 segment bests, and 1,000
+// x 40,000 then 60,000 x 41,000 kept 9 against 8. Then random threads of 2 to 5 windows, one query
+// in most of them (up to 6,000 or 40,000 positions), against subjects of up to 16,384, 16,385 to
+// 80,000 or up to 200,000 positions.
+#[test]
+fn a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests() {
+    let named: [&[(usize, usize)]; 8] = [
+        &[(5_000, 16_385), (5_000, 7_250)],
+        &[(3_000, 16_385), (3_000, 6_500)],
+        &[(20_000, 16_385), (20_000, 13_750)],
+        &[(34_350, 34_350), (50_000, 30_000)],
+        &[(34_350, 25_000), (34_350, 26_000)],
+        &[
+            (400, 1_201_040),
+            (400, 16_384),
+            (34_350, 25_000),
+            (2, 175_000),
+        ],
+        &[(400, 1_201_040)],
+        &[(1_000, 40_000), (60_000, 41_000)],
+    ];
+    let mut random = XorShift(0x0b2b_7e5d_0000_0014);
+    let mut between = |low: u64, high: u64| (low + random.below(high - low + 1)) as usize;
+    let threads: Vec<Vec<(usize, usize)>> = (0..128)
+        .map(|_| {
+            let longest = [6_000, 40_000][between(0, 1)];
+            let query = between(1, longest);
+            (0..between(2, 5))
+                .map(|_| {
+                    let rows = [query, query, between(1, 40_000)][between(0, 2)];
+                    let (low, high) = [(1, 16_384), (16_385, 80_000), (1, 200_000)][between(0, 2)];
+                    (rows, between(low, high))
+                })
+                .collect()
+        })
+        .collect();
+    for windows in named.into_iter().chain(threads.iter().map(Vec::as_slice)) {
+        let (mut record, mut first) = (ScanRecord::default(), FirstForm::default());
+        for &(rows, columns) in windows {
+            record.resize(rows, columns);
+            first.resize(rows, columns);
+            let context = format!("{windows:?}: {rows} x {columns}");
+            assert_eq!(
+                (
+                    record.words.capacity(),
+                    record.escapes.capacity(),
+                    record.bests.capacity()
+                ),
+                (
+                    first.codes.capacity(),
+                    first.lists.capacity(),
+                    first.bests.capacity()
+                ),
+                "{context}"
+            );
+            assert!(record.words.len() <= first.codes.len(), "{context}");
+            assert!(record.escapes.len() <= first.lists.len(), "{context}");
+            assert_eq!(record.bests.len(), first.bests.len(), "{context}");
+            record.finish();
+        }
+    }
 }
 
 /// Random columns for the coding's test: scores at random, at `i32`'s ends, or the score before
@@ -1347,9 +1934,9 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
     let (mut coded, mut escaped) = (0, 0);
     for case in 0..3000 {
         let n = 1 + random.below(40) as usize;
-        // 3 rows: a checkpoint after each of the first two (`checkpoint_rows` 1).
+        // 3 rows: a checkpoint after each of the first two (segments of 1 row, `tile_shape`).
         record.resize(3, n);
-        assert_eq!(record.rows.saturating_sub(1) / record.step, 2);
+        assert_eq!((record.segments, record.strips), (3, 1));
         let first = coding_columns(&mut random, n);
         let mut before = 0;
         for column in &first {
@@ -1385,20 +1972,56 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
         let context = format!("case {case}");
         let load = |record: &ScanRecord, checkpoint: usize| {
             let mut columns = vec![column(0, 0); n];
-            record.load(checkpoint, &mut columns);
+            record.load(checkpoint, 0, &mut columns);
             columns
         };
         // The first store after `resize` compares with an earlier window's values: not read.
-        let _ = record.store(0, &first);
+        let _ = record.store(0, 0, &first);
         assert_eq!(load(&record, 0), first, "{context}");
-        assert!(record.store(0, &first), "{context}");
-        let _ = record.store(1, &first);
-        assert_eq!(record.store(0, &second), first == second, "{context}");
+        assert!(record.store(0, 0, &first), "{context}");
+        let _ = record.store(1, 0, &first);
+        assert_eq!(record.store(0, 0, &second), first == second, "{context}");
         assert_eq!(load(&record, 0), second, "{context}");
         assert_eq!(load(&record, 1), first, "{context}");
-        assert!(record.store(1, &first), "{context}");
-        assert_eq!(record.store(1, &second), first == second, "{context}");
-        assert!(record.store(0, &second), "{context}");
+        assert!(record.store(1, 0, &first), "{context}");
+        assert_eq!(record.store(1, 0, &second), first == second, "{context}");
+        assert!(record.store(0, 0, &second), "{context}");
+        // In strips (the first coded from a score of 0, each later one from its first column's
+        // score, kept in a word; escaped columns listed strip by strip): the checkpoints come
+        // back strip by strip, and `store` compares each strip with its own.
+        let strip = 1 + random.below(n as u64) as usize;
+        record.resize_tiles(3, n, 1, strip);
+        let strips = |columns: &[SwGapInfo]| {
+            columns
+                .chunks(strip)
+                .map(<[SwGapInfo]>::to_vec)
+                .collect::<Vec<_>>()
+        };
+        let (first_strips, second_strips) = (strips(&first), strips(&second));
+        for (k, (first_strip, second_strip)) in first_strips.iter().zip(&second_strips).enumerate()
+        {
+            let _ = record.store(0, k, first_strip);
+            let _ = record.store(1, k, second_strip);
+        }
+        for (k, (first_strip, second_strip)) in first_strips.iter().zip(&second_strips).enumerate()
+        {
+            assert_eq!(
+                record.store(0, k, second_strip),
+                first_strip == second_strip,
+                "{context} strip {k}"
+            );
+            assert!(record.store(1, k, second_strip), "{context} strip {k}");
+        }
+        for checkpoint in 0..2 {
+            let mut columns = vec![column(0, 0); n];
+            for (k, strip_columns) in columns.chunks_mut(strip).enumerate() {
+                record.load(checkpoint, k, strip_columns);
+            }
+            assert_eq!(
+                columns, second,
+                "{context} strip {strip} checkpoint {checkpoint}"
+            );
+        }
     }
     assert!(
         coded > 1000 && escaped > 1000,
@@ -1412,16 +2035,107 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
     let order_only = [column(0, 0), y, x, column(100_000, 0)];
     for second in [gap_only, order_only] {
         record.resize(3, 4);
-        let _ = record.store(0, &first);
-        let _ = record.store(1, &first);
-        let codes = record.checkpoints[..4].to_vec();
+        let _ = record.store(0, 0, &first);
+        let _ = record.store(1, 0, &first);
+        let codes = record.words[..4].to_vec();
         assert_eq!(record.escapes[0], [x, y]);
-        assert!(!record.store(1, &second));
-        assert_eq!(record.checkpoints[4..8], codes[..]);
-        assert!(record.store(0, &first));
-        assert!(record.store(1, &second));
-        assert!(!record.store(1, &first));
+        assert!(!record.store(1, 0, &second));
+        assert_eq!(record.words[4..8], codes[..]);
+        assert!(record.store(0, 0, &first));
+        assert!(record.store(1, 0, &second));
+        assert!(!record.store(1, 0, &first));
     }
+}
+
+// A strip past the first codes its first column from that column's own score, which the record
+// keeps in a word (`ScanRecord::store`), and every other column from the column before it, so a
+// checkpoint keeps whole exactly the columns that the first form (one strip, its first column
+// coded from 0) keeps whole: here those of a gap of 70,000, and no strip's first column, though
+// the scores pass 32,767 from column 2,979 on (coded from 0, as the strips' first columns were
+// before, those would not fit). Strips of 1 to 6,000 columns (6,000: the first form's one strip),
+// one record through them. Columns each one higher in score and in gap score have the same codes
+// in a strip past the first; `store` tells them apart by the kept score (and by the columns kept
+// whole, in a strip that has one), and `load` gives the columns back.
+#[test]
+fn a_strips_first_column_is_kept_whole_only_where_the_first_form_kept_it() {
+    let n = 6_000;
+    let columns: Vec<SwGapInfo> = (0..n)
+        .map(|j| {
+            let no_gap = 11 * j as i32;
+            let gap = if j % 7 == 3 { 70_000 } else { 12 };
+            SwGapInfo {
+                no_gap,
+                gap_exists: no_gap - gap,
+            }
+        })
+        .collect();
+    let higher: Vec<SwGapInfo> = columns
+        .iter()
+        .map(|column| SwGapInfo {
+            no_gap: column.no_gap + 1,
+            gap_exists: column.gap_exists + 1,
+        })
+        .collect();
+    let kept_whole_by_first_form = |j: usize| {
+        let before = j.checked_sub(1).map_or(0, |j| columns[j].no_gap);
+        CodedColumn::of(&columns[j], before) == ESCAPED_COLUMN
+    };
+    assert_eq!(CodedColumn::of(&columns[3_000], 0), ESCAPED_COLUMN);
+    assert_eq!((0..n).filter(|&j| kept_whole_by_first_form(j)).count(), 857);
+    let mut record = ScanRecord::default();
+    for strip in [1, 2, 3, 1_000, 2_999, 6_000] {
+        record.resize_tiles(3, n, 1, strip);
+        assert_eq!((record.segments, record.strips), (3, n.div_ceil(strip)));
+        for checkpoint in 0..2 {
+            for (k, (part, higher_part)) in
+                columns.chunks(strip).zip(higher.chunks(strip)).enumerate()
+            {
+                let context = format!("strips of {strip}: checkpoint {checkpoint}, strip {k}");
+                // The first store after `resize_tiles` compares with an earlier window's values.
+                let _ = record.store(checkpoint, k, higher_part);
+                assert!(!record.store(checkpoint, k, part), "{context}");
+                assert!(record.store(checkpoint, k, part), "{context}");
+                let kept_whole: Vec<SwGapInfo> = (k * strip..k * strip + part.len())
+                    .filter(|&j| kept_whole_by_first_form(j))
+                    .map(|j| columns[j])
+                    .collect();
+                assert_eq!(
+                    record.escapes[checkpoint * record.strips + k],
+                    kept_whole,
+                    "{context}"
+                );
+            }
+        }
+        for checkpoint in 0..2 {
+            let mut loaded = vec![
+                SwGapInfo {
+                    no_gap: 0,
+                    gap_exists: 0,
+                };
+                n
+            ];
+            for (k, part) in loaded.chunks_mut(strip).enumerate() {
+                record.load(checkpoint, k, part);
+            }
+            assert!(
+                loaded == columns,
+                "strips of {strip}: checkpoint {checkpoint}"
+            );
+        }
+    }
+}
+
+// The count of the tile bests in their own buffer (`ScanRecord::kept`, a `u16`) sits beside the
+// top edge of strip 0 (`ScanRecord::first_top`, a `u16`), in the 4 bytes that `first_top` took
+// alone before it (a `u32`), so the record, inline in each thread's scratch, is no larger for it
+// on every target: 168 bytes on a 64-bit one, 84 on a 32-bit one (the Web's wasm32). Constants,
+// so that every build of the lib tests checks them, the wasm32 one of the Web API tests in CI too.
+#[test]
+fn the_record_is_no_larger_for_its_count_of_tile_bests() {
+    #[cfg(target_pointer_width = "64")]
+    const _: () = assert!(size_of::<ScanRecord>() == 168);
+    #[cfg(target_pointer_width = "32")]
+    const _: () = assert!(size_of::<ScanRecord>() == 84);
 }
 
 /// The round loop of a window with the scans of every row (NCBI's loop, redo_alignment.c:1438-1529,
@@ -1546,9 +2260,7 @@ fn a_resumed_first_round_scans_every_row_next() {
         recorded |= hspcnt > 1 && x_swinc();
         let finished = |rounds: &SwRounds| {
             let record = &rounds.scan.record;
-            record.rows == 0
-                && record.columns == 0
-                && (!recorded || record.segment_bests.capacity() > 0)
+            record.rows == 0 && record.columns == 0 && (!recorded || record.bests.capacity() > 0)
         };
         let expected = SwWindowRedo::Alignments(expected);
         assert_eq!(

@@ -34,8 +34,9 @@
 //! Why the reports do not change: block i + 1's frames, table and contexts are functions of block i +
 //! 1's query records and the search's arguments only. The task computes them by the calls the
 //! block's own search makes, with the same inputs: `blastp_query_frames` of the block's records,
-//! and `blastp_compressed_lookup` with the block's batches (`QueryInput::whole` of its records cut
-//! by the search's batch size, as the block loop gives them to `run_resolved_in_pool`) and lengths,
+//! and `blastp_compressed_lookup` with the block's batches (the block's part of the search's input,
+//! `QueryInput::slice`, whose repeats count their earlier records' letters, cut by the search's
+//! batch size, as the block loop gives them to `run_resolved_in_pool`) and lengths,
 //! and the same pool (the flat table and the Karlin blocks do not depend on the threads that
 //! compute them, `tblastx/lookup/x_clut_par.rs` and `x_query_blocks.rs`); for exact blastp the call
 //! of `blastp_aa_lookup` (`blastp_aa_lookup_ahead`: the same threshold, matrix, word length and
@@ -754,6 +755,7 @@ fn x_make_room(
 fn x_build_ahead(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
+    query_input: &seq_range::QueryInput,
     batch_size: u32,
     pool: &SearchPool<'_>,
 ) -> Option<XAheadLookup> {
@@ -767,7 +769,7 @@ fn x_build_ahead(
         .iter()
         .map(|record| record.seq().len())
         .collect();
-    let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
+    let query_batches = query_input.batches(batch_size);
     let words = super::CallTableWords::of(args, &query_batches, &query_lengths, false).ok()?;
     // `blastp_aa_lookup`'s call on the block search's spare vectors.
     let (table, contexts) =
@@ -1187,18 +1189,23 @@ fn x_prepare_compressed_block(
         };
     }
 
-    let (win_range, new_nb) = x_take_letter_window(
-        all_batches,
-        state.next_batch,
-        searched_queries,
-        block_letters,
-        0,
-    )?;
+    let first_batch = state.next_batch;
+    let (win_range, new_nb) =
+        x_take_letter_window(all_batches, first_batch, searched_queries, block_letters, 0)?;
     state.next_batch = new_nb;
     let win_queries = &searched_queries[win_range.clone()];
     let query_frames = blastp_query_frames(args, win_queries);
     let query_lengths: Vec<usize> = win_queries.iter().map(|r| r.seq().len()).collect();
-    let batches = seq_range::QueryInput::whole(win_queries).batches(batch_size);
+    // The window's batches are the search's (`all_batches`, which count repeated queries as the
+    // reader does), from the window's first record on.
+    let input_start = all_batches[first_batch].input.start;
+    let batches: Vec<seq_range::RangedBatch> = all_batches[first_batch..new_nb]
+        .iter()
+        .map(|item| seq_range::RangedBatch {
+            input: item.input.start - input_start..item.input.end - input_start,
+            searched: item.searched.start - win_range.start..item.searched.end - win_range.start,
+        })
+        .collect();
     let (x_flat, query, mut locations, mut contexts) = XLookupFlat::lookup_query(
         &query_frames,
         args.word_size,
@@ -1484,17 +1491,23 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         }
     }
 
+    /// Whether build-ahead is active for this block loop.
+    pub(super) fn acts(&self) -> bool {
+        self.acts
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (module header)
     /// Searches a block with `run` (its `run_resolved_in_pool`), giving it the values built ahead for
     /// it (its search checks that they are its records', `XAheadBlock::take_prebuilt`); with `next`
-    /// (the next block's records) and where the switch acts,
+    /// (the next block's records and its part of the search's input, which the block loop gives
+    /// that block's search) and where the switch acts,
     /// the next block's build is spawned in a `rayon::in_place_scope` around the search when the
     /// block's table is ready, and its outcome kept for the next call. A kept panic of the build for
     /// this block is resumed here, before its search (module header). `later_blocks` is the number
     /// of blocks after this one (`XAheadBlock::x_table_taken_later`).
     pub(super) fn run_block<R>(
         &mut self,
-        next: Option<&[FastaRecord]>,
+        next: Option<(&[FastaRecord], seq_range::QueryInput)>,
         later_blocks: usize,
         run: impl FnOnce(XAheadBlock<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
@@ -1524,7 +1537,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
-        if let Some(next) = next {
+        if let Some((next, next_input)) = next {
             let (args, pool, batch_size, largest_hits) =
                 (self.args, self.pool, self.batch_size, &self.largest_hits);
             // The most hits (exact blastp: overflow entries) of the next block's table (`x_room_of`).
@@ -1533,7 +1546,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             // where its blocks close in their build (`acts`), whose blocks `run_compressed_block`
             // searches.
             let (result, built) = x_run_with_build_ahead(
-                move || x_build_ahead(args, next, batch_size, pool),
+                move || x_build_ahead(args, next, &next_input, batch_size, pool),
                 |spawn| {
                     // On this thread, when the block's own table is ready: the next table's vectors
                     // are made ready here, then its build is spawned.
@@ -1671,10 +1684,13 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
     }
 
     // No NCBI counterpart: runs every block of a pre-planned static block list through `run_block`.
+    /// Where the build ahead acts, the next block's records and its part of the search's input
+    /// (`input_of`, the block loop's) go to `run_block`.
     pub(super) fn run_static_blocks(
         &mut self,
         blocks: &[std::ops::Range<usize>],
         searched_queries: &[FastaRecord],
+        input_of: impl Fn(&std::ops::Range<usize>) -> seq_range::QueryInput,
         mut run_one_block: impl FnMut(
             usize,
             std::ops::Range<usize>,
@@ -1683,12 +1699,14 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         ) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         for (index, block) in blocks.iter().enumerate() {
-            let x_next_queries = blocks
-                .get(index + 1)
-                .map(|next| &searched_queries[next.clone()]);
+            let x_next = self
+                .acts
+                .then(|| blocks.get(index + 1))
+                .flatten()
+                .map(|next| (&searched_queries[next.clone()], input_of(next)));
             let x_later_blocks = blocks.len() - index - 1;
             let is_last = index + 1 == blocks.len();
-            self.run_block(x_next_queries, x_later_blocks, |x_block| {
+            self.run_block(x_next, x_later_blocks, |x_block| {
                 run_one_block(index, block.clone(), is_last, x_block)
             })?;
         }

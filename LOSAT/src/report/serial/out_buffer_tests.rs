@@ -285,3 +285,219 @@ fn a_call_in_the_room_puts_what_its_calls_put() {
         }
     }
 }
+
+/// A document like a report of outfmt 16 (`xml`) or 15 (JSON) with `hits` `Hit`s of growing
+/// strings (past the buffer's 4,096 bytes and 1,024-byte strings), and the offsets after each
+/// `Hit`, where a report written in parts ends a part.
+fn report_like(xml: bool, hits: usize) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
+    let mut doc = Vec::new();
+    let (mut ends, mut posts) = (Vec::new(), Vec::new());
+    if xml {
+        doc.extend_from_slice(
+            b"<BlastOutput2>\n  <report>\n    <Report>\n      \
+              <program>blastn</program>\n      <results>\n        <Results>\n          <search>\n            \
+              <Search>\n              <hits>",
+        );
+    } else {
+        doc.extend_from_slice(b"{\n  \"report\": {\n    \"program\": \"blastn\",\n    \"hits\": [");
+    }
+    for k in 0..hits {
+        let seq: Vec<u8> = (0..(k * 37) % 1500).map(|i| b"ACGT&<"[i % 6]).collect();
+        if xml {
+            let seq = String::from_utf8(seq)
+                .unwrap()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;");
+            let start = doc.len();
+            doc.extend_from_slice(
+                format!(
+                    "\n                <Hit>\n                  <num>{}</num>\n                  \
+                     <title>a&#x1;b {k}</title>\n                  <qseq>{seq}</qseq>\n                  \
+                     <len>{}</len>\n                </Hit>",
+                    k + 1,
+                    seq.len()
+                )
+                .as_bytes(),
+            );
+            let title = start + doc[start..].windows(5).position(|w| w == b"&#x1;").unwrap();
+            posts.push(title);
+        } else {
+            let seq = String::from_utf8(seq).unwrap();
+            let sep = if k == 0 { "" } else { "," };
+            doc.extend_from_slice(
+                format!(
+                    "{sep}\n      {{\n        \"num\": {},\n        \"title\": \"a\\u0001b \\\"{k}\\\"\",\n        \
+                     \"qseq\": \"{seq}\",\n        \"len\": {}\n      }}",
+                    k + 1,
+                    seq.len()
+                )
+                .as_bytes(),
+            );
+        }
+        ends.push(doc.len());
+    }
+    if xml {
+        doc.extend_from_slice(
+            b"\n              </hits>\n            </Search>\n          </search>\n        </Results>\n      \
+              </results>\n    </Report>\n  </report>\n</BlastOutput2>\n",
+        );
+    } else {
+        doc.extend_from_slice(b"\n    ]\n  }\n}\n");
+    }
+    (doc, ends, posts)
+}
+
+#[test]
+fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
+    use super::{json_pieces, xml_pieces, xml_written_at, PieceModel};
+    let is_string = |tag: &[u8]| matches!(tag, b"program" | b"title" | b"qseq");
+    let (doc, ends, posts) = report_like(true, 60);
+    let whole = xml_pieces(&doc, is_string);
+    let whole_written = xml_written_at(&doc, &posts, is_string);
+    assert!(whole.len() > 4, "{} writes", whole.len());
+    let mut parts = PieceModel::xml_document();
+    let (mut from, mut written) = (0, Vec::new());
+    for end in ends.iter().copied().chain([doc.len()]) {
+        let here: Vec<usize> = posts
+            .iter()
+            .filter(|&&at| (from..end).contains(&at))
+            .map(|&at| at - from)
+            .collect();
+        parts.feed_xml(&doc[from..end], &here, &mut written, is_string);
+        // A part ends at most a buffer's room after what the buffer wrote.
+        assert!(parts.written() <= end as u64);
+        from = end;
+    }
+    parts.end();
+    assert_eq!(parts.pieces(), &whole[..]);
+    assert_eq!(written, whole_written);
+
+    let (doc, ends, _) = report_like(false, 60);
+    let whole = json_pieces(&doc);
+    assert!(whole.len() > 4, "{} writes", whole.len());
+    let mut parts = PieceModel::json();
+    let mut from = 0;
+    for end in ends.iter().copied().chain([doc.len()]) {
+        parts.feed_json(&doc[from..end]);
+        from = end;
+    }
+    parts.end();
+    assert_eq!(parts.pieces(), &whole[..]);
+    let lines = doc.iter().filter(|&&b| b == b'\n').count() as u64;
+    assert_eq!(parts.lines(), lines);
+}
+
+/// The numbers of the tests that draw their cases (xorshift64*, no crate).
+struct Draw(u64);
+
+impl Draw {
+    /// A number below `n` (0 where `n` is 0).
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        ((self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as usize) % n.max(1)
+    }
+}
+
+/// `bytes` in writes of drawn sizes.
+fn write_drawn(sink: &mut dyn super::PassSink, mut bytes: &[u8], draw: &mut Draw) {
+    while !bytes.is_empty() {
+        let n = 1 + draw.below(bytes.len());
+        std::io::Write::write_all(sink, &bytes[..n]).unwrap();
+        bytes = &bytes[n..];
+    }
+}
+
+/// A pass over `object` as `Traced::pass_to` makes it: steps of drawn sizes, each giving the
+/// pieces made since the last, then their bytes (`flush_to` hands on no byte past their end);
+/// then the bytes after the last piece (`flush_to` with `all`), and where NCBI's JSON stream
+/// threw, the object's end (`cut`).
+fn drawn_pass(
+    sink: &mut dyn super::PassSink,
+    pieces: &[super::BufferPiece],
+    object: &[u8],
+    cut: Option<u64>,
+    draw: &mut Draw,
+) {
+    let (mut given, mut end, mut written) = (0, 0, 0);
+    while given < pieces.len() {
+        let step = 1 + draw.below(pieces.len() - given);
+        for piece in &pieces[given..given + step] {
+            sink.piece(piece);
+            end += piece.size;
+        }
+        given += step;
+        write_drawn(sink, &object[written..end], draw);
+        written = end;
+    }
+    write_drawn(sink, &object[written..], draw);
+    if let Some(at) = cut {
+        sink.cut(at);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+/// A `FailedWindow` keeps what NCBI's `Close` writes again, as the object held whole gave it
+/// (`HeldPass`, the slices of `ostream::Core::resolve_object` and `seqalign::hand_on_thrown`), for
+/// any pieces, bytes, writes of them and throw: the failed piece's bytes and those it left in the
+/// buffer, every byte, or the bytes after the last piece before the throw; `fails` is asked of
+/// each piece's size in order until it holds.
+#[test]
+fn a_failed_window_keeps_what_the_held_object_gave() {
+    use super::{BufferPiece, FailedWindow, HeldPass};
+    let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+    for case in 0..4000 {
+        let pieces: Vec<BufferPiece> = (0..draw.below(9))
+            .map(|_| BufferPiece::new(draw.below(24), draw.below(6)))
+            .collect();
+        let len = pieces.iter().map(|piece| piece.size).sum::<usize>() + draw.below(12);
+        let object: Vec<u8> = (0..len).map(|_| draw.below(256) as u8).collect();
+        let cut = (draw.below(3) == 0).then(|| draw.below(len + 1) as u64);
+        let mut held = HeldPass::default();
+        drawn_pass(&mut held, &pieces, &object, cut, &mut draw);
+        let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
+
+        let failing = draw.below(pieces.len() + 1);
+        let mut asked = Vec::new();
+        let mut fails = |size: usize| {
+            asked.push(size);
+            asked.len() == failing + 1
+        };
+        let mut window = FailedWindow::new(&mut fails);
+        drawn_pass(&mut window, &pieces, &object, cut, &mut draw);
+        let kept = window.into_bytes();
+        let mut from = 0;
+        let mut want = None;
+        for (k, piece) in held.pieces.iter().enumerate() {
+            if k == failing {
+                let from = from.min(held.bytes.len());
+                let to = (from + piece.size + piece.leave).min(held.bytes.len());
+                want = Some(held.bytes[from..to].to_vec());
+                break;
+            }
+            from += piece.size;
+        }
+        assert_eq!(
+            kept, want,
+            "case {case}: {pieces:?} cut {cut:?} failing {failing}"
+        );
+        assert_eq!(asked, sizes[..sizes.len().min(failing + 1)], "case {case}");
+
+        let mut window = FailedWindow::whole();
+        drawn_pass(&mut window, &pieces, &object, cut, &mut draw);
+        assert_eq!(window.into_bytes(), Some(held.bytes.clone()), "case {case}");
+
+        let at = cut.unwrap_or(len as u64);
+        let mut window = FailedWindow::tail(at);
+        drawn_pass(&mut window, &pieces, &object, Some(at), &mut draw);
+        let mut thrown = HeldPass::default();
+        drawn_pass(&mut thrown, &pieces, &object, Some(at), &mut draw);
+        let before: usize = thrown.pieces.iter().map(|piece| piece.size).sum();
+        assert_eq!(
+            window.into_bytes(),
+            Some(thrown.bytes[before.min(thrown.bytes.len())..].to_vec()),
+            "case {case}: {pieces:?} at {at}"
+        );
+    }
+}

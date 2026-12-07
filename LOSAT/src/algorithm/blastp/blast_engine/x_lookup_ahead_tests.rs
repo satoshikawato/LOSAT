@@ -849,7 +849,7 @@ fn test_args_of(task: &str, matrix: Option<&str>) -> ResolvedBlastpArgs {
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
-        scope_refusal: None,
+        batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,
@@ -971,7 +971,8 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
     let first = protein_records(0x9e37_79b9_7f4a_7c15, 24);
     let next = protein_records_with_split(0xd1b5_4a32_d192_ed03, 30);
     let next_lengths: Vec<usize> = next.iter().map(|record| record.seq().len()).collect();
-    let next_batches = seq_range::QueryInput::whole(&next).batches(batch_size);
+    let next_input = seq_range::QueryInput::whole(&next);
+    let next_batches = next_input.batches(batch_size);
     assert!(
         super::super::CallTableWords::of(&args, &next_batches, &next_lengths, false)
             .expect("split sizes")
@@ -992,7 +993,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
             "{no_spares}"
         );
         let built = x_run_with_build_ahead(
-            || x_build_ahead(&args, &next, batch_size, &pool),
+            || x_build_ahead(&args, &next, &next_input, batch_size, &pool),
             |spawn| spawn(),
         )
         .1;
@@ -1396,6 +1397,7 @@ fn the_room_of_the_next_words_holds_an_exact_table_and_its_padding() {
     let args = test_args_of("blastp", None);
     let first = protein_records(0x9e37_79b9_7f4a_7c15, 4);
     let next = protein_records(0xd1b5_4a32_d192_ed03, 80);
+    let next_input = seq_range::QueryInput::whole(&next);
     crate::utils::threading::with_search_pool(3, "blastp", |pool| {
         let subjects = XBlockSubjects::new(&[], Vec::new());
         let pool = pool.x_with_ext(&subjects);
@@ -1421,7 +1423,7 @@ fn the_room_of_the_next_words_holds_an_exact_table_and_its_padding() {
             "no spares in the pool (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is set to 0)"
         );
         let built = x_run_with_build_ahead(
-            || x_build_ahead(&args, &next, batch_size, &pool),
+            || x_build_ahead(&args, &next, &next_input, batch_size, &pool),
             |spawn| spawn(),
         )
         .1;

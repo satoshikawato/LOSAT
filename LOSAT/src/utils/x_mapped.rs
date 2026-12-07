@@ -28,7 +28,8 @@
 //! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
 //! traceback and the reports' reads again; `X_BYTES` too; BLASTP's reports keep a subject's
 //! letters in an idle buffer that has touched their bytes already until they are done,
-//! `XPool::x_take_resident`, `XShownEncoded`), TBLASTN's `-db` reads
+//! `XPool::x_take_resident`, `XShownEncoded`) and the range of such a sequence in the redo of a
+//! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
@@ -87,13 +88,20 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of
 /// `x_mapped_capacity` once the buffer reaches `X_MAPPED_FROM` bytes.
 pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {
+    let more = x_mapped_growth(v, additional);
+    v.reserve_exact(more);
+}
+
+/// No NCBI counterpart: the entries past `v`'s length that `x_reserve_mapped(v, additional)`
+/// reserves (`reserve_exact`'s argument), 0 where `v` has the room; a caller that meets the
+/// allocator's refusal reserves them with `try_reserve_exact` (`XBucketChunks::open`).
+pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
     let need = v.len().saturating_add(additional);
     if v.capacity() >= need {
-        return;
+        return 0;
     }
     let grown = need.max(v.capacity().saturating_mul(2));
-    let target = x_mapped_capacity(grown, std::mem::size_of::<T>());
-    v.reserve_exact(target - v.len());
+    x_mapped_capacity(grown, std::mem::size_of::<T>()) - v.len()
 }
 
 /// No NCBI counterpart: the built-in bound of `x_pool_idle_bytes`, in MiB (BLASTN of 1,500 cDNAs
@@ -365,8 +373,8 @@ impl<T: Copy> XPool<T> {
 /// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on), BLASTP's
 /// database blocks from `X_MAPPED_FROM` bytes on (LOSAT_X_BPDBKEEP, a protein of a million
 /// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's), the
-/// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`),
-/// TBLASTN's `-db` reads and large frames.
+/// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`) and its
+/// range in the redo of a PSSM search, TBLASTN's `-db` reads and large frames.
 pub(crate) static X_BYTES: XPool<u8> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the elements sorted at a time with `sort_by` before they are merged in

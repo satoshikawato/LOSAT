@@ -8,6 +8,11 @@
 //!   database's reported sequences are the letters that outfmt 0 reads (`SubjectLetters`).
 //! - Labels: `x_FillSeqid` of the Bioseq's Seq-ids (`query_anchored::record_label`,
 //!   `query_anchored::database_label`).
+//! - Found queries: where the scope of a query finds a query's Bioseq for a database sequence
+//!   (line RG item X7-3), that query's rows read the found Bioseq's letters and length
+//!   (`pairwise::Rows::found_at`, as outfmt 0's rows) and its label (`FoundRecords`, the records
+//!   that outfmt 0's description lines and headings read); a query's own Bioseq takes the query's
+//!   row (`pairwise::Rows::found_at` tells which).
 //! - Masks: the query's `TMaskedQueryRegions` (`pairwise::Rows::query_masks`) and each subject's
 //!   masks of its HSP list with the query (`GetSubjectMasks`, `pairwise::Rows::subject_masks`).
 
@@ -16,6 +21,7 @@ use super::pairwise::{QueryRecords, Rows};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
+use crate::report::pairwise::FoundRecords;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, subject_is_query_record, Mask,
     ReportSequences,
@@ -35,8 +41,11 @@ pub(crate) struct AnchoredSequences<'a> {
     /// which outfmt 0's rows read too).
     pub(crate) names: SubjectNames<'a>,
     pub(crate) show_gis: bool,
-    /// The masks that the report shows (outfmt 0's `Rows`).
+    /// The masks that the report shows and the found queries' Bioseqs that the rows read (outfmt
+    /// 0's `Rows`).
     pub(crate) rows: &'a Rows<'a>,
+    /// The found queries' records in their subjects' places (`FoundRecords`, outfmt 0's).
+    pub(crate) found: FoundRecords<'a>,
     /// The final hit lists of the report's queries (the subjects' masks of each list).
     pub(crate) hit_lists: &'a [Option<BlastnHitList>],
 }
@@ -57,10 +66,27 @@ pub(crate) fn shown_masks(
         .map(|mask| (mask.start as u32, mask.end as u32 - 1, 0))
 }
 
+impl AnchoredSequences<'_> {
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
+    /// sequence `s_idx` (`pairwise::Rows::found_at`), asked only where it finds one for some
+    /// sequence: every such find has its record in `found`, so a run that finds none asks nothing
+    /// per row.
+    fn found_at(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        if self.found.is_empty() {
+            return None;
+        }
+        self.rows.found_at(q_idx, s_idx)
+    }
+}
+
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
-    /// (`subject_is_query_record`; a database sequence with the query's id is refused before the
-    /// reports).
+    /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
+    /// the query's own Bioseq (`pairwise::Rows::found_at`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SubjectNames::Records(records) => {
@@ -69,7 +95,9 @@ impl ReportSequences for AnchoredSequences<'_> {
                     _ => false,
                 }
             }
-            SubjectNames::Database { .. } => false,
+            SubjectNames::Database { .. } => {
+                self.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
+            }
         }
     }
 
@@ -90,43 +118,66 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+        let found = self
+            .found_at(q_idx, s_idx)
+            .map(|(found, _)| found.letters());
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
-        let end = (to as usize + 1 - shift).min(self.subjects.len(s_idx));
+        let len = found.map_or_else(|| self.subjects.len(s_idx), <[u8]>::len);
+        let end = (to as usize + 1 - shift).min(len);
         let start = (from as usize - shift).min(end);
-        out.extend(self.subjects.upper_letters(s_idx, start, end));
+        match found {
+            // The found query's letters, upper case (`shown_bioseq::FoundBioseq::letters`).
+            Some(found) => out.extend_from_slice(&found[start..end]),
+            None => out.extend(self.subjects.upper_letters(s_idx, start, end)),
+        }
     }
 
     /// The holder's length of a database subject whose letters are another sequence's
     /// (`SubjectLetters::held`, line DBID hr-2): its rows read what `GetSeqString` reads of the
-    /// holder's vector (outfmt 0's `row_letters::shown_subject_row`). A subject's own letters
-    /// hold every row.
-    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+    /// holder's vector (outfmt 0's `row_letters::shown_subject_row`); a found query's Bioseq
+    /// likewise (line RG item X7-3). A subject's own letters hold every row.
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+        let size = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        if let Some((found, _)) = self.found_at(q_idx, s_idx) {
+            return Some(size(found.letters().len()));
+        }
         let s_idx = s_idx as usize;
         self.subjects
             .held(s_idx)
-            .then(|| u32::try_from(self.subjects.len(s_idx)).unwrap_or(u32::MAX))
+            .then(|| size(self.subjects.len(s_idx)))
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
-        let s_idx = s_idx as usize;
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
+            // A database sequence: the found query's record where the scope of the query finds
+            // one (its Bioseq's Seq-ids, `FoundRecords`; a sequence whose description line only
+            // writes a found query's title keeps its own ids there), else its parsed Seq-ids,
+            // else its OID (`database_label`).
             SubjectNames::Database {
                 ordinals,
                 oids,
                 parsed,
                 ..
-            } => database_label(
-                parsed.get(s_idx).and_then(Option::as_deref),
-                oids.oid(ordinals[s_idx]),
-                out,
-            ),
-            SubjectNames::Records(records) => record_label(&records[s_idx], self.show_gis, out),
+            } => {
+                let found = self.found.record(q_idx, s_idx);
+                let s_idx = s_idx as usize;
+                database_label(
+                    found
+                        .or_else(|| parsed.get(s_idx).and_then(Option::as_ref))
+                        .map(std::sync::Arc::as_ref),
+                    oids.oid(ordinals[s_idx]),
+                    out,
+                )
+            }
+            SubjectNames::Records(records) => {
+                record_label(&records[s_idx as usize], self.show_gis, out)
+            }
         }
     }
 

@@ -229,14 +229,23 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// error, which `RemoveDuplicates` sorts first (`CSearchMessage::operator<`,
 /// blast_types.hpp:295-304), as TBLASTX's (`tblastx/blast_engine/run_impl.rs`) and TBLASTN's
 /// (`tblastn/stage_d_pipeline.rs`): the text of `common::unknown_matrix::unknown_matrix_message_of`.
+/// A query whose ids repeat an earlier record's and that NCBI reads past that record's end (the
+/// batch's view of it, `FastaRecord::repeat_query`) keeps the failure of its read
+/// (`query_batch::RepeatQuery::message`) in place of the message of its letters, which NCBI never
+/// reads: in BLASTX's batch views and in RPSTBLASTN's failure of a database without a matrix name
+/// (`rpstblastn::search`, `RpsVolumeError::NoMatrix`) alike.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
+    use crate::report::query_warnings::{messages_of, QueryRead};
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(records.iter().map(
         |record| {
-            if record.sequence.is_empty() {
-                vec![crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string()]
-            } else {
-                Vec::new()
-            }
+            messages_of(
+                &record.sequence,
+                QueryRead::Translated,
+                record.repeat_query(),
+                true,
+                false,
+                false,
+            )
         },
     ))
 }

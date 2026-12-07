@@ -1,0 +1,91 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: in/bpgb.faa
+           2 sequences; 80 total letters
+
+
+
+<b>Query=</b> P0E1A2.1 one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for P0E1A2.1" href="https://www.ncbi.nlm.nih.gov/protein/P0E1A2.1?report=genbank&log$=prottop&blast_rank=1&RID=" >P0E1A2.1 </a>one                                                          <a href=#P0E1A2.1>83.2</a>    3e-29
+<a title="Show report for P0E1A1.1" href="https://www.ncbi.nlm.nih.gov/protein/P0E1A1.1?report=genbank&log$=prottop&blast_rank=2&RID=" >P0E1A1.1 </a>subject two                                                  <a href=#P0E1A1.1>53.9</a>    1e-17
+
+
+><a title="Show report for P0E1A2.1" href="https://www.ncbi.nlm.nih.gov/protein/P0E1A2.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >P0E1A2.1</a><a name=P0E1A2.1></a> one
+Length=40
+
+ Score = 83.2 bits (204),  Expect = 3e-29, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+><a title="Show report for P0E1A1.1" href="https://www.ncbi.nlm.nih.gov/protein/P0E1A1.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >P0E1A1.1</a><a name=P0E1A1.1></a> subject two
+Length=40
+
+ Score = 53.9 bits (128),  Expect = 1e-17, Method: Compositional matrix adjust.
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2738
+
+
+  Database: in/bpgb.faa
+    Posted date:  Nov 27, 2026  12:47 PM
+  Number of letters in database: 80
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -295,7 +295,6 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/fd/../stdout",
         "/dev/fd/../fd/2",
         "/dev/mqueue/q",
-        "/dev/full",
         "/dev/zero",
         "/proc/self/comm",
         "/proc/thread-self/comm",
@@ -310,8 +309,6 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/random",
         "/dev/urandom",
         "/dev/ptmx",
-        "/dev/fuse",
-        "/dev/net/tun",
         "//dev/ptmx",
         stdin_links_39.as_str(),
     ] {
@@ -319,6 +316,30 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
             matches!(target(Some(name)), Ok(DiagTarget::Discard)),
             "{name}"
         );
+    }
+    // The devices whose writes fail (`FAILING_DEVICES`) and their spellings: a log whose writes
+    // fail, as the command line's file of it, which notes the failure for the run's end (line RG-T
+    // item W2i); no file of the run.
+    for name in [
+        "/dev/full",
+        "//dev/full",
+        "/dev/./full",
+        "/proc/self/root/dev/full",
+        "/dev/fuse",
+        "/dev/net/tun",
+        "//dev/net/tun",
+    ] {
+        let Ok(full) = target(Some(name)) else {
+            panic!("{name}: opens");
+        };
+        assert!(matches!(full, DiagTarget::Stream(_)), "{name}");
+        assert!(!full.write_failed(), "{name}: no post");
+        // An empty post (a configuration load that posts nothing) makes no write.
+        full.write_text(b"", &mut io::sink());
+        assert!(!full.write_failed(), "{name}: an empty post");
+        full.write_text(b"Warning: a post\n", &mut io::sink());
+        assert!(full.write_failed(), "{name}: a failed post");
+        assert_eq!(RunFiles::log_host_name(OsStr::new(name)), None, "{name}");
     }
     // Case 3 & 4: files made, with the command line's host name.
     let names = [
@@ -2048,6 +2069,10 @@ fn a_run_that_writes_its_directory_opens_its_log_by_the_device_model() {
         panic!("/dev/full opens");
     };
     assert!(full.write_all(b"line\n").is_err());
+    // Its diagnostics' target fails so too (line RG-T item W2i).
+    let full = target("/dev/full").expect("a target");
+    full.write_text(b"diagnostic\n", &mut io::sink());
+    assert!(full.write_failed());
     // A file outside the working directory: one file of the run, the diagnostics' opening and
     // the log's appending to it in the order they write.
     let outside = "/tmp/ww4b1-r2-model-mk.log";

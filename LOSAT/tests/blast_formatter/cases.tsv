@@ -3928,3 +3928,20 @@ wkf_x3l_15	-archive in/wkf_x3l.asn -outfmt 15
 wkf_x3l_17	-archive in/wkf_x3l.asn -outfmt 17
 wkf_x3l_18	-archive in/wkf_x3l.asn -outfmt 18
 wkf_r2s_6	-archive in/wkf_r2s.asn -outfmt 6
+# Rows from wkf_mtl_m1_np0 on (line RG-F3 item WKF, review R-WKF-1 H1 and H2, agents WKF-14 to WKF-16 of ad-RG-F3-65/66, 2026-12-08): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. Archives written by NCBI BLAST+ 2.17.0 (blastp -parse_deflines -outfmt 11): in/wkf_mtl.asn = queries lq9 (hits pir|CD99| best, gb|ABXY|NAMEY second) and gb||AB12 (hits pir|AB12|) against db/r_d_mt; in/wkf_mu.asn = lq9 alone against db/r_d_mt, then the object of in/wkf_mtl.asn's two queries; in/wkf_mg0.asn and in/wkf_mg2.asn = lq9 alone against db/d_pir_gbname (its hit loads gb|AB34|NAMEX), then the object of in/wkf_g0l.asn and in/wkf_g2l.asn. A hit that the report never reads (past -max_target_seqs, or past max(-num_descriptions, -num_alignments), also with -sorthits, without the prefetch or with PRE_FETCH_SEQS_LIMIT=1) neither loads nor blocks (wkf_mtl_*, wkf_mu_*); an id that an earlier archive object's loads registered blocks in the later objects (wkf_mg0_*, wkf_mg2_np6).
+wkf_mtl_m1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 0
+wkf_mtl_m1_np0h	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -html -outfmt 0
+wkf_mtl_m1_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 1
+wkf_mtl_m1_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 3
+wkf_mtl_nd1na1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_mtl_nd2na1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+wkf_mtl_m1sh1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -sorthits 1 -outfmt 0
+wkf_mtl_m1_pl1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 0
+wkf_mg0_0	-archive in/wkf_mg0.asn -outfmt 0
+wkf_mg0_5	-archive in/wkf_mg0.asn -outfmt 5
+wkf_mg0_6	-archive in/wkf_mg0.asn -outfmt 6
+wkf_mg0_15	-archive in/wkf_mg0.asn -outfmt 15
+wkf_mg2_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mg2.asn -outfmt 6
+wkf_mu_m1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
+wkf_mu_m1sh1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -sorthits 1 -outfmt 0
+wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0

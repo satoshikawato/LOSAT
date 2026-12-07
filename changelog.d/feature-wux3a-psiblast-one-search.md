@@ -10,6 +10,3 @@
   such a call of two searches is refused, as before. The Web interface groups its formats by the same rule but
   writes the archive only as the format asked first, so its runs gain once it writes the archive beside every
   search.
-- The BLAST archive (`-outfmt 11`) that a BLASTP run in the Web interface or through the library writes beside other
-  formats now keeps the warnings about its queries (for example a hyphen or a digit in a protein sequence), as the
-  archive written alone does; before, it left them out when another format came first.

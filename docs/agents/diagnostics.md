@@ -364,6 +364,7 @@ and on what evidence in its own entry below; it adds no paragraph after this blo
 count of the set anywhere, so that two pull requests that each add a switch do not conflict:
 
 ```bash
+export LOSAT_X_ARCHDUST=1
 export LOSAT_X_ARCHPACK=1
 export LOSAT_X_BNCSR=1
 export LOSAT_X_BNCSRPACK=1
@@ -384,6 +385,7 @@ export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNRANKONCE=1
 export LOSAT_X_BNSEEDLISTS=1
+export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
 export LOSAT_X_BNSTREAM=1
 export LOSAT_X_BNTABPAR=1
@@ -1760,7 +1762,8 @@ Rebuilding less:
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
   `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
-  scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`). Such a buffer gets a capacity above glibc's
+  scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
+  default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
   length are not resident until they are touched. Without it glibc raises its threshold to the size of each mapped
   block that is freed, so after a few frees the chromosome-sized buffers of the worker threads come from their arenas,
@@ -1770,13 +1773,13 @@ Rebuilding less:
   that are done after every subject go to pools shared by all threads (`utils/x_mapped.rs` `XPool`), from which the
   next buffer that must grow past 1 MiB is taken with its pages resident: the database's blocks, sequences and BLASTNA
   letters to `X_BYTES` (idle bound `LOSAT_X_POOLIDLE`, below), the sort's scratch to `X_SORT` (`run.rs`, idle bound
-  `LOSAT_X_SORTIDLE`, below). The hits are mapped but not pooled: a thread keeps its scratch, and with it its hit
-  buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle hit buffers in a pool only added to
-  those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB with a pool of 64 MiB, 245-264
-  without, 238-261 with the switch off). The sort is a stable merge sort with the same comparator (runs of 64 KiB
-  sorted with `sort_by`, merged pairwise into the scratch and back, the left run first among equal elements), so the
-  order is that of `sort_by`; its scratch is as long as the hits (a half-size scratch, the left run copied out before
-  each merge, held no less at the peak).
+  `LOSAT_X_SORTIDLE`, below; only with `LOSAT_X_BNSORTINPLACE=0`). The hits are mapped but not pooled: a thread keeps
+  its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle
+  hit buffers in a pool only added to those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB
+  with a pool of 64 MiB, 245-264 without, 238-261 with the switch off). The sort with `LOSAT_X_BNSORTINPLACE=0` is a
+  stable merge sort with the same comparator (runs of 64 KiB sorted with `sort_by`, merged pairwise into the scratch
+  and back, the left run first among equal elements), so the order is that of `sort_by`; its scratch is as long as the
+  hits (a half-size scratch, the left run copied out before each merge, held no less at the peak).
   The preliminary stage's blocks below 1 MiB (the usual block: at most 1 MiB at one thread, 256 KiB with
   `LOSAT_X_BNDBSMALL` at more) are read, with every allocator, into one buffer per worker (the one-thread loop, the
   rounds' `map_init`, the window of `LOSAT_X_BNDBSTREAM`) that the worker keeps from one block to the next
@@ -1830,7 +1833,9 @@ Rebuilding less:
   at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again
   (x1.04 wall).
 - `LOSAT_X_SORTIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
-  first takes a scratch back) the same bound for `X_SORT`, the scratch of the ungapped hits' sort, 0 to 65,536. Unset
+  first takes a scratch back) the same bound for `X_SORT`, the scratch of the ungapped hits' sort (only with
+  `LOSAT_X_BNSORTINPLACE=0`: by default the hits are sorted in place, with no scratch, and this bound has no effect),
+  0 to 65,536. Unset
   or any other value gives 16 (one scratch of the largest hit lists measured: 11.4 MiB, Sakai x EDL933 blastn),
   without a message. The output does not depend on it. Sakai x EDL933 blastn at 4 threads (above), per-pair against
   16: 8 x1.009 (6 of 8 pairs slower; the scratches of 9.6-11.4 MiB are mapped again at every sort), 0 x1.009-1.027,
@@ -1838,6 +1843,33 @@ Rebuilding less:
   when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
   only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
   at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+- `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
+  (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
+  place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
+  `-ungapped` list and each query's list of `LOSAT_X_QGROUPPAR`. Each hit (`UngappedHit`, 32 bytes, its layout not
+  switched) holds NCBI's score, `s_start`, `length` and concatenated-query `q_start` as two integer keys in
+  `score_compare_match`'s order (`k1`, `k2`) and its place in the list (`ordinal`), set in the order the seed stage
+  saved the hits just before the sort (before the grouping by query of `LOSAT_X_QGROUPPAR`); `sort_unstable` on
+  `(k1, k2, ordinal)` then gives the one order of that total order, which is the order of NCBI's stable sort (glibc
+  2.39's qsort) with the comparator. With `=0` the same hits are sorted by the stable sort with the comparator, its
+  scratch as long as the list from `X_SORT` (`LOSAT_X_BNMAPPED`; `sort_by` for the query groups), as before. The
+  scratch of that sort and the 44-byte hits it replaced held 88 bytes per hit at the sort, 32 now; at 16 threads a
+  `-db` subject over 5 Mbp runs up to 16 of its chunks at once, each with its list and its sort. No rule: it acts on
+  every sort, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line
+  `[X_STATS] BNSORTINPLACE sorts=<lists> hits=<hits>` at exit counts the lists sorted in place (none with `=0`, no
+  line then). Tests: lib tests in `run_tests.rs` (the in-place sort against `=0`'s stable sorts on random lists with
+  forced ties, the 32-byte hit's values against the 44-byte hit's and its keys against the comparator, the grouping by
+  query, no scratch taken from a pool); `tests/blastn_sort_in_place.rs` compares reports with `=0` (megablast
+  `-word_size 11` against a `-db` of a 5.5 Mbp genome in two chunks, at 1 and 4 threads, gapped and `-ungapped`, and
+  per-query groups at 4 threads) and reads the `[X_STATS]` line. Evidence (ws node 1 timed, 16 cores, 2026-12-06/07,
+  medians, against the dev the branch had merged and `=0` in the head's binary; reports equal across arms and NCBI
+  2.17.0 on every row): megablast `-word_size 11` of BlobToolKit's badger (Meles meles) contig subset against the
+  mMelMel3.1 genome `-db` at 16 threads max RSS 0.71x dev (NCBI 729,700 KiB: still 1.59x NCBI, dev 2.25x), wall 0.96x;
+  at 8 threads 0.75x (1.26x NCBI), wall 0.96x; at 1 thread 0.74x (0.71x NCBI), wall 0.97x (n = 3); `-word_size 7` at
+  16 threads 0.78x, wall 0.89x (n = 2 dev, 1 head; NCBI over 3,600 s); `-word_size 16` 0.98x, wall 0.99x, instructions
+  0.99x; a pyani pair at 1 thread 0.95x, wall 0.99x, instructions 0.99x; Sakai against EDL933 `-subject` and the `r16`
+  row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
+  0.4 % in instructions on these rows).
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
@@ -3441,6 +3473,60 @@ Rebuilding less:
   `hit_list_helpers_keep_the_same_lists_on_both_types` compares the hit-list helpers on both element types.
   With `LOSAT_TIMING=1` each search of a query
   set prints `[TIMING] x_bppcompact: expanded_lists=<n>`.
+- `LOSAT_X_ARCHDUST=1` (the BLAST archive, outfmt 11, of BLASTN; speed; in the strict set from the pull request
+  that added it (feature/wux3a-archive-dust, evidence at the end of this entry); `=0` runs the previous path: DUST
+  made again for every query when the reports are written, WindowMasker with `-window_masker_db`, as on dev before
+  it; always on, no rule on sizes, threads or options; read only where the archive is written
+  (`write_reports_untimed`): the search itself is dev's and keeps or passes nothing new;
+  `algorithm/blastn/archive.rs` `search_masks_serve`, `dust_again`, `DustMasks`): each query's `LCaseMask` in the
+  archive holds its DUST masks (with `-window_masker_db` its WindowMasker masks) joined with its record's lower
+  case (`-lcase_masking`) and its repeat hits (`-filtering_db`). `write_reports_untimed` made the DUST masks again
+  for every query after the search, although the set-up of the query's batch had made them from the same letters
+  with the same options. Now the archive reads the masks that the search made (`coordination::query_masks`:
+  DUST's, joined with the lower case of the searched letters and with the repeat hits) wherever they give the same
+  `LCaseMask`: the archive joins the record's lower case and the repeat hits to the masks anyway, and what the
+  search joined lies inside them, so joining it again changes nothing. That holds for every query except, with
+  `-lcase_masking` and without `-window_masker_db`, a query whose searched letters are not its own record's: a
+  repeated id with `-parse_deflines` (the search reads the earlier record's letters, `RecordSource::own_runs`) and
+  a record cut to a `-query_loc` range without its whole letters (no `RecordSource::uncut`: a record without a
+  source, which a library caller can pass; the command line keeps the source for the archive). For those queries
+  only, DUST runs again as `=0` runs it for every query (`dust_again`), and the archive reads those masks in
+  their place (`DustMasks::of`). Memory: the archive reads the search's masks where they are (no copy, nothing
+  kept longer); dev's DUST masks of every query, made when the reports are written (24 bytes a query and 16 a
+  mask), remain only for the queries made again. The same `LCaseMask` for every input (unit tests in
+  `algorithm/blastn/archive_tests.rs`: `the_search_masks_give_the_archive_masks_with_the_lower_case` (lower case
+  inside, over the ends of, next to, one letter from and far from DUST's runs, whole and cut to a `-query_loc`
+  range, both strands, other DUST parameters and `-dust no`), `..._with_the_repeat_hits` (`-filtering_db`'s repeat
+  with lower case and DUST runs less than 5 letters from it, cut next to it, with and without `-lcase_masking`),
+  `..._at_random` (random records, lower case, ranges and repeat hits); `the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query`
+  shows the two exceptions; `the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere`
+  compares each query's `LCaseMask` with `=0`'s, 1 and 2 threads; `tests/archive_dust.rs` compares the archives
+  with `=0`'s: `-query_loc`, several batches, a batch with no valid context, query chunks, 2 threads,
+  `-soft_masking false`, `-ungapped`, `-window_masker_db`, `-filtering_db`, `-parse_deflines` with a repeated id,
+  written to standard output, to `-out` and, with `LOSAT_X_RPTSTREAM=0`, after the batch loop).
+  With the `xstats` feature and `LOSAT_X_STATS`, `[X_STATS] ARCHDUST queries=N again=M` at exit: the queries whose
+  archive masks the search made, and those among them whose DUST masks the reports made again; no line with `=0`.
+  Evidence: release builds of dev 12dceeba79 and of the change merged with it (47ea1e442c), made on ws in the
+  same tree path, 1 thread, line WUX-3a; BLASTN `-subject` 10,000 queries x 100 letters vs 203 subjects; four
+  arms: dev, a second copy of dev's binary (the same bytes), the change, and the change with `=0`. Callgrind Ir:
+  outfmt 11 1,901.5 M -> 1,785.6 M (x0.939; the archive's part 395.6 M -> 279.7 M), with `-lcase_masking`
+  2,081.5 M -> 1,966.3 M (x0.945), with `-filtering_db` 3,459.1 M -> 3,333.2 M (x0.964); outfmt 6 (no archive)
+  1,505.94 M on both (2,149 fewer: LOSAT's own lines +5, the C library -2,154; dev's copy differs from dev by 39,707);
+  `=0` within 0.02 % of dev. Wall time on ws (node 1, one pinned CPU, median of 11, the four arms interleaved):
+  0.255 -> 0.247 s (x0.968), 0.296 -> 0.286 s (x0.967), 0.498 -> 0.489 s (x0.983), outfmt 6 0.221 -> 0.220 s.
+  Memory: the live heap at the peak (valgrind DHAT) is the same in all four arms to the byte and the block,
+  110,823,723 bytes with `-filtering_db` and 109,828,981 with `-lcase_masking`; the change allocates 2.8 to 2.9 MB
+  (about 11,000 blocks) less over the run. Max RSS on ws (median of 11, KiB; dev / dev's copy / the change / `=0`):
+  86,732 / 86,736 / 86,740 / 86,092; `-lcase_masking` 88,064 on all four; outfmt 6 83,276 / 83,228 / 83,596 /
+  83,228; `-filtering_db` 92,708 / 93,424 / 94,444 / 96,464, and with glibc's mmap threshold pinned at 128 KiB
+  90,704 / 90,704 / 90,708 / 91,720. The `-filtering_db` row has two levels of max RSS (about 93,000 and 97,000 KiB),
+  and which one a run reaches changes with the length of the `-out` path: over 24 lengths, 2 runs each, dev
+  reached the upper level at 14 of 24 lengths, its copy at none, the change at none and `=0` (dev's code) at all
+  24; means 95,245 / 93,242 / 93,376 / 96,847 KiB. The same bytes reach different levels, so the level follows
+  the binary's file and the run's strings, not the change. With the live heap at the peak equal (DHAT: `-filtering_db`
+  110,823,723 B, `-lcase_masking` 109,828,981 B, outfmt 6 106,325,174 B, the same in every arm run) and 2.8 to 2.9 MB
+  less allocated over the run on the two archive rows, the rows fall under the standing kind Q-6E-HEAP=A (Owner
+  2026-12-05); the sign of the max RSS difference flips with the length of the `-out` path.
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

@@ -2736,6 +2736,121 @@ fn psiblast_rounds_after_a_skipped_record_are_the_next_records() {
     assert_eq!(rounds, outcome.rounds, "the batches' rounds");
 }
 
+/// The variable that makes [`psiblast_held_and_table_call_without_prefetch`] run: the directory of
+/// its files, in the child process that the test of a held report and a table starts with
+/// `PRE_FETCH_SEQS_LIMIT=0`.
+const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
+
+// Line PS, PS15b-5 (review r6-2, B1): a library call of psiblast that writes an XML2 or JSON
+// report and a table stands for NCBI's run of each format. Where the batches' prefetch is off
+// (`PRE_FETCH_SEQS_LIMIT=0`), query 1 shows X (`gb|UU000001.1|`) and query 2 shows U
+// (`gb|UU000001|`, which X's id matches weakly; U comes first in the database, so that the
+// lookup of its id gives U itself), with `-num_iterations 2`: NCBI's JSON run holds
+// query 1's report until query 2's first result and loads its `Hit` of X there, in query 2's
+// scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
+// query 1's scope, which the formatter empties after each query, and loads U at its row, so that
+// read takes U's letters. One search cannot make both PSSMs, and LOSAT does not know the order of
+// such loads: the call is refused, never written. Where U's id is `gb|VV000001|`, which nothing
+// else matches, the call writes what the command line writes for each format. The variable is set
+// in a child process (`HELD_AND_TABLE_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn a_psiblast_call_of_a_held_report_and_a_table_refuses_a_hit_that_one_handed_on_matches_weakly() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI")
+            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let directory = TempPath::keep_on_failure(temp_path("held_and_table"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("PRE_FETCH_SEQS_LIMIT", "0")
+        .env(HELD_AND_TABLE_CHILD, directory.path())
+        .args([
+            "library_api::psiblast_held_and_table_call_without_prefetch",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`HELD_AND_TABLE_CHILD`] it does
+/// nothing.
+#[test]
+fn psiblast_held_and_table_call_without_prefetch() {
+    let Some(directory) = std::env::var_os(HELD_AND_TABLE_CHILD).map(PathBuf::from) else {
+        return;
+    };
+    const X: &str = "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY";
+    const U: &str = "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI";
+    let query = directory.join("q.faa");
+    let records = format!(">q1 X's letters\n{X}\n>q2 U's letters\n{U}\n");
+    std::fs::write(&query, &records).unwrap();
+    let records = read_fasta(Program::Psiblast, Role::Query, records.as_bytes()).unwrap();
+    let options = ["-num_iterations", "2", "-evalue", "1e-10"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    for (u_id, refused) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
+        let db = directory.join(if refused { "weak" } else { "apart" });
+        let db = db.to_str().unwrap();
+        let fasta = format!(">{u_id} U\n{U}\n>gb|UU000001.1| X\n{X}\n");
+        let argv = [
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "held",
+            "-out",
+            db,
+        ];
+        let (mut log, mut warnings) = (Vec::new(), Vec::new());
+        run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
+            .unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        let inputs = Inputs::database(&records, db).named(query.to_str().unwrap(), db);
+        let result = run_collect(&search, inputs, &["15", "6"]);
+        if refused {
+            let message = result.expect_err("the refusal").to_string();
+            assert!(
+                message.starts_with(
+                    "database sequence 0 has the Seq-align id gb|UU000001|, for which LOSAT cannot \
+                     list whether database sequence 1, which also holds it, is loaded before it (an \
+                     order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
+                ),
+                "{message}"
+            );
+            continue;
+        }
+        let outcome = result.unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["psiblast", "-db", db, "-query"])
+                .arg(&query)
+                .args(options)
+                .args(["-outfmt", format])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+            assert!(!cli.stdout.is_empty(), "outfmt {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&cli.stdout),
+                "outfmt {format}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_database_record_is_the_database_ordinal_id_in_every_batch() {
     for case in DATABASE_CASES {

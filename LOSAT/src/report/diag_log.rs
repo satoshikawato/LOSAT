@@ -43,9 +43,13 @@ enum Post {
     /// Lines that NCBI inserts into `cerr` itself, not through its diagnostics handler
     /// (`Posts::cerr`): they show on the diagnostics, and the BLAST archive never saves them.
     Cerr(Vec<u8>),
-    /// Lines of the query's result warnings that the call's first format writes (`Posts::result`):
-    /// each a warning on the diagnostics, which the BLAST archive never saves.
-    Result(Vec<u8>),
+    /// The posts of a query that the call's first format makes itself and a run of the BLAST
+    /// archive alone does not (`Posts::first_format`): the query's result warnings, which the
+    /// archive's format does not write, and the texts of the first format's reads of the
+    /// subjects (its batch prefetch, its fetches one by one), which the archive alone does not
+    /// make. They show on the diagnostics as any post; the archive's handle does not hold them
+    /// for an archive written after the first format (`ArchiveHandle::unheld`).
+    FirstFormat(Posts),
 }
 
 /// Where NCBI writes the search strategy request of the batch whose first query (the run's) is
@@ -124,20 +128,25 @@ impl Posts {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
-    /// Adds `lines`, the query's result warnings, where the call's first format writes them when
-    /// the query's report starts: each line a warning on the diagnostics, which the BLAST archive
-    /// never saves (`ArchiveHandle::write_unsaved_lines`). The archive's format writes none
-    /// (`ReportFormat::writes_query_warnings`), so a run of the archive alone has none of them, and
-    /// in a call of several formats the archive saves the other posts of its queries that the
-    /// first format writes (`ArchiveHandle::at_query`).
-    pub fn result(&mut self, lines: &[u8]) {
-        if lines.is_empty() {
+    /// Adds `posts`, posts of the query that the call's first format makes itself and a run of
+    /// the BLAST archive alone does not (`Post::FirstFormat`): the query's result warnings, which
+    /// the first format writes when the query's report starts, and the texts of its reads of the
+    /// subjects. In a call of several formats, the archive written after the first format saves
+    /// the query's other posts that the first format writes (`ArchiveHandle::at_query`), not
+    /// these.
+    pub fn first_format(&mut self, posts: &Posts) {
+        if posts.is_empty() {
             return;
         }
         match self.0.last_mut() {
-            Some(Post::Result(last)) => last.extend_from_slice(lines),
-            _ => self.0.push(Post::Result(lines.to_vec())),
+            Some(Post::FirstFormat(last)) => last.append(posts),
+            _ => self.0.push(Post::FirstFormat(posts.clone())),
         }
+    }
+
+    /// `first_format` of `lines`, each line a warning.
+    pub fn first_format_lines(&mut self, lines: &[u8]) {
+        self.first_format(&Self::of_lines(lines.to_vec()));
     }
 
     /// `posts`, the posts before each query's report, with the later lines of each query
@@ -177,11 +186,15 @@ impl Posts {
     }
 
     /// The reads of the loads of a batch's prefetch among these posts (`loads`), in order.
-    pub fn load_reads(&self) -> impl Iterator<Item = &crate::report::query_warnings::SubjectRead> {
-        self.0.iter().flat_map(|post| match post {
-            Post::Loads(reads) => reads.as_slice(),
-            _ => &[],
-        })
+    pub fn load_reads(
+        &self,
+    ) -> Box<dyn Iterator<Item = &crate::report::query_warnings::SubjectRead> + '_> {
+        Box::new(self.0.iter().flat_map(|post| match post {
+            Post::Loads(reads) => Box::new(reads.iter()),
+            Post::FirstFormat(posts) => posts.load_reads(),
+            _ => Box::new([].iter())
+                as Box<dyn Iterator<Item = &crate::report::query_warnings::SubjectRead>>,
+        }))
     }
 
     /// Adds one post of `severity` whose text is `text` (with its line feed).
@@ -197,7 +210,7 @@ impl Posts {
         for post in &other.0 {
             match post {
                 Post::Lines(lines) => self.lines(lines),
-                Post::Result(lines) => self.result(lines),
+                Post::FirstFormat(posts) => self.first_format(posts),
                 Post::Whole { .. }
                 | Post::Request(_)
                 | Post::Loads(_)
@@ -231,7 +244,7 @@ impl Posts {
                     posts.lines(&text);
                 }
                 Post::Lines(lines) => posts.lines(lines),
-                Post::Result(lines) => posts.result(lines),
+                Post::FirstFormat(own) => posts.first_format(&own.placed_in(ledger)),
                 Post::Whole { .. } | Post::Request(_) | Post::Later(_) | Post::Cerr(_) => {
                     posts.0.push(post.clone())
                 }
@@ -265,7 +278,8 @@ impl Posts {
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
-            Post::Lines(_) | Post::Whole { .. } | Post::Cerr(_) | Post::Result(_) => true,
+            Post::FirstFormat(posts) => posts.has_text(),
+            Post::Lines(_) | Post::Whole { .. } | Post::Cerr(_) => true,
         })
     }
 
@@ -274,10 +288,10 @@ impl Posts {
         let mut text = Vec::new();
         for post in &self.0 {
             match post {
-                Post::Lines(bytes)
-                | Post::Whole { text: bytes, .. }
-                | Post::Cerr(bytes)
-                | Post::Result(bytes) => text.extend_from_slice(bytes),
+                Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
+                    text.extend_from_slice(bytes)
+                }
+                Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
                 Post::Request(_) | Post::Later(_) => {}
             }
@@ -290,8 +304,8 @@ impl Posts {
     /// each whole post saved as one message (`ArchiveHandle::write_post`); a request mark releases
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
-    /// is written. The lines of `cerr` and the query's result warnings (`result`) are written with
-    /// the archive's handle muted.
+    /// is written. The lines of `cerr` are written with the archive's handle muted; the first
+    /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
     pub fn write(
         &self,
         diagnostics: &mut dyn std::io::Write,
@@ -316,12 +330,11 @@ impl Posts {
                     crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive)
                         .cerr(text)?
                 }
-                (Post::Result(text), Some(handle)) => {
-                    handle.write_unsaved_lines(diagnostics, text)?
+                (Post::FirstFormat(posts), Some(handle)) => {
+                    handle.unheld(|| posts.write(&mut *diagnostics, archive))?
                 }
-                (Post::Lines(text) | Post::Whole { text, .. } | Post::Result(text), _) => {
-                    diagnostics.write_all(text)?
-                }
+                (Post::FirstFormat(posts), None) => posts.write(&mut *diagnostics, None)?,
+                (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
             }
         }
         Ok(())

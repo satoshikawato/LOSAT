@@ -290,6 +290,7 @@ use std::ops::RangeInclusive;
 /// the time and raised the max RSS by 9.1 %. It left `STRICT_SET` and its code was deleted; a run
 /// ignores the variable and searches the blocks one at a time, as it did with `=0`.
 pub(crate) const STRICT_SET: &[&str] = &[
+    "LOSAT_X_ARCHDUST",
     "LOSAT_X_ARCHPACK",
     "LOSAT_X_BNCSR",
     "LOSAT_X_BNCSRPACK",
@@ -310,6 +311,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNRANKONCE",
     "LOSAT_X_BNSEEDLISTS",
+    "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",
     "LOSAT_X_BNSTREAM",
     "LOSAT_X_BNTABPAR",

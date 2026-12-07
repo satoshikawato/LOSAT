@@ -80,3 +80,29 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
     assert!(matches!(letters, Cow::Owned(_)));
     assert_eq!(&*letters, &ncbistdaa_letters(b"ACD")[..]);
 }
+
+// PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.
+// q1's round-1 report is held to q2's round 1, which makes it in the batch's scope (NCBI writes
+// q1's subject A there, whose id the batch's one prefetch also registered for q2's subject B on
+// B's second line); only q1's later round, made after the batch's drop, writes B for A. Every
+// round-1 call's prefetch walk (`CallReads::dropped`) and its report take one answer
+// (`round_one_scope`): q1's call none at its prefetch, before its outcome (`None`), and none at its
+// report; q2's call none where q1's round 1 has alignments (q1's later rounds end the batch),
+// else the drop (q2's round 1 ends it).
+#[test]
+fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
+    let scope = super::super::ScopeRecords {
+        records: &[],
+        start: 0,
+        end: 2,
+        in_pssm: None,
+        dropped: Some(0),
+    };
+    let dropped = |alone, first| round_one_scope(scope, (alone, 1), first).dropped;
+    assert_eq!(dropped(false, None), None);
+    assert_eq!(dropped(false, Some(true)), None);
+    assert_eq!(dropped(false, Some(false)), Some(1));
+    // One round or one query: the run's answer.
+    assert_eq!(dropped(true, None), Some(0));
+    assert_eq!(dropped(true, Some(false)), Some(0));
+}

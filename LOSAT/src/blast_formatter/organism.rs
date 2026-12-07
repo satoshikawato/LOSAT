@@ -12,17 +12,18 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
-use super::refusals::ORGANISM_FORMAT;
+use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
-    first_read_texts, load_texts_of, prefetch_object, prefetches, refused_in, BioseqRecords,
-    LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
+    BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_reported_title, prefetch_warning_of, subject_taxonomy, tabular_names, ReportedHeader,
     RowLookups, TaxdbRun, TaxdbSetting, TitleReads,
 };
-use crate::report::archive::read::request::{Queries, Request};
+use crate::report::archive::read::request::Request;
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{joined_in_reports, ParsedSubject};
 use crate::report::defline::SourceTaxname;
@@ -171,21 +172,13 @@ pub(super) fn print_object(
     if !covered_program(options.program) {
         return Err(refused(UNCOVERED_PROGRAM));
     }
-    if matches!(request.queries, Queries::SeqLocList(_)) {
-        return Err(refused(
-            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
-        ));
-    }
     let protein = !super::search_program::program_type(options.program).subject_nucleotide;
     let db = inputs.database.map(|(_, db)| db);
 
-    let queries: Vec<QueryEntry<'_>> = request
-        .queries
-        .bioseqs()
-        .into_iter()
-        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
-        .collect();
+    // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
+    // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
+    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, ORGANISM_FORMAT)?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
@@ -222,15 +215,38 @@ pub(super) fn print_object(
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
     let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+    // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
+    // (`QueryLookups::block_query`, after the loads before it), as in the other formats: the
+    // `Query=` block's title and whole length.
+    let scope_inputs = ScopeInputs {
+        format: ORGANISM_FORMAT,
+        ..inputs.scope()
+    };
+    let mut lookups = QueryLookups::new();
+    let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
     'queries: for (q, set) in sets.iter().enumerate() {
+        let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
+        blocks.push(block);
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+        // A location of a local or SRA Seq-id that no place holds: NCBI's report reads the
+        // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
+        // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
+        if !lookups.entry(&queries, block).found() {
+            return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
-        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope.
-        let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
-        if best.is_none_or(|id| !scope.query_matches_bioseq(id, q)) {
+        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope (the
+        // block's: the first query Bioseq that holds it, `block_query_found`, whose one lookup
+        // tells whether the scope found it); a location's is its own Seq-id, whose sequence is
+        // the block's. A best id that several query Bioseqs hold finds the first of them (item
+        // L2Q of line RG-F3, rows `l2q_sev_18`, `l2q_lc1_18`): only a query Bioseq without a
+        // best id, or whose best id that lookup does not resolve, is refused.
+        if !found {
             return Err(refused(
-                "a query Bioseq whose best id names another query Bioseq of the request too, \
-                 or that has none",
+                "a query Bioseq whose best id resolves to no query Bioseq of the request, or \
+                 that has none",
             ));
         }
         let mut hsps: Vec<TaxHsp> = Vec::new();
@@ -391,10 +407,13 @@ pub(super) fn print_object(
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()
         .enumerate()
-        .map(|(q, hsps)| TaxQuery {
-            title: &queries[q].title,
-            length: usize::try_from(queries[q].length).unwrap_or(0),
-            hsps: Some(hsps),
+        .map(|(q, hsps)| {
+            let block = lookups.entry(&queries, blocks[q]);
+            TaxQuery {
+                title: &block.title,
+                length: usize::try_from(block.length).unwrap_or(0),
+                hsps: Some(hsps),
+            }
         })
         .collect();
     let report = report_batch(

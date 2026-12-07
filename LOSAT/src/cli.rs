@@ -236,20 +236,26 @@ where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr)
+    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr, None)
 }
 
 /// `try_parse_from` for a caller whose calls run an NCBI application start of their own and return
 /// reports: the library API (`api::search`). `-logfile`, `-conffile` and `-dryrun` are the
 /// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
 /// command line's; the versions and `-xmlhelp`, whose texts the library has no place for, are
-/// refused (`version_word_refusal`, `xml_help_refusal`).
-pub(crate) fn try_parse_with_own_start<I, S>(argv: I, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// refused (`version_word_refusal`, `xml_help_refusal`). The reader takes `checked`, the start's
+/// reading of the same words (`api::start::Started::reading`), as the command line's takes its own
+/// (`reader::read_argv`).
+pub(crate) fn try_parse_with_own_start<I, S>(
+    argv: I,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::OwnStart, target)
+    read_cli(argv, reader::Caller::OwnStart, target, checked)
 }
 
 /// `try_parse_from` for LOSAT Web's ABI v2, whose runs make their own NCBI application start
@@ -259,27 +265,34 @@ where
 /// command line's, and `-xmlhelp` prints the XML, as on the command line (`ArgvError::Printed`).
 /// The versions are printed before the arguments are read (`ncbi_version_request`,
 /// `api::start::CallerStart::version`), so a version word that reaches this reader is refused
-/// (`version_word_refusal`).
+/// (`version_word_refusal`). The reader takes `checked`, the start's reading of the same words
+/// (`api::start::CallerStart`), as the command line's takes its own (`reader::read_argv`).
 pub(crate) fn try_parse_with_printing_start<I, S>(
     argv: I,
     target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
 ) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    read_cli(argv, reader::Caller::PrintingStart, target)
+    read_cli(argv, reader::Caller::PrintingStart, target, checked)
 }
 
 /// `reader::read_argv` of `argv` for `caller`, with the posts of an argument error going to
-/// `target`, as `Cli`.
-fn read_cli<I, S>(argv: I, caller: reader::Caller, target: &DiagTarget) -> Result<Cli, ArgvError>
+/// `target` and the start's reading `checked`, as `Cli`.
+fn read_cli<I, S>(
+    argv: I,
+    caller: reader::Caller,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
     let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    reader::read_argv(&argv, caller, target).map(|command| Cli { command })
+    reader::read_argv(&argv, caller, target, checked).map(|command| Cli { command })
 }
 
 /// What LOSAT's top level writes for `argv` (`losat <words>`, whose first word names no program on
@@ -906,6 +919,10 @@ impl NativeError {
         if crate::report::ostream::is_strategy_write_fault(io) {
             return Some(NativeError::write_failure());
         }
+        // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
+        if let Some(end) = crate::report::diag_log::save_end(io) {
+            return NativeError::caught(end).map(std::borrow::Cow::into_owned);
+        }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }
 
@@ -996,6 +1013,17 @@ pub(crate) fn create_out_file(path: &std::path::Path) -> anyhow::Result<std::fs:
 /// (`report::ostream::cerr_post`); the C++ runtime's text before an abort (exit -6, `std::terminate`)
 /// is written to C's `stderr` whatever `cerr`'s state.
 pub fn exit_on_native_error(error: &anyhow::Error) {
+    exit_on_native_error_deleting(error, ());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
+/// `exit_on_native_error` of an application whose argument object writes at its deletion,
+/// `app_object` (psiblast's and deltablast's `-out_ascii_pssm` stream, `pssm::PssmVersions`):
+/// NCBI's `CATCH_ALL` posts in `Run`, and the application object, its arguments with it, is
+/// deleted after `AppMain` returns, before the process exits; `std::terminate` (a negative exit)
+/// deletes nothing. A run that did not end with a `NativeError` deletes `app_object` here.
+pub fn exit_on_native_error_deleting<T>(error: &anyhow::Error, app_object: T) {
     if let Some(e) = NativeError::caught(error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
@@ -1008,6 +1036,7 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if e.exit < 0 {
             std::process::abort();
         }
+        drop(app_object);
         // An end without a post (`NativeError::silent_end`, exit status 0) ends as a run that
         // ends well, after its posts to the file of `-logfile` (`log_end`).
         std::process::exit(log_end(e.exit));

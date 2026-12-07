@@ -140,9 +140,10 @@ const EDITED: [&str; 37] = [
 /// (`blast_formatter/cases.tsv`): a line of garbage after the archive, a file cut in its second
 /// object (the rows of NCBI's read errors), a byte that NCBI posts in a title of the first or the
 /// second object (the line of its post), the review's requests with both taxid lists (written
-/// by hand, a list on one line), and two FilterString setters longer than a line, written on one
-/// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F).
-const BROKEN: [&str; 8] = [
+/// by hand, a list on one line), two FilterString setters longer than a line, written on one
+/// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
+/// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real; D43).
+const BROKEN: [&str; 10] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -151,6 +152,8 @@ const BROKEN: [&str; 8] = [
     "blast_formatter/in/tx5_both.asn",
     "blast_formatter/in/fs_bn_Rlong.asn",
     "blast_formatter/in/fs_bn_Dlate.asn",
+    "blast_formatter/in/d43_seq_evalue_int.asn",
+    "blast_formatter/in/d43_seq_hspnum_real.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes
@@ -964,7 +967,9 @@ fn the_queries_of_each_form_are_read() {
     );
     assert_eq!(
         results.alignment_sets(&null_first.queries),
-        Err(Stop::NullPointer("GetSeqAlignSets: a null query id"))
+        Err(Stop::NullPointer(
+            "a null query id where NCBI groups the alignments by query"
+        ))
     );
 }
 
@@ -1150,9 +1155,7 @@ fn the_masks_are_taken_per_query() {
     );
     assert_eq!(
         abc.masks(2, || Ok(false)).map(|masks| ranges(&masks)),
-        Err(Stop::Undefined(
-            "GetMasks: a mask of a query after the last (retval[++query_index])"
-        ))
+        Err(Stop::Undefined("a mask of a query after the last query"))
     );
     let minus = reply(&[
         mask("a", "minus1"),
@@ -1171,7 +1174,7 @@ fn the_masks_are_taken_per_query() {
     assert_eq!(
         notset.masks(1, || Ok(true)).map(|masks| ranges(&masks)),
         Err(Stop::Abort(
-            "NetworkFrame2FrameNumber: a frame other than plus1-minus3"
+            "a mask frame other than plus1-minus3 of a translated query"
         ))
     );
     assert_eq!(
@@ -1196,15 +1199,13 @@ fn the_masks_are_taken_per_query() {
     assert_eq!(
         empty.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
         Err(Stop::Undefined(
-            "GetMasks: front() of a mask without locations"
+            "the first location of a mask without locations"
         ))
     );
     let null = results("masks { { locations { null NULL }, frame plus1 } }");
     assert_eq!(
         null.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
-        Err(Stop::NullPointer(
-            "GetMasks: the id of a mask's first location"
-        ))
+        Err(Stop::NullPointer("a mask whose first location has no id"))
     );
     let none = results("masks { }");
     assert_eq!(

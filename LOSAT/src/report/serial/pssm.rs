@@ -271,6 +271,24 @@ impl SeqData {
             SeqData::Other(_) => unreachable!("a Seq-data is a CHOICE"),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:88-93
+    // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:204-215
+    /// The codes of an `ncbi8aa` `Seq-data` (`Other`, an OCTET STRING), which NCBI's conversion to
+    /// NCBIstdaa (`CPssm::GetQuerySequenceData`, `CSeqConvert`) copies as they are: psiblast's
+    /// ASCII PSSM reads them (NCBI BLAST+ 2.17.0, line WQA D48 probe I-D48w6b1 `wa.8aa`).
+    pub fn ncbi8aa(&self) -> Option<&[u8]> {
+        use super::asn_types::table::member::seq_data::NCBI8AA;
+        match self {
+            SeqData::Other(Value::Choice(index, value)) if *index == NCBI8AA.at => {
+                match value.as_ref() {
+                    Value::Octets(codes) => Some(codes.as_slice()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 /// `PssmIntermediateData`.
@@ -892,6 +910,21 @@ pub fn asn_text_written(
             thrown: None,
         }),
     }
+}
+
+/// NCBI's object stream's writes of its buffer of the ASN.1 text of `value` with `karlin`
+/// (`asn_text_written`; `Traced`'s `OutBuffer`), in order, the last `EndOfWrite`'s: where a PSSM
+/// file fails, they give NCBI's position of the failure (`report::ostream::write_object_file`).
+#[cold]
+#[inline(never)]
+pub fn asn_text_pieces(
+    value: &PssmWithParameters,
+    karlin: Option<FinalKarlin>,
+) -> Vec<super::out_buffer::BufferPiece> {
+    let mut out = Vec::new();
+    let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
+    write_document(&mut enc, value, karlin);
+    enc.pieces().to_vec()
 }
 
 /// `asn_text_written` through `Traced`.

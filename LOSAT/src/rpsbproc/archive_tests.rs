@@ -1369,3 +1369,24 @@ fn a_null_seqdesc_takes_its_place_in_the_defline_order() {
     assert_eq!(read(&[title, int, "NULL"]), (int_first, Some(true)));
     assert_eq!(read(&[title, source, int]), (int_first, None));
 }
+
+// NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
+// An OPTIONAL `CRef<>` member given as `NULL` builds its type as one passed absent does: NCBI's
+// reader asks for the type that the pointer is declared with (`GetPointedType`) before it reads
+// `NULL`. A `Seq-inst.hist NULL` in the first archive lets the second read `:Seq-hist` where a
+// `Seqdesc` belongs, and post in it, as the row `first_level_other_type_passed_at_end` (`hist`
+// absent) does; no other value of these archives builds `Seq-hist` (`typed_optional_ref`).
+#[test]
+fn a_null_optional_pointer_builds_its_type() {
+    let text =
+        include_str!("../../tests/fixtures/rpsbproc/arch/first_level_other_type_passed_at_end.asn")
+            .replacen("local str \"ab\" } } }", "local str \"a\x01b\" } } }", 1);
+    // On the line of `seq-data`, so that the post's line number stays.
+    let null = text.replacen("TATR\"\n", "TATR\", hist NULL\n", 1);
+    assert_ne!(null, text);
+    let (archives, posts) = read_with_posts(text.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let (null_archives, null_posts) = read_with_posts(null.as_bytes());
+    assert_eq!(null_archives.len(), archives.len());
+    assert_eq!(null_posts, posts);
+}

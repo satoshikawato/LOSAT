@@ -243,9 +243,14 @@ fn plan_of(
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
-        sorted_placeholders: Vec::new(),
+        placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
+        table_unchecked: false,
+        table_rows: 0,
+        sorted_table: false,
+        sort_failures: None,
+        sources_before: 0,
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
     }
@@ -411,9 +416,13 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 }
 
 // Where two query Bioseqs of the request share the handle of a database sequence's display id
-// (for example `lcl|kcd8` and `lcl|KCD8`), `described_by_query` refuses the ambiguity explicitly.
+// (for example `lcl|kcd8` and `lcl|KCD8`), the scope finds the first added (`x_FindBestTSE`
+// keeps the static TSE of the lowest blob order; item L2Q of line RG-F3, 2026-12-05: NCBI BLAST+
+// 2.17.0 shows query 1 for two query Bioseqs of one id), whose title describes the subject. NCBI's
+// bytes: the rows `l2q_disp_b_pd_0` and `l2q_disp_b_0` of tests/blast_formatter/cases.tsv
+// (`lcl|KCD8` added first describes the subject `kcd8`).
 #[test]
-fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
+fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
     let (value, count) = parse_query_bioseqs(&[
         query_seq("kcd8", "first", true),
         query_seq("KCD8", "second", true),
@@ -421,10 +430,52 @@ fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
     let queries = query_entries_of(&value, count);
     let scope = ScopeBioseqs::new(&queries, &[]);
     let mut subject = kcd8_gi_subject();
-    let err = described_by_query(&mut subject, &scope).unwrap_err();
-    let message = format!("{err:#}");
-    assert!(
-        message.contains("a display id that names several query Bioseqs of the request"),
-        "{message}"
+    described_by_query(&mut subject, &scope).unwrap();
+    assert!(subject.described_by_other());
+    let (_, title, _) = subject.description_line(true);
+    assert_eq!(title.text, b"first");
+}
+
+// The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
+// queries' order): a query that has some reads its own, every other query none.
+#[test]
+fn the_writer_reads_the_other_rows_kept_for_its_query() {
+    let other_rows: OtherRows = vec![
+        (1, vec![(SeqKey::Query, true)]),
+        (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
+    ];
+    for q in [0, 2, 3, 5, 9] {
+        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+    }
+    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(
+        other_rows_of(&other_rows, 4),
+        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
     );
+    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+}
+
+/// The query rows of the other molecule than the subjects' that the pre-pass keeps for a query
+/// (`validate_object_hits`) reach its section's writer (`other_rows_of`): the query-anchored
+/// report of a BLASTP archive whose Seq-align's query id names a nucleotide query sequence, and of
+/// a BLASTN archive whose names a protein one, gives NCBI's bytes (the rows `l2q_bpng2_1` and
+/// `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with LOSAT's version statement; NCBI BLAST+
+/// 2.17.0, line RG-F3 item L2Q).
+#[test]
+fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
+    let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    for (archive, row) in [("l2q_bpng2", "l2q_bpng2_1"), ("l2q_bnpg1", "l2q_bnpg1_1")] {
+        let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
+        let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "1"]
+            .iter()
+            .map(Into::into)
+            .collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
+        assert_eq!((status, err.as_slice()), (0, &b""[..]), "{row}");
+        // NCBI's bytes with LOSAT's version statement (`crate::wording`).
+        let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+    }
 }

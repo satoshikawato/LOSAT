@@ -9,7 +9,10 @@ use crate::report::serial::asn_text_reader::{
     AsnSource, Frame, OtherPointer, PointerType, Reader, ReplacedSink, Result,
 };
 use crate::report::serial::asn_types::read::Built;
-use crate::report::serial::asn_types::{self, table::named};
+use crate::report::serial::asn_types::{
+    self,
+    table::{member, named},
+};
 use crate::seqid::model::{
     Date, DateStd, Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId,
     PdbSeqId, TextseqId, SEQ_ID_ALTERNATIVES,
@@ -23,7 +26,7 @@ impl<S: AsnSource> Reader<S> {
         posts: &mut K,
         built: &mut Built,
     ) -> Result<ObjectId> {
-        let variant = self.choice(at, &["id", "str"], built)?;
+        let variant = self.choice::<{ named::OBJECT_ID }>(at, &["id", "str"], built)?;
         Ok(if variant.index() == 0 {
             ObjectId::Id(self.int4()?)
         } else {
@@ -38,7 +41,7 @@ impl<S: AsnSource> Reader<S> {
         posts: &mut K,
         built: &mut Built,
     ) -> Result<Dbtag> {
-        let mut members = self.begin_members(at, &["db", "tag"])?;
+        let mut members = self.begin_members::<{ named::DBTAG }>(at, &["db", "tag"], built)?;
         let (mut db, mut tag) = (None, None);
         while let Some(index) = self.next_member(&mut members, built)? {
             match index {
@@ -59,7 +62,7 @@ impl<S: AsnSource> Reader<S> {
         posts: &mut K,
         built: &mut Built,
     ) -> Result<Date> {
-        let variant = self.choice(at, &["str", "std"], built)?;
+        let variant = self.choice::<{ named::DATE }>(at, &["str", "std"], built)?;
         if variant.index() == 0 {
             return Ok(Date::Str(self.string(&variant, posts)?));
         }
@@ -74,7 +77,7 @@ impl<S: AsnSource> Reader<S> {
             second: None,
         };
         let mut year = false;
-        let mut members = self.begin_members(&variant, &NAMES)?;
+        let mut members = self.begin_members::<{ named::DATE_STD }>(&variant, &NAMES, built)?;
         while let Some(index) = self.next_member(&mut members, built)? {
             match index {
                 0 => {
@@ -99,8 +102,15 @@ impl<S: AsnSource> Reader<S> {
     /// `ReadPointer` of `PDB-seq-id.rel`, a `CRef<Date>` at the member `at`: false for `NULL`,
     /// true for a `Date` (as it is, or after `:Date`). `@n` is NCBI's error, here a format error,
     /// and so is `:name` of another type, noted in `other` for the typed reader, which reads it
-    /// on as NCBI does (`OtherPointer`).
-    fn date_pointer(&mut self, at: &Frame<'_>, other: &mut Option<OtherPointer>) -> Result<bool> {
+    /// on as NCBI does (`OtherPointer`). The pointer notes the class `Date` first, which NCBI's
+    /// reader asks for where the member is read (`Built::begin`).
+    fn date_pointer(
+        &mut self,
+        at: &Frame<'_>,
+        built: &mut Built,
+        other: &mut Option<OtherPointer>,
+    ) -> Result<bool> {
+        built.begin::<{ named::DATE }>();
         match self.pointer_type()? {
             PointerType::Null => Ok(false),
             PointerType::This => Ok(true),
@@ -136,14 +146,18 @@ impl<S: AsnSource> Reader<S> {
         built: &mut Built,
         other: &mut Option<OtherPointer>,
     ) -> Result<ParsedSeqId> {
-        let at = &self.choice(at, &SEQ_ID_ALTERNATIVES, built)?;
+        let at = &self.choice::<{ named::SEQ_ID }>(at, &SEQ_ID_ALTERNATIVES, built)?;
         let variant = at.index();
         Ok(match variant {
             0 => ParsedSeqId::Local(self.object_id(at, posts, built)?),
             1 => ParsedSeqId::Gibbsq(self.int4()?),
             2 => ParsedSeqId::Gibbmt(self.int4()?),
             3 => {
-                let mut members = self.begin_members(at, &["id", "db", "release"])?;
+                let mut members = self.begin_members::<{ named::GIIMPORT_ID }>(
+                    at,
+                    &["id", "db", "release"],
+                    built,
+                )?;
                 let mut giim = GiimportId {
                     id: 0,
                     db: None,
@@ -166,22 +180,29 @@ impl<S: AsnSource> Reader<S> {
                 ParsedSeqId::Giim(giim)
             }
             8 => {
-                let mut members = self.begin_members(at, &["seqid", "cit"])?;
+                let mut members =
+                    self.begin_members::<{ named::PATENT_SEQ_ID }>(at, &["seqid", "cit"], built)?;
                 let (mut seqid, mut cit) = (None, None);
                 while let Some(index) = self.next_member(&mut members, built)? {
                     if index == 0 {
                         seqid = Some(self.int4()?);
                         continue;
                     }
-                    let mut members =
-                        self.begin_members(members.at(), &["country", "id", "doc-type"])?;
+                    let mut members = self.begin_members::<{ named::ID_PAT }>(
+                        members.at(),
+                        &["country", "id", "doc-type"],
+                        built,
+                    )?;
                     let (mut country, mut number, mut doc_type) = (None, None, None);
                     while let Some(index) = self.next_member(&mut members, built)? {
                         match index {
                             0 => country = Some(self.string(members.at(), posts)?),
                             1 => {
-                                let variant =
-                                    self.choice(members.at(), &["number", "app-number"], built)?;
+                                let variant = self.choice::<{ member::id_pat::ID.ty }>(
+                                    members.at(),
+                                    &["number", "app-number"],
+                                    built,
+                                )?;
                                 let app = variant.index() == 1;
                                 let text = self.string(&variant, posts)?;
                                 number = Some(if app {
@@ -210,7 +231,11 @@ impl<S: AsnSource> Reader<S> {
             10 => ParsedSeqId::General(self.dbtag(at, posts, built)?),
             11 => ParsedSeqId::Gi(self.int8()?),
             14 => {
-                let mut members = self.begin_members(at, &["mol", "chain", "rel", "chain-id"])?;
+                let mut members = self.begin_members::<{ named::PDB_SEQ_ID }>(
+                    at,
+                    &["mol", "chain", "rel", "chain-id"],
+                    built,
+                )?;
                 let mut pdb = PdbSeqId {
                     mol: Vec::new(),
                     chain: None,
@@ -226,7 +251,7 @@ impl<S: AsnSource> Reader<S> {
                         }
                         1 => pdb.chain = Some(self.int4()?),
                         2 => {
-                            if self.date_pointer(members.at(), other)? {
+                            if self.date_pointer(members.at(), built, other)? {
                                 pdb.rel = Some(self.date(members.at(), posts, built)?);
                             }
                         }
@@ -239,8 +264,11 @@ impl<S: AsnSource> Reader<S> {
                 ParsedSeqId::Pdb(pdb)
             }
             _ => {
-                let mut members =
-                    self.begin_members(at, &["name", "accession", "release", "version"])?;
+                let mut members = self.begin_members::<{ named::TEXTSEQ_ID }>(
+                    at,
+                    &["name", "accession", "release", "version"],
+                    built,
+                )?;
                 let mut id = TextseqId::default();
                 while let Some(index) = self.next_member(&mut members, built)? {
                     match index {

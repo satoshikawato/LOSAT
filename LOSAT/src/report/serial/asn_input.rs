@@ -187,12 +187,6 @@ pub(crate) struct Names {
     /// (psiblast's and tblastn's "Unrecognized format for PSSM", `CPsiBlastArgs`), so that what
     /// the exception says does not show (`read::TypedReader::other_type`).
     pub(crate) own_serial_message: bool,
-    /// The classes that NCBI's program has built before its first read (its starting set), from
-    /// which the reader keeps NCBI's registry of classes (`read::Built`) to read a value of
-    /// another type than the declared one (`:OtherType`) as NCBI does; `None` for a program whose
-    /// reader keeps no registry, which refuses such a value where NCBI's result depends on it
-    /// (`read::TypedReader::other_type`). rpsbproc builds no class before it reads its input.
-    pub(crate) registry: Option<&'static [u16]>,
 }
 
 impl Names {
@@ -204,7 +198,6 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: true,
-        registry: None,
     };
     /// A profile file of makeprofiledb (`-in`, ASN.1 text or `-binary`). makeprofiledb prints the
     /// exception's own text, so `:OtherType` depends on the types its process has met before.
@@ -215,7 +208,6 @@ impl Names {
         allocator: "makeprofiledb",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// Binary definition lines (`ASN1_BlastDefLine` user object) of makeprofiledb.
     pub(crate) const BINARY_DEFLINES: Names = Names {
@@ -225,7 +217,6 @@ impl Names {
         allocator: "makeprofiledb",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// A mask data file of makeblastdb's `-mask_data`.
     pub(crate) const MASK: Names = Names {
@@ -235,7 +226,6 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// A Seq-entry or Bioseq-set of makeblastdb's `-input_type asn1_txt` / `asn1_bin`.
     pub(crate) const BIOSEQ: Names = Names {
@@ -245,7 +235,6 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// Binary definition lines (`ASN1_BlastDefLine`) of a Bioseq.
     pub(crate) const DEFLINE_HEADER: Names = Names {
@@ -255,7 +244,6 @@ impl Names {
         allocator: "makeblastdb",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// The input of `losat rpsbproc`: `Blast4-archive` objects in ASN.1 text (`rpsbproc::archive`).
     /// NCBI's rpsbproc catches every exception of its reader, ends the input there and prints
@@ -268,7 +256,6 @@ impl Names {
         allocator: "NCBI's rpsbproc",
         one_stream: false,
         own_serial_message: true,
-        registry: Some(&[]),
     };
     /// The bytes of a delayed member that a writer reads again (`CDelayBuffer::Update`). The read
     /// that kept them took them whole, so no length passes their end.
@@ -279,7 +266,6 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// A search strategy file of `-import_search_strategy` (`report::archive::read::import`). The
     /// import has no message of its own for a `CSerialException`: a value of another class
@@ -292,7 +278,6 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: false,
-        registry: None,
     };
     /// A BLAST archive of blast_formatter's `-archive` (`report::archive::read`). blast_formatter
     /// reports every `CSerialException` of the read as "Invalid input format for BLAST Archive."
@@ -306,7 +291,6 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: true,
         own_serial_message: true,
-        registry: None,
     };
     /// The documents of the tests of the readers.
     #[cfg(test)]
@@ -317,7 +301,6 @@ impl Names {
         allocator: "NCBI's reader",
         one_stream: false,
         own_serial_message: true,
-        registry: None,
     };
 }
 
@@ -743,6 +726,18 @@ impl<S: AsnSource> TextInput<S> {
             // Every error of the lexical reader that this reader meets names NCBI's throw; one
             // that did not would be refused, not reported in LOSAT's words.
             _ => Fail::unsupported(error.message),
+        }
+    }
+
+    /// Whether [`read_pointer_type`](Input::read_pointer_type) reads `This` here: the byte after
+    /// the white space starts none of `NULL`, `@n` and `:Type`, so the value of the declared type
+    /// follows and nothing is taken. False leaves the position at that byte, where
+    /// `read_pointer_type` reads the same byte again; an error is the one it reports.
+    #[inline]
+    pub(crate) fn pointer_is_value(&mut self) -> R<bool> {
+        match self.r.skip_white_space() {
+            Ok(c) => Ok(!matches!(c, b'N' | b'@' | b':')),
+            Err(e) => Err(self.fail(e)),
         }
     }
 

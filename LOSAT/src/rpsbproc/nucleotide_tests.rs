@@ -69,11 +69,11 @@ fn hit(from: u32, to: u32, strand: i32) -> DomAlign {
 fn translations_of_fewer_than_3_bases_or_letters() {
     assert_eq!(
         refusal(translations(b"AC")),
-        "a nucleotide query of 2 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's TranslateAll erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
+        "a nucleotide query of 2 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
     );
     assert_eq!(
         refusal(translations(b"AC-")),
-        "a nucleotide query of 3 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's TranslateAll erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
+        "a nucleotide query of 3 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
     );
     assert_eq!(value(translations(b"ATGAAA"))[0], b"MK");
 }

@@ -6,6 +6,7 @@
 use super::*;
 use crate::seqdb::Oid;
 use crate::seqid::accguide::parse_flags;
+use crate::seqid::model::{IdPat, PatentNumber, PatentSeqId};
 use crate::seqid::parse::seq_id_from_text;
 
 /// The Seq-id of the FASTA id `text`.
@@ -132,6 +133,364 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
         })
     );
     assert!(both.spells(&reported("lcl|Query_1", None)));
+}
+
+/// The lookup of `ScopeBioseqs::queries_holding` in a data source of the Bioseqs `added` (one id
+/// each, added in order): the keys, and where they find several, the Bioseqs' handles.
+fn first_added(added: &[ParsedSeqId], text: &str) -> Option<Finds> {
+    first_added_id(added, &id(text))
+}
+
+/// [`first_added`] of the Seq-id `sought`.
+fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> {
+    let mut index = ScopeIndex::default();
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
+    }
+    let ids_of = |item: usize| [&added[item]];
+    match index.finds_first_added(sought) {
+        Some(Finds::Several) => {
+            AddedHandles::new(added.iter().enumerate(), ids_of).finds(sought, ids_of)
+        }
+        found => found,
+    }
+}
+
+// Item L2Q of line RG-F3 (2026-12-05; NCBI BLAST+ 2.17.0 blast_formatter of edge archives
+// `l2q_sev` and `l2q_sevn`, rc 0, query 1 for every row and block): of the query Bioseqs added one
+// by one that hold an id themselves, the scope finds the first added (`x_FindBestTSE` keeps the
+// static TSE of the lowest blob order). Fix round 1 (review R-L2Q-1b M-1; probes `rw1` and `rw2`,
+// NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0 and 6, two runs equal): an id that no Bioseq holds finds
+// of the versions it matches weakly the latest (`x_GetSeqMatch`, `IsBetter`), its first added.
+#[test]
+fn finds_first_added_takes_the_first_bioseq_of_an_own_id() {
+    let added = ["gb|AB000011.1|", "gb|AB000011.1|", "gb|AB000011.2|"].map(id);
+    let mut index = ScopeIndex::default();
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
+    }
+    assert_eq!(index.finds(&id("gb|AB000011.1|")), Some(Finds::Several));
+    assert_eq!(first_added(&added, "gb|AB000011.1|"), Some(Finds::One(0)));
+    assert_eq!(first_added(&added, "gb|AB000011.2|"), Some(Finds::One(2)));
+    // Without a version: no Bioseq holds it, and its weak keys find every version.
+    assert_eq!(
+        index.finds_first_added(&id("gb|AB000011|")),
+        Some(Finds::Several)
+    );
+    assert_eq!(first_added(&added, "gb|AB000011|"), Some(Finds::One(2)));
+    // `rw1`: two Bioseqs of one version, the first added.
+    assert_eq!(
+        first_added(&added[..2], "gb|AB000011|"),
+        Some(Finds::One(0))
+    );
+    assert_eq!(first_added(&added, "gb|AB000012.1|"), None);
+}
+
+// Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b H-1; probes `rn1` and `re1`, NCBI BLAST+
+// 2.17.0 rc 0 at `-outfmt` 0 and 6, two runs equal): the own key of a text id with an accession
+// holds the ids of other handles too (a name or none, `gb|` or `emb|` of an accession that does
+// not pack), and the scope finds the Bioseq of the id's own handle, else the better weak handle.
+#[test]
+fn finds_first_added_takes_the_ids_own_handle_first() {
+    let named = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&named, "gb|AB000011.1|"), Some(Finds::One(1)));
+    assert_eq!(
+        first_added(&named, "gb|AB000011.1|NAMEQ"),
+        Some(Finds::One(0))
+    );
+    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order.
+    assert_eq!(
+        first_added(&named, "gb|AB000011.1|OTHER"),
+        Some(Finds::Several)
+    );
+    let unpacked = ["gb|ABCDE12345.1|", "emb|ABCDE12345.1|"].map(id);
+    assert_eq!(
+        first_added(&unpacked, "emb|ABCDE12345.1|"),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added(&unpacked, "gb|ABCDE12345.1|"),
+        Some(Finds::One(0))
+    );
+    // One Bioseq of the key and no other weakly: that one, whatever its handle.
+    assert_eq!(
+        first_added(&named[1..], "gb|AB000011.1|OTHER"),
+        Some(Finds::One(0))
+    );
+    // A version is better than none.
+    let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
+}
+
+// Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
+// `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
+// general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`
+// and its `app-number`, which are two handles to NCBI's scope: it finds the first Bioseq of the
+// id's own handle, else of a local or general tag's other form (`FindMatch`), else (a patent, a
+// general tag below 0) none.
+#[test]
+fn finds_first_added_tells_the_forms_of_a_tag_and_a_patent_apart() {
+    let local = |tag: ObjectId| ParsedSeqId::Local(tag);
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    let text = |digits: &str| ObjectId::Str(digits.as_bytes().to_vec());
+    let lc1 = [local(ObjectId::Id(123)), local(text("123"))];
+    assert_eq!(
+        first_added_id(&lc1, &local(text("123"))),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added_id(&lc1, &local(ObjectId::Id(123))),
+        Some(Finds::One(0))
+    );
+    let lc3 = [local(text("123")), local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&lc3, &local(ObjectId::Id(123))),
+        Some(Finds::One(1))
+    );
+    // `lc4`: no Bioseq holds the id's own handle: the first of its other form.
+    let lc4 = [local(ObjectId::Id(123)), local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&lc4, &local(text("123"))),
+        Some(Finds::One(0))
+    );
+    let negative = [local(ObjectId::Id(-5)), local(ObjectId::Id(-5))];
+    assert_eq!(
+        first_added_id(&negative, &local(text("-5"))),
+        Some(Finds::One(0))
+    );
+    let gn1 = [general(ObjectId::Id(5)), general(text("5"))];
+    assert_eq!(
+        first_added_id(&gn1, &general(text("5"))),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added_id(&gn1, &general(ObjectId::Id(5))),
+        Some(Finds::One(0))
+    );
+    let negative = [general(ObjectId::Id(-5)), general(ObjectId::Id(-5))];
+    assert_eq!(first_added_id(&negative, &general(text("-5"))), None);
+    // Fix round 3 (review R-L2Q-3b H-1; probes `gn5`, `gn6`): one Bioseq of a form that NCBI does
+    // not link is not found either; one of a linked form is.
+    let gn5 = [general(ObjectId::Id(-5)), general(text("abc"))];
+    assert_eq!(first_added_id(&gn5, &general(text("-5"))), None);
+    let gn6 = [general(text("-5")), general(text("abc"))];
+    assert_eq!(first_added_id(&gn6, &general(ObjectId::Id(-5))), None);
+    let single = [local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&single, &local(text("123"))),
+        Some(Finds::One(0))
+    );
+    // The archives' patents (`pt1`, `pt3`): US `number "123"` and `app-number "123"`, seqid 1.
+    let patent = |id: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id,
+                doc_type: None,
+            },
+        })
+    };
+    let number = || patent(PatentNumber::Number(b"123".to_vec()));
+    let app_number = || patent(PatentNumber::AppNumber(b"123".to_vec()));
+    let pt1 = [number(), app_number()];
+    assert_eq!(first_added_id(&pt1, &app_number()), Some(Finds::One(1)));
+    assert_eq!(first_added_id(&pt1, &number()), Some(Finds::One(0)));
+    // `pt3`: two Bioseqs of the patent's other number and none of its own.
+    let pt3 = [number(), number()];
+    assert_eq!(first_added_id(&pt3, &app_number()), None);
+    assert_eq!(first_added_id(&[number()], &app_number()), None);
+    assert_eq!(first_added_id(&[number()], &number()), Some(Finds::One(0)));
+}
+
+// Fix round 6 of item L2Q of line RG-F3 (review R-L2Q-5 L-1): `first_holding`, `finds` and
+// `finds_first_added` make and look up an id's own keys once (`ScopeIndex::own_held`, no `Vec`).
+// Their answers are the old forms' (a `Vec` of `scope_keys`, the least first Bioseq of its keys;
+// `finds` by the own keys, else the weak keys; `finds_first_added` over the two) for an id of every
+// kind: a text id with an accession and a version, without a version, with a name alone, a local or
+// general tag of a number (both forms, below 0, outside int) or of letters, a patent's two numbers,
+// a GI, a PDB id with and without a chain, held by one Bioseq, by several, or by none.
+#[test]
+fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
+    let local = |tag: ObjectId| ParsedSeqId::Local(tag);
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    let text = |digits: &str| ObjectId::Str(digits.as_bytes().to_vec());
+    let patent = |id: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id,
+                doc_type: None,
+            },
+        })
+    };
+    let ids = vec![
+        id("gb|AB000011.1|NAMEQ"),
+        id("gb|AB000011.1|"),
+        id("gb|AB000011.2|"),
+        id("gb|AB000011|"),
+        id("gb||NAMEQ"),
+        id("emb|ABCDE12345.1|"),
+        id("gb|ABCDE12345.1|"),
+        id("sp|P12345.1|NAME_HUMAN"),
+        id("prf||NAMEP"),
+        id("lcl|Query_1"),
+        local(ObjectId::Id(123)),
+        local(text("123")),
+        local(ObjectId::Id(-5)),
+        local(text("-5")),
+        local(text("99999999999")),
+        general(ObjectId::Id(5)),
+        general(text("5")),
+        general(ObjectId::Id(-5)),
+        general(text("-5")),
+        general(text("abc")),
+        patent(PatentNumber::Number(b"123".to_vec())),
+        patent(PatentNumber::AppNumber(b"123".to_vec())),
+        id("gi|5"),
+        id("pdb|1ABC|A"),
+        id("pdb|1ABC|"),
+    ];
+    let mut sought = ids.clone();
+    sought.extend(
+        [
+            "gb|ZZ999999.1|",
+            "gb|AB000011.3|",
+            "gb|AB000011|OTHER",
+            "lcl|none",
+        ]
+        .map(id),
+    );
+    sought.push(local(ObjectId::Id(124)));
+    // The old forms, as the round before wrote them.
+    let old_first_holding = |index: &ScopeIndex, sought: &ParsedSeqId| {
+        let mut own = Vec::new();
+        scope_keys(sought, &mut own);
+        assert!(own.len() <= 2, "own_held has room for two own keys");
+        own.into_iter()
+            .filter_map(|key| index.first_holder(key))
+            .min()
+    };
+    let old_finds = |index: &ScopeIndex, sought: &ParsedSeqId| {
+        let mut own = Vec::new();
+        scope_keys(sought, &mut own);
+        index.found(&own).or_else(|| {
+            let mut weak = Vec::new();
+            weak_keys(sought, &mut weak);
+            index.found(&weak)
+        })
+    };
+    let old_first_added = |index: &ScopeIndex, sought: &ParsedSeqId| {
+        let Some(first) = old_first_holding(index, sought) else {
+            return old_finds(index, sought);
+        };
+        let merged = match sought {
+            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+                object_id_number(tag).is_some()
+            }
+            ParsedSeqId::Patent(_) => true,
+            _ => sought
+                .textseq()
+                .is_some_and(|text| text.accession.is_some()),
+        };
+        if !merged {
+            return Some(Finds::One(first));
+        }
+        match old_finds(index, sought) {
+            Some(Finds::One(_)) if sought.textseq().is_none() => Some(match other_form(sought) {
+                Some(_) => Finds::One(first),
+                None => Finds::Several,
+            }),
+            Some(Finds::One(_)) => {
+                let mut weak = Vec::new();
+                weak_keys(sought, &mut weak);
+                Some(match index.found(&weak) {
+                    None => Finds::One(first),
+                    Some(Finds::One(other)) if other == first => Finds::One(first),
+                    Some(_) => Finds::Several,
+                })
+            }
+            found => found,
+        }
+    };
+    // Data sources: every id in order, in reverse, each twice, and each alone.
+    let mut sources: Vec<Vec<(usize, &ParsedSeqId)>> = vec![
+        ids.iter().enumerate().collect(),
+        ids.iter().rev().enumerate().collect(),
+        ids.iter()
+            .enumerate()
+            .flat_map(|(at, each)| [(2 * at, each), (2 * at + 1, each)])
+            .collect(),
+    ];
+    sources.extend(ids.iter().map(|each| vec![(0, each)]));
+    for source in &sources {
+        let mut index = ScopeIndex::default();
+        for &(item, each) in source {
+            index.add(item, each);
+        }
+        for each in &sought {
+            assert_eq!(
+                index.first_holding(each),
+                old_first_holding(&index, each),
+                "{each:?}"
+            );
+            assert_eq!(index.finds(each), old_finds(&index, each), "{each:?}");
+            assert_eq!(
+                index.finds_first_added(each),
+                old_first_added(&index, each),
+                "{each:?}"
+            );
+        }
+    }
+}
+
+// Fix round 6 of item L2Q of line RG-F3 (review R-L2Q-5 N-1): a handle key is a hash
+// (`hash_handle_bytes`), which two handles may share. A Bioseq found by a key is the first whose
+// ids hold the handle itself; a handle whose key an earlier other handle took is kept apart
+// (`collided`); a handle of the key that no Bioseq holds finds none, as one of a key no Bioseq has.
+#[test]
+fn added_handles_confirm_a_key_by_the_handle() {
+    let added = ["lcl|alpha", "lcl|beta", "lcl|beta"].map(id);
+    let ids_of = |item: usize| [&added[item]];
+    let handle = |of: &ParsedSeqId| with_handle_key(of, <[u8]>::to_vec).expect("a handle");
+    let (alpha, beta, gamma) = (
+        handle(&added[0]),
+        handle(&added[1]),
+        handle(&id("lcl|gamma")),
+    );
+    // `beta` added under `alpha`'s key, as if the two hashed alike.
+    let key = hash_handle_bytes(&alpha);
+    let mut handles = AddedHandles::default();
+    handles.add_handle(key, 0, &alpha, &ids_of);
+    handles.add_handle(key, 1, &beta, &ids_of);
+    handles.add_handle(key, 2, &beta, &ids_of);
+    handles.add_handle(key, 2, &alpha, &ids_of);
+    assert_eq!(handles.exact.len(), 1);
+    assert_eq!(handles.collided, [(key, 1)]);
+    assert_eq!(handles.holder(key, &alpha, &ids_of), Some(0));
+    assert_eq!(handles.holder(key, &beta, &ids_of), Some(1));
+    assert_eq!(handles.holder(key, &gamma, &ids_of), None);
+    // `finds` takes a key's Bioseq only where its ids hold the handle: `alpha`'s key made to
+    // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
+    let mut wrong = AddedHandles::default();
+    wrong.exact.insert(key, 1);
+    assert_eq!(wrong.finds(&added[0], ids_of), None);
+    let built = AddedHandles::new(added.iter().enumerate(), ids_of);
+    assert!(built.collided.is_empty());
+    assert_eq!(built.finds(&added[0], ids_of), Some(Finds::One(0)));
+    assert_eq!(built.finds(&added[1], ids_of), Some(Finds::One(1)));
+    assert_eq!(built.finds(&id("lcl|gamma"), ids_of), None);
 }
 
 #[test]

@@ -514,3 +514,16 @@ nt_e_value_int.doms	compare	-	data-with:nt	-i arch/nt_e_value_int.asn -d nt -t d
 refuse_denseg_one_id.doms	refuse	-	-	-i arch/refuse_denseg_one_id.asn -d data -t doms
 refuse_score_type_before_null.doms	refuse	-	-	-i arch/refuse_score_type_before_null.asn -d data -t doms
 refuse_score_null_before_type.doms	refuse	-	-	-i arch/refuse_score_null_before_type.asn -d data -t doms
+gap_query.doms	compare	-	-	-i arch/gap_query.asn -d data -t doms
+gap_query.both	compare	-	-	-i arch/gap_query.asn -d data
+gap_query.feats.full.f	compare	-	-	-i arch/gap_query.asn -d data -t feats -m full -f
+gap_query_nohit.doms	compare	-	-	-i arch/gap_query_nohit.asn -d data -t doms
+gap_query_nohit.both	compare	-	-	-i arch/gap_query_nohit.asn -d data
+gap_query_no_length.doms	compare	-	-	-i arch/gap_query_no_length.asn -d data -t doms
+delta_gap_query.doms	compare	-	-	-i arch/delta_gap_query.asn -d data -t doms
+delta_gap_query.both	compare	-	-	-i arch/delta_gap_query.asn -d data
+gap_query_sites.doms	compare	-	data-with:sites	-i arch/gap_query_sites.asn -d sites -t doms
+nt_gap_query.both.rep	compare	-	data-with:nt	-i arch/nt_gap_query.asn -d nt -t both -m rep
+nt_gap_query_sites.doms.rep	compare	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t doms -m rep
+refuse_gap_query_sites	refuse	-	data-with:sites	-i arch/gap_query_sites.asn -d sites
+refuse_nt_gap_query_sites	refuse	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t both -m rep

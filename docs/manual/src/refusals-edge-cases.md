@@ -299,6 +299,7 @@ With `-use_sw_tback`, in round 1 and in the later rounds, with `-comp_based_stat
 - A minus-strand alignment with a subject location other than `int` or `pnt` is refused. NCBI reads past its segment lengths.
 - A query whose hits carry sites or motifs and whose bases, or the IUPACna letters of their reverse complement, are fewer than 3 is refused. NCBI's `TranslateAll` erases from an empty string and crashes.
 - A site at a residue outside its frame's translation, other than its end, is refused.
+- A site or motif at a residue outside the query's residues, other than their end, is refused. NCBI reads outside the sequence. A query whose `seq-data` is `gap`, or that has no `seq-data` and only `gap` literals in `ext delta`, has no residues, as in NCBI: its domain hits are written as NCBI writes them, and such sites and motifs of it are refused.
 - In the XML input, these are refused (none of them occurs in the XML that NCBI's `rpsblast` and `rpstblastn` write): XML attributes, namespace prefixes, and control characters in character data. NCBI skips attributes, strips prefixes and replaces control characters with a warning.
 - An `Hsp_hseq` shorter than its `Hsp_qseq` by more than one letter is refused. NCBI reads past it.
 - An alignment that writes a residue other than NUL at or past the end of NCBI's string of its query's frame is refused.

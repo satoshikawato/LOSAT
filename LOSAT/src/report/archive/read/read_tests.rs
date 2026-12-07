@@ -132,7 +132,7 @@ const EDITED: [&str; 37] = [
     "fixtures/rpsbproc/arch/defline_int_before_descr_null.asn",
     "fixtures/rpsbproc/arch/refuse_descr_null_before_defline_int.asn",
     "fixtures/rpsbproc/arch/refuse_descr_null_before_taxid_local.asn",
-    "fixtures/rpsbproc/arch/refuse_score_type_before_null.asn",
+    "fixtures/rpsbproc/arch/score_type_before_null.asn",
     "fixtures/rpsbproc/arch/refuse_score_null_before_type.asn",
 ];
 

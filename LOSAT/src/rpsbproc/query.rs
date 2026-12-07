@@ -5,7 +5,8 @@
 //! (`ConvertBlastMaskListToSeqLocInfoVector`, which rpsbproc reads but does not print).
 
 use super::archive::{
-    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry,
+    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, ScoreProblem, Segs,
+    SeqEntry,
 };
 use super::data::{compute_pseudo_pssm_id, CddData};
 use super::domains::{
@@ -424,8 +425,7 @@ fn pssm_id(id: &ParsedSeqId) -> Result<u32, ProcessError> {
 // `score` and `num_ident` with `GetInt`, `e_value` and `bit_score` with `GetReal`, so the first
 // of them whose value is of the other variant throws NCBI's `CInvalidChoiceSelection`, whatever
 // comes after it, and a `NULL` `Score` before it is dereferenced with a NULL pointer stack trace
-// (refused). The reader keeps whether the list has a `NULL` `Score` but not its place: a `NULL`
-// after such a score is refused too.)
+// (refused): the reader keeps the first of the two in list order, `Align::score_problem`.)
 fn process_cd_query(
     aligns: &[Align],
     query: &mut DomQuery,
@@ -473,24 +473,27 @@ fn process_cd_query(
         if pssm_id == 0 {
             continue;
         }
-        if align.null_score {
-            return Err(ProcessError::Unsupported(
-                "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-            ));
-        }
-        if let Some(name) = align.score_of_other_type {
-            // `CScore::C_Value::GetInt()` or `GetReal()`.
-            let (required, current) = if matches!(name, "e_value" | "bit_score") {
-                ("real", "int")
-            } else {
-                ("int", "real")
-            };
-            return Err(choice_selection(
-                "NCBI-Seqalign",
-                "Score.value",
-                required,
-                current,
-            ));
+        match align.score_problem {
+            None => {}
+            Some(ScoreProblem::Null) => {
+                return Err(ProcessError::Unsupported(
+                    "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
+            Some(ScoreProblem::OtherType(name)) => {
+                // `CScore::C_Value::GetInt()` or `GetReal()`.
+                let (required, current) = if matches!(name, "e_value" | "bit_score") {
+                    ("real", "int")
+                } else {
+                    ("int", "real")
+                };
+                return Err(choice_selection(
+                    "NCBI-Seqalign",
+                    "Score.value",
+                    required,
+                    current,
+                ));
+            }
         }
         // (A NaN E-value or bit score, `NOT-A-NUMBER` in the text, is kept: `domains::calculate`
         // sorts it after every number; the DOMAINS line prints it `-nan`, `ncbi_str::NCBI_NAN`.)

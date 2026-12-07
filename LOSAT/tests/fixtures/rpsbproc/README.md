@@ -501,6 +501,8 @@ edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
   `nt_e_value_int.asn.gz`: a nucleotide query's first alignment (a Std-seg) has an `e_value` of kind `int`.
 - `score_types_num_ident_first.asn`: a `num_ident` of kind `real` before an `e_value` of kind `int`: the first one in
   the list ends the run.
+- `score_type_before_null.asn`: a `score` of kind `real` before a `NULL` `Score`: the score ends the run before
+  rpsbproc reaches the `NULL`.
 - `score_real_then_int.asn` and `score_int_then_real.asn`: `score` twice, of the other kind first and then of the
   right kind, and the reverse: either one ends the run.
 - `score_type_unread_name.asn`: a score of a name rpsbproc does not read (`blast_score`) of the other kind: the query
@@ -512,6 +514,3 @@ edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
 - `refuse_denseg_one_id.asn` and `refuse_score_null_before_type.asn` (`refused/`): a Dense-seg whose `ids` has only
   the query's id (rpsbproc reads past it), and a `NULL` `Score` before a `score` of kind `real`. NCBI stops with a NULL
   pointer stack trace (refused by LOSAT).
-- `refuse_score_type_before_null.asn` (`refused/`): a `score` of kind `real` before a `NULL` `Score`. NCBI ends the
-  run with its invalid choice selection; LOSAT's reader keeps whether a score list has a `NULL` element but not its
-  place, so it refuses a list with one.

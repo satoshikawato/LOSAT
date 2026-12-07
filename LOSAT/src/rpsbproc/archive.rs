@@ -213,12 +213,19 @@ pub(crate) struct Align {
     pub(crate) e_value: Option<f64>,
     pub(crate) bit_score: Option<f64>,
     pub(crate) num_ident: Option<i32>,
-    /// The first of those scores whose value is not of the type rpsbproc asks for
-    /// (`CScore::C_Value::GetInt` or `GetReal` would throw).
-    pub(crate) score_of_other_type: Option<&'static str>,
-    /// A `NULL` `Score` element in `Seq-align.score` (NCBI's `ParseAlignScores` dereferences it
-    /// with a stack trace).
-    pub(crate) null_score: bool,
+    /// The first element of `Seq-align.score`, in list order, at which `ParseAlignScores` stops:
+    /// a `NULL` `Score` or one of those scores whose value is not of the type rpsbproc asks for.
+    pub(crate) score_problem: Option<ScoreProblem>,
+}
+
+/// Where `ParseAlignScores` stops in a score list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScoreProblem {
+    /// A `NULL` `Score` element (NCBI dereferences it with a stack trace).
+    Null,
+    /// A `score`, `num_ident`, `e_value` or `bit_score`, by name, whose value is of the other
+    /// variant (`CScore::C_Value::GetInt` or `GetReal` throws).
+    OtherType(&'static str),
 }
 
 impl Align {
@@ -229,8 +236,7 @@ impl Align {
             e_value: None,
             bit_score: None,
             num_ident: None,
-            score_of_other_type: None,
-            null_score: false,
+            score_problem: None,
         }
     }
 }
@@ -2039,11 +2045,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
                         // `pointer` of each Score, its value read in place (no `Option` per
-                        // Score): the pointer's other forms only where the value fails.
+                        // Score): the pointer's other forms only where the value fails. A
+                        // problem is kept only when it is the list's first (`get_or_insert`).
                         if let Err(error) = self.align_score(at, &mut align) {
                             let score = |s: &mut Self| s.align_score(at, &mut align);
                             if self.pointer_form(error, named::SCORE, at, score)?.is_none() {
-                                align.null_score = true;
+                                align.score_problem.get_or_insert(ScoreProblem::Null);
                             }
                         }
                     }
@@ -2140,9 +2147,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     } else {
                         self.r().int4()?;
                     }
-                    if align.score_of_other_type.is_none() {
-                        align.score_of_other_type = Some(name);
-                    }
+                    align
+                        .score_problem
+                        .get_or_insert(ScoreProblem::OtherType(name));
                 }
             }
         }

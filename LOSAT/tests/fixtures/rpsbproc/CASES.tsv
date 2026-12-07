@@ -506,11 +506,11 @@ bit_score_int.doms	compare	-	-	-i arch/bit_score_int.asn -d data -t doms
 num_ident_real.doms	compare	-	-	-i arch/num_ident_real.asn -d data -t doms
 score_type_pssm_id_0.doms	compare	-	-	-i arch/score_type_pssm_id_0.asn -d data -t doms
 score_types_num_ident_first.doms	compare	-	-	-i arch/score_types_num_ident_first.asn -d data -t doms
+score_type_before_null.doms	compare	-	-	-i arch/score_type_before_null.asn -d data -t doms
 score_real_then_int.doms	compare	-	-	-i arch/score_real_then_int.asn -d data -t doms
 score_int_then_real.doms	compare	-	-	-i arch/score_int_then_real.asn -d data -t doms
 score_type_unread_name.doms	compare	-	-	-i arch/score_type_unread_name.asn -d data -t doms
 score_type_hit_local.doms	compare	-	-	-i arch/score_type_hit_local.asn -d data -t doms
 nt_e_value_int.doms	compare	-	data-with:nt	-i arch/nt_e_value_int.asn -d nt -t doms
 refuse_denseg_one_id.doms	refuse	-	-	-i arch/refuse_denseg_one_id.asn -d data -t doms
-refuse_score_type_before_null.doms	refuse	-	-	-i arch/refuse_score_type_before_null.asn -d data -t doms
 refuse_score_null_before_type.doms	refuse	-	-	-i arch/refuse_score_null_before_type.asn -d data -t doms

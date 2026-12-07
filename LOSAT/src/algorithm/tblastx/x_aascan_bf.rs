@@ -54,10 +54,9 @@ static UNITS: AtomicU64 = AtomicU64::new(0);
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the `[X_STATS] TBNSCANBF` counters are kept
-/// (`LOSAT_X_STATS` set).
+/// (`LOSAT_X_STATS` set, `xstats::on`).
 pub(crate) fn x_stats() -> bool {
-    static STATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STATS.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some())
+    crate::utils::xstats::on()
 }
 
 /// Counts one scan unit and its `calls` for the

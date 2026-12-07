@@ -10772,7 +10772,8 @@ fn x_lookup_after_prelim(
     // freed here. Freed here too, they were mapped and faulted anew by every build (BLASTP
     // `-word_size 4`, 300 yeast proteins x the yeast proteins at 8 threads, 13 builds: 306k
     // faults with the pools given to at BLASTX's drop only, 141k with this drop too, dev 163k;
-    // wall 0.997 of dev's; max RSS 115 MB, dev 134-139 MB; ws node 1, n = 5, 2026-12-07).
+    // wall 0.997 of dev's with the builds' scratch freed on their own threads, 1.010-1.021 with
+    // `x_wide_free`'s thread; max RSS 115 MB, dev 134-139 MB; ws node 1, n = 5-7, 2026-12-07).
     if let BlastpRuntimeLookup::Aa(mut table) = lookup {
         crate::algorithm::tblastx::lookup::x_wide_give_back(&mut table);
     }

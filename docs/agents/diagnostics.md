@@ -7959,8 +7959,13 @@ Scheduling (each value computed by one thread with the original function; order 
   (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
   gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
   pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
-  between builds. A new `targets` buffer has a room above glibc's largest mmap threshold
-  (`x_unthresholded_capacity`, 32 MiB), since a range does not know the length of its lists before it makes them.
+  between builds. Those frees, and those of the cells and counts below, run on one thread of the process
+  (`losat-free`, `x_wide_free`) over a channel that holds one build's scratch at most; where it is full, and on
+  wasm, the build frees them on its own thread. Freed there, each `munmap` made the build's other tasks wait
+  (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: wall 1.03 of dev's at 64 threads, 0.97-0.98
+  with the thread; BLASTP `-word_size 4` at 8 threads 1.01-1.02 with it, 0.997 without; ws node 1, 2026-12-07).
+  A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
+  since a range does not know the length of its lists before it makes them.
   The lists' cells by stripe and the counts of step 3 are the build's own, freed when its tables are written, with
   the capacity of `x_floored_capacity` (1 MiB below 1 MiB, above glibc's largest mmap threshold from there, so that
   their free leaves glibc's mmap threshold as it is). A lent `targets` buffer that may grow past its room is first

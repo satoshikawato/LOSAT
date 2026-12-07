@@ -1573,6 +1573,7 @@ pub(super) fn print_object(
             ),
             |_, _| true,
             Some(&given),
+            &[],
             &mut q_hits,
         )?;
         config.table_values = given.into_inner();
@@ -2493,6 +2494,7 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             |_, _| true,
             None,
+            &[],
             &mut hits,
         )?;
         let scores = |i: usize| crate::report::hit_sort::HspScores::of(&hits[i]);
@@ -2622,6 +2624,10 @@ fn validate_object_hits<'r>(
     } else {
         Vec::new()
     };
+    // The scores of TBLASTN's HSPs of a subject that names a query's record, read below in their
+    // order (`hsp_scores`) and handed to `check_query_record_rows`, which builds their rows:
+    // (query, HSP index, scores), in that order.
+    let mut read_scores: Vec<(u32, u32, HspRead)> = Vec::new();
 
     // The table's values that the reads below find are the writer's (`build_query_hits`).
     let table_unused = RefCell::new(Vec::new());
@@ -2673,7 +2679,12 @@ fn validate_object_hits<'r>(
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
             if tblastn_db && matches!(sources[source_at], SubjectSource::Query(_)) {
-                hsp_scores(align, table_sink).map_err(table_err)?;
+                let read = hsp_scores(align, table_sink).map_err(table_err)?;
+                read_scores.push((
+                    u32::try_from(q).unwrap_or(u32::MAX),
+                    u32::try_from(i).unwrap_or(u32::MAX),
+                    read,
+                ));
                 continue;
             }
             let source = &sources[source_at];
@@ -2743,16 +2754,9 @@ fn validate_object_hits<'r>(
                 usize::try_from(lookups.entry(queries, row).length).unwrap_or(0),
                 shown[source_at].length,
             ];
-            let core = hsp_core(
-                align,
-                &ds,
-                rows_nucleotide,
-                translated,
-                lengths,
-                table_sink,
-                scratch,
-            )
-            .map_err(table_err)?;
+            let read = hsp_scores(align, table_sink).map_err(table_err)?;
+            let core = hsp_core(&ds, rows_nucleotide, translated, lengths, read, scratch)
+                .map_err(table_err)?;
             if let Some(slot) = kept.as_mut().and_then(|slots| slots.get_mut(i)) {
                 *slot = Some(core.sort_scores());
             }
@@ -2812,6 +2816,7 @@ fn validate_object_hits<'r>(
             (translated, matrix),
             (view, report_sort, num_alignments, shown_counts),
             &handed,
+            &read_scores,
         )?;
     }
 
@@ -2872,6 +2877,7 @@ fn validate_object_hits<'r>(
                 (usize::MAX, 0),
                 |_, _| true,
                 None,
+                &[],
                 &mut q_hits,
             )?;
             refuse_anchored_aborts(
@@ -2983,6 +2989,7 @@ fn check_query_record_rows<'r>(
         crate::report::db_subject::Shown,
     ),
     handed: &[Vec<Option<crate::report::hit_sort::HspScores>>],
+    read_scores: &[(u32, u32, HspRead)],
 ) -> Result<()> {
     let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
     let refusal = || refused("a database sequence whose Seq-id names a query's record");
@@ -3008,6 +3015,10 @@ fn check_query_record_rows<'r>(
         if !own_record && sorts && (0..pq.aligns.len()).all(|i| handed_at(i).is_some()) {
             hits.clear();
         } else {
+            let q_at = u32::try_from(q).unwrap_or(u32::MAX);
+            let from = read_scores.partition_point(|e| e.0 < q_at);
+            let to = read_scores.partition_point(|e| e.0 <= q_at);
+            let read_q = &read_scores[from..to];
             build_query_hits(
                 pq,
                 queries,
@@ -3032,6 +3043,7 @@ fn check_query_record_rows<'r>(
                         }
                 },
                 None,
+                read_q,
                 &mut hits,
             )
             .map_err(|_| refusal())?;
@@ -3112,6 +3124,8 @@ fn record_rule_scores(
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
+/// `read`: the scores that `validate_object_hits` read of some of the HSPs it builds (HSP index,
+/// scores; by index), which it does not read again (`check_query_record_rows`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3130,6 +3144,7 @@ fn build_query_hits<'r>(
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     converts: impl Fn(usize, usize) -> bool,
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
+    read: &[(u32, u32, HspRead)],
     out: &mut Vec<PairwiseHit>,
 ) -> Result<()> {
     out.clear();
@@ -3180,6 +3195,10 @@ fn build_query_hits<'r>(
                     given,
                     unread: pq.sorted_table.then_some(&unread),
                 }),
+            read: u32::try_from(i)
+                .ok()
+                .and_then(|i| read.binary_search_by_key(&i, |e| e.1).ok())
+                .map(|at| read[at].2),
         };
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
@@ -4428,6 +4447,19 @@ struct HitContext<'c> {
     /// A Seq-align whose scores can give the description table its row (`build_query_hits`):
     /// read with the table's (`hsp_scores`).
     table: Option<TableSink<'c>>,
+    /// The Seq-align's scores where `validate_object_hits` read them (`build_query_hits`'s
+    /// `read`): not read again.
+    read: Option<HspRead>,
+}
+
+impl HitContext<'_> {
+    /// The Seq-align's scores: those read before (`read`), else `hsp_scores`'s with `table`.
+    fn scores(&self, align: &ReadAlign<'_>) -> std::result::Result<HspRead, ReadStop> {
+        match self.read {
+            Some(read) => Ok(read),
+            None => hsp_scores(align, self.table),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
@@ -4526,6 +4558,9 @@ fn read_aln_row(
         .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
 }
 
+/// A Seq-align's scores as `hsp_scores` reads them: the scores, the raw score, `sum_n`.
+type HspRead = (AlnScores, i32, Option<i32>);
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
 /// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
@@ -4536,7 +4571,7 @@ fn read_aln_row(
 fn hsp_scores(
     align: &ReadAlign<'_>,
     table: Option<TableSink<'_>>,
-) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
+) -> std::result::Result<HspRead, ReadStop> {
     let scores = match table {
         Some(sink) => {
             let mut values = TableValues::default();
@@ -4574,21 +4609,20 @@ fn hsp_scores(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
-/// Validates one Seq-align's scores, strands, Dense-seg `AlnMap`, edit script (`scratch.ops`),
-/// and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`, a translated
-/// program's `translated_row_segments`) in one shared path used by both `validate_object_hits`
-/// and `pairwise_hit`. `lengths`: the query's and the subject's record lengths (a translated
-/// row's frame and its minus-strand coordinates); `table`: as `hsp_scores` reads the scores.
+/// Validates one Seq-align's scores (`read`), strands, Dense-seg `AlnMap`, edit script
+/// (`scratch.ops`), and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`,
+/// a translated program's `translated_row_segments`) in one shared path used by both
+/// `validate_object_hits` and `pairwise_hit`. `lengths`: the query's and the subject's record
+/// lengths (a translated row's frame and its minus-strand coordinates); `read`: its scores, as
+/// `hsp_scores` reads them.
 fn hsp_core<'s>(
-    align: &ReadAlign<'_>,
     ds: &PairDenseg,
     nucleotide: bool,
     translated: Option<Translated>,
     lengths: [usize; 2],
-    table: Option<TableSink<'_>>,
+    (scores, raw_score, sum_n): HspRead,
     scratch: &'s mut HspScratch,
 ) -> std::result::Result<HspCore<'s>, ReadStop> {
-    let (scores, raw_score, sum_n) = hsp_scores(align, table)?;
     let minus = ds.strands.contains(&Strand::Minus);
     // A translated program's rows have the widths of its search.
     if ds.widths != translated.map_or([1, 1], Translated::widths) {
@@ -5214,7 +5248,7 @@ fn empty_rows_hit(
     s_idx: u32,
     context: &HitContext<'_>,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
-    let (scores, raw_score, sum_n) = hsp_scores(align, context.table)?;
+    let (scores, raw_score, sum_n) = context.scores(align)?;
     let (q_from, s_from) = (ds.starts[0] as usize, ds.starts[1] as usize);
     let (q_start, q_end) = if ds.strands[0] == Strand::Minus {
         (q_from, q_from + 1)
@@ -5281,12 +5315,11 @@ fn pairwise_hit(
     scratch: &mut HspScratch,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
     let core = hsp_core(
-        align,
         ds,
         context.rows_nucleotide,
         context.translated,
         [context.query_length, context.subject_length],
-        context.table,
+        context.scores(align)?,
         scratch,
     )?;
     let (

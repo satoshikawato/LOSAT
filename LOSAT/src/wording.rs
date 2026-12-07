@@ -21,7 +21,8 @@
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
 //!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`,
-//!   `Frame type= eFrameClass, Object type= `, `basic_ios::clear: iostream error`): LOSAT's words
+//!   `Frame type= eFrameClass, Object type= `, `basic_ios::clear: iostream error`, a database
+//!   file check's `Validation failed: [start < end] at <NCBI's source file>`): LOSAT's words
 //!   for each, one table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one
 //!   rule for the getters of NCBI's serial objects (`serial_getter`). A writer of a message
 //!   whose other words are LOSAT's already (an engine's error, a post of NCBI's text after
@@ -196,14 +197,15 @@ pub const SERIAL_EXCEPTION_CLASSES: &[&str] = &["CInvalidChoiceSelection", "CUna
 // literals only, NCBI's text then LOSAT's, and no comment inside the brackets.
 
 /// NCBI's texts that name NCBI's C++ Toolkit (a class, a function or method, a member, an
-/// enumerator, or a text of the C++ library) and LOSAT's words for each: [`losat_bytes`] writes
+/// enumerator, a text of the C++ library, or a condition and file of NCBI's source) and LOSAT's
+/// words for each: [`losat_bytes`] writes
 /// LOSAT's text where NCBI's stands. LOSAT's text names the step or the data in words and keeps
 /// NCBI's other words; the names that NCBI's ASN.1 specifications define (`Seq-inst.length`,
 /// `Blast4-request`) are words of the data formats. The table is one-to-one: no LOSAT text holds
 /// an NCBI text or another LOSAT text, so a harness that holds only the hash of NCBI's bytes
 /// reads LOSAT's back (`LOSAT/tests/losat_wording.py` `ncbi_hash_form`). One section per family
 /// of the texts.
-const INTERNAL_NAMES: [&[(&str, &str)]; 7] = [
+const INTERNAL_NAMES: [&[(&str, &str)]; 8] = [
     EXCEPTION_TAGS,
     METHOD_PREFIXES,
     CLASS_PREFIXES,
@@ -211,6 +213,7 @@ const INTERNAL_NAMES: [&[(&str, &str)]; 7] = [
     XML_POSTS,
     OBJECT_FRAMES,
     LIBRARY_TEXTS,
+    FILE_CHECKS,
 ];
 
 /// The `[<function>] Exception: ` tags of NCBI's posts that name NCBI's function.
@@ -425,6 +428,10 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
         "Empty reference for the search database.",
     ),
     (
+        "Encoding not handled in ncbi::blast::CBlastSeqVectorFromCSeq_data::CBlastSeqVectorFromCSeq_data(const ncbi::objects::CSeq_data&, ncbi::TSeqPos)",
+        "Encoding not handled in the query's Seq-data, choice",
+    ),
+    (
         "Cannot find CBioseq or deflines.",
         "Cannot find the Bioseq or deflines.",
     ),
@@ -540,6 +547,15 @@ const LIBRARY_TEXTS: &[(&str, &str)] = &[
         "List growth: length above the maximum",
     ),
 ];
+
+/// The texts of the failed checks of a database file (`SEQDB_FILE_ASSERT`: `Validation failed: `,
+/// the condition in C++ and the file and line of NCBI's source) that a frozen file of NCBI's holds:
+/// `Validation failed: ` and the check in words. LOSAT writes its own words for the other checks
+/// where it makes the text (`seqdb::SeqDbAssert::exception`).
+const FILE_CHECKS: &[(&str, &str)] = &[(
+    "Validation failed: [start < end] at /home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:128",
+    "Validation failed: a range of bytes read from a database file is empty",
+)];
 
 /// The pairs of first bytes that start an NCBI text of [`INTERNAL_NAMES`], as bits (bit
 /// `first * 256 + second`): a text whose two bytes start none is no NCBI text of the table.

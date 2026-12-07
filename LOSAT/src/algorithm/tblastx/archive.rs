@@ -198,7 +198,7 @@ fn query_results_masks(
                 .collect();
             (!intervals.is_empty()).then(|| MaskEntry {
                 id: query.local_id.clone(),
-                best: query.believed().map(|ids| ids.best.clone()),
+                best: query.seq_loc_believed().map(|ids| ids.best.clone()),
                 frame: Frame::of_number(i32::from(frame)),
                 intervals,
             })

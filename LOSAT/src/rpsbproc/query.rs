@@ -531,7 +531,7 @@ fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
             }
             seg.ids.first().ok_or_else(|| {
                 ProcessError::Unsupported(
-                    "a Dense-seg without ids (NCBI's CSeq_align::GetSeq_id throws) is not supported by LOSAT's rpsbproc".to_string(),
+                    "a Dense-seg without ids (NCBI's reading of its Seq-ids throws) is not supported by LOSAT's rpsbproc".to_string(),
                 )
             })
         }

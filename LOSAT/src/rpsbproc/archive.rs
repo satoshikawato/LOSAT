@@ -1745,8 +1745,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 "user" => {
                     let (bad_defline, cfasta_null) = self.user_object(&variant)?;
                     if bad_defline && query.unread_descriptor.is_none() {
-                        query.unread_descriptor =
-                            Some("a CFastaReader user object whose DefLine is not a string");
+                        query.unread_descriptor = Some(
+                            "a user object of type CFastaReader whose DefLine is not a string",
+                        );
                     }
                     query.cfasta_null |= cfasta_null;
                 }

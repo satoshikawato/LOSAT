@@ -338,7 +338,7 @@ impl Column {
             return Err(self.integrity_error(
                 "the column index file states a metadata start of 0",
                 Some(SeqDbAssert {
-                    cond: "start    <  end",
+                    cond: "start < end",
                     file: "include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp",
                     line: 128,
                 }),

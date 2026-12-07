@@ -874,3 +874,7 @@ pub(crate) fn write_tax_report(
     write_report(writer, warnings, queries, &report)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tabular_tests.rs"]
+mod tests;

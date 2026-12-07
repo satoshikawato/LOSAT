@@ -58,8 +58,9 @@ pub enum XmlSubjects<'a> {
 /// The query Bioseqs that the `Hit`s of a search show in the place of the subjects whose Seq-align
 /// ids NCBI's scope finds as queries (line RG item X7-2c; `-subject` records, line RG-XT item
 /// X7-6): by the call's query and the database sequence's ordinal id or the record's subject index
-/// (`report::query_bioseq::FoundFrom`; the default finds none), proteins where `protein`. Their `Hit_id`, `Hit_def`, `Hit_accession`, XML2's `HitDescr` and
-/// `Hit_len` are the query record's ([`SubjectNames::of_bioseq_record`]).
+/// (`report::query_bioseq::FoundFrom`; the default finds none), proteins where `protein`. Their
+/// `Hit_id`, `Hit_def`, `Hit_accession`, XML2's `HitDescr` and `Hit_len` are the query record's
+/// ([`SubjectNames::of_bioseq_record`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FoundHits<'a> {
     pub query_bioseqs: crate::report::query_bioseq::FoundFrom<'a>,

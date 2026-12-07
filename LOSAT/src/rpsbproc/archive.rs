@@ -734,7 +734,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// [`pointer`](Self::pointer) whose value failed with `error`: where it failed at its first
     /// byte, `N`, `@` or `:` (`Reader::at_pointer_form`), the pointer is read there
     /// (`pointer_of`): `NULL`, or the value of `declared` as it is or after `:` and its name,
-    /// which `read` reads again; `@n` and a value of another type are the typed reader's.
+    /// which `read` reads again; `@n` and a value of another type are the typed reader's. The
+    /// class of `declared` is noted already: `read` begins its value (`begin` of `declared`)
+    /// before it reads the first byte.
     #[cold]
     #[inline(never)]
     fn pointer_form<T>(
@@ -747,7 +749,6 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !self.r().at_pointer_form(at) {
             return Err(error);
         }
-        self.hand_parts().2.ahead(declared);
         if self.pointer_of(declared, at)? {
             read(self).map(Some)
         } else {

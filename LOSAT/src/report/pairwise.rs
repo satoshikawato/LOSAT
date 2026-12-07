@@ -455,6 +455,9 @@ pub(crate) enum PairwiseEdge {
     /// TBLASTN `-in_pssm -window_size 0`, positive frame, `rem in {1, 2}`, `-db` or (`-subject`
     /// with `k == 1`): `CAlnVec::TranslateNAToAA` throws inside outfmt 0's per-HSP `try` block,
     /// writing `alignment skipped` with `subject_skipped_id` without emitting the heading yet.
+    /// `blast_formatter` sets it where the same `try` throws for an archive's Seq-align: its
+    /// scores do not read (`GetAlnScores`, showalign.cpp:1941-1984; `hsp_scores` `None`), or the
+    /// display cannot translate its row (`untranslatable`).
     NullbSkipTranslate,
     /// TBLASTN `-in_pssm -window_size 0` `-db`, negative frame, every subject residue in the
     /// trailing `Sub` segment (`NullbReport::subject_row_empty`): `GetSeqRange` on row 1 throws
@@ -509,7 +512,9 @@ impl PairwiseHit {
 
     /// Whether outfmt 0 skips this HSP inside NCBI's per-HSP `try` block before `x_PrintDefLine`
     /// (`PairwiseEdge::QueryLeftOfRecord` for BLASTN class N, or `PairwiseEdge::NullbSkipTranslate`
-    /// / `PairwiseEdge::NullbEmptySubjectRow` for TBLASTN `-in_pssm -window_size 0`).
+    /// / `PairwiseEdge::NullbEmptySubjectRow` for TBLASTN `-in_pssm -window_size 0`;
+    /// `NullbSkipTranslate` also for `blast_formatter`'s Seq-aligns whose scores do not read or
+    /// whose row the display cannot translate).
     #[inline]
     fn skips_pairwise_hsp(&self) -> bool {
         matches!(
@@ -1597,8 +1602,9 @@ fn write_database_subject_alignments_part<W: Write>(
 
 /// Per-HSP skip handling for a subject (`Database` or `Record` heading) that contains at least
 /// one HSP skipped inside NCBI's per-HSP `try` block before `x_PrintDefLine`
-/// (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N `QueryLeftOfRecord` or TBLASTN
-/// `NullbSkipTranslate`). Each skipped HSP writes NCBI's `...alignment skipped` line without
+/// (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N `QueryLeftOfRecord`, TBLASTN
+/// `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate` where `GetAlnScores` throws
+/// or the row cannot be translated). Each skipped HSP writes NCBI's `...alignment skipped` line without
 /// starting a heading or updating `previousId`; the first non-skipped HSP writes the heading
 /// (and sets `previousId`), and a later skipped HSP leaves `previousId` unchanged so subsequent
 /// non-skipped HSPs do not repeat the heading. Handles split parts (`part.start > first_shown`)

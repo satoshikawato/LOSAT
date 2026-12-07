@@ -99,10 +99,14 @@ Error: [blastp] CObject_id::GetId(): Invalid choice selection: NCBI-General::Obj
 CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.not set	Invalid choice selection: NCBI-Seqset::Seq-entry.not set (expected seq)
 Error: CBlast4_cutoff::GetE_value(): Invalid choice selection: NCBI-Blast4::Blast4-cutoff.raw-score\n	Error: Invalid choice selection: NCBI-Blast4::Blast4-cutoff.raw-score (expected e-value)\n
 Error: CSeqTable_multi_data::GetLoc(): Invalid choice selection: NCBI-SeqTable::SeqTable-multi-data.int2\n	Error: Invalid choice selection: NCBI-SeqTable::SeqTable-multi-data.int2 (expected loc)\n
+Error: CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int\n	Error: Invalid choice selection: NCBI-General::User-field.data.int (expected str)\n
+CFoo_bar::C_E_Baz::GetQux(): Invalid choice selection: NCBI-X::Foo-bar.baz.E.quux	Invalid choice selection: NCBI-X::Foo-bar.baz.E.quux (expected qux)
 Error: CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length\n	Error: Attempt to get unassigned member NCBI-Sequence::Seq-inst.length\n
 Error: CSeqTable_column_info::GetField_name(): Attempt to get unassigned member NCBI-SeqTable::SeqTable-column-info.field-name\n	Error: Attempt to get unassigned member NCBI-SeqTable::SeqTable-column-info.field-name\n
 CFoo::GetBar(): Invalid choice selection: NCBI-X::Baz.q	CFoo::GetBar(): Invalid choice selection: NCBI-X::Baz.q
 CSeq_inst::GetSize(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length	CSeq_inst::GetSize(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length
+CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.int	CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.int
+CUser_field::C_Data::GetLabel(): Attempt to get unassigned member NCBI-General::User-field.data.label	CUser_field::C_Data::GetLabel(): Attempt to get unassigned member NCBI-General::User-field.data.label
 # Class prefixes.
 BLAST query error: CFastaReader: Bad gap size at line 3\n	LOSAT query error: FASTA input: Bad gap size at line 3\n
 Error: [makeblastdb] CFastaReader: Defline lacks a proper ID around line 2\n	Error: [makeblastdb] FASTA input: Defline lacks a proper ID around line 2\n

@@ -409,6 +409,74 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
     }
 }
 
+/// The first Seq-align id (in `CSeq_id::CompareOrdered` order) of each handle info
+/// (`seqid::mask_handle::mask_info_key`) among the ids of a prefetch, `keyed`: the id whose handle
+/// made the info ([`ScopeWalk::bulk_made`]); `None` where that order has no answer.
+type MadeInfos<'p> = rustc_hash::FxHashMap<Vec<u8>, Option<&'p ParsedSeqId>>;
+
+/// [`MadeInfos`] of the ids of `keyed`, made only for a prefetch with a group to order
+/// ([`made_order`]).
+fn made_infos<'p>(keyed: &[BulkEntry<'p>]) -> MadeInfos<'p> {
+    let mut infos = MadeInfos::default();
+    for &(_, _, _, subject) in keyed {
+        let id = &subject.alignment_id;
+        let Ok(Some(info)) = crate::seqid::mask_handle::mask_info_key(id) else {
+            continue;
+        };
+        infos
+            .entry(info)
+            .and_modify(|kept| {
+                *kept = kept.and_then(|kept| {
+                    match crate::seqid::defline_set::compare_ordered(id, kept)? {
+                        std::cmp::Ordering::Less => Some(id),
+                        _ => Some(kept),
+                    }
+                })
+            })
+            .or_insert(Some(id));
+    }
+    infos
+}
+
+/// The order of a group of [`ScopeWalk::bulk_sorted`] (the indices of `group`, a part of the
+/// prefetch's ids `keyed`) where its ids have one packed number and NCBI's prefetch made their
+/// handles ([`ScopeWalk::bulk_made`]): by the first id of each one's info ([`MadeInfos`] of
+/// `keyed`, made at the prefetch's first such group and kept in `infos`), in
+/// `CSeq_id::CompareOrdered` order. `None` where an id has no handle that LOSAT knows or no packed
+/// number, where their numbers differ (pieces that LOSAT cannot tell apart, [`pass_places`]), and
+/// where that order does not tell two handles apart.
+fn made_order<'p>(
+    group: &[BulkEntry<'p>],
+    keyed: &[BulkEntry<'p>],
+    infos: &mut Option<MadeInfos<'p>>,
+) -> Option<Vec<usize>> {
+    use crate::seqid::mask_handle::{mask_handle_packed, mask_info_key};
+    let packed = mask_handle_packed(&group.first()?.3.alignment_id);
+    if packed == 0
+        || group.iter().any(|&(_, handle, _, subject)| {
+            handle.is_none() || mask_handle_packed(&subject.alignment_id) != packed
+        })
+    {
+        return None;
+    }
+    let infos = infos.get_or_insert_with(|| made_infos(keyed));
+    let mut made = Vec::with_capacity(group.len());
+    for (at, &(_, handle, _, subject)) in group.iter().enumerate() {
+        let first = (*infos.get(&mask_info_key(&subject.alignment_id).ok()??)?)?;
+        made.push((at, handle, first));
+    }
+    made.sort_by(|a, b| {
+        crate::seqid::defline_set::compare_ordered(a.2, b.2).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    made.windows(2)
+        .all(|pair| {
+            pair[0].1 == pair[1].1
+                || crate::seqid::defline_set::compare_ordered(pair[0].2, pair[1].2)
+                    == Some(std::cmp::Ordering::Less)
+        })
+        .then(|| made.into_iter().map(|(at, ..)| at).collect())
+}
+
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
@@ -2999,12 +3067,65 @@ impl ScopeWalk {
             self.batch_start = self.ids.clock;
         }
         if self.batch.is_some_and(|current| current != batch) && !self.keeps_scope {
-            self.scope = ScopePlaces::default();
-            self.scope_handles.clear();
-            self.in_record = false;
-            self.prune_blobs(false);
+            self.reset_scope();
         }
         self.batch = Some(batch);
+    }
+
+    /// Empties the walk's places of the current scope (NCBI's `ResetScopeHistory`): the loader's
+    /// registrations and its blobs stay.
+    fn reset_scope(&mut self) {
+        self.scope = ScopePlaces::default();
+        self.scope_handles.clear();
+        self.in_record = false;
+        self.prune_blobs(false);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The walk of a later call that makes the held report that this call hands on
+    /// ([`HitLoads::hand_held_on`]), as it starts: a copy of this one at the call's end, in a
+    /// scope of its own where NCBI's loop drops the call's batch from the scope before the report
+    /// is made (`dropped`, [`CallReads::dropped`]: the next batch's first result or the epilog
+    /// makes it), but where the run keeps one scope; the loader's registrations stay. The copy of
+    /// the walk that keeps one scope (`other`) is made the same way.
+    fn made_later(&self, dropped: bool) -> ScopeWalk {
+        let reset = dropped && !self.keeps_scope;
+        let mut made = ScopeWalk {
+            before: self.before.clone(),
+            ids: self.ids.clone(),
+            blob_ids: self.blob_ids.clone(),
+            maybe_blobs: self.maybe_blobs.clone(),
+            scope: if reset {
+                ScopePlaces::default()
+            } else {
+                self.scope.clone()
+            },
+            blobs: self.blobs.clone(),
+            scope_handles: if reset {
+                Default::default()
+            } else {
+                self.scope_handles.clone()
+            },
+            batch: self.batch,
+            batch_start: self.batch_start,
+            in_record: self.in_record,
+            keeps_scope: self.keeps_scope,
+            other: self
+                .other
+                .as_ref()
+                .map(|other| Box::new(other.made_later(dropped))),
+            held: Vec::new(),
+            loader_holds: self.loader_holds.clone(),
+        };
+        if dropped {
+            made.batch_start = made.ids.clock;
+            made.batch = Some(EPILOG_SCOPE);
+            if reset {
+                made.reset_scope();
+            }
+        }
+        made
     }
 
     /// Whether a load of the subject `ordinal` gave another sequence's blob that the loader loaded
@@ -3801,6 +3922,39 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
     ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
+        self.bulk_keyed(subjects, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+    // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:201-207
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364
+    // `s_ExtractSeqidsAndRanges` makes the handle of every Seq-align id of the prefetch
+    // (`CSeq_id_Handle::GetHandle`) in the order of its map (`CConstRefCSeqId_LessThan`, which is
+    // `CSeq_id::CompareOrdered`) before the bulk loads any; handles of one packed number compare
+    // by their infos' addresses. That an info made later has the higher address is not in the
+    // code: it rests on deltablast's one-round runs, whose order held in every run under other
+    // malloc settings and title lengths, while the rounds' prefetch (deltablast_app.cpp:490), after
+    // the iterations' own uses of the ids, flips from run to run.
+    /// [`ScopeWalk::bulk`] of a prefetch that makes the handle of each Seq-align id of `subjects`,
+    /// in `CSeq_id::CompareOrdered` order, before it loads any (`made`: deltablast's one round,
+    /// [`CallReads::pass_made`]): where the walk holds no handle before (the run's first scope;
+    /// [`ScopeWalk::holds_no_handle`]), ids of one packed number but different handles resolve in
+    /// the order in which their infos were made ([`made_order`]), as ids of different places do;
+    /// elsewhere, and where that order has no answer, [`ScopeWalk::bulk_ties`].
+    pub fn bulk_made<'p>(
+        &mut self,
+        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
+        made: bool,
+    ) -> std::collections::HashMap<usize, HitLoad> {
+        self.bulk_keyed(subjects, made).1
+    }
+
+    /// [`ScopeWalk::bulk_in_order`], with the ties of `made` ([`ScopeWalk::bulk_made`]).
+    fn bulk_keyed<'p>(
+        &mut self,
+        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
+        made: bool,
+    ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
         let mut keyed: Vec<BulkEntry<'_>> = subjects
             .into_iter()
             .map(|(key, subject)| {
@@ -3811,15 +3965,31 @@ impl ScopeWalk {
         pass_places(&mut keyed);
         keyed.sort_unstable_by_key(|&(place, _, key, _)| (place, key));
         let order = keyed.iter().map(|&(_, _, key, _)| key).collect();
-        (order, self.bulk_sorted(&keyed))
+        (order, self.bulk_sorted(&keyed, made))
     }
 
-    /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects.
+    /// Whether the walk holds no handle yet: no load of the run came before (the record's or its
+    /// own), so the handles of a prefetch are its own.
+    fn holds_no_handle(&self) -> bool {
+        self.before.loads == 0
+            && !self.before.unrecorded
+            && self.ids.entries.is_empty()
+            && self.blob_ids.is_empty()
+            && self.scope.cache.is_empty()
+    }
+
+    /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects (`made`:
+    /// [`ScopeWalk::bulk_made`]).
     fn bulk_sorted(
         &mut self,
         keyed: &[BulkEntry<'_>],
+        made: bool,
     ) -> std::collections::HashMap<usize, HitLoad> {
         let mut answers = std::collections::HashMap::with_capacity(keyed.len());
+        // Whether the prefetch's handles are its own, before this bulk loads any; the infos of
+        // its ids are made at its first group of ids with one packed number ([`made_order`]).
+        let first_scope = made && self.holds_no_handle();
+        let mut infos: Option<MadeInfos<'_>> = None;
         let mut at = 0;
         while at < keyed.len() {
             let order = keyed[at].0;
@@ -3835,13 +4005,22 @@ impl ScopeWalk {
                     let resolved = self.resolve(subject, false);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
+            } else if let Some(made) = first_scope
+                .then(|| made_order(group, keyed, &mut infos))
+                .flatten()
+            {
+                for at in made {
+                    let (_, _, key, subject) = group[at];
+                    let resolved = self.resolve(subject, false);
+                    answers.insert(key, Self::answer(subject, resolved));
+                }
             } else {
                 self.bulk_ties(group, &mut answers);
             }
             at = end;
         }
         if let Some(other) = &mut self.other {
-            let others = other.bulk_sorted(keyed);
+            let others = other.bulk_sorted(keyed, made);
             for (key, answer) in &mut answers {
                 if let Some(&other) = others.get(key) {
                     *answer = Self::either(*answer, other);
@@ -7722,7 +7901,10 @@ impl ReportKeys {
 /// heuristic (`count` when empty, `ceil(count / 2)` otherwise) so single-loop insertion avoids
 /// repeated rehashes.
 #[inline]
-fn reserve_keys(set: &mut std::collections::HashSet<usize>, count: usize) {
+fn reserve_keys<S: std::hash::BuildHasher>(
+    set: &mut std::collections::HashSet<usize, S>,
+    count: usize,
+) {
     let extra = if set.is_empty() {
         count
     } else {
@@ -8538,8 +8720,18 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
-    /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]).
+    /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]); not where it
+    /// threw before that prefetch (`CallReads::held_made_first`).
     ended_at_arrival: bool,
+    /// The held reports that NCBI made in the walk, in order (`CallReads::held`).
+    made: Vec<HeldMade>,
+    /// What the loads of the `Hit`s handed on from the calls before gave, by place
+    /// (`CallReads::held_in`; `HitLoad::Loaded` for one not loaded in this call), and the
+    /// exception of one that threw.
+    carried: Vec<HitLoad>,
+    carried_throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
+    /// The `Hit`s of the report held at the end of the call, which the call hands on.
+    held_out: Vec<HeldKey>,
     /// What each batch's prefetch gave for each subject of its prefetch set where that is another
     /// sequence (`HitLoad::Shown`), by key, with the batch's number (`ReportRead::batch`;
     /// [`HitLoads::prefetched`], [`HitLoads::prefetched_batches`]; the one record of the prefetch
@@ -8560,8 +8752,12 @@ pub struct HitLoads {
     /// The loads that NCBI's places answered before the lookup with another sequence than its, by
     /// report ([`HitLoads::held_loads`]).
     held: Vec<(usize, HeldLoad)>,
-    /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch)
-    /// give for a subject where that is another sequence ([`ShownInstead::written`]), by key:
+    /// The subjects of the batch's other calls that the walk's first prefetch loaded
+    /// ([`CallReads::batch_pass`]), for the run's record of the call's loads.
+    batch_pass: Vec<PassSubject>,
+    /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch;
+    /// a held report's where it is made, [`CallReads::held`]) give for a subject where that is
+    /// another sequence ([`ShownInstead::written`]), by key:
     /// `None` where two loads give other ones, or one names no line ([`HitLoads::written_holder`]).
     /// `None` also where another load gives the subject itself (one subject can be itself in one
     /// batch's scope and another sequence in the next): a load after the first holder's sets it
@@ -8629,8 +8825,23 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// `ListedTitles::domain_shown`) rather than as a query: `-db`'s loader is not asked for them
 /// either (nor by the reads after a report, `load_after`), but their Bioseq is the domain
 /// sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
-/// `held`: the call's reports are held until the next report arrives (psiblast's XML2 and JSON
-/// documents, `blast_xml2::reports_held`), so a report whose `Hit` throws ends the run there.
+/// `held`: the call's reports are held until the next report arrives
+/// (psiblast's XML2 and JSON documents, `blast_xml2::reports_held`): NCBI loads a held report's
+/// `Hit`s when it makes the report ([`HitLoads::made`]), at the arrival of the next report whose
+/// results do not join it (`joins`, by report), after that report's batch's prefetch, or at the
+/// epilog (`epilog`: the call's end is the run's epilog; `later`: a later call makes it, and the
+/// call hands the held report on, [`HitLoads::held_out`]; neither: the run stops after the call,
+/// and NCBI never makes it), so a `Hit` that throws ends the run there; `dropped`: the call that
+/// makes the report handed on (`later`) makes it after NCBI drops this call's batch from the
+/// scope (the batch's last report: the next batch's first result or the epilog makes it);
+/// `held_in`: the `Hit`s of the held report that the calls before handed on (psiblast's rounds
+/// and queries, each a call of its own), loaded at this call's first arrival or its epilog;
+/// `held_made_first`: a result of another database made that report before this call's prefetch
+/// (`HeldCarry::made_first`), so they load as the walk enters the call's first batch, before its
+/// prefetch: where `hand_held_on` made their bytes (`ScopeWalk::made_later`). A
+/// held report's `Hit`s give the written holders as their loads where it is made give them (or
+/// the loads of `hand_held_on`), not as the cache of their batch's prefetch does, which no writer
+/// reads.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8639,9 +8850,174 @@ pub struct CallReads {
     pub found: std::collections::HashSet<(usize, usize)>,
     pub domain: std::collections::HashSet<usize>,
     pub held: bool,
+    pub held_in: Vec<HeldHit>,
+    pub held_made_first: bool,
+    pub joins: Vec<bool>,
+    pub epilog: bool,
+    pub later: bool,
+    pub dropped: bool,
+    /// The subjects with parsed Seq-ids (ordinal id, parsed record) of the other calls of the
+    /// call's query batch that NCBI's one prefetch of the batch loads with this call's
+    /// (deltablast's round 1 of a batch of several queries: NCBI prefetches the whole batch's
+    /// results in one pass, `ScopeWalk::bulk`'s order, where LOSAT holds a call for each query);
+    /// given to the batch's first call, whose walk's first prefetch loads them, and noted with its
+    /// loads (`HitLoads::batch_pass`), so that the later calls find their answers in the batch's
+    /// scope. Empty elsewhere.
+    pub batch_pass: Vec<PassSubject>,
+    /// Whether NCBI's one prefetch of the batch ([`CallReads::batch_pass`]) makes the handle of
+    /// each Seq-align id that it resolves, in their `CSeq_id::CompareOrdered` order, before any
+    /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
+    /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
+    pub pass_made: bool,
+}
+
+/// A subject of another call of a query batch that the batch's one prefetch loads
+/// ([`CallReads::batch_pass`]): its ordinal id in the database and its parsed record.
+pub type PassSubject = (u32, std::sync::Arc<ParsedSubject>);
+
+/// The keys of [`CallReads::batch_pass`] in a walk, after every key of the call's own subjects:
+/// no report of the call shows them, so no answer of the call's is noted for them.
+const PASS_KEYS: usize = usize::MAX / 2;
+
+/// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
+/// [`HitLoads::held_out`]): the subject that its load asks for (the first of the `Hit`'s copies;
+/// `None` for one without parsed Seq-ids, which every load finds as itself), its ordinal id in
+/// the database (the texts of its load), and the holder whose record the reports of the call that
+/// found it write for it (`written`, [`HitLoads::written_holder`] of that call, with its line;
+/// `None` where they write the subject's own): the bytes of the `Hit`, made before NCBI makes
+/// the report.
+#[derive(Clone, Debug)]
+pub struct HeldHit {
+    pub subject: Option<std::sync::Arc<ParsedSubject>>,
+    pub ordinal: u32,
+    pub written: Option<(DbSequence, usize)>,
+}
+
+/// What LOSAT checks of a [`HeldHit`] whose load gave `load` where a later call made its report
+/// ([`HeldHit::check_load`]; `BlastpDatabase::check_held_in` checks it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldHitCheck {
+    /// Nothing: the load gives the record that the call of the report wrote (the subject's own,
+    /// checked in that call), or a later `Hit` of the report throws and the load finds the
+    /// subject.
+    Nothing,
+    /// The texts of the load, another sequence's blob, whose taxonomy texts can differ from the
+    /// subject's (`shared::check_prefetched_parsed`): the record that the call of the report wrote
+    /// is that sequence's (`HeldHit::written`), or a later `Hit` of the report throws (no record
+    /// of the report is written).
+    Texts,
+    /// This load checked as a call's own `Hit`s' are (`ParsedSubject::fetched`): the load gives
+    /// another sequence than the one whose record the call of the report wrote, or is refused; or
+    /// it finds the subject, where the call of the report wrote the record of a holder: the
+    /// subject's own load where its lookup refuses it (the words of a one-round search), else the
+    /// holder's (the words of a sequence that also holds its id), so that no byte differs unseen.
+    Fetched(HitLoad),
+}
+
+impl HeldHit {
+    /// What LOSAT checks of the `Hit`'s load `load` where a later call made its report, after
+    /// which a later `Hit` of the report threw or not (`report_fails`).
+    pub fn check_load(&self, load: HitLoad, report_fails: bool) -> HeldHitCheck {
+        let Some(subject) = self.subject.as_deref() else {
+            return HeldHitCheck::Nothing;
+        };
+        match load {
+            HitLoad::Shown(_) | HitLoad::Refused(_) if report_fails => HeldHitCheck::Texts,
+            _ if report_fails => HeldHitCheck::Nothing,
+            HitLoad::Shown(shown)
+                if shown.written().is_some() && shown.written() == self.written =>
+            {
+                HeldHitCheck::Texts
+            }
+            HitLoad::Shown(_) | HitLoad::Refused(_) => HeldHitCheck::Fetched(load),
+            _ => match self.written {
+                None => HeldHitCheck::Nothing,
+                Some(_) if subject.fetched(true, HitLoad::Loaded).is_err() => {
+                    HeldHitCheck::Fetched(HitLoad::Loaded)
+                }
+                Some((holder, _)) => {
+                    let shown = ShownInstead::unlined(Some(holder), ShownBy::Holder);
+                    HeldHitCheck::Fetched(HitLoad::Shown(shown))
+                }
+            },
+        }
+    }
+}
+
+/// What a call of a run whose reports are written by several calls (psiblast's rounds and
+/// queries) hands to the next call's walk, or to the rounds' epilog: the `Hit`s of the report
+/// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s), the run's answer for a subject
+/// whose lookup throws ([`FormatThrow`], the same for every call of the run).
+/// `made_first`: a result of another database made the report before the next call's prefetch
+/// (deltablast's domain section, which NCBI formats before its batch's round 1 is prefetched,
+/// `deltablast_app.cpp:405-417`): the next call loads the `Hit`s as its walk enters its first
+/// batch, before that prefetch ([`CallReads::held_made_first`]).
+#[derive(Clone, Debug, Default)]
+pub struct HeldCarry {
+    pub hits: Vec<HeldHit>,
+    pub run: FormatThrow,
+    pub made_first: bool,
+}
+
+/// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
+/// the call's reports, or its place among the `Hit`s that the calls before handed on
+/// ([`CallReads::held_in`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldKey {
+    Key(usize),
+    Carried(usize),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
+/// A held report that NCBI made in a call's walk ([`HitLoads::made`]): at the arrival of report
+/// `at` of those given (after its batch's prefetch; the number of the reports for the epilog), its
+/// `Hit`s in the order of their loads, and the place among them of the `Hit` whose load threw
+/// (`thrown`): no `Hit` after it is loaded, and the report fails there (outfmt 15 and 16 leave it
+/// out with the exception's post, 13 and 14 end the run).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldMade {
+    pub at: usize,
+    pub hits: Vec<HeldKey>,
+    pub thrown: Option<usize>,
+}
+
+/// Where a call's held report is made after its last report ([`CallReads::held_end`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeldEnd {
+    /// At the run's epilog.
+    Epilog,
+    /// By a later call, to which the call hands it on ([`HitLoads::held_out`]).
+    Later,
+    /// Never: the run stops at the call's stopping batch, or after the call.
+    Never,
 }
 
 impl CallReads {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399 (cited at
+    // `HitLoads::make_held`)
+    /// Whether the arrival of report `report`'s results makes the held report before it: unless
+    /// they join it (`joins`, the query's next round). The one rule of both walks of the held
+    /// reports (`HitLoads::after`, `HitLoads::held_unordered`).
+    pub fn arrival_makes_held(&self, report: usize) -> bool {
+        !self.joins.get(report).copied().unwrap_or(false)
+    }
+
+    /// Where the report held after the call's last report is made: never where a batch's prefetch
+    /// stops the run first (`stop`), at the epilog, by a later call, or never (the run stops
+    /// after the call). The one rule of both walks, as [`CallReads::arrival_makes_held`].
+    fn held_end(&self) -> HeldEnd {
+        if self.stop.is_some() {
+            HeldEnd::Never
+        } else if self.epilog {
+            HeldEnd::Epilog
+        } else if self.later {
+            HeldEnd::Later
+        } else {
+            HeldEnd::Never
+        }
+    }
+
     /// The further prefetched subjects of report `report`.
     fn prefetched(&self, report: usize) -> &[usize] {
         self.prefetched.get(report).map_or(&[], Vec::as_slice)
@@ -8673,6 +9049,37 @@ impl LightReads {
     fn is_light_only(&self, key: usize) -> bool {
         self.light.contains(&key) && !self.alone.contains(&key)
     }
+}
+
+/// The query batch of the scope in which the epilog makes the held report (`CallReads::epilog`): no
+/// batch of the run's, whose scope the formatter emptied after the last query.
+const EPILOG_SCOPE: usize = usize::MAX;
+
+/// The `Hit`s of a held report's entries `subjects` (keys in the report's order, `None` for an
+/// entry that shows nothing), as the XML2 and JSON writers make them (`blast_xml::hit_ranges`: a
+/// copy of one record that follows another joins its `Hit`): the key of each `Hit`'s first
+/// subject, which its load asks for, with the keys of all its subjects.
+fn held_hits<'p>(
+    subjects: &[Option<usize>],
+    parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
+) -> Vec<(HeldKey, Vec<usize>)> {
+    super::blast_xml::hit_ranges(
+        subjects,
+        |subject| *subject,
+        |earlier, later| match (parsed(earlier), parsed(later)) {
+            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
+            _ => false,
+        },
+    )
+    .into_iter()
+    .filter_map(|range| {
+        let first = subjects[range.start]?;
+        Some((
+            HeldKey::Key(first),
+            subjects[range].iter().flatten().copied().collect(),
+        ))
+    })
+    .collect()
 }
 
 impl HitLoads {
@@ -8854,6 +9261,9 @@ impl HitLoads {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
                 loads.refused = Some(why);
+                if call.held {
+                    loads.held_unordered(&reports, call, &parsed, why);
+                }
                 loads.unordered(walk, (&reports, call), &parsed);
                 // Their order unknown, such loads give the record nothing sure.
                 walk.take_held();
@@ -8867,13 +9277,13 @@ impl HitLoads {
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
         // copy in another subject's `Hit`, a `Hit` none of whose rows reads its subject, one
         // whose formats end apart after its throw).
-        let mut loaded = std::collections::HashSet::new();
-        let mut counted = std::collections::HashSet::new();
-        let mut passed = std::collections::HashSet::new();
+        let mut loaded = rustc_hash::FxHashSet::default();
+        let mut counted = rustc_hash::FxHashSet::default();
+        let mut passed = rustc_hash::FxHashSet::default();
         // The subjects that the scope of a report's batch finds as a query (`CallReads::found`):
         // counted for that report, loaded by none; `found_only` keeps those that no other report
         // loads or counts.
-        let mut found_keys = std::collections::HashSet::new();
+        let mut found_keys = rustc_hash::FxHashSet::default();
         // The subjects read by their length alone in a batch without the prefetch, answered by
         // the lookup (`ScopeWalk::light`), and those that such a batch's rows loaded: the light
         // reads of the first and not the second are not `HitLoads::read_alone`.
@@ -8930,11 +9340,17 @@ impl HitLoads {
         // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report.
         let mut prefetched = None;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2399
-        // The end of the run that a held report's `Hit` makes (`CallReads::held`, an `EndsRun`
-        // format): NCBI makes that report at the next query's first result, after the prefetch of
-        // its batch, or at the epilog, so the run ends there (`ended_at_arrival`); the prefetch of
-        // a stopping batch after the reports comes first, and the held report is never made.
-        let mut held_end = false;
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+        // The held report's `Hit`s not loaded yet (`CallReads::held`): those that the calls before
+        // handed on, then each report's own, with the keys of each `Hit`'s copies. NCBI makes the
+        // report, and loads them, at the next report's arrival whose results do not join it, after
+        // its batch's prefetch and in its scope (the formatter emptied the scope after the query
+        // before, `ResetScopeHistory`), or at the epilog (`HitLoads::make_held`); the prefetch of a
+        // stopping batch after the reports comes first, and the held report is never made.
+        let mut pending: Vec<(HeldKey, Vec<usize>)> = (0..call.held_in.len())
+            .map(|place| (HeldKey::Carried(place), Vec::new()))
+            .collect();
+        loads.carried = vec![HitLoad::Loaded; call.held_in.len()];
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
@@ -8946,6 +9362,20 @@ impl HitLoads {
             }
             given = report + 1;
             walk.enter(read.batch);
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+            // A held report that a result of another database made before this call's prefetch
+            // (`CallReads::held_made_first`) loads the `Hit`s handed on as the walk enters the
+            // call's first batch.
+            if report == 0 && call.held && call.held_made_first && !ended.get() {
+                loads.make_held(
+                    (report, false),
+                    &mut pending,
+                    (run, call),
+                    (ended, &mut *walk),
+                    &parsed,
+                    (&mut loaded, &mut passed),
+                );
+            }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
             if let Some(keys) = failed_prefetches
@@ -8961,6 +9391,11 @@ impl HitLoads {
                 if ended.get() {
                     passed.extend(keys.keys());
                 } else if prefetched.is_none_or(|first| !same_batch(&reports, first, report)) {
+                    // The batch's other calls' subjects load in the walk's first prefetch, in
+                    // one pass with the call's own (`CallReads::batch_pass`).
+                    if prefetched.is_none() {
+                        loads.batch_pass.clone_from(&call.batch_pass);
+                    }
                     prefetched = Some(report);
                     let (shown_keys, further) = batch_prefetch_set(&reports, report, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
@@ -8968,11 +9403,19 @@ impl HitLoads {
                         .chain(&further)
                         .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                         .collect();
-                    let answers = walk.bulk(subjects.iter().copied());
-                    for (&key, &answer) in &answers {
+                    let pass = loads.batch_pass.iter().enumerate();
+                    let answers = walk.bulk_made(
+                        subjects.iter().copied().chain(
+                            pass.map(|(at, (_, subject))| (PASS_KEYS + at, subject.as_ref())),
+                        ),
+                        call.pass_made,
+                    );
+                    for (&key, &answer) in answers.iter().filter(|(&key, _)| key < PASS_KEYS) {
                         loads.note_prefetched(read.batch, key, answer);
+                        // A held report reads its `Hit`s when it is made, in a later scope
+                        // (`make_held`), not in the cache of its batch's prefetch.
                         if let HitLoad::Shown(shown) = answer {
-                            if shown_keys.contains(&key) {
+                            if shown_keys.contains(&key) && !call.held {
                                 loads.shown.insert(key, shown);
                             }
                         }
@@ -9028,12 +9471,20 @@ impl HitLoads {
                     // A found subject is neither loaded nor noted (`CallReads::found`): an
                     // earlier batch's answer for it is not this batch's, and a later batch's
                     // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
-                    // read each other subject with parsed Seq-ids.
+                    // read each other subject with parsed Seq-ids. No writer reads a held
+                    // report's `Hit`s in its batch's cache: they are read where it is made
+                    // (`make_held`, `hand_held_on`).
                     let batch = prefetched.map(|first| reports[first].0.batch);
-                    reserve_keys(&mut loaded, keys.len_hint());
+                    let cached = !call.held;
+                    reserve_keys(
+                        if cached { &mut loaded } else { &mut counted },
+                        keys.len_hint(),
+                    );
                     for key in keys.keys() {
                         if call.found(report, key) {
                             found_keys.insert(key);
+                        } else if !cached {
+                            counted.insert(key);
                         } else {
                             if let (Some(batch), Some(_)) = (batch, parsed(key)) {
                                 loads.note_batch_answer((batch, key), &loaded);
@@ -9042,10 +9493,32 @@ impl HitLoads {
                         }
                     }
                 }
-                loads.end_at_arrival(&mut held_end, ended, report);
+                if !call.held {
+                    continue;
+                }
+            }
+            if call.held {
+                // The arrival of this report's results: NCBI makes the held report before it,
+                // unless they join it; this report's `Hit`s are held in turn.
+                if !ended.get() && call.arrival_makes_held(report) {
+                    loads.make_held(
+                        (report, true),
+                        &mut pending,
+                        (run, call),
+                        (ended, &mut *walk),
+                        &parsed,
+                        (&mut loaded, &mut passed),
+                    );
+                }
+                match keys {
+                    _ if ended.get() => passed.extend(keys.keys()),
+                    ReportKeys::Entries(subjects) => pending.extend(held_hits(subjects, &parsed)),
+                    ReportKeys::Pairwise(_) => {
+                        debug_assert!(false, "only the XML2 and JSON reports are held");
+                    }
+                }
                 continue;
             }
-            loads.end_at_arrival(&mut held_end, ended, report);
             let Some(run) = run else {
                 // No format reads the subjects: a report that reads one by one loads nothing.
                 continue;
@@ -9170,9 +9643,7 @@ impl HitLoads {
                 if thrown {
                     loads.stops_report.insert(first);
                 }
-                if ends_run && call.held {
-                    held_end = true;
-                } else if ends_run {
+                if ends_run {
                     ended.set(true);
                 }
                 passed.extend(keys.filter(|&key| key != first));
@@ -9191,10 +9662,39 @@ impl HitLoads {
             for (key, answer) in answers {
                 loads.note_prefetched(*batch, key, answer);
             }
-        } else {
-            // The epilog (or a later call: psiblast's next round or query) makes the held report,
-            // which ends the run after the reads after the last report (its PSSM).
-            loads.end_at_arrival(&mut held_end, ended, given);
+        } else if call.held {
+            match call.held_end() {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
+                // The epilog makes the held report, after the reads after the last report (its
+                // PSSM) and the formatter's `ResetScopeHistory` after the last query: a scope of
+                // its own.
+                HeldEnd::Epilog => {
+                    walk.enter(Some(EPILOG_SCOPE));
+                    loads.make_held(
+                        (given, true),
+                        &mut pending,
+                        (run, call),
+                        (ended, &mut *walk),
+                        &parsed,
+                        (&mut loaded, &mut passed),
+                    );
+                }
+                // A later call (psiblast's next round or query) makes it.
+                HeldEnd::Later => {
+                    loads.hand_held_on(
+                        &mut pending,
+                        (run, call),
+                        walk,
+                        &parsed,
+                        (&loaded, &mut passed),
+                    );
+                }
+                HeldEnd::Never => {}
+            }
+        }
+        // A held report that the run never makes (its end, or a stop, comes first) loads nothing.
+        for (_, keys) in pending {
+            passed.extend(keys);
         }
         // The stopping prefetch's loads: NCBI writes no report of its batch, and the run's record
         // keeps the loads before the stop alone.
@@ -9241,7 +9741,7 @@ impl HitLoads {
         light: bool,
         subjects: &[Option<usize>],
         parsed: &dyn Fn(usize) -> Option<&'s ParsedSubject>,
-        loaded: &mut std::collections::HashSet<usize>,
+        loaded: &mut rustc_hash::FxHashSet<usize>,
         light_reads: &mut LightReads,
     ) -> bool {
         let range_keys = subjects.iter().flatten().copied();
@@ -9280,7 +9780,7 @@ impl HitLoads {
     fn note_batch_answer(
         &mut self,
         (batch, key): (Option<usize>, usize),
-        loaded: &std::collections::HashSet<usize>,
+        loaded: &rustc_hash::FxHashSet<usize>,
     ) {
         match self.prefetched((batch, key)) {
             Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
@@ -9295,7 +9795,7 @@ impl HitLoads {
         &mut self,
         key: usize,
         shown: ShownInstead,
-        loaded: &std::collections::HashSet<usize>,
+        loaded: &rustc_hash::FxHashSet<usize>,
     ) {
         let holder = shown.written();
         self.written
@@ -9363,26 +9863,162 @@ impl HitLoads {
         keys
     }
 
-    /// The arrival of report `report` (after its batch's prefetch, before its `Hit`s; for the
-    /// number of the reports, the epilog after the reads after the last) where the held report
-    /// before it threw (`held_end`, taken): the run ends here, and no report from `report` on is
-    /// reached, though its batch was prefetched ([`HitLoads::prefetches`]).
-    fn end_at_arrival(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    /// NCBI makes the held report `pending` (`CallReads::held`) at the arrival of report `at`
+    /// (after its batch's prefetch, `prefetched`; else as the walk enters its batch,
+    /// `CallReads::held_made_first`; for the number of the reports, the epilog): each `Hit` loads
+    /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
+    /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
+    /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
+    /// ends at this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
+    /// is recorded ([`HitLoads::made`]) also where no format reads the subjects (`run` `None`:
+    /// nothing throws or gives another sequence).
+    fn make_held<'p>(
         &mut self,
-        held_end: &mut bool,
-        ended: &std::cell::Cell<bool>,
-        report: usize,
+        (at, prefetched): (usize, bool),
+        pending: &mut Vec<(HeldKey, Vec<usize>)>,
+        (run, call): (Option<RunThrow>, &CallReads),
+        (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
+        parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
+        (loaded, passed): (
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+        ),
     ) {
-        if std::mem::take(held_end) {
-            ended.set(true);
-            self.reached.get_or_insert(report);
-            self.ended_at_arrival = true;
+        // A held report without `Hit`s loads nothing.
+        if pending.is_empty() {
+            return;
         }
+        let mut thrown = None;
+        let mut hits = Vec::with_capacity(pending.len());
+        for (place, (hit, keys)) in pending.drain(..).enumerate() {
+            hits.push(hit);
+            if thrown.is_some() {
+                passed.extend(keys);
+                continue;
+            }
+            let subject = match hit {
+                HeldKey::Key(key) => parsed(key),
+                HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
+            };
+            let (Some(run), Some(subject)) = (run, subject) else {
+                loaded.extend(keys);
+                continue;
+            };
+            // The `Hit`'s load here gives the holder that the writers write
+            // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
+            // `BlastpDatabase::check_held_in`).
+            let exception = match walk.load(subject) {
+                HitLoad::Shown(shown) => {
+                    match hit {
+                        HeldKey::Key(key) => {
+                            self.shown.insert(key, shown);
+                            self.note_shown(key, shown, loaded);
+                        }
+                        HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Shown(shown),
+                    }
+                    loaded.extend(keys);
+                    continue;
+                }
+                HitLoad::Throws => subject.lookup_throws(),
+                _ => None,
+            };
+            let Some(exception) = exception else {
+                if let HeldKey::Key(key) = hit {
+                    self.note_own(key);
+                }
+                loaded.extend(keys);
+                continue;
+            };
+            match hit {
+                HeldKey::Key(key) => {
+                    // No holder is written where the `Hit`'s load throws (`note_own`, as
+                    // `hand_held_on`'s).
+                    self.note_own(key);
+                    self.throws.insert(key, exception);
+                    passed.extend(keys.into_iter().filter(|&other| other != key));
+                }
+                HeldKey::Carried(carried) => {
+                    self.carried[carried] = HitLoad::Throws;
+                    self.carried_throws.insert(carried, exception);
+                }
+            }
+            thrown = Some(place);
+            if run.after == AfterThrow::EndsRun {
+                ended.set(true);
+                self.reached.get_or_insert(at);
+                self.ended_at_arrival = prefetched;
+            }
+        }
+        self.made.push(HeldMade { at, hits, thrown });
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    /// Hands the held report's `Hit`s `pending` on to a later call (`held_out`), which makes the
+    /// report at its arrival or epilog. Until then the call makes the report's bytes as the `Hit`s'
+    /// loads would give them where it is made, without loading anything in its own walk: in a copy
+    /// of the walk as the later call starts ([`ScopeWalk::made_later`]: a scope of its own where
+    /// NCBI drops the call's batch first, `CallReads::dropped`), each `Hit` loads its subject in the
+    /// report's order (a `Hit` handed on to this call too, `HeldKey::Carried`, whose blob
+    /// registers its ids for the later ones), as `HitLoads::make_held` loads them: another
+    /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
+    /// `loaded`), or the exception of a lookup that throws (no holder written), after which the
+    /// report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it gives
+    /// another sequence than written and fails the report at the first that throws there.
+    fn hand_held_on<'p>(
+        &mut self,
+        pending: &mut Vec<(HeldKey, Vec<usize>)>,
+        (run, call): (Option<RunThrow>, &CallReads),
+        walk: &ScopeWalk,
+        parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
+        (loaded, passed): (
+            &rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+        ),
+    ) {
+        let mut made = run.map(|_| walk.made_later(call.dropped));
+        let mut thrown = false;
+        for (hit, keys) in pending.iter() {
+            if thrown {
+                passed.extend(keys.iter().copied());
+                continue;
+            }
+            let subject = match *hit {
+                HeldKey::Key(key) => parsed(key),
+                HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
+            };
+            let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
+                continue;
+            };
+            let load = made.load(subject);
+            let exception = match load {
+                HitLoad::Throws => subject.lookup_throws(),
+                _ => None,
+            };
+            thrown = exception.is_some();
+            if let HeldKey::Key(key) = *hit {
+                match load {
+                    HitLoad::Shown(shown) => {
+                        self.shown.insert(key, shown);
+                        self.note_shown(key, shown, loaded);
+                    }
+                    // A load that throws writes no holder, as where the call makes the report
+                    // (`make_held`).
+                    _ => self.note_own(key),
+                }
+                if let Some(exception) = exception {
+                    self.throws.insert(key, exception);
+                    passed.extend(keys.iter().copied().filter(|&other| other != key));
+                }
+            }
+        }
+        self.held_out = pending.drain(..).map(|(hit, _)| hit).collect();
     }
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
     /// after its loads, unless the run ended (`ended`): each a load by the subject's Seq-align id
-    /// ([`ScopeWalk::load`]), where its batch's prefetch ran found in the scope's cache.
+    /// ([`ScopeWalk::read`]), where its batch's prefetch ran found in the scope's cache.
     fn load_after<'p>(
         &mut self,
         report: usize,
@@ -9414,6 +10050,12 @@ impl HitLoads {
             .extend(walk.take_held().into_iter().map(|load| (report, load)));
     }
 
+    /// The subjects of the batch's other calls that the walk's first prefetch loaded
+    /// ([`CallReads::batch_pass`]): the run's record takes them with the call's own loads.
+    pub fn batch_pass(&self) -> &[PassSubject] {
+        &self.batch_pass
+    }
+
     /// The loads of the reports `reports` (and their reads after them, [`CallReads::after`]) that
     /// NCBI's places answered before the lookup with another sequence than its ([`HeldLoad`]), in
     /// the walk's order: the run's record takes them instead of the subjects' own
@@ -9426,6 +10068,43 @@ impl HitLoads {
             .collect()
     }
 
+    /// The held reports of a run whose formats refuse a lookup that throws (`FormatThrow::Refused`,
+    /// whose loads [`HitLoads::unordered`] takes in any order): made where `HitLoads::after` makes
+    /// them, with no load of their own; each `Hit` handed on from the calls before is loaded with
+    /// the refusal's reason `why` (`HitLoad::Refused`), as the call's own subjects are, unless
+    /// `HitLoads::unordered` finds another sequence for it where this call makes its report.
+    fn held_unordered<'p>(
+        &mut self,
+        reports: &[(ReportRead, ReportKeys)],
+        call: &CallReads,
+        parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
+        why: ThrowRefusal,
+    ) {
+        self.carried = vec![HitLoad::Refused(why); call.held_in.len()];
+        let mut pending: Vec<HeldKey> = (0..call.held_in.len()).map(HeldKey::Carried).collect();
+        for (report, (_, keys)) in reports.iter().enumerate() {
+            if call.arrival_makes_held(report) && !pending.is_empty() {
+                self.made.push(HeldMade {
+                    at: report,
+                    hits: std::mem::take(&mut pending),
+                    thrown: None,
+                });
+            }
+            if let ReportKeys::Entries(subjects) = keys {
+                pending.extend(held_hits(subjects, parsed).into_iter().map(|(hit, _)| hit));
+            }
+        }
+        match call.held_end() {
+            HeldEnd::Epilog if !pending.is_empty() => self.made.push(HeldMade {
+                at: reports.len(),
+                hits: pending,
+                thrown: None,
+            }),
+            HeldEnd::Later => self.held_out = pending,
+            HeldEnd::Epilog | HeldEnd::Never => {}
+        }
+    }
+
     /// The loads of a run whose formats refuse a lookup that throws (`FormatThrow::Refused`):
     /// every subject of `reports` is loaded, by the batches' prefetch ([`ScopeWalk::bulk`], whose
     /// pass does not depend on the formats: in the walk's order) or by its reports; LOSAT does not
@@ -9433,7 +10112,11 @@ impl HitLoads {
     /// sequence loaded before (the record's, `walk`) or in these reports holds an id that NCBI's
     /// places take for such a subject's Seq-align id (on any line by its exact handle, on its
     /// loaded line by an id the scope takes for it or matches weakly), the subject is shown
-    /// (`ShownBy::Order`).
+    /// (`ShownBy::Order`). The `Hit`s that the calls before handed on and that this call's held
+    /// report loads (`HitLoads::held_unordered`, which comes first: [`HitLoads::made`]) load in the
+    /// call's scope too, after its prefetch, in an order that LOSAT does not know either: they hold
+    /// ids for the call's subjects, and the call's subjects and the scope (`walk`) for them
+    /// (`HitLoads::carried`).
     #[inline(never)]
     fn unordered<'p>(
         &mut self,
@@ -9478,9 +10161,20 @@ impl HitLoads {
                 }
             }
         }
+        let carried: Vec<(usize, &ParsedSubject)> = self
+            .made
+            .iter()
+            .flat_map(|made| &made.hits)
+            .filter_map(|&hit| match hit {
+                HeldKey::Carried(place) => {
+                    Some((place, call.held_in.get(place)?.subject.as_deref()?))
+                }
+                HeldKey::Key(_) => None,
+            })
+            .collect();
         let mut places = ScopePlaces::default();
         let mut registry: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>> = Default::default();
-        for (_, subject) in &subjects {
+        for (_, subject) in subjects.iter().chain(&carried) {
             if let Some(sequence) = subject.sequence {
                 places.add_ids(
                     sequence,
@@ -9492,7 +10186,15 @@ impl HitLoads {
                 }
             }
         }
-        for (key, subject) in subjects {
+        let loaded = subjects
+            .into_iter()
+            .map(|(key, subject)| (HeldKey::Key(key), subject))
+            .chain(
+                carried
+                    .into_iter()
+                    .map(|(place, subject)| (HeldKey::Carried(place), subject)),
+            );
+        for (hit, subject) in loaded {
             let keys = subject.id_keys();
             let mut others = places
                 .holders(&keys, true)
@@ -9526,8 +10228,14 @@ impl HitLoads {
                     shown = Some(before);
                 }
             }
-            if let Some(shown) = shown {
-                self.shown.insert(key, shown);
+            match (hit, shown) {
+                (HeldKey::Key(key), Some(shown)) => {
+                    self.shown.insert(key, shown);
+                }
+                (HeldKey::Carried(place), Some(shown)) => {
+                    self.carried[place] = HitLoad::Shown(shown);
+                }
+                (_, None) => {}
             }
         }
         // A read after a report is shown where its subject is (in the reports or by the
@@ -9592,9 +10300,9 @@ impl HitLoads {
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         (loaded, passed, counted): (
-            &mut std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
-            &mut std::collections::HashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
+            &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         /// What the report's reads of a hit gave so far.
@@ -9762,6 +10470,7 @@ impl HitLoads {
     /// These loads with each subject's key renamed by `key` (an ordinal id to its rank; a key
     /// that `key` does not name is dropped, which reads as loaded).
     pub fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
+        debug_assert!(self.made.is_empty() && self.held_out.is_empty());
         HitLoads {
             throws: self
                 .throws
@@ -9790,6 +10499,8 @@ impl HitLoads {
                 .collect(),
             // By report and Seq-align id: no key to rename.
             held: self.held,
+            // By ordinal id: no key to rename.
+            batch_pass: self.batch_pass,
             written: self
                 .written
                 .into_iter()
@@ -9806,6 +10517,12 @@ impl HitLoads {
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
             writes_shown: self.writes_shown,
+            // Only psiblast holds a database search's reports, and its walk is by rank: the
+            // renamed walks (BLASTN's, TBLASTX's) make none.
+            made: self.made,
+            carried: self.carried,
+            carried_throws: self.carried_throws,
+            held_out: self.held_out,
             found: self
                 .found
                 .into_iter()
@@ -9960,6 +10677,23 @@ impl HitLoads {
         self.reaches(report) || (self.ended_at_arrival && self.reached == Some(report))
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-321
+    /// Whether NCBI's run passes the report `report` (counted from 0): it reaches the reads after
+    /// it ([`HitLoads::prefetches`] of the next report), where psiblast makes the query's PSSM and
+    /// writes its file, before the next query's search. A report whose load ended the run, or
+    /// whose PSSM's read did, is not passed; a held report made at the next arrival or the epilog
+    /// leaves its query passed though it throws there.
+    pub fn passes(&self, report: usize) -> bool {
+        self.prefetches(report + 1)
+    }
+
+    /// Whether a load ended NCBI's run in this call or an earlier one ([`HitLoads::reaches`]): the
+    /// run ends with NCBI's exception of that load, after the files of the reports it passed
+    /// ([`HitLoads::passes`]).
+    pub fn run_ended(&self) -> bool {
+        self.reached.is_some()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,
     // cited at `common::database::HeaderReader::resolution`): the lookup of a Seq-align id reads
     // the headers of its candidates (the version check) before it throws on a volume's file.
@@ -10015,6 +10749,40 @@ impl HitLoads {
     /// Whether the load of some subject throws (`HitLoad::Throws`).
     pub fn any_throws(&self) -> bool {
         !self.throws.is_empty()
+    }
+
+    /// The held reports that NCBI made in the walk (`CallReads::held`), in order.
+    pub fn made(&self) -> &[HeldMade] {
+        &self.made
+    }
+
+    /// What the load of the `Hit` at `place` among those that the calls before handed on
+    /// (`CallReads::held_in`) gave: `HitLoad::Loaded` where the call did not make their report.
+    pub fn carried(&self, place: usize) -> HitLoad {
+        self.carried.get(place).copied().unwrap_or_default()
+    }
+
+    /// The exception that the `Hit` at `place` among those that the calls before handed on threw.
+    #[cfg(test)]
+    pub fn carried_thrown(&self, place: usize) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.carried_throws.get(&place)
+    }
+
+    /// The exception of the `Hit` among those that the calls before handed on whose load threw
+    /// where this call made their report (`carried_thrown`): the report fails with it where it is
+    /// written (`blast_xml2::Xml2Carry::fail_held`).
+    pub fn held_failure(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.carried_throws
+            .iter()
+            .min_by_key(|(place, _)| **place)
+            .map(|(_, exception)| exception)
+    }
+
+    /// The `Hit`s of the report held at the end of the call, which a later call makes
+    /// (`CallReads::epilog` false): keys of the call's reports, and places of those that the calls
+    /// before handed on.
+    pub fn held_out(&self) -> &[HeldKey] {
+        &self.held_out
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096 (cited at
@@ -10293,6 +11061,16 @@ impl HitLoads {
         loads.shown.insert(key, shown);
         loads.note_shown(key, shown, &Default::default());
         loads
+    }
+
+    /// Loads of a walk that made the held reports `made` ([`HitLoads::made`]; the checks of
+    /// their `Hit`s' loads, `BlastpDatabase::check_held_in`).
+    #[cfg(test)]
+    pub(crate) fn making(made: Vec<HeldMade>) -> Self {
+        Self {
+            made,
+            ..Self::default()
+        }
     }
 
     /// The subject whose row the subject `key` shares ([`HitLoads::join_copies`] keeps every

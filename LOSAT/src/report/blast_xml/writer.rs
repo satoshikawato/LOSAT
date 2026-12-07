@@ -469,6 +469,20 @@ pub trait StructuredXml {
         DocumentPosts::default()
     }
 
+    /// The writer of the report just made hands what its `Hit`s post besides their loads, which a
+    /// document that holds its database reports posts where NCBI makes the report
+    /// (`blast_xml2::Xml2Document::hold_hits`). BLAST XML posts them at the `Hit`s.
+    fn hold_hits(&mut self, hits: Vec<crate::report::blast_xml2::framing::HeldHitText>) {
+        let _ = hits;
+    }
+
+    /// A report arrives that does not join the held one: NCBI makes the held report now, with the
+    /// model's texts of its `Hit`s' loads `arrival` (`blast_xml2::Xml2Document::arrive`). BLAST XML
+    /// holds no report.
+    fn arrive(&mut self, arrival: Option<&crate::report::blast_xml2::framing::HeldArrival>) {
+        let _ = arrival;
+    }
+
     /// An empty buffer for a call's output (the `out` of the other methods): the one that
     /// `allocate` made, or that the call before kept (`keep_out`).
     fn take_out(&mut self) -> Vec<u8>;

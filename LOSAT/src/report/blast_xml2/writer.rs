@@ -1457,6 +1457,14 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         self.document.unwritten(out, joins_held)
     }
 
+    fn hold_hits(&mut self, hits: Vec<super::framing::HeldHitText>) {
+        self.document.hold_hits(hits);
+    }
+
+    fn arrive(&mut self, arrival: Option<&super::framing::HeldArrival>) {
+        self.document.arrive(arrival);
+    }
+
     fn hold_refused(
         &mut self,
         out: &mut Vec<u8>,

@@ -432,6 +432,14 @@ impl Encoder for AsnTextEncoder<'_> {
         &self.out[self.start..]
     }
 
+    /// Each call writes at most one indented end of line (`eol`), at the indentation that it
+    /// leaves: `end_block` lowers it before its end of line, and `start_block` raises it after
+    /// the `{`, with none. (A wrap's end of line, in a string or octets, has no indentation; the
+    /// model does not count spaces after it.)
+    fn eol_indent(&self) -> Option<usize> {
+        Some(self.indent)
+    }
+
     fn drop_held(&mut self, count: usize) {
         self.out.drain(self.start..self.start + count);
         // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).

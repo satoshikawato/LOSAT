@@ -531,6 +531,14 @@ impl Encoder for JsonEncoder<'_> {
         self.out
     }
 
+    /// Each end of line of a call is at the indentation that the call leaves: `end_block` and
+    /// `end_list` lower it before their end of line, `start_block` and `begin_list` raise it
+    /// before any (`variant`'s comes after its `{`), and `end_document`'s two are both at the
+    /// lowered indentation.
+    fn eol_indent(&self) -> Option<usize> {
+        Some(self.indent)
+    }
+
     fn drop_held(&mut self, count: usize) {
         self.pass(count);
         self.out.drain(..count);

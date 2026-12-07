@@ -601,6 +601,13 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
+    /// The indentation after every end of line that the last call wrote, for `Traced`'s model
+    /// of NCBI's buffer, which then skips that many spaces without counting them; `None` where
+    /// the model counts them (the ends of line of one call may differ in indentation, as XML's
+    /// tags do). The default counts them.
+    fn eol_indent(&self) -> Option<usize> {
+        None
+    }
     /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
     /// NCBI's buffer has written to its output). The default holds nothing.
     fn drop_held(&mut self, count: usize) {
@@ -1144,7 +1151,8 @@ impl<E: Encoder, P> Traced<E, P> {
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
-    /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
+    /// was `last` (`out_buffer::OutBuffer::put`, with the indentation of their ends of line that
+    /// `inner` hands, `Encoder::eol_indent`); what NCBI had written at each of `posts` (the
     /// offsets of `held` where NCBI posts) in `written`.
     #[inline(never)]
     fn follow(
@@ -1161,11 +1169,12 @@ impl<E: Encoder, P> Traced<E, P> {
         };
         let held = self.inner.held();
         let start = Self::start(held, piece, before, last);
+        let eol_indent = self.inner.eol_indent();
         if posts.is_empty() {
-            buffer.put(piece, &held[start..], &[], written);
+            buffer.put(piece, &held[start..], eol_indent, &[], written);
         } else {
             let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
-            buffer.put(piece, &held[start..], &offsets, written);
+            buffer.put(piece, &held[start..], eol_indent, &offsets, written);
         }
         let byte_block_from = buffer.byte_block_from();
         if byte_block_from < buffer.pieces().len() {

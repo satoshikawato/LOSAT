@@ -4588,6 +4588,26 @@ pub(crate) fn read_header(
     )
 }
 
+/// [`read_header`] of a sequence of a search that has no formatter and so no data loader: no
+/// lookup of its Seq-id is made in the database's id indexes, which NCBI's search of the repeats
+/// of `-filtering_db` opens none of (NCBI reference (598d8ae6):
+/// c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390; line WQA D41).
+pub(crate) fn read_header_without_lookup(
+    headers: &HeaderReader<'_>,
+    ordinal: u32,
+    query: usize,
+    program: &str,
+) -> Result<ReportedHeader> {
+    reported_header(
+        headers,
+        headers.db.read_header(ordinal),
+        ordinal,
+        (query, None),
+        true,
+        program,
+    )
+}
+
 /// The definition lines of the database sequence `holder` of `db` as NCBI's data loader builds
 /// its Bioseq of them ([`bioseq_lines`]: the parsed Seq-ids of its header, or an ordinal header's
 /// `gnl|BL_ORD_ID|` line, line RG-KB item 12i-b): the reader of a call's walk for a holder that

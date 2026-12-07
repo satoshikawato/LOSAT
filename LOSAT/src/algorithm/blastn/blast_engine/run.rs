@@ -9926,6 +9926,7 @@ fn run_in_pool(
                 &mut batch_hit_lists,
                 read,
                 title_prefetch,
+                args.hits_only,
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {

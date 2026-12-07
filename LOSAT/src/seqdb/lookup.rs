@@ -497,6 +497,13 @@ impl LmdbKept {
 }
 
 impl SeqDb {
+    /// Whether a lookup of Seq-ids ([`SeqDb::seqid_lookup`]) was made on this database, which
+    /// is what opens its id indexes (tests of the searches that NCBI opens none for).
+    #[cfg(test)]
+    pub(crate) fn seqid_lookup_made(&self) -> bool {
+        self.lookup_isams.get().is_some()
+    }
+
     /// The lookup of the Seq-align ids of the reported sequences of a search. The database's
     /// LMDB files (version 5) and ISAMs are opened at the first lookup of the search and stay
     /// open; each `SeqidLookup` reads the LMDB files through environments of its own.

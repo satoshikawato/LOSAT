@@ -7562,7 +7562,7 @@ pub fn run_local_database(
 /// database is opened or in the search, and the stop of a batch that the search's set-up finds
 /// without a valid query (`BLAST engine error: `, `CBlastException` eSetup).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
 pub(crate) fn repeat_search_hits(
     args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -9211,7 +9211,7 @@ fn run_in_pool(
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
     // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
     // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
     // refusals of what the formatters read applies (line WQA D41).
@@ -10051,7 +10051,7 @@ fn run_in_pool(
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
         // (`reports_parsed`). The repeat search of `-filtering_db` (`hits_only`) gives only the
         // query's masked ranges and looks no subject Seq-id up in the id indexes (line WQA D41).
@@ -10143,7 +10143,7 @@ fn run_in_pool(
             // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
             // nor loaded there.
             let scope = || batch_scope(input_end);
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
             // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no
             // prefetch of its subjects: it looks no subject up by its Seq-id (line WQA D41).
             let prefetch = if run_loads.ended() || args.hits_only {

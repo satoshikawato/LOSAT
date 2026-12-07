@@ -1895,8 +1895,12 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
     // The half-pair refusals (string, GI, TI; search, `-entry`, `blastdbcheck`) and the runs that
     // are let through (absent pairs, a kind the run does not look up) are the byte rows of
     // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
-    // `blastdbcmd -db h4 -entry gnl|x|n0` cannot resolve any OID from `h4`, so neither `h4.nsi`
-    // nor `h4.nhr`/`h4.nsq` is refused.
+    // `blastdbcmd -db h4 -entry gnl|x|n0` cannot resolve any OID from `h4` (its string index has no
+    // `h4.nsd`, so it is not opened; NCBI BLAST+ 2.17.0 opens only `h4.nin` there, the probe row
+    // `n4-onlysi-gnl` of line WQA D41), so neither `h4.nsi` nor `h4.nhr`/`h4.nsq` is refused: the
+    // run ends as NCBI's, exit status 1 with the two lines of an entry not found appended to the
+    // log (the lines of NCBI's log in fixture row `n4-str-I0-entry`, for this id) and nothing on
+    // the standard streams.
     for file in ["h4.nsi", "h4.nhr", "h4.nsq"] {
         let copy = fresh_dir(&format!("half4_entry_{file}"));
         for entry in fs::read_dir(&dir).unwrap() {
@@ -1905,6 +1909,7 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
                 fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
             }
         }
+        let mut log = fs::read(copy.join(file)).unwrap();
         let out = run_in(
             &copy,
             &[
@@ -1918,17 +1923,34 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
             ],
             &[],
         );
-        assert!(
-            !String::from_utf8_lossy(&out.stderr)
-                .contains("that is also an input file read by this run"),
+        assert_eq!(
+            (
+                out.status.code(),
+                out.stdout.as_slice(),
+                out.stderr.as_slice()
+            ),
+            (Some(1), &b""[..], &b""[..]),
             "half4-entry {file}: {}",
             String::from_utf8_lossy(&out.stderr)
+        );
+        log.extend_from_slice(
+            b"Error: [blastdbcmd] Entry not found: gnl|x|n0\n\
+              Error: [blastdbcmd] Entry or entries not found in BLAST database\n",
+        );
+        assert!(
+            fs::read(copy.join(file)).unwrap() == log,
+            "half4-entry {file}: the log is the file's bytes and the two lines"
         );
         let _ = fs::remove_dir_all(&copy);
     }
 
-    // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent): succeeds with rc 0 without
-    // opening `h4`'s string ISAM, matching NCBI BLAST+ 2.17.0.
+    // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
+    // `-logfile`): a regression test of an intermediate head of line WQA D41 that stopped here
+    // (exit status only). That the repeat search opens no id index of the filter database is the
+    // test `the_repeat_search_reads_titles_without_the_seqid_lookup` of
+    // `blastn/blast_engine/database_tests.rs`, and its bytes against NCBI's with a half pair named
+    // by `-logfile` are the row `n5-filt-halfpair-nsd` of
+    // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
     let repeat = run_in(
         &dir,
         &[
@@ -1949,6 +1971,73 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
         Some(0),
         "filtering_db h4: {}",
         String::from_utf8_lossy(&repeat.stderr)
+    );
+
+    // The exception of the repeat search: an id list of the filter database's alias files (`GILIST`
+    // of `fa` over `g2` here) is mapped to the database's sequences through the GI index when the
+    // database is opened, so `-logfile g2.nni` is refused with `fa` as the filter database (and
+    // leaves `g2.nni` as it was), and runs with `g2` itself, whose repeat search looks up no id
+    // (NCBI BLAST+ 2.17.0 opens no `.nni` there).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:457-462
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2501-2550
+    let mk = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "gi.fa",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-blastdb_version",
+            "4",
+            "-out",
+            "g2",
+        ],
+        &[],
+    );
+    assert_eq!(mk.status.code(), Some(0), "makeblastdb g2");
+    fs::write(dir.join("g.txt"), b"1001\n").unwrap();
+    let gil = run_in(
+        &dir,
+        &[
+            "blastdb_aliastool",
+            "-gi_file_in",
+            "g.txt",
+            "-gi_file_out",
+            "g.gil",
+        ],
+        &[],
+    );
+    assert_eq!(gil.status.code(), Some(0), "blastdb_aliastool g.gil");
+    fs::write(dir.join("fa.nal"), "TITLE fa\nDBLIST g2\nGILIST g.gil\n").unwrap();
+    let nni = fs::read(dir.join("g2.nni")).unwrap();
+    let filtered = |filter: &'static str| {
+        [
+            "blastn",
+            "-db",
+            "gi4",
+            "-query",
+            "q.fa",
+            "-filtering_db",
+            filter,
+            "-outfmt",
+            "6",
+            "-logfile",
+            "g2.nni",
+        ]
+    };
+    assert_refused(&filtered("fa"), "filtering_db fa (GILIST), -logfile g2.nni");
+    assert!(
+        fs::read(dir.join("g2.nni")).unwrap() == nni,
+        "filtering_db fa: g2.nni changed"
+    );
+    let plain = run_in(&dir, &filtered("g2"), &[]);
+    assert_eq!(
+        plain.status.code(),
+        Some(0),
+        "filtering_db g2, -logfile g2.nni: {}",
+        String::from_utf8_lossy(&plain.stderr)
     );
 
     // `makeblastdb` refuses `-logfile <out>.nal` and `-logfile index.alx`.

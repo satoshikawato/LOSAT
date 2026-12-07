@@ -12,16 +12,48 @@ use crate::report::serial::encoder::Encoder;
 use crate::report::serial::json::JsonEncoder;
 use crate::report::serial::xml::XmlEncoder;
 
-/// Hands `report`, already made, to the document's framing (`Xml2Document::report`).
+/// Hands `report`, already made, to the document's framing (`report_with`).
 fn put<F: SideFiles>(
     doc: &mut Xml2Document<F>,
     report: &[u8],
     out: &mut Vec<u8>,
 ) -> anyhow::Result<()> {
-    doc.report(&mut Vec::new(), out, |_, made| {
+    report_with(doc, out, |_, made| {
         made.extend_from_slice(report);
         Ok(crate::report::blast_xml2::framing::MadeReport::default())
     })
+}
+
+/// A query's report made by `make` (given where it starts in `out`) as `Xml2Writer::query` hands
+/// it to the framing: a `-subject` document holds it (`Xml2Document::report`); any other writes it
+/// in parts while it is made (`ReportParts`), here in one, the last (a `CaughtException` of the
+/// making fails it, `report_failed`; any other error is returned, nothing written).
+fn report_with<F: SideFiles>(
+    doc: &mut Xml2Document<F>,
+    out: &mut Vec<u8>,
+    make: impl FnOnce(usize, &mut Vec<u8>) -> anyhow::Result<framing::MadeReport>,
+) -> anyhow::Result<()> {
+    if doc.holds_back() {
+        return doc.report(&mut Vec::new(), out, make);
+    }
+    doc.start_report_in_parts(out)?;
+    let mut report = Vec::new();
+    let made = match make(out.len(), &mut report) {
+        Ok(made) => made,
+        Err(error) => {
+            return match error.downcast::<crate::report::blast_xml::CaughtException>() {
+                Ok(caught) => doc.report_failed(caught.0),
+                Err(error) => Err(error),
+            }
+        }
+    };
+    doc.begin_report_in_parts(out)?;
+    let site = crate::report::ostream::Site::Xml2Report {
+        json: !doc.kind().is_xml(),
+    };
+    let pieces = crate::report::ostream::report_pieces(site, &report);
+    doc.report_part(&report, pieces, &[], made.posts, true, out)?;
+    doc.end_report(out, made.ends_run)
 }
 
 const KA: &str = "Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options";
@@ -172,6 +204,7 @@ fn invalid_query(message: &[u8]) -> XmlQuery<'_> {
         result: ResultSet::Unsearched,
         masks: &[],
         joins_held: false,
+        found: false,
     }
 }
 
@@ -362,6 +395,7 @@ fn the_rounds_of_an_iterative_report_are_its_iterations() {
             writer.document_mut().resume(carries.take(1));
             let query = XmlQuery {
                 joins_held: round > 1,
+                found: false,
                 ..invalid_query(&message)
             };
             writer
@@ -636,7 +670,7 @@ fn a_report_is_made_after_the_bytes_written_before_it() {
         let mut befores = Vec::new();
         for n in 1..=3 {
             let mut start = 0;
-            doc.report(&mut Vec::new(), &mut out, |at, made| {
+            report_with(&mut doc, &mut out, |at, made| {
                 start = at;
                 made.extend_from_slice(format!("{{{n}}}\n").as_bytes());
                 Ok(crate::report::blast_xml2::framing::MadeReport::default())
@@ -674,7 +708,7 @@ fn a_report_is_made_after_the_bytes_written_before_it() {
     let mut out = Vec::new();
     put(&mut doc, b"{1}\n", &mut out).unwrap();
     let cut = out.len();
-    let failed = doc.report(&mut Vec::new(), &mut out, |_, made| {
+    let failed = report_with(&mut doc, &mut out, |_, made| {
         made.extend_from_slice(b"{partial");
         anyhow::bail!("a failed report")
     });
@@ -1158,6 +1192,7 @@ fn one_hsp_framed(
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer
@@ -1265,6 +1300,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
             result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
+            found: false,
         };
         let mut out = Vec::new();
         writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
@@ -1357,6 +1393,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let (hit_from, hit_to) = if minus { (10, 5) } else { (5, 10) };
     let mut out = Vec::new();
@@ -1953,6 +1990,7 @@ fn many_hits_16(
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer.start(None, &mut out).unwrap();
@@ -2101,8 +2139,7 @@ fn a_failed_report_keeps_its_separator_and_fails_where_it_is_written() {
         )
     };
     let fail = |doc: &mut Xml2Document, out: &mut Vec<u8>| {
-        let mut report = Vec::new();
-        doc.report(&mut report, out, |_, _| {
+        report_with(doc, out, |_, _| {
             Err(crate::report::blast_xml::CaughtException(exception()).into())
         })
     };
@@ -2206,6 +2243,7 @@ fn a_joined_result_is_the_next_search_of_the_held_report() {
         len: 40,
         message: Some(&second),
         joins_held: true,
+        found: false,
         ..invalid_query(&first)
     };
     let first_text = String::from_utf8(first.clone()).unwrap();
@@ -2289,6 +2327,71 @@ fn a_phi_pattern_follows_the_filter_in_the_parameters() {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn a_held_database_report_posts_its_hits_where_it_is_made() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    // NCBI makes a held report's `Hit`s where it makes the report (`Xml2Document::arrive`): each
+    // `Hit`'s load text (the model's), the texts of opening at the first `Hit` that asks, the
+    // messages of the `Hit`'s lookups (its writer's); nothing after the `Hit` whose load threw.
+    let read = |subject: u32, text: &[u8]| crate::report::query_warnings::SubjectRead {
+        subject,
+        text: text.to_vec(),
+        load: None,
+    };
+    let held = |asks: bool, text: &[u8]| HeldHitText {
+        asks,
+        text: text.to_vec(),
+    };
+    let arrival = |thrown: Option<usize>| HeldArrival {
+        at: 0,
+        reads: vec![read(0, b"r0\n"), read(2, b"r2\n")],
+        opening: b"open\n".to_vec(),
+        thrown,
+    };
+    let texts = |posts: &crate::report::blast_xml::DocumentPosts| -> Vec<Vec<u8>> {
+        posts.posts.iter().map(|post| post.text.clone()).collect()
+    };
+    let mut doc = Xml2Document::new(Xml2Kind::Single15, true);
+    let mut out = Vec::new();
+    put(&mut doc, b"{1}\n", &mut out).unwrap();
+    doc.hold_hits(vec![
+        held(false, b"h0\n"),
+        held(true, b"h1\n"),
+        held(true, b"h2\n"),
+    ]);
+    doc.arrive(Some(&arrival(None)));
+    // The writer's own arrival before it writes the held report posts nothing more.
+    put(&mut doc, b"{2}\n", &mut out).unwrap();
+    assert_eq!(out, b"{\n\"BlastOutput2\": [\n{1}\n");
+    assert_eq!(
+        texts(&doc.take_posts()),
+        vec![b"r0\nh0\nopen\nh1\nr2\nh2\n".to_vec()]
+    );
+    // A `Hit` whose load throws ends the making after its load's text: a held report of outfmt 14
+    // that fails there posts what its `Hit`s posted before the run's end.
+    let files = MemoryFiles::default();
+    let mut doc = Xml2Document::with_files(Xml2Kind::Files14, true, files);
+    let mut master = Vec::new();
+    put(&mut doc, b"q1\n", &mut master).unwrap();
+    doc.hold_hits(vec![held(false, b"h0\n"), held(true, b"h1\n")]);
+    doc.arrive(Some(&arrival(Some(1))));
+    let mut carry = doc.take_carry();
+    carry.fail_held(NcbiException::new(
+        ThrowSite {
+            file: "src/objtools/blast/seqdb_reader/seqdbimpl.cpp",
+            line: 1,
+            kind: "CSeqDBException::eArgErr",
+            function: None,
+        },
+        "a lookup that throws",
+    ));
+    doc.resume(carry);
+    put(&mut doc, b"q2\n", &mut master).unwrap();
+    let posts = doc.take_posts();
+    assert!(posts.ends_run.is_some());
+    assert_eq!(texts(&posts), vec![b"r0\nh0\n".to_vec()]);
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
@@ -2399,7 +2502,7 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
 
 #[test]
 fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
-    // The stack rebuilt from the bytes (`json::written_stack`): the members and the variant closed
+    // The stack rebuilt from the bytes (`json::WrittenScan`): the members and the variant closed
     // before the value leave no frame, a string's quote, colon and brackets open none, and nested
     // containers give a container and an element frame each.
     let mut out = Vec::new();
@@ -2434,4 +2537,1178 @@ fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
         thrown.exception().text(),
         b"line 13: invalid double: infinite ( at Doc.lists.[].[].[].[].value)"
     );
+}
+
+/// A value that `hits_document` writes in the last HSP of a `Hit` in place of the usual ones.
+#[derive(Clone)]
+enum HitValue {
+    Qseq(Vec<u8>),
+    BitScore(f64),
+}
+
+/// The calls of a report-like document of `hits` `Hit`s (two HSPs each, titles up to 1,500
+/// bytes), with `special(hit)` in the last HSP of a `Hit`; `before_hits` before the first `Hit`'s
+/// element, `between` after each `Hit` (where a report written in parts drains its encoder).
+fn hits_document<E: Encoder>(
+    enc: &mut E,
+    hits: usize,
+    special: impl Fn(usize) -> Option<HitValue>,
+    before_hits: impl FnOnce(&mut E),
+    mut between: impl FnMut(&mut E),
+) {
+    enc.begin_document("BlastOutput2");
+    enc.begin_sequence("BlastOutput2");
+    enc.member("report", 0);
+    enc.begin_sequence("Report");
+    enc.member("program", 0);
+    enc.visible_str(b"blastp");
+    enc.end_member();
+    enc.member("hits", 1);
+    enc.begin_list(false);
+    before_hits(enc);
+    for hit in 0..hits {
+        enc.element();
+        enc.begin_sequence("Hit");
+        enc.member("num", 0);
+        enc.int(hit as i32 + 1);
+        enc.end_member();
+        enc.member("title", 1);
+        enc.visible_str(&vec![b'a' + (hit % 26) as u8; (hit * 397) % 1_500]);
+        enc.end_member();
+        enc.member("hsps", 2);
+        enc.begin_list(false);
+        for hsp in 0..2 {
+            let special = special(hit).filter(|_| hsp == 1);
+            enc.element();
+            enc.begin_sequence("Hsp");
+            enc.member("bit-score", 0);
+            match special {
+                Some(HitValue::BitScore(value)) => enc.real(value),
+                _ => enc.real(10.5 + hit as f64),
+            }
+            enc.end_member();
+            enc.member("qseq", 1);
+            match &special {
+                Some(HitValue::Qseq(value)) => enc.visible_str(value),
+                _ => enc.visible_str(b"MKV-LL"),
+            }
+            enc.end_member();
+            enc.end_sequence();
+        }
+        enc.end_list();
+        enc.end_member();
+        enc.end_sequence();
+        between(enc);
+    }
+    enc.end_list();
+    enc.end_member();
+    enc.end_sequence();
+    enc.end_member();
+    enc.end_sequence();
+    enc.end_document();
+}
+
+/// How many of the bytes an encoder holds a test drains after a `Hit` (all, half, none).
+type DrainPart<'p> = Option<&'p dyn Fn(usize) -> usize>;
+
+/// The bytes that a test drains of `held` into `handed` (`DrainPart`), with the bytes held that
+/// the model of NCBI's buffer was fed (all) and the ends of line of the document up to there as
+/// `out_buffer::PieceModel` counts them (`drain_front`); none once the stream failed (a report
+/// written in parts ends at its throw).
+fn drain_part(
+    held: &[u8],
+    failed: bool,
+    part: DrainPart<'_>,
+    handed: &mut Vec<u8>,
+) -> Option<(usize, usize, u64)> {
+    let part = part.filter(|_| !failed)?;
+    let count = part(held.len());
+    let fed_lines = handed
+        .iter()
+        .chain(held)
+        .filter(|&&byte| byte == b'\n')
+        .count() as u64;
+    handed.extend_from_slice(&held[..count]);
+    Some((count, held.len(), fed_lines))
+}
+
+/// The ways `drain_part` drains: all the bytes held, half of them, none.
+fn drain_parts() -> [&'static dyn Fn(usize) -> usize; 3] {
+    [&|held| held, &|held| held / 2, &|_| 0]
+}
+
+#[test]
+fn an_xml_report_drained_between_its_hits_gives_the_offsets_lines_and_throw_of_one_held_whole() {
+    use crate::report::serial::xml::{XmlPost, XmlThrow};
+    // A control character in Hit 5 (a post with its line), bytes US-ASCII cannot write in Hit 9
+    // (the throw): drained after each Hit, whole or in part, the encoder gives what it gives
+    // holding the report whole, its offsets and lines from the report's start.
+    let special = |hit: usize| match hit {
+        5 => Some(HitValue::Qseq(b"MK\x01V".to_vec())),
+        9 => Some(HitValue::Qseq(b"MK\xffV".to_vec())),
+        _ => None,
+    };
+    let write = |part: DrainPart<'_>| -> (Vec<u8>, Vec<XmlPost>, Option<Box<XmlThrow>>) {
+        let mut out = b"before".to_vec();
+        let mut handed = Vec::new();
+        let mut enc = XmlEncoder::xml2_report(&mut out);
+        hits_document(
+            &mut enc,
+            14,
+            special,
+            |_| {},
+            |enc| {
+                if let Some((count, fed, fed_lines)) =
+                    drain_part(enc.held(), enc.error().is_some(), part, &mut handed)
+                {
+                    enc.drain_front(count, fed, fed_lines);
+                }
+            },
+        );
+        let (posts, thrown) = (enc.take_posts(), enc.take_thrown());
+        handed.extend_from_slice(&out[6..]);
+        (handed, posts, thrown)
+    };
+    let whole = write(None);
+    assert_eq!(whole.1.len(), 1, "one replaced control character");
+    assert!(whole.1[0].at > 4_096, "the post comes after a drained part");
+    assert!(whole
+        .2
+        .as_ref()
+        .is_some_and(|thrown| thrown.at > whole.1[0].at));
+    for part in drain_parts() {
+        assert_eq!(write(Some(part)), whole);
+    }
+}
+
+#[test]
+fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
+    // A NaN in the second HSP of Hit 0 (the head kept, nothing drained yet), Hit 8 or Hit 11 (of
+    // 12, in the last part): drained after each Hit, whole or in part, the throw's offset, line,
+    // stack trace and frames (rebuilt from the head kept before the first Hit and the bytes from
+    // the last drain on) are those of the report held whole, for a report of 15
+    // (`array_element`) and of a 13 side file (the wrapper object around the root).
+    use crate::report::serial::json::JsonThrow;
+    for nan_hit in [0, 8, 11] {
+        let special = move |hit: usize| (hit == nan_hit).then_some(HitValue::BitScore(f64::NAN));
+        for array_element in [true, false] {
+            let write = |part: DrainPart<'_>| -> (Vec<u8>, Option<Box<JsonThrow>>) {
+                let mut out = b"before".to_vec();
+                let mut handed = Vec::new();
+                let mut enc = if array_element {
+                    JsonEncoder::array_element(&mut out)
+                } else {
+                    JsonEncoder::new(&mut out)
+                };
+                let keep_head = |enc: &mut JsonEncoder<'_>| {
+                    if part.is_some() {
+                        enc.keep_stack_head();
+                    }
+                };
+                hits_document(&mut enc, 12, special, keep_head, |enc| {
+                    if let Some((count, fed, fed_lines)) = drain_part(
+                        enc.document_held(),
+                        enc.error().is_some(),
+                        part,
+                        &mut handed,
+                    ) {
+                        enc.drain_front(count, fed, fed_lines);
+                    }
+                });
+                let thrown = enc.take_thrown();
+                handed.extend_from_slice(&out[6..]);
+                (handed, thrown)
+            };
+            let whole = write(None);
+            let thrown = whole.1.as_ref().expect("the stream threw");
+            assert!(
+                nan_hit == 0 || (thrown.at > 4_096 && thrown.line > 100),
+                "{}",
+                thrown.line
+            );
+            assert_eq!(thrown.trace, "BlastOutput2.report.hits.E.hsps.E.bit-score");
+            for part in drain_parts() {
+                assert_eq!(
+                    write(Some(part)),
+                    whole,
+                    "array_element {array_element}, NaN in Hit {nan_hit}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_whole() {
+    // A report of 16 and one of 15 made whole (`report_with`: its one part, the last) and
+    // handed in parts of three of its buffer's writes each (`begin_report`, `report_part`,
+    // `end_report`): the same output, the same insertions, region and flush, the same posts (one
+    // at the report's start, two in a part, one at its end).
+    use crate::report::blast_xml::writer::DocumentPost;
+    use crate::report::ostream::{report_pieces, Site};
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let mut report = Vec::new();
+        if kind == Xml2Kind::Single16 {
+            let mut enc = XmlEncoder::xml2_report(&mut report);
+            hits_document(&mut enc, 30, |_| None, |_| {}, |_| {});
+        } else {
+            let mut enc = JsonEncoder::array_element(&mut report);
+            hits_document(&mut enc, 30, |_| None, |_| {}, |_| {});
+        }
+        let third = report.len() / 3;
+        let posts: Vec<DocumentPost> = [0, third, third, report.len()]
+            .into_iter()
+            .enumerate()
+            .map(|(n, at)| DocumentPost {
+                at,
+                text: format!("post {n}\n").into_bytes(),
+                cerr: false,
+            })
+            .collect();
+        let mut doc = Xml2Document::new(kind, false);
+        let mut whole = Vec::new();
+        doc.start(&mut whole);
+        report_with(&mut doc, &mut whole, |_, made| {
+            made.extend_from_slice(&report);
+            Ok(framing::MadeReport {
+                posts: posts.clone(),
+                ends_run: None,
+            })
+        })
+        .unwrap();
+        let whole_posts = doc.take_posts();
+        let site = Site::Xml2Report {
+            json: kind == Xml2Kind::Single15,
+        };
+        let pieces = report_pieces(site, &report);
+        assert!(pieces.len() > 6, "{kind:?}: {} pieces", pieces.len());
+        let mut doc = Xml2Document::new(kind, false);
+        let mut out = Vec::new();
+        doc.start(&mut out);
+        assert_eq!(doc.begin_report(&out), site);
+        let (mut from, mut next_post) = (0, 0);
+        let groups: Vec<_> = pieces.chunks(3).collect();
+        for (n, group) in groups.iter().enumerate() {
+            let to = from + group.iter().map(|piece| piece.size).sum::<usize>();
+            let mut here = Vec::new();
+            while let Some(post) = posts.get(next_post).filter(|post| post.at <= to) {
+                here.push(DocumentPost {
+                    at: post.at - from,
+                    ..post.clone()
+                });
+                next_post += 1;
+            }
+            let last = n + 1 == groups.len();
+            // The bytes NCBI's buffer kept after the group's writes, which the next group writes.
+            let after = match group.last() {
+                Some(piece) if !last => &report[to..to + piece.leave],
+                _ => &[][..],
+            };
+            doc.report_part(
+                &report[from..to],
+                group.to_vec(),
+                after,
+                here,
+                last,
+                &mut out,
+            )
+            .expect("a part of a 16 or 15 report");
+            from = to;
+        }
+        doc.end_report(&out, None).expect("a 16 or 15 report ends");
+        let parts_posts = doc.take_posts();
+        assert_eq!(out, whole, "{kind:?}");
+        assert_eq!(parts_posts.posts, whole_posts.posts, "{kind:?}");
+        assert_eq!(
+            parts_posts.cuts.cut_list(),
+            whole_posts.cuts.cut_list(),
+            "{kind:?}"
+        );
+        // The report in one part keeps no record of NCBI's writes: where its write fails, they
+        // are taken back from its bytes (`ostream::CutCursor::region_failed`: `report_pieces` of
+        // the region). The report in parts records them, the same writes.
+        assert!(whole_posts.cuts.recorded_objects().is_empty(), "{kind:?}");
+        let region = parts_posts
+            .cuts
+            .cut_list()
+            .iter()
+            .find(|&&(_, cut)| cut == crate::report::ostream::Cut::Site(site))
+            .map(|&(at, _)| at)
+            .expect("the report's region");
+        assert_eq!(
+            parts_posts.cuts.recorded_objects(),
+            [(region, &pieces[..], &[][..])],
+            "{kind:?}"
+        );
+    }
+}
+
+/// A document of `kind` put together from its parts: the bytes, the posts at offsets of the
+/// document, where NCBI's insertions end (`ostream::Cuts::ends`), the exceptions that end the
+/// run (`DocumentPosts::ends_run`, of 14 and 13) and the failed writes of a side file that end it
+/// (`DocumentPosts::failed`: exit status and text).
+#[derive(Debug, Default, PartialEq)]
+struct PartsDocument {
+    bytes: Vec<u8>,
+    posts: Vec<crate::report::blast_xml::writer::DocumentPost>,
+    ends: Vec<usize>,
+    ends_run: Vec<String>,
+    failed: Vec<(i32, String)>,
+}
+
+impl PartsDocument {
+    /// `bytes` after the document so far, with what the writer made in them (`made`).
+    fn append(&mut self, bytes: &[u8], made: crate::report::blast_xml::DocumentPosts) {
+        use crate::report::blast_xml::writer::DocumentPost;
+        let base = self.bytes.len();
+        self.posts
+            .extend(made.posts.into_iter().map(|post| DocumentPost {
+                at: base + post.at,
+                ..post
+            }));
+        self.ends
+            .extend(made.cuts.ends().into_iter().map(|end| base + end));
+        self.ends_run.extend(
+            made.ends_run
+                .map(|exception| String::from_utf8_lossy(exception.get_msg()).into_owned()),
+        );
+        self.failed.extend(made.failed.map(|error| {
+            (
+                error.exit,
+                String::from_utf8_lossy(&error.message).into_owned(),
+            )
+        }));
+        self.bytes.extend_from_slice(bytes);
+    }
+}
+
+/// The bit score of the HSP of each `Hit` of `hits_report`.
+const HIT_BIT_SCORE: f64 = 12.697412345;
+
+/// The document of `kind` of one query with `hits` `Hit`s titled `title(n)`, its report handed on
+/// after each `Hit` (`HitSink::drain`, `ReportParts::hand`) where `drain`, else written at its end
+/// (`ReportParts::end`); and the number of parts handed on before the report's end. The side file
+/// of 14 or 13 goes next to `out` (a library call's: `files::run_side_files`).
+fn hits_report(
+    kind: Xml2Kind,
+    hits: usize,
+    title: &dyn Fn(usize) -> &'static [u8],
+    drain: bool,
+    out: Option<&std::path::Path>,
+) -> (PartsDocument, usize) {
+    let files = super::files::run_side_files(kind, out, None);
+    hits_report_to(kind, hits, &|n| (title(n), HIT_BIT_SCORE), drain, files)
+}
+
+/// `hits_report` with the n-th `Hit`'s title and bit score `hit(n)`, its side files `files`.
+fn hits_report_to(
+    kind: Xml2Kind,
+    hits: usize,
+    hit: &dyn Fn(usize) -> (&'static [u8], f64),
+    drain: bool,
+    files: framing::RunSideFiles,
+) -> (PartsDocument, usize) {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(Some(&matrix), "db/sprot");
+    let params = params(Xml2Target::Database);
+    let delayed = params.holds_back();
+    let mut writer =
+        Xml2Writer::with_document(Xml2Document::with_files(kind, delayed, files), params);
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"q1",
+        len: 12,
+        stats: XmlStats::NONE,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut document = PartsDocument::default();
+    let mut out = Vec::new();
+    writer.start(None, &mut out).unwrap();
+    document.append(&out, writer.take_posts());
+    out.clear();
+    let mut parts = 0;
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            for n in 0..hits {
+                sink.hit(
+                    &XmlHit {
+                        id: b"gnl|BL_ORD_ID|3",
+                        title: hit(n).0,
+                        accession: b"3",
+                        len: 20,
+                        taxid: 0,
+                        taxonomy: crate::report::blast_xml::records::UNNAMED,
+                        descriptions: &[],
+                        defline_thrown: false,
+                        unloaded: false,
+                        lookup_throws: None,
+                    },
+                    |hsps| {
+                        hsps.hsp(&XmlHsp {
+                            score: 21,
+                            bit_score: hit(n).1,
+                            evalue: 1.515236,
+                            query_from: 3,
+                            query_to: 8,
+                            hit_from: 5,
+                            hit_to: 10,
+                            query_frame: 0,
+                            hit_frame: 0,
+                            framed: [false, false],
+                            qrow: b"WCNYFW",
+                            srow: b"WENYCW",
+                            ops: None,
+                            query_first: 2,
+                            query_step: 1,
+                            blastn: false,
+                            alignment_identities: 0,
+                        })
+                    },
+                )?;
+                if drain {
+                    sink.drain(|part, made| {
+                        document.append(part, made);
+                        parts += 1;
+                        Ok(())
+                    })?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    document.append(&out, writer.take_posts());
+    out.clear();
+    writer.finish(&mut out).unwrap();
+    document.append(&out, writer.take_posts());
+    (document, parts)
+}
+
+#[test]
+fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at_its_end() {
+    // M-F3b S3: a report of 16 or 15 that the stream writes as it is made goes to the output in
+    // parts, each what NCBI's object stream's buffer has written after a `Hit`; put together they
+    // are the report written at its end: the same bytes, the same posts at the same bytes (a
+    // control character's, in a later `Hit` at several places of the buffer; a throw's), the
+    // same insertions.
+    const PLAIN: &[u8] = b"s1 title";
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let cases: [(&str, usize, &dyn Fn(usize) -> &'static [u8]); 4] = [
+            ("plain", 90, &|_| PLAIN),
+            ("control character", 70, &|n| {
+                if n == 60 {
+                    b"\x01s1 a"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("control characters", 70, &|n| {
+                if n % 7 == 3 {
+                    b"s1 \x02title"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("throw", 70, &|n| {
+                if n == 50 {
+                    b"s1 a\xc3\xa9b"
+                } else {
+                    PLAIN
+                }
+            }),
+        ];
+        for (case, hits, title) in cases {
+            let (whole, none) = hits_report(kind, hits, title, false, None);
+            assert_eq!(none, 0);
+            let (parts, handed) = hits_report(kind, hits, title, true, None);
+            assert!(handed > 3, "{kind:?} {case}: {handed} parts");
+            // NCBI's JSON stream escapes a control character (`\u0001`) without a post, and
+            // writes a UTF-8 title as it is (it throws only at a NaN or an infinity): of 15, only
+            // the XML stream's cases post.
+            let posts = case != "plain" && kind == Xml2Kind::Single16;
+            assert_eq!(!whole.posts.is_empty(), posts, "{kind:?} {case}");
+            assert_eq!(
+                String::from_utf8_lossy(&parts.bytes),
+                String::from_utf8_lossy(&whole.bytes),
+                "{kind:?} {case}"
+            );
+            assert_eq!(parts, whole, "{kind:?} {case}");
+        }
+    }
+}
+
+#[test]
+fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_written_at_its_end() {
+    // M-F3b: the bytes a report collects before it hands a part on (`REPORT_PART`, a buffer's
+    // capacity) choose no path and change no byte: a part at each `Hit` after which NCBI's buffer
+    // wrote, parts of less than one of its writes (the same parts: each part holds at least the
+    // write's 4,096 bytes), of several writes, of `REPORT_PART` and of more than the report
+    // (handed on whole at its end) give the report written at its end, its posts (control
+    // characters in many `Hit`s) and its throw at the same bytes.
+    use crate::report::blast_xml::writer::{with_report_part, REPORT_PART};
+    const PLAIN: &[u8] = b"s1 title";
+    let posts: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n % 7 == 3 {
+            b"s1 \x02title"
+        } else {
+            PLAIN
+        }
+    };
+    let throw: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n == 190 {
+            b"s1 a\xc3\xa9b"
+        } else {
+            PLAIN
+        }
+    };
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        for (case, title) in [("posts", posts), ("throw", throw)] {
+            let (whole, none) = hits_report(kind, 200, title, false, None);
+            assert_eq!(none, 0);
+            let mut handed = Vec::new();
+            for bytes in [0, 1_000, 20_000, REPORT_PART, 1 << 30] {
+                let (parts, count) =
+                    with_report_part(bytes, || hits_report(kind, 200, title, true, None));
+                assert_eq!(parts, whole, "{kind:?} {case} {bytes}");
+                handed.push(count);
+            }
+            // A part is the buffer's writes since the last one: below one write's bytes the
+            // parts are those of a part at each `Hit`; above it, fewer as the size grows.
+            assert!(
+                handed[0] == handed[1]
+                    && handed[1] > handed[2]
+                    && handed[2] > handed[3]
+                    && handed[3] > handed[4],
+                "{kind:?} {case} {handed:?}"
+            );
+            assert_eq!(handed[4], 0, "{kind:?} {case}");
+        }
+    }
+}
+
+#[test]
+fn a_side_file_written_after_each_hit_is_the_file_of_the_report_written_at_its_end() {
+    // M-F3b S4: a report of 14 or 13 that is not held goes to its side file in parts while it is
+    // made (`Xml2Document::begin_report_in_parts`, `ostream::SideFileWriter`), each what NCBI's
+    // object stream's buffer has written after a `Hit`; the file is the report written at its end,
+    // and the master file, the posts (at the output's place) and the exception that ends the run
+    // (an XML title that US-ASCII cannot write) are the same.
+    const PLAIN: &[u8] = b"s1 title";
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_parts_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        let side = if kind == Xml2Kind::Files14 {
+            "o.out_1.xml"
+        } else {
+            "o.out_1.json"
+        };
+        let cases: [(&str, usize, &dyn Fn(usize) -> &'static [u8]); 3] = [
+            ("plain", 90, &|_| PLAIN),
+            ("control characters", 70, &|n| {
+                if n % 7 == 3 {
+                    b"s1 \x02title"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("throw", 70, &|n| {
+                if n == 50 {
+                    b"s1 a\xc3\xa9b"
+                } else {
+                    PLAIN
+                }
+            }),
+        ];
+        for (case, hits, title) in cases {
+            let file = |name: &str, drain: bool| {
+                let at = dir.join(name);
+                std::fs::create_dir_all(&at).unwrap();
+                let (document, parts) =
+                    hits_report(kind, hits, title, drain, Some(&at.join("o.out")));
+                (document, parts, std::fs::read(at.join(side)).unwrap())
+            };
+            let (whole, none, whole_file) = file("whole", false);
+            assert_eq!(none, 0);
+            let (parts, handed, parts_file) = file("parts", true);
+            assert!(handed > 3, "{kind:?} {case}: {handed} parts");
+            assert!(whole_file.len() > 20_000, "{kind:?} {case}");
+            // 14's stream posts at a control character; its throw is not caught in the report
+            // function (blastxml2_format.cpp:768-777) and ends the run instead of a post.
+            let xml = kind == Xml2Kind::Files14;
+            assert_eq!(
+                !whole.posts.is_empty(),
+                xml && case == "control characters",
+                "{kind:?} {case}"
+            );
+            assert_eq!(
+                !whole.ends_run.is_empty(),
+                xml && case == "throw",
+                "{kind:?} {case}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&parts_file),
+                String::from_utf8_lossy(&whole_file),
+                "{kind:?} {case}"
+            );
+            assert_eq!(parts, whole, "{kind:?} {case}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Side files that take each report whole (the default `SideFiles::open_parts`: a caller's
+/// receiver's, a holding blastx run's): each report's bytes and where they were.
+struct TakenWhole(std::rc::Rc<std::cell::RefCell<Vec<(usize, Vec<u8>)>>>);
+
+impl SideFiles for TakenWhole {
+    fn create(&mut self, _n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        unreachable!("a report is handed whole (`write_file`)")
+    }
+
+    fn listed(&self, _n: u32) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn write_file(&mut self, _n: u32, report: &[u8]) -> anyhow::Result<()> {
+        self.0
+            .borrow_mut()
+            .push((report.as_ptr() as usize, report.to_vec()));
+        Ok(())
+    }
+}
+
+#[test]
+fn side_files_that_take_a_report_whole_get_a_report_in_one_part_without_a_copy() {
+    // M-F3b S4 review H1: a report of 14 written in one part (a search program's, a library
+    // call's) goes to side files that take it whole as the part's own bytes, not a copy (base
+    // handed the report made whole to `write_file`); one written in parts is kept and handed
+    // whole once, at its last part.
+    use crate::report::ostream::{report_pieces, Site};
+    let mut report = Vec::new();
+    hits_document(
+        &mut XmlEncoder::xml2_report(&mut report),
+        30,
+        |_| None,
+        |_| {},
+        |_| {},
+    );
+    let pieces = report_pieces(Site::Xml2Report { json: false }, &report);
+    assert!(pieces.len() > 3, "{} pieces", pieces.len());
+    for group in [pieces.len(), 2] {
+        let taken: std::rc::Rc<std::cell::RefCell<Vec<(usize, Vec<u8>)>>> = Default::default();
+        let files = TakenWhole(std::rc::Rc::clone(&taken));
+        let mut doc = Xml2Document::with_files(Xml2Kind::Files14, false, files);
+        let mut out = Vec::new();
+        doc.start_report_in_parts(&mut out).unwrap();
+        doc.begin_report_in_parts(&out).unwrap();
+        let groups: Vec<_> = pieces.chunks(group).collect();
+        let mut from = 0;
+        for (n, part) in groups.iter().enumerate() {
+            let to = from + part.iter().map(|piece| piece.size).sum::<usize>();
+            let last = n + 1 == groups.len();
+            doc.report_part(
+                &report[from..to],
+                part.to_vec(),
+                &[],
+                Vec::new(),
+                last,
+                &mut out,
+            )
+            .unwrap();
+            from = to;
+        }
+        doc.end_report(&out, None).unwrap();
+        assert!(out.is_empty(), "{group}");
+        let taken = taken.borrow();
+        assert_eq!(taken.len(), 1, "{group}");
+        assert!(taken[0].1 == report, "{group}");
+        let as_made = taken[0].0 == report.as_ptr() as usize;
+        assert_eq!(
+            as_made,
+            groups.len() == 1,
+            "{group}: {} parts",
+            groups.len()
+        );
+    }
+}
+
+/// The side files of `FsSideFiles` written as the command line's process writes them
+/// (`ostream::SideFileWriter` with NCBI's pieces, the posts of `program`'s stream), or each to
+/// `/dev/full` where `full`.
+struct PieceFiles {
+    files: super::files::FsSideFiles,
+    full: bool,
+    /// The run's search program (`ostream::RUN_PROGRAM`); `None` is blast_formatter's.
+    program: Option<&'static str>,
+}
+
+impl SideFiles for PieceFiles {
+    fn create(&mut self, n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        self.files.create(n)
+    }
+
+    fn listed(&self, n: u32) -> Vec<u8> {
+        self.files.listed(n)
+    }
+
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<framing::SideFileParts> {
+        let file = if self.full {
+            std::fs::OpenOptions::new().write(true).open("/dev/full")?
+        } else {
+            std::fs::File::create(self.files.path(n))?
+        };
+        Ok(framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::new(file, true, self.program),
+        ))
+    }
+}
+
+/// The `Hit`s of the side-file tests: each titled `s1 title` with `HIT_BIT_SCORE` but where a
+/// case changes it.
+const SIDE_CASES: [(&str, &dyn Fn(usize) -> (&'static [u8], f64)); 4] = [
+    ("plain", &|_| (b"s1 title", HIT_BIT_SCORE)),
+    ("control characters", &|n| {
+        let title: &'static [u8] = if n % 7 == 3 {
+            b"s1 \x02title"
+        } else {
+            b"s1 title"
+        };
+        (title, HIT_BIT_SCORE)
+    }),
+    ("throw", &|n| {
+        let title: &'static [u8] = if n == 50 {
+            b"s1 a\xc3\xa9b"
+        } else {
+            b"s1 title"
+        };
+        (title, HIT_BIT_SCORE)
+    }),
+    ("not a number", &|n| {
+        (b"s1 title", if n == 50 { f64::NAN } else { HIT_BIT_SCORE })
+    }),
+];
+
+#[test]
+fn a_side_file_written_in_ncbis_pieces_is_the_file_of_a_library_call() {
+    // M-F3b S4 review L1: the command line's side file of a report of 14 or 13 (`SideFileWriter`
+    // fed the pieces of `ReportParts`: NCBI's buffer writes to the device), written at the
+    // report's end or handed on after each `Hit`, holds the bytes of a library call's file (one
+    // write per part), with the same posts and ends: a control character's posts, 14's throw at a
+    // title US-ASCII cannot write and 13's at a bit score that is not a number (NCBI's JSON
+    // stream throws there, after the parts written before it), each ending the run.
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_pieces_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        let xml = kind == Xml2Kind::Files14;
+        for (case, hit) in SIDE_CASES {
+            let mut runs = Vec::new();
+            for (pieces, drain) in [(false, false), (false, true), (true, false), (true, true)] {
+                let at = dir.join(format!("{kind:?}_{pieces}_{drain}"));
+                std::fs::create_dir_all(&at).unwrap();
+                let out = at.join("o.out");
+                let fs = super::files::FsSideFiles::new(&out, kind);
+                let path = fs.path(1);
+                let files: framing::RunSideFiles = if pieces {
+                    Box::new(PieceFiles {
+                        files: fs,
+                        full: false,
+                        program: Some("BLASTP"),
+                    })
+                } else {
+                    Box::new(fs)
+                };
+                let (document, handed) = hits_report_to(kind, 70, hit, drain, files);
+                assert_eq!(
+                    handed > 3,
+                    drain,
+                    "{kind:?} {case} {pieces} {drain}: {handed}"
+                );
+                runs.push((document, std::fs::read(path).unwrap()));
+            }
+            let (document, file) = &runs[0];
+            assert!(file.len() > 20_000, "{kind:?} {case}: {}", file.len());
+            // 13's throw is posted (802.5) before it ends the run; 14's ends it without a post.
+            let thrown = (xml && case == "throw") || (!xml && case == "not a number");
+            assert_eq!(!document.ends_run.is_empty(), thrown, "{kind:?} {case}");
+            assert_eq!(
+                document.posts.len(),
+                match case {
+                    "control characters" if xml => 10,
+                    "not a number" if !xml => 1,
+                    _ => 0,
+                },
+                "{kind:?} {case}"
+            );
+            assert!(document.failed.is_empty(), "{kind:?} {case}");
+            for (n, run) in runs.iter().enumerate() {
+                assert_eq!(
+                    String::from_utf8_lossy(&run.1),
+                    String::from_utf8_lossy(file),
+                    "{kind:?} {case} run {n}"
+                );
+                assert_eq!(&run.0, document, "{kind:?} {case} run {n}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The side files of `FsSideFiles` written as the command line's process writes them, each to a
+/// datagram socket whose other end (`received`) keeps every write to the device as one datagram
+/// (Linux: a Unix datagram holds a whole device write of more than 8 KiB).
+#[cfg(target_os = "linux")]
+struct RecordedFiles {
+    files: super::files::FsSideFiles,
+    received: std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixDatagram>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl SideFiles for RecordedFiles {
+    fn create(&mut self, n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
+        self.files.create(n)
+    }
+
+    fn listed(&self, n: u32) -> Vec<u8> {
+        self.files.listed(n)
+    }
+
+    fn open_parts(&mut self, _n: u32) -> anyhow::Result<framing::SideFileParts> {
+        let (device, received) = std::os::unix::net::UnixDatagram::pair()?;
+        self.received.lock().unwrap().push(received);
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(device));
+        Ok(framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::new(file, true, Some("BLASTP")),
+        ))
+    }
+}
+
+/// A device that keeps the size of each write (a gathered one as one).
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct WriteSizes(std::rc::Rc<std::cell::RefCell<Vec<usize>>>);
+
+#[cfg(target_os = "linux")]
+impl std::io::Write for WriteSizes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let n = bufs.iter().map(|buf| buf.len()).sum();
+        self.0.borrow_mut().push(n);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_side_file_written_in_parts_makes_the_device_writes_of_its_report_made_whole() {
+    // M-F3b S4b review L3: the device writes of a report of 14 or 13 that the command line writes
+    // in parts (`SideFileWriter` fed the pieces of `ReportParts`, at the report's end or after
+    // each `Hit`) are those of the same report made whole (`FsSideFiles::write_file`'s pieces:
+    // `xml_pieces`, `json_pieces`): the same sizes, in order.
+    use crate::report::serial::out_buffer::{json_pieces, xml_pieces};
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        for (case, hit) in &SIDE_CASES[..2] {
+            for drain in [false, true] {
+                let received = std::sync::Arc::default();
+                let files = RecordedFiles {
+                    files: super::files::FsSideFiles::new(std::path::Path::new("o.out"), kind),
+                    received: std::sync::Arc::clone(&received),
+                };
+                let (document, _) = hits_report_to(kind, 70, *hit, drain, Box::new(files));
+                assert!(document.failed.is_empty() && document.ends_run.is_empty());
+                let received = std::mem::take(&mut *received.lock().unwrap());
+                let [socket] = &received[..] else {
+                    panic!("{kind:?} {case}: {} files", received.len());
+                };
+                socket.set_nonblocking(true).unwrap();
+                let (mut report, mut sizes) = (Vec::new(), Vec::new());
+                let mut buffer = vec![0; 1 << 20];
+                while let Ok(n) = socket.recv(&mut buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    report.extend_from_slice(&buffer[..n]);
+                    sizes.push(n);
+                }
+                assert!(sizes.len() > 2, "{kind:?} {case} {drain}: {sizes:?}");
+                let pieces = if kind == Xml2Kind::Files14 {
+                    xml_pieces(&report, super::writer::is_string_element)
+                } else {
+                    json_pieces(&report)
+                };
+                let device = WriteSizes::default();
+                let mut writer =
+                    crate::report::ostream::SideFileWriter::new(device.clone(), true, None);
+                writer.part(&report, &pieces).unwrap();
+                assert!(writer.finish().unwrap().is_none());
+                assert_eq!(sizes, *device.0.borrow(), "{kind:?} {case} {drain}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_side_file_whose_write_fails_ends_the_run_after_the_posts_made_before_the_failing_write() {
+    // M-F3b S4 review M1: a 14 side file on a full device fails at its first device write (NCBI's
+    // buffer's, after 8 KiB): NCBI's report ends there with the posts its object stream made
+    // before that write (a control character's), then 802.5's post and exit status 0; LOSAT's
+    // run ends there as a failed write, exit status 6 (Owner decision RGCUT-1, 2026-12-04,
+    // Q-RGCUT=A) (`DocumentPosts::failed`), whether the report was written at its end or handed
+    // on after each `Hit` (the failing write in a later part); none after it.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_full_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kind = Xml2Kind::Files14;
+    let hit = SIDE_CASES[1].1;
+    let run = |full: bool, drain: bool| {
+        let files = PieceFiles {
+            files: super::files::FsSideFiles::new(&dir.join("o.out"), kind),
+            full,
+            program: Some("BLASTP"),
+        };
+        hits_report_to(kind, 70, hit, drain, Box::new(files))
+    };
+    let (written, _) = run(false, false);
+    let (whole, none) = run(true, false);
+    let (parts, handed) = run(true, true);
+    assert_eq!((none, handed > 3), (0, true), "{handed}");
+    assert_eq!(parts, whole);
+    assert!(written.failed.is_empty());
+    let [(exit, text)] = &whole.failed[..] else {
+        panic!("one failed write: {:?}", whole.failed);
+    };
+    assert_eq!(*exit, 6);
+    assert!(text.contains("write fault"), "{text}");
+    assert!(text.ends_with("BLAST failed to write output\n"), "{text}");
+    let kept = whole.posts.len();
+    assert!(
+        kept > 0 && kept < written.posts.len(),
+        "{kept} of {}",
+        written.posts.len()
+    );
+    assert_eq!(whole.posts[..], written.posts[..kept]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A report of 14 with `hits` `Hit`s on `/dev/full` (`PieceFiles` of `program`), held (`-subject`)
+/// or not, with a post at its start and one at its end: the document's posts and the master's
+/// bytes the run's end added after the report.
+fn report_on_a_full_device(
+    delayed: bool,
+    program: Option<&'static str>,
+    hits: usize,
+) -> (Vec<u8>, crate::report::blast_xml::DocumentPosts, Vec<u8>) {
+    use crate::report::blast_xml::writer::DocumentPost;
+    let mut report = Vec::new();
+    let mut enc = XmlEncoder::xml2_report(&mut report);
+    hits_document(&mut enc, hits, |_| None, |_| {}, |_| {});
+    let posts: Vec<DocumentPost> = [(0, "start"), (report.len(), "end")]
+        .into_iter()
+        .map(|(at, text)| DocumentPost {
+            at,
+            text: format!("post at the {text}\n").into_bytes(),
+            cerr: false,
+        })
+        .collect();
+    let kind = Xml2Kind::Files14;
+    let files = PieceFiles {
+        files: super::files::FsSideFiles::new(std::path::Path::new("/dev/null/o.out"), kind),
+        full: true,
+        program,
+    };
+    let mut doc = Xml2Document::with_files(kind, delayed, files);
+    let mut master = Vec::new();
+    doc.start(&mut master);
+    report_with(&mut doc, &mut master, |_, made| {
+        made.extend_from_slice(&report);
+        Ok(framing::MadeReport {
+            posts,
+            ends_run: None,
+        })
+    })
+    .unwrap();
+    let mut written = doc.take_posts();
+    let before = master.len();
+    if delayed {
+        // The held report is written at the run's end.
+        assert!(written.posts.is_empty() && written.failed.is_none());
+        doc.epilog(&mut master).unwrap();
+        written = doc.take_posts();
+    }
+    (report, written, master.split_off(before))
+}
+
+#[test]
+fn a_held_side_file_posts_the_reports_posts_before_closes_chain_and_its_write_fault() {
+    // M-F3b S4b review M1 (NCBI BLAST+ 2.17.0: `blastn -query xb_qn_c01first.fna -subject
+    // xb_sn_clean.fna -outfmt 14`, the query title's control character, the side file on a full
+    // device; F3/tmp/rms4b/probe/run4.sh): a held report (`-subject`) is written as one written in
+    // parts. Shorter than NCBI's file buffer, it fails at `Close` alone: the report's posts
+    // (803.7) come before `Close`'s chain, and the run goes on to the master file. Longer, it fails
+    // at the write of a piece (802.5, NCBI's exit status 0; LOSAT's 6, Q-RGCUT=A): the posts made
+    // before that piece stay, and the master file stays empty.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let (report, written, master) = report_on_a_full_device(true, Some("BLASTP"), 2);
+    assert!(report.len() < 8_190, "{}", report.len());
+    let chain = crate::report::ostream::close_failure_posts("BLASTP", report.len()).concat();
+    let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(
+        texts,
+        [
+            &b"post at the start\n"[..],
+            b"post at the end\n",
+            &chain[..]
+        ]
+    );
+    assert!(written.failed.is_none() && written.ends_run.is_none());
+    assert!(master.ends_with(b"</BlastXML2>\n"), "{master:?}");
+    let (report, written, master) = report_on_a_full_device(true, Some("BLASTP"), 300);
+    assert!(report.len() > 3 * 8_192, "{}", report.len());
+    let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(texts, [&b"post at the start\n"[..]]);
+    let failed = written.failed.expect("the write fault ends the run");
+    assert_eq!(failed.exit, 6);
+    let message = String::from_utf8_lossy(&failed.message);
+    assert!(
+        message.contains("(802.5)")
+            && message.contains("write fault")
+            && message.ends_with("BLAST failed to write output\n"),
+        "{message}"
+    );
+    assert!(master.is_empty(), "{master:?}");
+}
+
+#[test]
+fn blast_formatters_failed_side_file_ends_the_run_after_the_posts_made_before_it() {
+    // M-F3b S4b review L2: blast_formatter's side file (no stream of NCBI's posts its failure,
+    // `side_file_write_error`) keeps the report's posts made before its failed write, whether a
+    // piece's write fails (a long report) or `Close` alone does (a short one), held or not.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let error = crate::cli::NativeError::write_failure();
+    for delayed in [false, true] {
+        for (hits, kept) in [(2, 2), (300, 1)] {
+            let (_, written, master) = report_on_a_full_device(delayed, None, hits);
+            let texts: Vec<&[u8]> = written.posts.iter().map(|post| &post.text[..]).collect();
+            let posts: [&[u8]; 2] = [b"post at the start\n", b"post at the end\n"];
+            assert_eq!(texts, posts[..kept], "delayed {delayed}, {hits} hits");
+            let failed = written.failed.expect("the failed write ends the run");
+            assert_eq!(
+                (failed.exit, failed.message),
+                (error.exit, error.message.clone())
+            );
+            assert!(written.ends_run.is_none() && master.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_side_file_whose_close_alone_fails_posts_closes_chain_after_the_reports_posts() {
+    // M-F3b S4 review M2: a 14 report shorter than NCBI's file buffer on a full device fails only
+    // at `Close` (blastxml2_format.cpp:728-742, the object stream's end after the report's
+    // serialization): its chain of posts (`ostream::close_failure_posts` at the report's end)
+    // comes after the report's own posts (a control character's), the run goes on; drained or not.
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_xml2_side_close_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kind = Xml2Kind::Files14;
+    let fs = || super::files::FsSideFiles::new(&dir.join("o.out"), kind);
+    let run = |full: bool, drain: bool| {
+        let files = PieceFiles {
+            files: fs(),
+            full,
+            program: Some("BLASTP"),
+        };
+        hits_report_to(kind, 5, SIDE_CASES[1].1, drain, Box::new(files))
+    };
+    let (written, _) = run(false, false);
+    let size = std::fs::metadata(fs().path(1)).unwrap().len() as usize;
+    assert!(size < 8_192, "{size}");
+    assert_eq!(written.posts.len(), 1);
+    let (whole, _) = run(true, false);
+    let (parts, handed) = run(true, true);
+    assert!(handed > 0, "{handed}");
+    assert_eq!(parts, whole);
+    assert!(whole.failed.is_empty() && whole.ends_run.is_empty());
+    let chain = crate::report::ostream::close_failure_posts("BLASTP", size).concat();
+    let texts: Vec<&[u8]> = whole.posts.iter().map(|post| &post.text[..]).collect();
+    assert_eq!(texts, [&written.posts[0].text[..], &chain[..]]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The stack that the scanning encoder rebuilds from the bytes it hands on
+/// (`JsonEncoder::scanning`, `json::WrittenScan`), each byte handed on by itself (so the bytes are
+/// split at every place: inside a string, between an escape and its byte, between a key's quote
+/// and its colon), is the one rebuilt from all the bytes at the throw: the same throw (its
+/// position, line and frames), after bytes that precede the document.
+#[test]
+fn the_json_streams_stack_is_rebuilt_from_bytes_handed_on_one_at_a_time() {
+    let steps: &[fn(&mut JsonEncoder<'_>)] = &[
+        |enc| enc.begin_document("Doc"),
+        |enc| enc.begin_sequence("Doc"),
+        |enc| enc.member("done-list", 0),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.visible_str(b"a\\\": [{x"),
+        |enc| enc.end_list(),
+        |enc| enc.end_member(),
+        |enc| enc.member("done-choice", 1),
+        |enc| enc.variant("Choice", "inner", 0),
+        |enc| enc.int(1),
+        |enc| enc.end_variant(),
+        |enc| enc.end_member(),
+        |enc| enc.member("lists", 2),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.int(0),
+        |enc| enc.element(),
+        |enc| enc.begin_list(false),
+        |enc| enc.element(),
+        |enc| enc.begin_sequence("Item"),
+        |enc| enc.member("value", 0),
+        |enc| enc.real(f64::INFINITY),
+    ];
+    let mut whole = b"before\n".to_vec();
+    let mut enc = JsonEncoder::new(&mut whole);
+    for step in steps {
+        step(&mut enc);
+    }
+    let want = enc.take_thrown().expect("the stream threw");
+    assert_eq!(want.trace, "Doc.lists.E.E.value");
+    let mut out = b"before\n".to_vec();
+    let mut enc = JsonEncoder::scanning(&mut out);
+    for step in steps {
+        step(&mut enc);
+        while !enc.held().is_empty() {
+            enc.drop_held(1);
+        }
+    }
+    assert_eq!(enc.take_thrown(), Some(want));
 }

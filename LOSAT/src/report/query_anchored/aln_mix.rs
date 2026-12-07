@@ -51,7 +51,12 @@
 //! walk on its query row finds the next start before its own position takes a length below zero
 //! (`MixError::NcbiWrapsLength`). `super::write_unreadable_section` reproduces `NcbiThrows`
 //! (`NcbiException::into_io_error`, exit 255) and refuses the undefined-behavior, crash, freed,
-//! and length-wrap ends.
+//! and length-wrap ends. A blast_formatter archive's query row of the other molecule than its
+//! subjects (line RG-F3 item L2Q: a nucleotide query row of a BLASTP section, its rows of the
+//! width 3 and the subjects' 1; a protein query row of a BLASTN section, its rows of the width 1
+//! and the subjects' 3) mixes the widths in the same way and reaches the same ends, where one
+//! row's letters stand alone (a gap in the other row); `super::refuse_other_row_merge` refuses
+//! them before the object's first byte.
 //!
 //! Strands and widths (lines RG T3b and T3c). A row's strand is set where it gets its first start.
 //! The query's (the refseq of the first pass) is plus with `fPreserveRows`
@@ -211,12 +216,13 @@ pub(crate) enum MixError {
     NcbiFreesSegment,
     /// NCBI writes through a null pointer: the first match placed on a row has no second row, and
     /// `x_Merge` stores the match's Dense-seg into that row's `m_DsIdx` (`fQuerySeqMergeOnly`,
-    /// `Mix::place`), so official NCBI BLAST+ 2.17.0 ends with SIGSEGV. Only a query read at the
-    /// width 3 whose letters are a protein's gets there (a PSSM query of the molecule `other`,
-    /// `super::Hsps::mix_widths`): a match of the query's letters alone (a gap in the subject)
-    /// whose start modulo 3 is a frame where no match of two rows opened a row of the query, so
-    /// `x_SetSeqFrame` gives it a new row (module doc). `super::write_unreadable_section` refuses
-    /// the report there.
+    /// `Mix::place`), so official NCBI BLAST+ 2.17.0 ends with SIGSEGV. Only a section that mixes
+    /// the widths gets there (`super::Hsps::mix_widths`: a PSSM query of the molecule `other`, an
+    /// archive's query row of the other molecule, module doc): a match of one row's letters alone
+    /// (a gap in the other row) whose start modulo 3 on the row of the width 3 is a frame where no
+    /// match of two rows opened a row, so `x_SetSeqFrame` gives it a new row (module doc).
+    /// `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the report
+    /// there.
     NcbiNullSecondRow,
     /// NCBI reads past the end of a row's starts: `Build` meets a segment of its stack whose start
     /// on a row is not that row's `current`, and `current` has passed the row's last start (it is
@@ -224,9 +230,9 @@ pub(crate) enum MixError {
     /// segment (`Mix::build`). Taking a reference to it finds no valid reference count, and
     /// official NCBI BLAST+ 2.17.0 stops with `CObjectException` (`eCorrupted`, "CObject is
     /// corrupted", exit 255; line PS, PS15b-2 fix 1: `PS/tmp/fix15b2_dz` case z147, whose throw
-    /// gdb caught in `CAlnMixSegments::Build`, `PS/tmp/fix15b2_z147/gdb.out`). Only a query read at
-    /// the width 3 whose letters are a protein's gets there (module doc);
-    /// `super::write_unreadable_section` refuses the report there.
+    /// gdb caught in `CAlnMixSegments::Build`, `PS/tmp/fix15b2_z147/gdb.out`). Only a section that
+    /// mixes the widths gets there (module doc); `super::write_unreadable_section` and
+    /// `super::refuse_other_row_merge` refuse the report there.
     NcbiReadsPastEnd,
     /// NCBI computes a segment's length below zero: the walk of a match over the starts of its
     /// first row (`Mix::place`, a new segment before `start_i`) finds `start_i` before its own
@@ -236,8 +242,9 @@ pub(crate) enum MixError {
     /// of the walk stores a segment of length 0 there and never moves (NCBI runs forever), else it
     /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
     /// (found by the random HSP sets of `super::tests_ps15b2`; no search of the corpora met it).
-    /// Only a query read at the width 3 whose letters are a protein's gets there (module doc);
-    /// `super::write_unreadable_section` refuses the report there.
+    /// Only a section that mixes the widths gets there (module doc);
+    /// `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the report
+    /// there.
     NcbiWrapsLength,
 }
 
@@ -348,9 +355,8 @@ struct Mix {
     rows: Vec<SeqIx>,
     /// `m_Segments` (`Build`).
     segments: Vec<SegIx>,
-    /// The widths of the query's and of the subjects' rows (`super::Hsps::mix_widths`).
-    query_width: u32,
-    subject_width: u32,
+    /// The widths of the rows (`super::Hsps::mix_widths`).
+    widths: super::MixWidths,
     /// `m_AlnMixMatches->m_AddFlags`: the flags of the last `Add`, which the merge reads (all the
     /// Dense-segs of a frame group are added with one flag).
     add_flags: AddFlags,
@@ -596,11 +602,7 @@ impl Mix {
             // BLASTN or BLASTP subject's, of the width 1 as the query's.)
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:132-143
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:198-220
-            self.seqs[seq].width = if row == 0 {
-                self.query_width
-            } else {
-                self.subject_width
-            };
+            self.seqs[seq].width = self.widths.of(row, key);
             self.seqs[seq].ds_cnt += 1;
             ds_seq[row] = seq;
         }
@@ -1546,7 +1548,7 @@ impl Mix {
         // (A query whose Bioseq is not a protein with nucleotide subjects, TBLASTN's of the
         // molecule `other`, has no widths in NCBI's Dense-seg, which holds nucleotides only: its
         // section reads nothing of the merged Dense-seg, `super::write_unreadable_section`.)
-        let widths: Vec<u32> = if self.query_width == 3 || self.subject_width == 3 {
+        let widths: Vec<u32> = if self.widths.set {
             keep.iter()
                 .map(|&row| self.seqs[self.rows[row]].width)
                 .collect()
@@ -1577,8 +1579,8 @@ impl Mix {
 /// (`hasAln` is false: no merge, and `GetDenseg` throws for the group).
 pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixError> {
     // The rows' widths as `x_Merge` sets them (`Hsps::mix_widths`; the same as the Dense-segs'
-    // but for a query whose Bioseq is not a protein).
-    let (query_width, subject_width) = hsps.mix_widths();
+    // but for the query rows of another molecule than the program's).
+    let widths = hsps.mix_widths(group);
     let mut mix = Mix {
         seqs: Vec::new(),
         order: Vec::new(),
@@ -1589,8 +1591,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         extra_rows: Vec::new(),
         rows: Vec::new(),
         segments: Vec::new(),
-        query_width,
-        subject_width,
+        widths,
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
         single_refseq: true,

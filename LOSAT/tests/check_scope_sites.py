@@ -46,9 +46,10 @@ them). A kind is what the site does:
   getter, a builder, a constructor; the same name in another owner still counts), a receiver and
   a name (`taxdb.found`, a value of another type) and a file and a type
   (`algorithm/tblastn/database.rs:CallReads`, another type of an owner's name: its blocks define no
-  counted name). Every use of the free lookup functions `scope_finds` and `note_generated_find` (a
-  call, a path, an import) counts too, not their definitions. Not counted in `seqid/relation.rs`,
-  whose index types answer these lookups (an owner of the key `lookup`).
+  counted name). Every use of the free lookup functions `scope_finds`, `loaded_find` and
+  `note_generated_find` (a call, a path, an import) counts too, not their definitions. Not
+  counted in `seqid/relation.rs`, whose index types answer these lookups (an owner of the key
+  `lookup`).
 - `subject_keys`: the keys a lookup asks with. Every use of `query_scope_keys` and `reported_keys`
   in the same way (a read of `ParsedSubject`'s cache field of that name counts: it bypasses the
   method), and a `QueryScopeKeys` or `ReportedKeys` built by a path (`ReportedKeys::of(..)`) or a
@@ -175,7 +176,7 @@ NOT_IDENT_BEFORE = r"(?<![A-Za-z0-9_])"
 NOT_IDENT_AFTER = r"(?![A-Za-z0-9_])"
 
 # The names of each kind (see the module doc); `lookup`'s methods come from the owners' blocks.
-FREE_LOOKUPS = ("scope_finds", "note_generated_find")
+FREE_LOOKUPS = ("scope_finds", "loaded_find", "note_generated_find")
 KEYS_USES = ("query_scope_keys", "reported_keys")
 KEYS_TYPES = ("QueryScopeKeys", "ReportedKeys")
 REFUSAL_RE = re.compile(

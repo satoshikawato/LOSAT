@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
+use crate::ncbi_app::args::Reading;
 
 /// The receiver of the files of a run that a caller without files takes in place of the files
 /// (LOSAT Web's host): the side files of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) and
@@ -79,10 +80,10 @@ pub trait FileReceiver: Send + Sync {
     /// 2026-11-28): a `-logfile` name of a file in that directory (`log_name`, `output_name`:
     /// a new file there or one of the run's files) opens there, through the file system, as the
     /// command line opens it in its directory, and the command line's refusal of a `-logfile`
-    /// naming an input (`report::log_inputs::check_disk_logfile`) applies, as on `Disk`; only the
-    /// names outside it and the devices take the model's reading. Default: `false`, the run reads
-    /// the files of its working directory and writes none of them (LOSAT's refusal of a name of
-    /// one of them, `LogName::Existing`, `OutputName::Existing`).
+    /// naming an input (`report::log_inputs::check_disk_logfile_with`) applies, as on `Disk`; only
+    /// the names outside it and the devices take the model's reading. Default: `false`, the run
+    /// reads the files of its working directory and writes none of them (LOSAT's refusal of a name
+    /// of one of them, `LogName::Existing`, `OutputName::Existing`).
     fn writes_working_directory(&self) -> bool {
         false
     }
@@ -269,24 +270,28 @@ impl RunFiles {
     /// refusal where the run writes on disk (`writes_on_disk`) before opening or creating
     /// `-logfile` (line WQA D23, `Q-D23=A`): refuses any `-logfile` pointing to an input file read
     /// by `start.program()` with `words`, the library call's inputs `supplied` (none on the command
-    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`).
+    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`); with the target, the
+    /// check's reading of the arguments, which the run opens (`ncbi_app::read`; `None` where the
+    /// check read none).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
         supplied: crate::report::log_inputs::Supplied<'_>,
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
-    ) -> Result<DiagTarget, String> {
-        if self.writes_on_disk() {
-            crate::report::log_inputs::check_disk_logfile_with(
+    ) -> Result<(DiagTarget, Option<Reading>), String> {
+        let checked = match crate::report::log_inputs::disk_log_name(name) {
+            Some(_) if self.writes_on_disk() => crate::report::log_inputs::check_disk_logfile_with(
                 start.program(),
                 words,
                 supplied,
                 start,
+                &OpenFiles::new(self),
                 name,
-            )?;
-        }
-        self.log_target(name)
+            )?,
+            _ => None,
+        };
+        Ok((self.log_target(name)?, checked))
     }
 
     /// Whether the run writes its files through the file system: `Disk`, or a `Receiver` whose run
@@ -318,9 +323,11 @@ impl RunFiles {
         match log_name(name, Some(&made)) {
             LogName::File { name, .. } => Some(name),
             LogName::Stdout => Some(b"/dev/stdout".to_vec()),
-            LogName::Unopened | LogName::StandardError | LogName::Nowhere | LogName::Existing => {
-                None
-            }
+            LogName::Unopened
+            | LogName::StandardError
+            | LogName::Nowhere
+            | LogName::Failing
+            | LogName::Existing => None,
         }
     }
 
@@ -492,6 +499,10 @@ fn received_log_target<T>(
                 LogName::Unopened => Ok(direct(DiagTarget::Stderr)),
                 LogName::StandardError => Ok(direct(DiagTarget::StderrFile)),
                 LogName::Nowhere => Ok(direct(DiagTarget::Discard)),
+                // The writes of the command line's file of a device of `FAILING_DEVICES` fail
+                // (`OpenedFile::Full`, as an output of `/dev/full`, `OpenFiles::create`): a post to
+                // it ends the run as a failed write (`DiagTarget::write_failed`).
+                LogName::Failing => Ok(direct(DiagTarget::stream(Box::new(OpenedFile::Full)))),
                 LogName::Stdout => Ok(stdout()),
                 LogName::Existing => {
                     match log_key(bytes).and_then(|key| Some((written_here(&key)?, key))) {
@@ -857,7 +868,7 @@ impl OpenFiles {
                 // `diag_target` opens it there (`cerr` where it does not open).
                 |path, _key| {
                     ToolLog::Target(
-                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::File),
+                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::file),
                     )
                 },
             ),
@@ -865,21 +876,58 @@ impl OpenFiles {
     }
 
     /// Like [`OpenFiles::log_target`], also enforcing the `Disk` self-reference refusal before
-    /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile`, line WQA D23).
+    /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile_with` of the run's
+    /// files); with the target, the check's reading of the arguments, which the run opens
+    /// (`ncbi_app::read`; `None` where the check read none).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
-    ) -> Result<ToolLog, String> {
-        if self
+    ) -> Result<(ToolLog, Option<Reading>), String> {
+        let checked = if self
             .table
             .as_ref()
             .is_none_or(|table| table.receiver.writes_working_directory())
         {
-            crate::report::log_inputs::check_disk_logfile(start.program(), words, start, name)?;
+            crate::report::log_inputs::check_disk_logfile_with(
+                start.program(),
+                words,
+                crate::report::log_inputs::Supplied::default(),
+                start,
+                self,
+                name,
+            )?
+        } else {
+            None
+        };
+        Ok((self.log_target(name)?, checked))
+    }
+
+    // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
+    // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
+    // whether that opening succeeds without making it.
+    /// Whether [`OpenFiles::create`] of `name` opens a file, without making or emptying one (an
+    /// existing file is opened and closed, a FIFO is not opened;
+    /// `ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
+    /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
+    /// (`receiver_output_name`), without its opening in the run's table: `Err` exactly where
+    /// `create` gives `Err`.
+    pub(crate) fn can_create(&self, name: &(impl AsRef<OsStr> + ?Sized)) -> Result<(), Unopened> {
+        let name = name.as_ref();
+        let Some(table) = &self.table else {
+            return disk_can_create(name);
+        };
+        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
+            OutputName::Unopened(_) => Err(Unopened),
+            OutputName::File { .. }
+            | OutputName::Stdout
+            | OutputName::Discard
+            | OutputName::Full
+            | OutputName::StandardError
+            | OutputName::Special
+            | OutputName::Existing => Ok(()),
         }
-        self.log_target(name)
     }
 
     /// The output file `name` that a tool opens by name for writing (NCBI's `CNcbiOfstream` of the
@@ -1094,6 +1142,324 @@ pub(crate) enum LogOutput {
     Stderr,
     /// LOSAT's refusal of the name, the reason.
     Refused(String),
+}
+
+/// The symbolic links that Linux follows in one lookup of a path (`MAXSYMLINKS`); one more ends
+/// it in `ELOOP`.
+#[cfg(unix)]
+const MAX_SYMLINKS: usize = 40;
+
+// No NCBI counterpart (`OpenFiles::can_create` on `Disk`).
+/// Whether `File::create` of `name` (an `open` for writing that makes and empties the file) opens
+/// on the file system, asked without making or emptying a file (an existing file is opened and
+/// closed, a FIFO is not opened): never for a name that
+/// ends in a separator of the platform's paths (`ends_in_separator`), which that opening makes
+/// and opens as no file, new or not (Linux and WASI `EISDIR` or `ENOTDIR`, Windows
+/// `ERROR_DIRECTORY`); else the file system's
+/// answer for the name (`system_can_create`).
+fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+    if ends_in_separator(name) {
+        return Err(Unopened);
+    }
+    system_can_create(name)
+}
+
+/// Whether `name` ends in a separator of the platform's paths (`std::path::is_separator`: `/`,
+/// and `\` on Windows).
+fn ends_in_separator(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .last()
+        .is_some_and(|&byte| std::path::is_separator(char::from(byte)))
+}
+
+// No NCBI counterpart (`disk_can_create` with `faccessat`).
+/// `disk_can_create` of a name that does not end in `/`: a name that resolves to a file where
+/// that file opens as `create` opens it but without emptying it (`O_CREAT` without `O_TRUNC`,
+/// which on a file that is there makes nothing and has the kernel make all of `create`'s checks:
+/// the user's right to write, a directory, a running program, a read-only file system, the rules
+/// of sticky folders `fs.protected_regular`), without blocking and
+/// without becoming the controlling terminal (`open_as_create`, which opens the file and closes
+/// it). Its errors are `create`'s, but for the two with which an opening that does not block ends
+/// where `create`'s waits, which count as opens (`existing_file_answer`): `EAGAIN`
+/// (`EWOULDBLOCK`) of a file on which another process holds a lease, which the opening asks it to
+/// give up (Linux's `__break_lease`, fs/locks.c), and `EBUSY` of a device that another opening
+/// holds (ALSA's PCM devices, `snd_pcm_open`, sound/core/pcm_native.c); a device whose driver ends
+/// a non-blocking opening with another error where `create`'s waits counts as one that does not
+/// open. Not a FIFO,
+/// which such an opening refuses without a reader and wakes a reader that waits, while `create`
+/// waits for one:
+/// where the user may write it and, on Linux, it is not append-only (`is_append_only`) and the
+/// rule of sticky folders `fs.protected_fifos` lets `create` open it,
+/// `sticky_folder_can_create_fifo`); a missing name, after the symbolic links that point nowhere
+/// (the system makes the file that such a link names, `last_part_target`), where
+/// `missing_can_create` makes it. Every other failure of the lookup (a folder that is missing or
+/// no directory, a name too long for its file system, a loop of links, a folder the user may not
+/// search) fails `create` too.
+#[cfg(unix)]
+fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
+    use rustix::fs::{Access, AtFlags, OFlags, CWD};
+    use std::os::unix::fs::FileTypeExt;
+    let path = std::path::Path::new(name);
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.file_type().is_fifo() => {
+            rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)
+                .map_err(|_| Unopened)?;
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            {
+                if is_append_only(path) {
+                    return Err(Unopened);
+                }
+                sticky_folder_can_create_fifo(path, &meta)?;
+            }
+            Ok(())
+        }
+        Ok(_) => existing_file_answer(open_as_create(path, OFlags::WRONLY)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let target = last_part_target(path).map_err(|_| Unopened)?;
+            missing_can_create(target.as_os_str())
+        }
+        Err(_) => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (`system_can_create` of a file that is there and no FIFO).
+/// Whether `create` opens a file that is there and no FIFO, from `opening`, the answer of its
+/// opening as `create`'s that does not block (`open_as_create` for writing): its success and the
+/// two errors with which that opening ends where `create`'s waits (`EAGAIN` of a lease, `EBUSY`
+/// of a device that another opening holds; `system_can_create`) count as opens; every other
+/// error, one that `create` gets too, as one that does not.
+#[cfg(unix)]
+fn existing_file_answer(opening: rustix::io::Result<()>) -> Result<(), Unopened> {
+    use rustix::io::Errno;
+    match opening {
+        Ok(()) | Err(Errno::AGAIN | Errno::BUSY) => Ok(()),
+        Err(_) => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (`create`'s opening of a file that is there, on unix).
+/// An opening of `path` with `access` (an access mode, with `O_DIRECTORY` where it is asked) as
+/// `create` opens a file but without emptying it (`O_CREAT` and `create`'s mode, without
+/// `O_TRUNC`), without blocking and without becoming the controlling terminal; the file that
+/// opens is closed at once. An opening that a signal interrupts (`EINTR`) is made again, as
+/// `create`'s is (std's `cvt_r`).
+#[cfg(unix)]
+fn open_as_create(path: &std::path::Path, access: rustix::fs::OFlags) -> rustix::io::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = access | OFlags::CREATE | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    // `create`'s mode, for a file that goes between the lookup and this opening.
+    let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
+    rustix::io::retry_on_intr(|| rustix::fs::open(path, flags, mode)).map(drop)
+}
+
+// No NCBI counterpart (the kernel's walk of the symbolic links of a name's last part).
+/// The name that `path` names after the symbolic links of its last part (a link's target read
+/// from the link's folder), with no other lookup; `ELOOP` past `MAX_SYMLINKS` links.
+#[cfg(unix)]
+fn last_part_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=MAX_SYMLINKS {
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = path
+                    .parent()
+                    .map_or_else(|| target.clone(), |folder| folder.join(&target));
+            }
+            Err(_) => return Ok(path),
+        }
+    }
+    Err(rustix::io::Errno::LOOP.into())
+}
+
+// No NCBI counterpart (the append-only rule of Linux's `may_open`, fs/namei.c).
+/// Whether the file `path` is append-only (`chattr +a`: `STATX_ATTR_APPEND` in `statx`'s
+/// attributes), which Linux opens for writing only with `O_APPEND` (`may_open`, `EPERM`), so not
+/// as `create` opens it, while its `access` does not ask that rule; `false` where `statx` does not
+/// tell (Linux before 4.11, a file system that does not report the attribute).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_append_only(path: &std::path::Path) -> bool {
+    use rustix::fs::{AtFlags, StatxAttributes, StatxFlags, CWD};
+    rustix::fs::statx(CWD, path, AtFlags::empty(), StatxFlags::empty())
+        .is_ok_and(|stat| stat.stx_attributes.contains(StatxAttributes::APPEND))
+}
+
+// No NCBI counterpart (`system_can_create` of an existing FIFO on Linux).
+/// Whether Linux's rule of sticky folders (`may_create_in_sticky`, fs/namei.c, which every
+/// `O_CREAT` opening of a file that is there runs; sysctl `fs.protected_fifos`) lets `create`
+/// open the FIFO `path` (`fifo`, its `stat`), asked without opening it, from the `stat` of the
+/// folder that holds it after the links of the name's last part (`holding_folder`): a FIFO that
+/// no level of the sysctl refuses opens (`sticky_rule_refuses_fifo` at level 2); else the level
+/// in /proc/sys/fs/protected_fifos decides, unless that file is root's (mode 0600 up to Linux
+/// 5.18, 0644 since 5.19) or `stat` cannot tell the FIFO's owner from the folder's or from the
+/// process (both the overflow ID, which `stat` shows for every owner outside the user
+/// namespace's map, or that ID unread), where the kernel's own answer does
+/// (`kernel_sticky_answer`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sticky_folder_can_create_fifo(
+    path: &std::path::Path,
+    fifo: &std::fs::Metadata,
+) -> Result<(), Unopened> {
+    use std::os::unix::fs::MetadataExt;
+    let folder = holding_folder(path).map_err(|_| Unopened)?;
+    let overflowuid = proc_sys_number("/proc/sys/kernel/overflowuid");
+    let told_from_fifo_owner =
+        |uid: u32| uid != fifo.uid() || overflowuid.is_some_and(|overflow| overflow != uid);
+    let folder_uid = Some(folder.uid()).filter(|&uid| told_from_fifo_owner(uid));
+    let fsuid = Some(rustix::process::geteuid().as_raw()).filter(|&uid| told_from_fifo_owner(uid));
+    let refuses =
+        |level| sticky_rule_refuses_fifo(folder.mode(), folder_uid, fifo.uid(), fsuid, level);
+    if !refuses(2) {
+        return Ok(());
+    }
+    match proc_sys_number("/proc/sys/fs/protected_fifos") {
+        Some(level) if folder_uid.is_some() && fsuid.is_some() => {
+            if refuses(level) {
+                Err(Unopened)
+            } else {
+                Ok(())
+            }
+        }
+        _ => kernel_sticky_answer(path),
+    }
+}
+
+// No NCBI counterpart (Linux's `may_create_in_sticky` for a FIFO, fs/namei.c).
+/// Whether Linux's rule of sticky folders refuses an `O_CREAT` opening of an existing FIFO
+/// owned by `fifo_uid` in a folder of mode `folder_mode` owned by `folder_uid`, for a process
+/// whose file-system user ID is `fsuid` (`None` for either: an ID that may be another than the
+/// FIFO owner's), at level `protected_fifos` of the sysctl: a sticky folder (`S_ISVTX`) and a
+/// FIFO that neither the folder's owner nor the process owns, in a folder that everyone may
+/// write (level 1 or 2) or its group may write (level 2).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sticky_rule_refuses_fifo(
+    folder_mode: u32,
+    folder_uid: Option<u32>,
+    fifo_uid: u32,
+    fsuid: Option<u32>,
+    protected_fifos: u32,
+) -> bool {
+    protected_fifos != 0
+        && folder_mode & 0o1000 != 0
+        && folder_uid != Some(fifo_uid)
+        && fsuid != Some(fifo_uid)
+        && (folder_mode & 0o002 != 0 || (folder_mode & 0o020 != 0 && protected_fifos >= 2))
+}
+
+// No NCBI counterpart (`nd->dir_mode`, `nd->dir_vfsuid` of Linux's `link_path_walk`).
+/// The `stat` of the folder that holds the file `path` names after the symbolic links of its
+/// last part (`last_part_target`; the folder before its last `/`, `.` for none), as the kernel's
+/// walk of an opening records it for the rule of sticky folders.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn holding_folder(path: &std::path::Path) -> io::Result<std::fs::Metadata> {
+    let target = last_part_target(path)?;
+    let folder = target
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    std::fs::metadata(folder)
+}
+
+/// The number in the /proc file `name` (a sysctl), or `None` where it cannot be read.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn proc_sys_number(name: &str) -> Option<u32> {
+    std::fs::read_to_string(name).ok()?.trim().parse().ok()
+}
+
+// No NCBI counterpart (an opening of a FIFO that runs Linux's rule of sticky folders and fails
+// before the FIFO opens).
+/// The kernel's answer of the rule of sticky folders for the FIFO `path` (one the user may
+/// write), asked without opening it or waking a reader or a writer that waits for it, from an
+/// opening as `create`'s (`open_as_create`: `O_CREAT`, which on a file that is there runs the
+/// rule in `do_open`, fs/namei.c, `EACCES` where it refuses, before the file's own checks) with
+/// `O_DIRECTORY`, which after the rule fails with `ENOTDIR` before the FIFO opens, up to Linux 6.3
+/// (`kernel_sticky_answer_with`).
+///
+/// Left without the kernel's answer: on Linux 6.4 and later, which refuse `O_CREAT` and
+/// `O_DIRECTORY` together before the rule (`EINVAL`, `build_open_flags`, fs/open.c), every FIFO
+/// asked here. No other opening tells the rule's `EACCES` from a security module's: one with
+/// access mode 3, which fails in `fifo_open` (fs/pipe.c) after the rule, asks SELinux for the
+/// right `ioctl` and TOMOYO for the right to read, which `create`'s opening is not asked. Such a
+/// FIFO counts as one that `create` opens; where the rule refuses it, the -logfile check refuses
+/// a -logfile that names an input of the run (exit status 1, no file changed), while NCBI ends in
+/// its argument error at reading time.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn kernel_sticky_answer(path: &std::path::Path) -> Result<(), Unopened> {
+    kernel_sticky_answer_with(path, open_as_create)
+}
+
+// No NCBI counterpart (`kernel_sticky_answer` with the kernel's answer given).
+/// `kernel_sticky_answer` of the FIFO `path` from `opening` (an opening as `open_as_create` with
+/// the access mode given), asked with `O_DIRECTORY`: its success (the rule ran and let the FIFO
+/// open), `ENOTDIR` (the rule let it, Linux up to 6.3) and `EINVAL` (no answer, Linux 6.4 and
+/// later) count the FIFO as one that `create` opens; every other error (the rule's `EACCES`, an
+/// error of the lookup) as one that it does not.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn kernel_sticky_answer_with(
+    path: &std::path::Path,
+    opening: impl FnOnce(&std::path::Path, rustix::fs::OFlags) -> rustix::io::Result<()>,
+) -> Result<(), Unopened> {
+    use rustix::fs::OFlags;
+    use rustix::io::Errno;
+    match opening(path, OFlags::WRONLY | OFlags::DIRECTORY) {
+        Ok(()) | Err(Errno::NOTDIR | Errno::INVAL) => Ok(()),
+        Err(_) => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (`system_can_create` of a name that is missing).
+/// Whether `O_CREAT` makes the missing file `path`: a name that does not end in `/` (which the
+/// system opens as a directory, `EISDIR`: the target of a link that points nowhere can end in
+/// one), in a folder (the bytes before its last `/`; `.` for none) that is a directory where the
+/// user makes entries.
+#[cfg(unix)]
+fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
+    use rustix::fs::{Access, AtFlags, CWD};
+    use std::os::unix::ffi::OsStrExt;
+    if ends_in_separator(path) {
+        return Err(Unopened);
+    }
+    let bytes = path.as_bytes();
+    let folder = OsStr::from_bytes(match bytes.iter().rposition(|&byte| byte == b'/') {
+        None => b".",
+        Some(0) => b"/",
+        Some(at) => &bytes[..at],
+    });
+    if !std::fs::metadata(folder).is_ok_and(|meta| meta.is_dir()) {
+        return Err(Unopened);
+    }
+    rustix::fs::accessat(
+        CWD,
+        folder,
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::EACCESS,
+    )
+    .map_err(|_| Unopened)
+}
+
+// No NCBI counterpart (`disk_can_create` without `faccessat`: Windows and WASI).
+/// `disk_can_create` of a name that does not end in a separator: a name that resolves where it
+/// opens for writing (without `create` and `truncate`), else a name whose folder is a directory
+/// (the user's right to write in it is not asked, as `writedb::build_db::check_access_write`
+/// there).
+#[cfg(not(unix))]
+fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
+    let path = std::path::Path::new(name);
+    if path.exists() {
+        return std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map(drop)
+            .map_err(|_| Unopened);
+    }
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    if folder.is_dir() {
+        Ok(())
+    } else {
+        Err(Unopened)
+    }
 }
 
 /// Resolves `bytes` as an output file name of `receiver` (`output_name` in the run's view,
@@ -1673,12 +2039,12 @@ impl FileTable {
     /// appends to it (`Opening::Append`), as NCBI's log handler writes (`RunFiles::log_target`,
     /// `OpenFiles::log_target`).
     fn log_file(self: &Arc<Self>, name: &[u8], key: Vec<u8>) -> DiagTarget {
-        DiagTarget::Stream(Mutex::new(Box::new(self.open(
+        DiagTarget::stream(Box::new(self.open(
             name,
             key,
             Opening::Append,
             Some(RunFileOption::Logfile),
-        ))))
+        )))
     }
 
     /// `RunFiles::end`: the files of the run's paths, whole to the receiver in the order in which
@@ -1967,6 +2333,9 @@ impl Write for OpenedFile {
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         match self {
             OpenedFile::Disk(file) => file.write_all(buf),
+            // The system's `write_all` of no bytes makes no write, so `/dev/full` fails none (an
+            // empty post, such as a configuration load that posts nothing).
+            _ if buf.is_empty() => Ok(()),
             _ => self.write(buf).map(|_| ()),
         }
     }
@@ -2525,6 +2894,9 @@ enum LogName {
     /// No message: the null device written otherwise than NCBI's special `/dev/null`, or a file
     /// system that reports no free space.
     Nowhere,
+    /// A device of `FAILING_DEVICES`, whose writes fail, as on the command line (no file of the
+    /// run: `OpenedFile::Full`, which an output of `/dev/full` opens too, `OpenFiles::create`).
+    Failing,
     /// A file of the run's working directory (refused by LOSAT Web).
     Existing,
     /// A new file made at this host name (`host_file_name`) and file-table key (`file_key`).
@@ -2753,7 +3125,9 @@ const NO_FREE_SPACE: [&[u8]; 4] = [b"/proc", b"/sys", b"/dev/pts", b"/dev/mqueue
 /// `/dev/urandom`, and a new terminal's master (`/dev/ptmx`), FUSE's device (`/dev/fuse`) and the
 /// TUN device (`/dev/net/tun`), whose writes fail or no one reads (line WQA's D11 round 3,
 /// 2026-11-20: NCBI BLAST+ 2.17.0 and LOSAT's command line write no message there). `/dev/tty`
-/// is a device too, which a run without a terminal does not open.
+/// is a device too, which a run without a terminal does not open. A `-logfile` of one of
+/// `FAILING_DEVICES` fails its writes as the command line's file of it (`LogName::Failing`): a
+/// post to it ends a run as a failed write (line RG-T item W2i).
 const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/null",
     b"/dev/full",
@@ -2764,6 +3138,14 @@ const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/fuse",
     b"/dev/net/tun",
 ];
+
+/// The devices of `LOST_DEVICES` whose every write fails on the command line on Linux, which
+/// NCBI's handler of `-logfile` drops: `/dev/full` (no space), FUSE's device (`/dev/fuse`, not
+/// permitted without a mount) and the TUN device (`/dev/net/tun`, a descriptor in a bad state
+/// without an interface). A post to a `-logfile` of one of them ends the command line's run as a
+/// failed write, and LOSAT Web's too (`LogName::Failing`; line RG-T item W2i, the CLI's runs on
+/// ws, 2026-12-05).
+const FAILING_DEVICES: [&[u8]; 3] = [b"/dev/full", b"/dev/fuse", b"/dev/net/tun"];
 
 /// The entries of procfs in LOSAT Web's Linux, a Linux without host state (line WQA DECISIONS 68,
 /// 2026-11-29): those that the kernel always makes, which scripts/procfs_fixed_table.py measured as
@@ -3296,10 +3678,11 @@ thread_local! {
 /// (`NO_FREE_SPACE`) gets no message (`/dev/fd/2`, `/dev/fd/1`, `/proc/self/fd/1`,
 /// `/proc/self/fd/2`, `/proc/self/comm`, `/dev/mqueue/q`, `/dev/fd/../stderr`). Otherwise
 /// `/dev/stderr` (also `//dev/stderr`) is `StandardError`; `/dev/stdout` (also `//dev/stdout`) is
-/// `Stdout`; `/dev/stdin` and `LOST_DEVICES` are `Nowhere`; inside the working directory,
-/// `Entry::Directory` is `Unopened`, `Entry::File` is `Existing` (refused by LOSAT Web), and
-/// `Entry::Missing` is `File` named relative to the working directory (`host_file_name`); outside
-/// it, `File` is named by the path that NCBI opens (`LogFileName::path`).
+/// `Stdout`; `FAILING_DEVICES` are `Failing`; `/dev/stdin` and the other `LOST_DEVICES` are
+/// `Nowhere`; inside the working directory, `Entry::Directory` is `Unopened`, `Entry::File` is
+/// `Existing` (refused by LOSAT Web), and `Entry::Missing` is `File` named relative to the working
+/// directory (`host_file_name`); outside it, `File` is named by the path that NCBI opens
+/// (`LogFileName::path`).
 fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     let (cwd, file) = log_file(name);
     // The directories that the walk of the checked directory passes, each a directory of the
@@ -3353,6 +3736,9 @@ fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     }
     if stream(b"/fd/1".as_slice()) {
         return LogName::Stdout;
+    }
+    if FAILING_DEVICES.contains(&path.as_slice()) {
+        return LogName::Failing;
     }
     if stream(b"/fd/0".as_slice()) || LOST_DEVICES.contains(&path.as_slice()) {
         return LogName::Nowhere;

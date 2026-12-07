@@ -290,7 +290,7 @@ impl RequestRecord for FastaRecord {
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {
         MaskEntry {
             id: self.internal_id.clone(),
-            best: self.believed().map(|ids| ids.best.clone()),
+            best: self.seq_loc_believed().map(|ids| ids.best.clone()),
             frame,
             intervals,
         }
@@ -325,7 +325,7 @@ fn results_masks(call: &CallBatch<'_>) -> Vec<MaskEntry> {
                 if !intervals.is_empty() {
                     masks.push(MaskEntry {
                         id: query.internal_id.clone(),
-                        best: query.believed().map(|ids| ids.best.clone()),
+                        best: query.seq_loc_believed().map(|ids| ids.best.clone()),
                         frame: Frame::of_number(i32::from(context.frame)),
                         intervals,
                     });

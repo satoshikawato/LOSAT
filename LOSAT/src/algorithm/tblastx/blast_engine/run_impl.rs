@@ -2626,6 +2626,13 @@ fn write_tblastx_outputs(
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_tblastx_xml`).
     let xml_only_xml2 = !output_formats.contains(&report::TblastxOutputFormat::Xml);
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats = run
+        .args
+        .archive
+        .as_ref()
+        .map(crate::report::archive::ArchiveHandle::formats);
     for (format_index, (format, &output_format)) in
         outputs.formats.iter_mut().zip(&output_formats).enumerate()
     {
@@ -2634,7 +2641,9 @@ fn write_tblastx_outputs(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = &run.args.archive {
             handle.set_muted(output_format != report::TblastxOutputFormat::Archive);
         }
@@ -3097,8 +3106,8 @@ fn write_tblastx_outputs(
         // the formats after it are written then.
         format.refusal.check(written)?;
     }
-    if let Some(handle) = &run.args.archive {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     // Without an output format the warnings are written all at once.
     if let Some(posts) = warning_lines {
@@ -3362,14 +3371,6 @@ fn run_in_pool(
     let query_records = query_runs.records;
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     let input = query_runs.input;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
-    // (`s_ReplaceLocalId`)
-    // The query ID of the tabular formats is the title's first word, or the local ID
-    // (`FastaRecord::shown_id`), as BLASTN's.
-    let query_ids: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.shown_id()))
-        .collect();
     let filtered_empty = match &subjects.shown {
         ShownSubjects::Database { database, .. } => database.filtered_empty(),
         ShownSubjects::Fasta { .. } => false,
@@ -3379,7 +3380,6 @@ fn run_in_pool(
         filtered_empty,
         args: &args,
         query_runs,
-        query_ids: &query_ids,
         subjects: &subjects.shown,
         numbers: &subjects.numbers,
         titles: std::cell::RefCell::new(DatabaseTitles::new()),
@@ -3762,7 +3762,13 @@ fn check_found_queries(
         .map(|format| report::output_format(format.outfmt))
         .collect();
     let writers = found_writers(&formats);
-    // The batch's searched queries (`start..end`), the scope's span.
+    // The searched queries up to the batch's (`..end`) in the scope's span of the batch
+    // (`QueryScopes::span_of`): the batch's, or from the run's first where the scope holds the
+    // whole run (outfmt 5 against a database): a later batch then finds an earlier batch's
+    // query, as NCBI's scope keeps the queries of the batches before, and not a later batch's
+    // (refused, `Found::Later`; `FoundShown` reads a span's holders as far as `record` gives
+    // them).
+    let span = scopes.map(|scopes| scopes.span_of(start));
     let record = |query: usize| {
         Some(crate::report::query_bioseq::QueryRecordRef::of(
             query_records.get(query).filter(|_| query < end)?,
@@ -3803,9 +3809,10 @@ fn check_found_queries(
     };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
-        known: start..match scopes {
-            Some(scopes) if scopes.span_of(start).end != usize::MAX => end,
-            _ => usize::MAX,
+        known: match span {
+            Some(span) if span.end != usize::MAX => start..end,
+            Some(span) => span.start..usize::MAX,
+            None => start..usize::MAX,
         },
         record: &record,
         protein: false,
@@ -4850,7 +4857,9 @@ fn run_batch_loop(
                             )?;
                         }
                         drop((reads, seen));
-                        warnings[start].append(&messages);
+                        // The prefetch follows the first format: its posts are the first
+                        // format's own (`Posts::first_format`).
+                        warnings[start].first_format(&messages);
                     }
                     if batch_read.one_by_one {
                         // Without `taxdb.bti` the reports' fetches look nothing up, but a lookup that
@@ -5044,13 +5053,15 @@ fn run_batch_loop(
                     &messages,
                 );
                 match result_warnings {
-                    true => warnings[index].lines(&text),
+                    true => warnings[index].first_format_lines(&text),
                     false => warnings[index].later(&text),
                 }
             }
         }
+        // The texts of the first format's fetches one by one are its own, as its result
+        // warnings (`Posts::first_format`).
         for (offset, messages) in query_fetches.into_iter().enumerate() {
-            warnings[start + offset].lines(&messages);
+            warnings[start + offset].first_format_lines(&messages);
         }
         if stream {
             // The batch's reports, written now, as NCBI's loop prints a batch's result sets
@@ -5175,7 +5186,6 @@ struct BatchReports<'a> {
     filtered_empty: bool,
     args: &'a TblastxArgs,
     query_runs: &'a QueryRuns<'a>,
-    query_ids: &'a [Arc<[u8]>],
     subjects: &'a ShownSubjects<'a>,
     numbers: &'a SubjectSetNumbers,
     /// `-db`: the stored titles of the batches' reported sequences (`run_in_pool`).
@@ -5279,6 +5289,15 @@ impl BatchReports<'_> {
         // NCBI's view of the queries where a batch holds a query read past its earlier record.
         let repeat_views = self.repeat_views.borrow();
         let queries = &repeat_views.as_deref().unwrap_or(self.query_runs.records)[reported.clone()];
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
+        // (`s_ReplaceLocalId`)
+        // The query ID of the tabular formats is the title's first word, or the local ID
+        // (`FastaRecord::shown_id`), as BLASTN's: that of the query as the reports show it, so a
+        // repeat's view shows its earlier record's (`query_batch::RepeatQuery`, line RG-KB item 7e).
+        let query_ids: Vec<Arc<[u8]>> = queries
+            .iter()
+            .map(|record| Arc::from(record.shown_id()))
+            .collect();
         // The queries' input and ranges, numbered from `first` as `done` (`report_stream`).
         let batch_input;
         let batch_runs;
@@ -5489,7 +5508,7 @@ impl BatchReports<'_> {
                 subjects,
                 subject_letters,
                 database,
-                query_ids: &self.query_ids[reported.clone()],
+                query_ids: &query_ids,
                 query_stats: &done.query_stats,
                 searched: &done.searched,
                 filtered_empty: self.filtered_empty,

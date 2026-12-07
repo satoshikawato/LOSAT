@@ -2518,3 +2518,115 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     // Only the call's first `queries` queries.
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+/// deltablast's `-show_domain_hits` loaders (`ListedTitles::loader_shown`) take `x_GetOid`'s
+/// answer from its one front end (`shared::loader_oid`; review 36b of line RG item X7-2c, F4 and
+/// N1), asked here for a Seq-id without a parsed subject: the lookup's own read of a header with a
+/// UTF8String (the version check of `ref|XP_800001.3|` in a copy of `tests/blastdbcmd/db/d4`
+/// whose OID 1 has a UTF8String title) refuses while the run has not posted NCBI's warning, where
+/// the loader took no note of it before (N1), and serves nothing once it has; the header of the
+/// sequence that the lookup gives (`dlz/u8dom`'s `lcl|Query_1`) refuses as before, and once the
+/// warning is posted, the sequence it keeps with parsed Seq-ids refuses for the subject without
+/// them; a first OID that the loader does not keep, though a later one holds the id
+/// (`lcl|QUERY_1` of the list `dlz/pq dlz/pz`, review 36's m1), and an id that the lookup does not
+/// find serve nothing.
+#[cfg(unix)]
+#[test]
+fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
+    let main = open("prot_mv");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+    let refuse = |rank: usize, reason: &str| anyhow::anyhow!("rank {rank} {reason}");
+    let loader_db = |path: String| {
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let shown = |loader: &BlastpDatabase, text: &str, utf8_posted: bool| -> Result<bool> {
+        let lookup = loader.seqdb().seqid_lookup().unwrap();
+        let id = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap();
+        let mut faults = Vec::new();
+        let shown = titles.loader_shown(
+            (
+                loader,
+                &lookup,
+                utf8_posted,
+                ("the domain database", "domain sequence"),
+            ),
+            (0, None, &id),
+            &refuse,
+            &mut faults,
+        )?;
+        assert!(faults.is_empty(), "{text}");
+        assert!(lookup.take_utf8().is_none(), "{text}");
+        Ok(shown.is_some())
+    };
+    let refusal = |answer: Result<bool>| answer.unwrap_err().to_string();
+    let dir = crate::utils::test_dir::d4_with_utf8_title("loader-shown-utf8");
+    let d4 = loader_db(dir.join("d4").to_str().unwrap().to_owned());
+    assert_eq!(
+        refusal(shown(&d4, "ref|XP_800001.3|", false)),
+        "rank 0 has a Seq-align id whose lookup in the domain database reads a header that holds \
+         a UTF8String, whose warning NCBI BLAST+ posts at its read"
+    );
+    assert!(!shown(&d4, "ref|XP_800001.3|", true).unwrap());
+    let dlz_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let dlz = |name: &str| dlz_dir.join(name).to_str().unwrap().to_owned();
+    let u8dom = loader_db(dlz("u8dom"));
+    assert_eq!(
+        refusal(shown(&u8dom, "lcl|Query_1", false)),
+        "rank 0 has a Seq-align id that the domain database gives for a sequence whose header \
+         holds a UTF8String, whose warning NCBI BLAST+ posts at its read"
+    );
+    // #1944's rule (line RG-KB item 12i-b): only a subject without parsed Seq-ids refuses here.
+    assert!(refusal(shown(&u8dom, "lcl|Query_1", true)).contains(
+        "has no parsed Seq-ids and a Seq-align id (gnl|BL_ORD_ID|n) that a sequence of the \
+         domain database with parsed Seq-ids holds"
+    ));
+    let pq_pz = loader_db(format!("{} {}", dlz("pq"), dlz("pz")));
+    for text in ["lcl|QUERY_1", "lcl|Query_9"] {
+        assert!(!shown(&pq_pz, text, false).unwrap(), "{text}");
+    }
+}
+
+#[test]
+fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
+    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
+    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
+    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
+    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
+    use crate::report::db_subject::{HeldKey, HeldMade, HitLoads};
+    let database = open("prot_v4");
+    let made = |hits: Vec<HeldKey>| {
+        HitLoads::making(vec![HeldMade {
+            at: 0,
+            hits,
+            thrown: Some(0),
+        }])
+    };
+    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
+    let error = database
+        .check_held_in(&[], &carried_first, Some("DELTABLAST"))
+        .expect_err("a carried Hit that throws first is refused");
+    let words = error.to_string();
+    assert!(
+        words.contains("-show_domain_hits")
+            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
+        "{words}"
+    );
+    assert!(database.check_held_in(&[], &carried_first, None).is_ok());
+    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
+    assert!(database
+        .check_held_in(&[], &own_first, Some("DELTABLAST"))
+        .is_ok());
+}

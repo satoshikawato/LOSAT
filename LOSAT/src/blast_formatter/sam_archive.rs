@@ -373,6 +373,8 @@ impl<'a> Slots<'a> {
                 }
                 ReportedHeader::Stored(_) => id.clone(),
             },
+            // No Bioseq (length 0: the record has no clip after its alignment).
+            SubjectSource::NoBioseq(_) => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
             SubjectSource::Query(at) => {
                 let bioseq = scope.queries[*at]
@@ -510,6 +512,8 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::Database { ordinal, .. } => {
                     self.database_letters(ordinal, from, to, out)
                 }
+                // Length 0: no range of it is read (`report::sam`).
+                SubjectSource::NoBioseq(_) => Ok(()),
             },
         }
     }

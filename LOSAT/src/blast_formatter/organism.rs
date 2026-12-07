@@ -351,6 +351,8 @@ pub(super) fn print_object(
                 check_reported_title(db, *ordinal, replaced_bytes, TitleReads::Reports, PROGRAM)?;
                 parsed.push(subject);
             }
+            // No Bioseq: the report leaves its HSPs out (`ParsedSubject::scope_finds_none`).
+            SubjectSource::NoBioseq(subject) => parsed.push(Some(Arc::clone(subject))),
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
                 if records.protein[at] != protein {
                     return Err(refused(
@@ -399,10 +401,12 @@ pub(super) fn print_object(
                 },
             }
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Record {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-        },
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) | SubjectSource::NoBioseq(_) => {
+            TaxPlain::Record {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+            }
+        }
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()

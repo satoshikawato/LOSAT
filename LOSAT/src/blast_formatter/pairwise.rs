@@ -2204,6 +2204,8 @@ fn validate_object_hits<'r>(
             match *source {
                 SubjectSource::Bioseq(at) => check_read((1, at))?,
                 SubjectSource::Query(at) => check_read((0, at))?,
+                // No letters: its alignments are skipped (`build_query_hits`).
+                SubjectSource::NoBioseq(_) => {}
                 SubjectSource::Database { ordinal, .. } => {
                     if let (Some((from, to)), Some(db)) = (range, db) {
                         if db.seqtype() == SeqType::Protein {
@@ -2440,7 +2442,11 @@ fn build_query_hits<'r>(
             out.push(hit);
             continue;
         }
-        let hit = if (rank as usize) < align_s_idx_end {
+        // A subject that no Bioseq holds has no letters: NCBI skips its alignments
+        // (`report::pairwise::DatabaseHeading::loaded`).
+        let hit = if (rank as usize) < align_s_idx_end
+            && !matches!(source, SubjectSource::NoBioseq(_))
+        {
             let range = row_extent(&ds, 1);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
@@ -2590,6 +2596,7 @@ fn other_query_rows<'r>(
             SubjectSource::Query(idx) => queries[idx]
                 .bioseq()
                 .is_some_and(|_| queries[idx].nucleotide != protein),
+            SubjectSource::NoBioseq(_) => false,
         })
     };
     // Whether a subject is of each molecule, asked once, by the first entry of the other one.
@@ -2788,6 +2795,8 @@ impl QueryArchiveSequences<'_, '_> {
                 let (_, letters) = cache.bioseq.as_ref().expect("cached above");
                 f(SubjectRead::Letters(letters))
             }
+            // Left out of the sections (`report::pairwise::section_hsps`): no letters.
+            SubjectSource::NoBioseq(_) => f(SubjectRead::Letters(&[])),
         }
     }
 }
@@ -2888,6 +2897,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     .collect();
                 fill_seqid(&ids, self.show_gis, out);
             }
+            // Left out of the sections (`report::pairwise::section_hsps`): its Seq-align id.
+            SubjectSource::NoBioseq(ref subject) => out.extend_from_slice(subject.skipped_id()),
         }
     }
 
@@ -3199,6 +3210,15 @@ fn source_shown(
                 }
             }
         }
+        // No Bioseq: the writers write what they write of an empty Bioseq handle
+        // (`ParsedSubject::scope_finds_none`), of the Seq-align id alone.
+        SubjectSource::NoBioseq(subject) => Ok(SourceShown {
+            title: Arc::from(&b""[..]),
+            parsed: Some(Arc::clone(subject)),
+            source: SourceTaxname::default(),
+            length: 0,
+            oid: None,
+        }),
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
@@ -3217,7 +3237,9 @@ fn source_shown(
                         SubjectSource::Query(index) => {
                             scope.queries[index].bioseq().expect("a query Bioseq")
                         }
-                        SubjectSource::Database { .. } => unreachable!("a Bioseq subject"),
+                        SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {
+                            unreachable!("a Bioseq subject")
+                        }
                     };
                     let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
                         bioseq.ids().cloned().collect(),

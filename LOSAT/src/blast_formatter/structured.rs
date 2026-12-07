@@ -990,9 +990,10 @@ impl Document {
         let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
-        // The Seq-align subject ids that NCBI's scope of an object without a database gets no
-        // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
-        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
+        // The Seq-align subject ids that NCBI's scope gets no Bioseq for and asks no server for
+        // (`SubjectSource::NoBioseq`: neither the request nor the database holds them), in FASTA
+        // form: the `Hit` of each is the `catch`'s (`SubjectNames::of_unloaded`), named after the
+        // object's subjects.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
@@ -1011,7 +1012,9 @@ impl Document {
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
-        let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
+        let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
+            matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
+        };
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
         // The subject id of each Seq-align that the pruning keeps (`None`: `disc`) and whether it
         // starts a new subject there (`prune_seqalign_len`).
@@ -1049,9 +1052,9 @@ impl Document {
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                         // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
                         if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid) {
+                            if inputs.database.is_none() {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
-                                if source != first {
+                                if source != first && !no_bioseq(&subjects, source) {
                                     group.own.push((group.aligns.len(), source));
                                 }
                             }
@@ -1060,7 +1063,8 @@ impl Document {
                         group.rows.push(row);
                     }
                 } else {
-                    let subject = if unheld(sid) {
+                    let source = subjects.index_of(&inputs, &scope, sid)?;
+                    let subject = if no_bioseq(&subjects, source) {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);
@@ -1069,7 +1073,7 @@ impl Document {
                             unscoped.len() - 1
                         }))
                     } else {
-                        HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
+                        HitSubject::Source(source)
                     };
                     groups.push(HitGroup {
                         subject,
@@ -1957,6 +1961,14 @@ fn build_subject_names(
                 let (names, len) = bioseq_subject_names(bioseq, protein)?;
                 names_out.push(names);
                 lengths_out.push(len);
+            }
+            // Its hits are `HitSubject::Unscoped`, named after the subjects: these names are
+            // the same ones, kept by subject index.
+            SubjectSource::NoBioseq(subject) => {
+                let mut fasta_id = Vec::new();
+                crate::seqid::label::fasta(subject.alignment_id(), &mut fasta_id);
+                names_out.push(SubjectNames::of_unloaded(fasta_id));
+                lengths_out.push(-1);
             }
         }
     }

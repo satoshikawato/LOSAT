@@ -270,7 +270,7 @@ fn visit_source_ids<'s>(
                 }
             }
         }
-        SubjectSource::Database { .. } => {}
+        SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {}
         SubjectSource::Bioseq(at) => {
             for id in scope.subjects[*at].ids() {
                 visit(id);
@@ -2192,9 +2192,23 @@ pub(super) enum SubjectSource {
     /// `-subject` Bioseq of the same id (`ScopeBioseqs`): a self-hit of a search whose query ids
     /// are the subject's.
     Query(usize),
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+    /// A Seq-align id that no Bioseq of the request and no database sequence holds and for which
+    /// NCBI asks no server (`asks_no_server`): NCBI's scope gets no Bioseq for it
+    /// (`ParsedSubject::no_bioseq`, whose `scope_finds_none` the reports' empty-handle branches
+    /// read).
+    NoBioseq(Arc<ParsedSubject>),
 }
 
 impl SubjectSource {
+    /// The subject of the Seq-align id `id` that no Bioseq of the request and no database
+    /// sequence holds (the caller's lookups): [`SubjectSource::NoBioseq`] where NCBI asks no
+    /// server for it (`asks_no_server`), `None` where it asks NCBI's servers.
+    fn no_bioseq(id: &ParsedSeqId) -> Option<SubjectSource> {
+        (asks_no_server(id) && FoundKey::of(id).is_some())
+            .then(|| SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()))))
+    }
+
     /// The sequence of the source in the scope `scope` (`ScopeSequence`): one subject index
     /// serves every id of it, as the scope gives one Bioseq for each of its ids. A database
     /// sequence's Bioseq is the one of the definition line that its load's id finds
@@ -2212,6 +2226,9 @@ impl SubjectSource {
             },
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
+            SubjectSource::NoBioseq(subject) => ScopeSequence::Unresolved(
+                FoundKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
+            ),
         }
     }
 
@@ -2250,7 +2267,7 @@ pub(super) fn database_load(
                 ReportedHeader::Stored(_) => None,
             },
         )),
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) | SubjectSource::NoBioseq(_) => None,
     }
 }
 
@@ -2476,8 +2493,9 @@ impl<'db> Subjects<'db> {
                 ))
             }
             None => match inputs.database {
-                None => match scope.subjects_holding(id) {
-                    Some(Finds::One(at)) => SubjectSource::Bioseq(at),
+                None => match (scope.subjects_holding(id), SubjectSource::no_bioseq(id)) {
+                    (Some(Finds::One(at)), _) => SubjectSource::Bioseq(at),
+                    (None, Some(source)) => source,
                     _ => {
                         return Err(refused_in(
                             inputs.formats(),
@@ -2611,8 +2629,23 @@ fn source_facts(
             let query = &scope.queries[at];
             (query.nucleotide, query.length)
         }
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+        // No Bioseq: no length (the reports that write one write their own, `Hit_len` 0 and
+        // `len` -1), the molecule of the program's subjects.
+        SubjectSource::NoBioseq(_) => (
+            super::search_program::program_type(inputs.options.program).subject_nucleotide,
+            0,
+        ),
     })
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:834-844
+/// The refusal of a table row (outfmt 6, 7, 10) of a subject that no Bioseq holds
+/// ([`SubjectSource::NoBioseq`]): NCBI's table follows the null Bioseq handle of its Seq-align id
+/// and stops with an exception whose trace changes from run to run (exit 255); its other formats
+/// write the subject.
+pub(super) const NO_BIOSEQ_ROW: &str = "a table row of a local or SRA subject Seq-id that \
+     neither the request nor the database holds, where NCBI BLAST+ follows a null pointer";
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
@@ -2687,12 +2720,14 @@ fn database_sequence(
     format: FormatsName,
 ) -> Result<SubjectSource> {
     let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
+        if let Some(source) = SubjectSource::no_bioseq(id) {
+            return Ok(source);
+        }
         let mut fasta = Vec::new();
         crate::seqid::label::fasta(id, &mut fasta);
         return Err(Refusal::NotInDatabase {
             database: String::from_utf8_lossy(name).into_owned(),
             id: String::from_utf8_lossy(&fasta).into_owned(),
-            no_server: asks_no_server(id),
         }
         .into());
     };
@@ -2869,7 +2904,7 @@ impl BioseqRecords {
         };
         for source in sources {
             let (bioseq, parse_local) = match *source {
-                SubjectSource::Database { .. } => {
+                SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {
                     records.ids.push(None);
                     records.parsed.push(None);
                     records.replaced.push(None);
@@ -3034,6 +3069,9 @@ fn subject_entries<'d>(
                         )?
                     }
                 }
+            }
+            (SubjectSource::NoBioseq(_), _) => {
+                return Err(Refusal::Undecided(NO_BIOSEQ_ROW).into());
             }
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
                 let replaced = records.replaced[index].as_ref();
@@ -3613,6 +3651,9 @@ pub(super) fn print_object(
                     }
                     SubjectSource::Bioseq(at) | SubjectSource::Query(at) => {
                         failed_record_title(*at, records.records[stop.subject].shown_id())
+                    }
+                    SubjectSource::NoBioseq(_) => {
+                        return Err(Refusal::Undecided(NO_BIOSEQ_ROW).into());
                     }
                 };
                 return Err(row_stop_refusal(stop, describe, PROGRAM));
@@ -4475,7 +4516,7 @@ impl BioseqKey {
     /// The Bioseq of the subject `source`, none for a database sequence.
     pub(super) fn of_subject(source: &SubjectSource) -> Option<Self> {
         match *source {
-            SubjectSource::Database { .. } => None,
+            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
             SubjectSource::Bioseq(at) => Some(BioseqKey::Subject(at)),
             SubjectSource::Query(at) => Some(BioseqKey::Query(at)),
         }
@@ -5212,6 +5253,8 @@ impl<'r> LetterCache<'r> {
                 }
             }
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+            // No Bioseq: no letters (its rows are refused, its alignments skipped).
+            SubjectSource::NoBioseq(_) => Some((&[][..], 0, 0, false)),
         };
         let subject = match held {
             Some((letters, offset, length, protein)) => RowSequence {

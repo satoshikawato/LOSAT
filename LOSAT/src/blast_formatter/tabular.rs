@@ -2814,7 +2814,6 @@ pub(super) struct TitleRefusal {
     subject_id: bool,
 }
 
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
 /// The subjects that the tabular rows show of a Bioseq with a local id among several ids, each
 /// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form

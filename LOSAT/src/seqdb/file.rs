@@ -168,6 +168,14 @@ impl DbFile {
                 .concat(),
             ));
         }
+        Self::open_existing(path)
+    }
+
+    /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
+    /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
+    /// its test, which the file then needs no second time. A file that cannot be opened is
+    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`].
+    pub(super) fn open_existing(path: &Path) -> Result<Self, SeqDbError> {
         let file = File::open(path).map_err(|source| SeqDbError::Open {
             path: path.to_path_buf(),
             source,
@@ -184,10 +192,10 @@ impl DbFile {
         Self::opened(path, file, len)
     }
 
-    /// The file `path` of `len` bytes, open on `file`: the one constructor (`open`, and the
-    /// tests' `with_handle`). It reads the first byte of a file that is not empty, as NCBI maps
-    /// the whole file where it opens it; a read that the system refuses there is
-    /// [`SeqDbError::Map`], NCBI's failed mapping of the file.
+    /// The file `path` of `len` bytes, open on `file`: the one constructor (`open` through
+    /// `open_existing`, and the tests' `with_handle`). It reads the first byte of a file that is
+    /// not empty, as NCBI maps the whole file where it opens it; a read that the system refuses
+    /// there is [`SeqDbError::Map`], NCBI's failed mapping of the file.
     fn opened(path: &Path, file: File, len: u64) -> Result<Self, SeqDbError> {
         let opened = Self {
             path: path.to_path_buf(),

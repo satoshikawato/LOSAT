@@ -1363,11 +1363,7 @@ fn matches_any_input(
     walked: &mut Option<Found>,
 ) -> bool {
     for candidate in candidates {
-        if inputs
-            .files
-            .iter()
-            .any(|input| candidate.same_file(input))
-        {
+        if inputs.files.iter().any(|input| candidate.same_file(input)) {
             return true;
         }
     }

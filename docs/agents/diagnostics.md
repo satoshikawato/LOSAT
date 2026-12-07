@@ -3431,7 +3431,7 @@ Rebuilding less:
   arms: dev, a second copy of dev's binary (the same bytes), the change, and the change with `=0`. Callgrind Ir:
   outfmt 11 1,901.5 M -> 1,785.6 M (x0.939; the archive's part 395.6 M -> 279.7 M), with `-lcase_masking`
   2,081.5 M -> 1,966.3 M (x0.945), with `-filtering_db` 3,459.1 M -> 3,333.2 M (x0.964); outfmt 6 (no archive)
-  1,505.94 M on both (2,149 fewer, all but 5 of them in the C library; dev's copy differs from dev by 39,707);
+  1,505.94 M on both (2,149 fewer: LOSAT's own lines +5, the C library -2,154; dev's copy differs from dev by 39,707);
   `=0` within 0.02 % of dev. Wall time on ws (node 1, one pinned CPU, median of 11, the four arms interleaved):
   0.255 -> 0.247 s (x0.968), 0.296 -> 0.286 s (x0.967), 0.498 -> 0.489 s (x0.983), outfmt 6 0.221 -> 0.220 s.
   Memory: the live heap at the peak (valgrind DHAT) is the same in all four arms to the byte and the block,
@@ -3443,7 +3443,10 @@ Rebuilding less:
   and which one a run reaches changes with the length of the `-out` path: over 24 lengths, 2 runs each, dev
   reached the upper level at 14 of 24 lengths, its copy at none, the change at none and `=0` (dev's code) at all
   24; means 95,245 / 93,242 / 93,376 / 96,847 KiB. The same bytes reach different levels, so the level follows
-  the binary's file and the run's strings, not the change.
+  the binary's file and the run's strings, not the change. With the live heap at the peak equal (DHAT: `-filtering_db`
+  110,823,723 B, `-lcase_masking` 109,828,981 B, outfmt 6 106,325,174 B, the same in every arm run) and 2.8 to 2.9 MB
+  less allocated over the run on the two archive rows, the rows fall under the standing kind Q-6E-HEAP=A (Owner
+  2026-12-05); the sign of the max RSS difference flips with the length of the `-out` path.
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and one of them (the owner) hands the results to the hit lists in

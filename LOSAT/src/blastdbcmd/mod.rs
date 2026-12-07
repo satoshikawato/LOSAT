@@ -23,7 +23,7 @@ mod retrieve;
 mod taxonomy;
 
 pub(crate) use list::list_outfmt_opens;
-pub(crate) use retrieve::OutputReads;
+pub(crate) use retrieve::{entry_batch_kinds, entry_kinds, EntryKinds, OutputReads};
 
 use std::ffi::OsString;
 use std::io::{Read, Write};

@@ -2000,6 +2000,26 @@ impl BlastnDatabase {
         )?);
         Ok(())
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
+    /// Repeat-filtering (`-filtering_db`, `hits_only`) builds Seq-aligns from each hit's `.nhr`
+    /// headers without formatting reports or looking up subject Seq-ids in ISAMs.
+    pub(super) fn batch_hit_headers(&self, hit_lists: &mut [Option<BlastnHitList>]) -> Result<()> {
+        let _ = drop_unaligned(self, hit_lists);
+        let mut seen = std::collections::HashSet::new();
+        for hit_list in hit_lists.iter().flatten() {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                if seen.insert(hsp_list.oid) {
+                    self.db
+                        .defline_set(hsp_list.oid)
+                        .map_err(|error| shared::database_error(error, self.program))?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The final hit lists `hit_lists` of a query batch without the sequences that NCBI makes no

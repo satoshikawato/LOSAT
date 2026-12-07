@@ -1642,13 +1642,13 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .0
             .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
     }
-    // With a string and a GI index beside v (the check reads only that the volume has the file),
-    // the run opens all six, and they are refused as the command line refuses them.
+    // With a string and a GI index beside v, those two pairs are refused while an absent trace-id
+    // pair (neither .nti nor .ntd exists) stays allowed as the run's log.
     let placeholders = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
     for name in placeholders {
         std::fs::write(tmp_dir.join(name), b"x").unwrap();
     }
-    for name in id_indexes {
+    for name in placeholders {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
@@ -1659,6 +1659,13 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             "{name}: validate"
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+    }
+    for name in ["v.ntd", "v.nti"] {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} without mate: {error}"));
     }
     for name in placeholders {
         std::fs::remove_file(tmp_dir.join(name)).unwrap();

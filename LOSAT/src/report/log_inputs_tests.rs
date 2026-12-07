@@ -1302,10 +1302,10 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     let dir = idlist_fixtures();
     let db = |name: &str| dir.join(name);
     let search = db_words(&db("g4"), &["-query", "q.fa"]);
-    for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd", "g4.pti", "g4.ptd"] {
+    for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd"] {
         assert!(refused("blastp", &search, &db(name)), "blastp {name}");
     }
-    for name in ["g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
+    for name in ["g4.pti", "g4.ptd", "g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
         assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
     }
     let v5 = db_words(&db("g"), &["-query", "q.fa"]);
@@ -1422,8 +1422,9 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     for base in ["v", "f"] {
         write_volume_files(&dir, base, &["nin", "nhr", "nsq", "naa"]);
     }
-    // The repeat search looks the ids of its hits up in the id indexes that `f` has (traced).
-    write_volume_files(&dir, "f", &["nni", "nsi"]);
+    write_volume_files(&dir, "v", &["nni", "nnd"]);
+    // The repeat search (`-filtering_db`) reads sequences only, never id ISAMs.
+    write_volume_files(&dir, "f", &["nni", "nnd", "nsi", "nsd"]);
     let check = |extra: &[&str]| -> Vec<OsString> {
         let mut args = vec!["-dbtype", "prot"];
         args.extend_from_slice(extra);
@@ -1452,10 +1453,10 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
             "gis.txt",
         ],
     );
-    for name in ["v.naa", "v.nni", "f.nin", "f.nsq", "f.nni", "f.nsi"] {
+    for name in ["v.naa", "v.nni", "f.nin", "f.nhr", "f.nsq"] {
         assert!(refused("blastn", &masked, &dir.join(name)), "{name}");
     }
-    for name in ["f.naa", "f.nab", "f.nog"] {
+    for name in ["f.naa", "f.nab", "f.nog", "f.nni", "f.nsi", "f.nsd"] {
         assert!(!refused("blastn", &masked, &dir.join(name)), "{name}");
     }
     // LOSAT Web's search reads the same files of `-filtering_db`.
@@ -1476,10 +1477,10 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
         read.iter()
             .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
     };
-    for name in ["v.naa", "f.nin", "f.nni"] {
+    for name in ["v.naa", "f.nin", "f.nhr", "f.nsq"] {
         assert!(has(name), "Web {name} in {read:?}");
     }
-    for name in ["f.naa", "f.nog"] {
+    for name in ["f.naa", "f.nog", "f.nni", "f.nsi"] {
         assert!(!has(name), "Web {name} in {read:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -1492,7 +1493,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
 fn strategy_and_archive_databases_are_refused() {
     let dir = fresh_dir("d26-strategy-archive");
     for base in ["s", "o", "bn"] {
-        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni"]);
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni", "nnd"]);
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy =
@@ -1654,8 +1655,8 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
             &["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"],
         );
     }
-    // The search looks the ids of its hits up in the id indexes that `prot_db` has.
-    write_volume_files(&dir, "prot_db", &["pni"]);
+    // The search looks the ids of its hits up in the id-index pairs that `prot_db` has.
+    write_volume_files(&dir, "prot_db", &["pni", "pnd"]);
     let words: Vec<OsString> = vec![
         "-db".into(),
         dir.join("prot_db").into_os_string(),
@@ -1727,6 +1728,39 @@ fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db
     for name in ["x.nin", "x.shd", "x.00.idx"] {
         assert!(refused("tblastx", &cross, &dir.join(name)), "{name}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn makeblastdb_and_makeprofiledb_output_alias_and_group_alias_are_refused() {
+    let dir = fresh_dir("output-db-alias");
+    let fasta = dir.join("n.fa");
+    let list = dir.join("l.lst");
+    std::fs::write(&fasta, b">s1\nACGTACGTACGT\n").unwrap();
+    std::fs::write(&list, b"a.smp\n").unwrap();
+    let mk_words: Vec<OsString> = vec![
+        "-in".into(),
+        fasta.into_os_string(),
+        "-dbtype".into(),
+        "nucl".into(),
+        "-out".into(),
+        dir.join("mk").into_os_string(),
+    ];
+    assert!(refused("makeblastdb", &mk_words, &dir.join("mk.nal")));
+    assert!(refused("makeblastdb", &mk_words, &dir.join("index.alx")));
+    assert!(!refused("makeblastdb", &mk_words, &dir.join("mk.pal")));
+    assert!(!refused("makeblastdb", &mk_words, &dir.join("other.log")));
+    let mp_words: Vec<OsString> = vec![
+        "-in".into(),
+        list.into_os_string(),
+        "-out".into(),
+        dir.join("mp").into_os_string(),
+        "-dbtype".into(),
+        "rps".into(),
+    ];
+    assert!(refused("makeprofiledb", &mp_words, &dir.join("mp.pal")));
+    assert!(!refused("makeprofiledb", &mp_words, &dir.join("mp.nal")));
+    assert!(!refused("makeprofiledb", &mp_words, &dir.join("other.log")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

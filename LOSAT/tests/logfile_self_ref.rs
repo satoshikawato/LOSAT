@@ -1834,6 +1834,231 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
     let _ = fs::remove_dir_all(&base);
 }
 
+#[test]
+fn id_isam_half_pair_and_output_db_logfile_rules() {
+    let dir = fresh_dir("id_isam_half_pair");
+    // Build a version 4 nucleotide DB with no GIs (`gnl|x|n0..n2`) and one with GIs (`gi|1001|...`).
+    let nogi_fa = dir.join("nogi.fa");
+    fs::write(
+        &nogi_fa,
+        b">gnl|x|n0 seq0\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n\
+          >gnl|x|n1 seq1\nTGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA\n",
+    )
+    .unwrap();
+    let gi_fa = dir.join("gi.fa");
+    fs::write(
+        &gi_fa,
+        b">gi|1001|gb|AA1001.1| seq0\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n\
+          >gi|1002|gb|AA1002.1| seq1\nTGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA\n",
+    )
+    .unwrap();
+    let query = dir.join("q.fa");
+    fs::write(
+        &query,
+        b">q\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
+    )
+    .unwrap();
+
+    for (fa, out) in [("nogi.fa", "h4"), ("nogi.fa", "nogi4"), ("gi.fa", "gi4")] {
+        let mk = run_in(
+            &dir,
+            &[
+                "makeblastdb",
+                "-in",
+                fa,
+                "-dbtype",
+                "nucl",
+                "-parse_seqids",
+                "-blastdb_version",
+                "4",
+                "-out",
+                out,
+            ],
+            &[],
+        );
+        assert_eq!(mk.status.code(), Some(0), "makeblastdb {out}");
+    }
+    // Remove `h4.nsd` so `h4` has a string-ISAM half pair (index present, data absent).
+    fs::remove_file(dir.join("h4.nsd")).unwrap();
+    // Place a synthetic GI half pair on `nogi4` (which holds no GI in its headers).
+    fs::copy(dir.join("gi4.nnd"), dir.join("nogi4.nnd")).unwrap();
+
+    let assert_refused = |args: &[&str], label: &str| {
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{label}: expected refusal");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("that is also an input file read by this run"),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let assert_not_refused = |args: &[&str], label: &str| {
+        let out = run_in(&dir, args, &[]);
+        assert!(
+            !String::from_utf8_lossy(&out.stderr)
+                .contains("that is also an input file read by this run"),
+            "{label}: unexpected refusal: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+
+    // Half pair on `h4` (string held): missing mate `h4.nsd` is refused for both search and
+    // `blastdbcmd -entry gnl|x|n0`, while the lone `h4.nsi` (mate absent) is not refused.
+    assert_refused(
+        &[
+            "blastn", "-db", "h4", "-query", "q.fa", "-outfmt", "6", "-logfile", "h4.nsd",
+        ],
+        "h4 blastn -logfile h4.nsd",
+    );
+    assert_refused(
+        &[
+            "blastdbcmd",
+            "-db",
+            "h4",
+            "-entry",
+            "gnl|x|n0",
+            "-logfile",
+            "h4.nsd",
+        ],
+        "h4 entry -logfile h4.nsd",
+    );
+    // `blastdbcmd -db h4 -entry gnl|x|n0` cannot resolve any OID from `h4`, so neither `h4.nsi`
+    // nor `h4.nhr`/`h4.nsq` is refused.
+    for file in ["h4.nsi", "h4.nhr", "h4.nsq"] {
+        let copy = fresh_dir(&format!("half4_entry_{file}"));
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+            }
+        }
+        let out = run_in(
+            &copy,
+            &[
+                "blastdbcmd",
+                "-db",
+                "h4",
+                "-entry",
+                "gnl|x|n0",
+                "-logfile",
+                file,
+            ],
+            &[],
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stderr)
+                .contains("that is also an input file read by this run"),
+            "half4-entry {file}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _ = fs::remove_dir_all(&copy);
+    }
+
+    // Absent pair on both sides (`nogi4.nti`/`nogi4.ntd`, `gi4.nti`/`gi4.ntd`): never refused.
+    for log in ["gi4.nti", "gi4.ntd"] {
+        let out = assert_not_refused(
+            &[
+                "blastn", "-db", "gi4", "-query", "q.fa", "-outfmt", "6", "-logfile", log,
+            ],
+            log,
+        );
+        assert_eq!(out.status.code(), Some(0), "{log}");
+        let _ = fs::remove_file(dir.join(log));
+    }
+
+    // Kind check on `nogi4` + synthetic `nogi4.nnd` half pair: `blastdbcmd -entry 1001` asks for
+    // GI and refuses `nogi4.nni`, whereas `blastn` (`Held`, no GI in headers) and `-entry gnl|x|n0`
+    // (string only) do not refuse `nogi4.nni`.
+    assert_refused(
+        &[
+            "blastdbcmd",
+            "-db",
+            "nogi4",
+            "-entry",
+            "1001",
+            "-logfile",
+            "nogi4.nni",
+        ],
+        "nogi4 entry 1001 -logfile nogi4.nni",
+    );
+    let out = assert_not_refused(
+        &[
+            "blastdbcmd",
+            "-db",
+            "nogi4",
+            "-entry",
+            "gnl|x|n0",
+            "-logfile",
+            "nogi4.nni",
+        ],
+        "nogi4 entry acc -logfile nogi4.nni",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let _ = fs::remove_file(dir.join("nogi4.nni"));
+    let out = assert_not_refused(
+        &[
+            "blastn",
+            "-db",
+            "nogi4",
+            "-query",
+            "q.fa",
+            "-outfmt",
+            "6",
+            "-logfile",
+            "nogi4.nni",
+        ],
+        "nogi4 blastn -logfile nogi4.nni",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let _ = fs::remove_file(dir.join("nogi4.nni"));
+
+    // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent): succeeds with rc 0 without
+    // opening `h4`'s string ISAM, matching NCBI BLAST+ 2.17.0.
+    let repeat = run_in(
+        &dir,
+        &[
+            "blastn",
+            "-db",
+            "gi4",
+            "-query",
+            "q.fa",
+            "-filtering_db",
+            "h4",
+            "-outfmt",
+            "6",
+        ],
+        &[],
+    );
+    assert_eq!(
+        repeat.status.code(),
+        Some(0),
+        "filtering_db h4: {}",
+        String::from_utf8_lossy(&repeat.stderr)
+    );
+
+    // `makeblastdb` refuses `-logfile <out>.nal` and `-logfile index.alx`.
+    for log in ["mk.nal", "index.alx"] {
+        assert_refused(
+            &[
+                "makeblastdb",
+                "-in",
+                "nogi.fa",
+                "-dbtype",
+                "nucl",
+                "-out",
+                "mk",
+                "-logfile",
+                log,
+            ],
+            log,
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,
 // `blastdbcheck -dir` and blastdbcmd's default `-db` (`nr`) read the files of the databases they
 // find: a `-logfile` that names one is refused before the log is opened. The default `%f %p`

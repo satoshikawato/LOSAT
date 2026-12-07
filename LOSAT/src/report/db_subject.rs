@@ -3086,9 +3086,10 @@ impl ScopeWalk {
     /// The walk of a later call that makes the held report that this call hands on
     /// ([`HitLoads::hand_held_on`]), as it starts: a copy of this one at the call's end, in a
     /// scope of its own where NCBI's loop drops the call's batch from the scope before the report
-    /// is made (`dropped`, [`CallReads::dropped`]: the next batch's first result or the epilog
-    /// makes it), but where the run keeps one scope; the loader's registrations stay. The copy of
-    /// the walk that keeps one scope (`other`) is made the same way.
+    /// is made (`dropped`, [`CallReads::dropped`]: the first later result that does not join the
+    /// report, or the epilog, makes it), but where the run keeps one scope; the loader's
+    /// registrations stay. The copy of the walk that keeps one scope (`other`) is made the same
+    /// way.
     fn made_later(&self, dropped: bool) -> ScopeWalk {
         let reset = dropped && !self.keeps_scope;
         let mut made = ScopeWalk {
@@ -8937,7 +8938,8 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// call hands the held report on, [`HitLoads::held_out`]; neither: the run stops after the call,
 /// and NCBI never makes it), so a `Hit` that throws ends the run there; `dropped`: the call that
 /// makes the report handed on (`later`) makes it after NCBI drops this call's batch from the
-/// scope (the batch's last report: the next batch's first result or the epilog makes it);
+/// scope (the batch's last report: the first later result that does not join it, or the
+/// epilog, makes it);
 /// `held_in`: the `Hit`s of the held report that the calls before handed on (psiblast's rounds
 /// and queries, each a call of its own), loaded at this call's first arrival or its epilog;
 /// `held_made_first`: a result of another database made that report before this call's prefetch

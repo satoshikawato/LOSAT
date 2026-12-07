@@ -7175,12 +7175,12 @@ fn scope_lookups(
 /// The Seq-id of a searched query (`record`) as NCBI's formatter meets it, the id of its Seq-loc:
 /// the best of the ids that `-parse_deflines` read of its own record (a repeated query's, not the
 /// earlier record's that its view shows: `FastaRecord::seq_loc_believed`), else its generated
-/// local id.
-fn held_query_id(record: &FastaRecord) -> crate::seqid::ParsedSeqId {
+/// local id. Borrowed from the record where `-parse_deflines` read it.
+fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
     match record.seq_loc_believed() {
-        Some(ids) => ids.best.clone(),
-        None => crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
-            record.local_id.as_bytes().to_vec(),
+        Some(ids) => std::borrow::Cow::Borrowed(&ids.best),
+        None => std::borrow::Cow::Owned(crate::seqid::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(record.local_id.as_bytes().to_vec()),
         )),
     }
 }
@@ -10130,22 +10130,42 @@ pub(super) struct ScopeRecords<'a> {
     pub(super) end: usize,
     pub(super) in_pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     /// The queries whose XML2 and JSON report the calls make after NCBI's loop drops the batch
-    /// from the scope (`ResetScopeHistory`, before the next batch's first result or the epilog
-    /// makes the held report): the queries of the batch's last report (`DroppedRun`, the batch's
-    /// trailing joined run), for the calls of that report; `None` for calls that another query's
-    /// report follows in the batch, whose reports NCBI makes at that query's first result
-    /// (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
+    /// from the scope (`ResetScopeHistory`, before the first later result that does not join the
+    /// held report, or the epilog, makes it): the queries of the batch's last report
+    /// (`DroppedRun`, the batch's trailing joined run), for the calls of that report; `None` for
+    /// calls that another query's report follows in the batch, whose reports NCBI makes at that
+    /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
     pub(super) dropped: Option<crate::blastinput::query_batch::DroppedRun>,
-    /// The batch of the run's first later query whose result makes the report that the calls of
-    /// this batch hand on after NCBI's loop drops the batch (`held_report_maker`, the first of
-    /// another Seq-id than the report's; `db_subject::CallReads::later_found`): the next batch,
-    /// or a later one where the next batch's first query joins the report; `None` where no later
-    /// query does, and the epilog makes the held report.
-    pub(super) next: Option<NextBatch>,
+    /// The report that the calls of this batch hand on after NCBI's loop drops the batch, whose
+    /// maker's batch, that of the run's first later query whose result makes it
+    /// (`LaterMaker::batch`, `held_report_maker`: the first of another Seq-id than the report's;
+    /// `db_subject::CallReads::later_found`), is the next batch, or a later one where the next
+    /// batch's first query joins the report, or none where no later query makes it (the epilog
+    /// does); `None` where the calls know no run's batches.
+    pub(super) next: Option<LaterMaker<'a>>,
+}
+
+/// The round's batch whose held report its calls hand on (`ScopeRecords::next`): the run's
+/// batches (`batches`) and searched queries (`searched`), and the batch's last searched query
+/// (`last`, of the run's numbering). The batch of the query that makes the report
+/// (`LaterMaker::batch`) is asked only where a call hands a held report on after NCBI drops the
+/// batch (`report_prep::BatchScopes::later_scope`), not at each batch.
+#[derive(Clone, Copy)]
+pub(super) struct LaterMaker<'a> {
+    pub(super) batches: &'a crate::blastinput::query_batch::QueryBatches,
+    pub(super) searched: &'a [FastaRecord],
+    pub(super) last: usize,
+}
+
+impl LaterMaker<'_> {
+    /// The batch whose query makes the held report (`NextBatch::after`).
+    pub(super) fn batch(self) -> Option<NextBatch> {
+        NextBatch::after(self.batches, self.searched, self.last)
+    }
 }
 
 /// The batch of the query whose result makes a round's held report after NCBI drops the round's
-/// batch (`ScopeRecords::next`): that query (`query`, of the run's numbering) and its batch's
+/// batch (`LaterMaker::batch`): that query (`query`, of the run's numbering) and its batch's
 /// input records (`start..end` of `ScopeRecords::records`).
 #[derive(Clone, Copy)]
 pub(super) struct NextBatch {
@@ -10338,12 +10358,13 @@ impl BlastpReports<'_> {
 impl<'a> BlastpReports<'a> {
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
     /// Whether NCBI makes the report held at the call's end after its loop drops the call's batch
-    /// from the scope (`ResetScopeHistory`; the next batch's first result or the epilog makes it):
-    /// where the call's batches are its own (no `scope_records`), or its query is in its batch's
-    /// last report (`ScopeRecords::dropped`, the batch's trailing joined run). The one rule of the
-    /// documents' query records (`blast_xml2::queries_dropped`,
-    /// `report_write::xml2_call_queries`) and of the walk that makes the report's bytes
-    /// (`CallReads::dropped`), both where the loop of queries resets the scope (`fasta_queries`).
+    /// from the scope (`ResetScopeHistory`; the first later result that does not join the
+    /// report, or the epilog, makes it): where the call's batches are its own (no
+    /// `scope_records`), or its query is in its batch's last report (`ScopeRecords::dropped`, the
+    /// batch's trailing joined run). The one rule of the documents' query records
+    /// (`blast_xml2::queries_dropped`, `report_write::xml2_call_queries`) and of the walk that
+    /// makes the report's bytes (`CallReads::dropped`), both where the loop of queries resets the
+    /// scope (`fasta_queries`).
     fn made_after_drop(&self, ranges: &BlastpRanges<'_>) -> bool {
         self.scope_records.is_none_or(|scope| {
             scope

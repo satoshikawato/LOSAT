@@ -284,15 +284,16 @@ impl<'a> BatchScopes<'a> {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
     /// The scope of the batch of the run's later query whose result makes the report that a
-    /// round's call hands on after NCBI's loop drops its batch (`ScopeRecords::next`: the next
-    /// batch's first query, or the first later one of another Seq-id where that one joins the
-    /// report), for that report's `Hit`s (`MakingScope::lookup`). `None` where the call does not
-    /// know that batch (no rounds), or no later query makes the report (the epilog does).
+    /// round's call hands on after NCBI's loop drops its batch (`ScopeRecords::next`, asked here
+    /// and not at each batch, `LaterMaker::batch`: the next batch's first query, or the first
+    /// later one of another Seq-id where that one joins the report), for that report's `Hit`s
+    /// (`MakingScope::lookup`). `None` where the call does not know that batch (no rounds), or no
+    /// later query makes the report (the epilog does).
     pub(super) fn later_scope(self) -> Option<MakingScope<'a>> {
         let (scope, next) = self
             .reports
             .scope_records
-            .and_then(|scope| Some((scope, scope.next?)))?;
+            .and_then(|scope| Some((scope, scope.next?.batch()?)))?;
         let records = match self.xml {
             true => scope.records,
             false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
@@ -1036,7 +1037,8 @@ pub(super) fn prefetch_reported_subjects(
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
         // Set from the scope of the arrival that makes the held report (`arrival_finds`), and of
-        // the next batch's where the call hands it on (`later_finds`).
+        // the batch of the first later query of another Seq-id where the call hands it on
+        // (`later_finds`, `BatchScopes::later_scope`).
         held_found: Default::default(),
         later_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),

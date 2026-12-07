@@ -2151,9 +2151,14 @@ fn run_queries(
             } else {
                 batches.dropped_run(batch_queries.clone())
             }),
-            // The batch of the first later query of another Seq-id than the held report's: the
-            // next batch, unless its first query joins the report.
-            next: super::NextBatch::after(batches, searched_queries, batch_queries.end - 1),
+            // The batch's last report, whose maker's batch (the first later query of another
+            // Seq-id than the report's: the next batch, unless its first query joins the report)
+            // a call asks where it hands that report on.
+            next: Some(super::LaterMaker {
+                batches,
+                searched: searched_queries,
+                last: batch_queries.end - 1,
+            }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {

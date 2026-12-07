@@ -4031,6 +4031,14 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     );
     let next = NextBatch::after(&batches, &searched, 0).unwrap();
     assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    // As a round's call asks for it where it hands the report on (`ScopeRecords::next`).
+    let asked = LaterMaker {
+        batches: &batches,
+        searched: &searched,
+        last: 0,
+    };
+    let next = asked.batch().unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
     let next = NextBatch::after(&batches, &searched, 1).unwrap();
     assert_eq!((next.query, next.start, next.end), (2, 2, 3));
     assert!(NextBatch::after(&batches, &searched, 2).is_none());

@@ -42,7 +42,8 @@
 //!
 //! The probes are in `tests/seqdb/mask_ids/` (`README.md` says how they were made).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 
 use super::model::{
     Date, DateStd, GiimportId, ObjectId, ParsedSeqId, PatentNumber, PdbSeqId, TextseqId,
@@ -583,15 +584,17 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
 pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
+    unpacked_accession_as_given(id)
+        .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+}
+
+/// `unpacked_accession` with the accession in its own letter case.
+fn unpacked_accession_as_given(id: &ParsedSeqId) -> Option<(u8, &[u8])> {
     let text = id.textseq()?;
     if textseq_packs(text) {
         return None;
     }
-    let accession = text.accession.as_deref()?;
-    Some((
-        handle_tree(id),
-        accession.to_ascii_uppercase().into_boxed_slice(),
-    ))
+    Some((handle_tree(id), text.accession.as_deref()?))
 }
 
 /// The handle trees of the text Seq-ids (`handle_tree`): GenBank (with EMBL and DDBJ), PIR,
@@ -622,8 +625,10 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 /// [`blocks_until`]: UnpackedAccessions::blocks_until
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnpackedAccessions {
-    /// Tree, upper-case accession, moment of the first note; one entry per tree and accession.
-    held: Vec<(u8, Box<[u8]>, u32)>,
+    /// By tree (sorted, one entry per tree): each upper-case accession with the moment of its
+    /// first note. A note adds only the accessions not yet held, so that a repeated one costs a
+    /// lookup and not a pass over the set.
+    held: Vec<(u8, BTreeMap<Box<[u8]>, u32>)>,
     /// The notes so far (`add_ids`).
     notes: u32,
 }
@@ -631,19 +636,11 @@ pub(crate) struct UnpackedAccessions {
 impl UnpackedAccessions {
     /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
     pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
-        let mut set = UnpackedAccessions {
-            held: held.into_iter().map(|(tree, acc)| (tree, acc, 0)).collect(),
-            notes: 0,
-        };
-        set.keep_first_notes();
+        let mut set = UnpackedAccessions::default();
+        for (tree, accession) in held {
+            set.tree_mut(tree).entry(accession).or_insert(0);
+        }
         set
-    }
-
-    /// Sorts `held` and keeps the first note of each tree and accession.
-    fn keep_first_notes(&mut self) {
-        self.held.sort_unstable();
-        self.held
-            .dedup_by(|later, earlier| later.0 == earlier.0 && later.1 == earlier.1);
     }
 
     /// The set of the unpacked accessions of the Seq-ids `ids`.
@@ -652,17 +649,31 @@ impl UnpackedAccessions {
     }
 
     /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since) at a new moment.
+    /// One held already keeps the moment of its first note: a lookup at any moment since sees it.
     pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
         self.notes = self.notes.saturating_add(1);
-        let (before, moment) = (self.held.len(), self.notes);
-        self.held.extend(
-            ids.into_iter()
-                .filter_map(unpacked_accession)
-                .map(|(tree, acc)| (tree, acc, moment)),
-        );
-        if self.held.len() > before {
-            self.keep_first_notes();
+        let moment = self.notes;
+        for (tree, accession) in ids.into_iter().filter_map(unpacked_accession_as_given) {
+            let held = self.tree_mut(tree);
+            if accession.iter().any(u8::is_ascii_lowercase) {
+                held.entry(accession.to_ascii_uppercase().into_boxed_slice())
+                    .or_insert(moment);
+            } else if !held.contains_key(accession) {
+                held.insert(accession.into(), moment);
+            }
         }
+    }
+
+    /// The accessions of the tree `tree`, added where it holds none yet.
+    fn tree_mut(&mut self, tree: u8) -> &mut BTreeMap<Box<[u8]>, u32> {
+        let at = match self.held.binary_search_by_key(&tree, |&(t, _)| t) {
+            Ok(at) => at,
+            Err(at) => {
+                self.held.insert(at, (tree, BTreeMap::new()));
+                at
+            }
+        };
+        &mut self.held[at].1
     }
 
     /// The moment now: a lookup at it sees every note so far ([`blocks_until`]).
@@ -694,13 +705,14 @@ impl UnpackedAccessions {
         } else {
             prefix
         };
-        let at = self
-            .held
-            .partition_point(|(t, a, _)| (*t, &a[..]) < (tree, prefix));
-        self.held[at..]
-            .iter()
-            .take_while(|(t, a, _)| *t == tree && a.starts_with(prefix))
-            .any(|&(_, _, noted)| noted <= moment)
+        let Ok(at) = self.held.binary_search_by_key(&tree, |&(t, _)| t) else {
+            return false;
+        };
+        self.held[at]
+            .1
+            .range::<[u8], _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(|(accession, _)| accession.starts_with(prefix))
+            .any(|(_, &noted)| noted <= moment)
     }
 }
 

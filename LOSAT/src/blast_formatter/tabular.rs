@@ -2515,7 +2515,7 @@ impl<'db> Subjects<'db> {
                         return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
                     }
                 }
-                self.admit(inputs, scope, id, source)?
+                self.admit(inputs, scope, id, source, false)?
             }
         };
         if let Some(now) = scope.handles_now() {
@@ -2585,6 +2585,9 @@ impl<'db> Subjects<'db> {
             .flatten()
             .filter(|pieces| pieces.iter().any(|&piece| piece != 0));
         pending.reserve(todo.len());
+        // Where the pieces are taken, the loop below notes the loads of every piece, so that
+        // their admits do not note them a second time.
+        let loads_noted = pieces.is_some();
         match pieces {
             None => {
                 for &id in &todo {
@@ -2598,17 +2601,14 @@ impl<'db> Subjects<'db> {
                 let mut by_piece: Vec<usize> = (0..todo.len()).collect();
                 by_piece.sort_by_key(|&at| piece_of[at]);
                 let mut found: Vec<(usize, SubjectSource)> = Vec::with_capacity(todo.len());
-                let mut pieces = by_piece
-                    .chunk_by(|&a, &b| piece_of[a] == piece_of[b])
-                    .peekable();
-                while let Some(piece) = pieces.next() {
+                for piece in by_piece.chunk_by(|&a, &b| piece_of[a] == piece_of[b]) {
                     for &at in piece {
                         found.push((at, self.source_of(inputs, scope, todo[at])?));
                     }
-                    if pieces.peek().is_some() {
-                        for (_, source) in &found[found.len() - piece.len()..] {
-                            scope.note_load(source);
-                        }
+                    // The piece's loads, which the lookups of the pieces after it see; the last
+                    // piece's here too, as no lookup comes before the admits below.
+                    for (_, source) in &found[found.len() - piece.len()..] {
+                        scope.note_load(source);
                     }
                 }
                 // In the order of the ids (`found` holds each once).
@@ -2648,13 +2648,13 @@ impl<'db> Subjects<'db> {
         for at in 0..slots.len() {
             if !loaded[at] {
                 if let Some((id, source)) = slots[at].take() {
-                    self.admit(inputs, scope, id, source)?;
+                    self.admit(inputs, scope, id, source, loads_noted)?;
                 }
             }
         }
         for at in order {
             if let Some((id, source)) = slots[at].take() {
-                self.admit(inputs, scope, id, source)?;
+                self.admit(inputs, scope, id, source, loads_noted)?;
             }
         }
         Ok(())
@@ -2704,13 +2704,15 @@ impl<'db> Subjects<'db> {
 
     /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a
     /// database sequence that no subject is yet is a load of the object, in the order of NCBI's
-    /// loads (`LoaderRun::note_source`).
+    /// loads (`LoaderRun::note_source`), whose handles the scope notes (`ScopeBioseqs::note_load`)
+    /// unless `load_noted` (the prefetch's pieces noted it before).
     fn admit(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
         source: SubjectSource,
+        load_noted: bool,
     ) -> Result<usize> {
         let sequence = source.sequence(scope);
         let index = match self.by_sequence.get(&sequence) {
@@ -2720,7 +2722,9 @@ impl<'db> Subjects<'db> {
                 if let Some(database) = inputs.database {
                     inputs.loaders.note_source(database, &source);
                 }
-                scope.note_load(&source);
+                if !load_noted {
+                    scope.note_load(&source);
+                }
                 self.by_sequence.insert(sequence, self.sources.len());
                 self.sources.push(source);
                 self.facts.push(facts);

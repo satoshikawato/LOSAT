@@ -892,3 +892,65 @@ fn the_pdb_handle_seq_id_keeps_the_id_but_for_a_normalized_chain() {
         pdb("1AB1", Some(65), None, None)
     );
 }
+
+/// The entries of `held`: tree, upper-case accession and the moment of its first note.
+fn unpacked_entries(held: &UnpackedAccessions) -> Vec<(u8, Vec<u8>, u32)> {
+    held.held
+        .iter()
+        .flat_map(|(tree, accessions)| {
+            accessions
+                .iter()
+                .map(|(accession, &noted)| (*tree, accession.to_vec(), noted))
+        })
+        .collect()
+}
+
+/// `UnpackedAccessions::add_ids` adds only the tree and accession pairs it does not hold: a
+/// repeated note (in any letter case) keeps the moment of the first note, which the lookups of
+/// every moment since see (`blocks_until`), and a new pair after a repeat takes its own moment.
+#[test]
+fn unpacked_accessions_keep_the_first_note_of_each_tree_and_accession() {
+    let gb = |acc: &str, name: &str| P::Genbank(tx(acc, None, name, ""));
+    let sp = |acc: &str, name: &str| P::Swissprot(tx(acc, Some(1), name, ""));
+    let (gb_tree, sp_tree) = (handle_tree(&gb("X", "")), handle_tree(&sp("X", "")));
+    // A packed accession (`gb|AB000011|`) is no entry; the start set is at moment 0.
+    let mut held = UnpackedAccessions::of_ids(&[gb("ABXY", ""), gb("AB000011", "")]);
+    assert_eq!(unpacked_entries(&held), [(gb_tree, b("ABXY"), 0)]);
+    held.add_ids(&[sp("P01234", "NAME_HUMAN"), gb("abxy", "")]);
+    let first = held.now();
+    let after_first = unpacked_entries(&held);
+    assert_eq!(
+        after_first,
+        [(gb_tree, b("ABXY"), 0), (sp_tree, b("P01234"), first)]
+    );
+    // Repeated notes, also in another letter case and within one note: no entry changes.
+    held.add_ids(&[sp("P01234", "NAME_HUMAN"), sp("p01234", "OTHER")]);
+    held.add_ids(&[gb("ABXY", ""), sp("P01234", "NAME_HUMAN")]);
+    let repeated = held.now();
+    assert!(first < repeated);
+    assert_eq!(unpacked_entries(&held), after_first);
+    assert!(!held.blocks_until(sp_tree, b"P", first - 1));
+    assert!(held.blocks_until(sp_tree, b"p", first));
+    // A new pair after the repeats, first noted in lower case: its own moment, upper case; the
+    // same accession in another tree is another pair.
+    held.add_ids(&[sp("q99999", "NAME_MOUSE"), gb("P01234", "NAME")]);
+    let new = held.now();
+    held.add_ids(&[sp("Q99999", "NAME_MOUSE")]);
+    assert_eq!(
+        unpacked_entries(&held),
+        [
+            (gb_tree, b("ABXY"), 0),
+            (gb_tree, b("P01234"), new),
+            (sp_tree, b("P01234"), first),
+            (sp_tree, b("Q99999"), new),
+        ]
+    );
+    assert!(!held.blocks_until(sp_tree, b"Q", repeated));
+    assert!(held.blocks_until(sp_tree, b"Q", new));
+    assert!(!held.blocks_until(gb_tree, b"P", repeated));
+    // The start set does not depend on the order of its pairs.
+    assert_eq!(
+        UnpackedAccessions::of_ids(&[gb("ABXY", ""), sp("p01234", "N"), gb("abxy", "")]),
+        UnpackedAccessions::of_ids(&[sp("P01234", "N"), gb("ABXY", "")])
+    );
+}

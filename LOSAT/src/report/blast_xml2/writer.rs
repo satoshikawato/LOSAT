@@ -464,6 +464,7 @@ where
                 enc: &mut *enc,
                 run,
                 params,
+                query_unloaded: params.query_dropped && !query.found,
                 masks,
                 scratch: &mut *scratch,
                 hits: 0,
@@ -599,6 +600,9 @@ struct Xml2Hits<'a, 'p, E> {
     enc: &'a mut E,
     run: &'a XmlRun<'a>,
     params: &'a Xml2Run,
+    /// The scope gets no Bioseq for the query that it dropped (`Xml2Run::query_dropped`, not
+    /// `XmlQuery::found`): every `Hsp` is the `catch`'s, as for a subject that it does not get.
+    query_unloaded: bool,
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hits: i32,
@@ -699,9 +703,7 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
                 masks: self.masks,
                 scratch: &mut *self.scratch,
                 hsps: 0,
-                // A query that the scope dropped (`Xml2Run::query_dropped`) makes every `Hsp`
-                // the catch's, as a subject that the scope does not get.
-                unloaded: hit.unloaded || self.params.query_dropped,
+                unloaded: hit.unloaded || self.query_unloaded,
             };
             hsps(&mut HspSink::new(&mut writer))?;
         }
@@ -746,7 +748,7 @@ struct Xml2Hsps<'a, E> {
     scratch: &'a mut Scratch,
     hsps: i32,
     /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
-    /// (`Xml2Run::query_dropped`): each `Hsp` is the `catch`'s
+    /// (`Xml2Hits::query_unloaded`): each `Hsp` is the `catch`'s
     /// (`blast_xml::writer::write_caught_hsp`).
     unloaded: bool,
 }
@@ -1057,6 +1059,7 @@ where
         result: query.result,
         masks: &searches.masks,
         joins_held: true,
+        found: query.found,
     };
     report.clear();
     let mut search = 0..0;

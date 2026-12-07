@@ -39,7 +39,7 @@
 //! member is one line, `<T_m>value</T_m>`.
 
 use super::asn_text::itoa_i64;
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
+use super::encoder::{drop_front, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
@@ -106,7 +106,10 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     std_xml: bool,
     /// The root tag still to write has the namespace attributes (a 14 side file).
     root_attributes: bool,
-    /// Where this document starts in `out` (what `flush_to` hands over starts here).
+    /// Where this document starts in `out`.
+    origin: usize,
+    /// Where the bytes held start in `out` (what `flush_to` hands over starts here): `origin`, or
+    /// after the bytes handed on that `drop_held` keeps until it removes them (`drop_front`).
     start: usize,
     /// Outside the object mode: the bytes of the document that `drain_front` dropped from the
     /// front of `out`. Every offset that the encoder gives (`XmlPost::at`, `XmlThrow::at`) and
@@ -134,6 +137,8 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// (the drained ones too: `drain_front` takes the count of its caller's model).
     lines_to: usize,
     lines: u64,
+    /// The ends of line written in the object mode (`Encoder::eols`, `wrote_eols`).
+    eols: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
     /// (`variant`), for the frames of a post or an exception (`frames`).
     choices: u64,
@@ -286,9 +291,10 @@ impl<'b> XmlEncoder<'b, false> {
         self.out.extend_from_slice(bytes);
     }
 
-    /// The length of the output written so far, where the next `raw` bytes start.
+    /// The length of the output written so far, where the next `raw` bytes start (less the
+    /// bytes that `drop_held` dropped).
     pub fn written(&self) -> usize {
-        self.out.len()
+        self.out.len() - (self.start - self.origin)
     }
 
     /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
@@ -334,6 +340,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         debug_assert_eq!(OBJECT, piece == Piece::NcbiObject);
         let start = out.len();
         Self {
+            origin: start,
             start,
             drained: 0,
             out,
@@ -354,6 +361,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             replaced: Vec::new(),
             lines_to: start,
             lines: 0,
+            eols: 0,
             choices: 0,
             posts: Vec::new(),
             thrown: None,
@@ -665,12 +673,22 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.marks.pop().expect("a close call matches an open call")
     }
 
+    /// Counts `count` ends of line written (`Encoder::eols`), in the object mode only: the
+    /// other pieces are not written through `encoder::Traced`.
+    #[inline(always)]
+    fn wrote_eols(&mut self, count: u64) {
+        if OBJECT {
+            self.eols += count;
+        }
+    }
+
     /// `OpenTagStart`, the name, `OpenTagEnd`.
     fn open_tag(&mut self, name_start: usize) {
         if self.skip_indent {
             self.skip_indent = false;
         } else {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.push(b'<');
@@ -697,6 +715,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         }
         if self.end_tag && !self.skip_indent {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.extend_from_slice(b"</");
@@ -820,6 +839,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
             // whose DTD is the bare file name (the stream has no default DTD prefix).
             self.out
                 .extend_from_slice(b"<?xml version=\"1.0\"?>\n<!DOCTYPE ");
+            self.wrote_eols(1);
             self.out.extend_from_slice(type_name.as_bytes());
             self.out.extend_from_slice(b" PUBLIC \"-//NCBI//");
             self.out
@@ -851,6 +871,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     fn end_document(&mut self) {
         if self.piece != Piece::Object {
             self.out.push(b'\n');
+            self.wrote_eols(1);
         }
     }
 
@@ -1143,6 +1164,9 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:919-933
     fn delayed(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
+        if OBJECT {
+            self.wrote_eols(count_byte(bytes, b'\n') as u64);
+        }
     }
 
     fn unread_delayed(&mut self) {
@@ -1210,9 +1234,13 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         };
         if end > self.start {
             sink.write_all(&self.out[self.start..end])?;
-            self.out.drain(self.start..end);
-            // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
-            (self.lines_to, self.lines) = (self.start, 0);
+            self.drop_held(end - self.start);
+        }
+        if all && self.start > self.origin {
+            // The bytes handed on that `drop_held` kept (`drop_front`) go with the last (where
+            // bytes were held, their drop above removed those already: none is held after).
+            self.out.truncate(self.origin);
+            (self.start, self.lines_to, self.lines) = (self.origin, self.origin, 0);
         }
         Ok(())
     }
@@ -1221,10 +1249,20 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         &self.out[self.start..]
     }
 
+    fn held_count(&self) -> usize {
+        self.out.len() - self.start
+    }
+
     fn drop_held(&mut self, count: usize) {
-        self.out.drain(self.start..self.start + count);
+        drop_front(self.out, self.origin, &mut self.start, count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
+    }
+
+    /// The object mode's count (`wrote_eols`); the other pieces' positions are not given by
+    /// `encoder::Traced`.
+    fn eols(&self) -> Option<u64> {
+        OBJECT.then_some(self.eols)
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196

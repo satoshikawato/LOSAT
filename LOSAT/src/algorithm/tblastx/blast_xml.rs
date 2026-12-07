@@ -293,6 +293,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 query.local_id.as_bytes(),
                 query.warning_id(),
                 query.believed(),
+                query.seq_loc_believed(),
                 query.title(),
                 false,
                 &messages,
@@ -314,6 +315,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: database.seen,
+                protein: false,
+            },
         },
         None => XmlSubjects::Records {
             records: run.subjects,
@@ -401,6 +406,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             result: crate::report::blast_xml::ResultSet::of_batch(run.searched[q_idx]),
             masks: &masks,
             joins_held: show.joins_held,
+            found: false,
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and
@@ -430,8 +436,11 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
-                let subject = cache.get(s_idx as usize, program)?.names()?;
-                let subject_record_length = subjects.length(s_idx as usize);
+                let (subject, subject_record_length) =
+                    cache.hit(Some(q_idx), s_idx as usize, program)?;
+                // The rows of a sequence whose Bioseq the scope finds as a query read that
+                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
+                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
@@ -459,15 +468,26 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         )])? {
                             continue;
                         }
-                        run.subject_letters.rows_into(
-                            hsp,
-                            query.seq(),
-                            &query_code,
-                            &db_code,
-                            &mut window,
-                            &mut query_row,
-                            &mut subject_row,
-                        );
+                        match found {
+                            Some(found) => super::report::found_rows_into(
+                                hsp,
+                                query.seq(),
+                                found.letters(),
+                                &query_code,
+                                &db_code,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                            None => run.subject_letters.rows_into(
+                                hsp,
+                                query.seq(),
+                                &query_code,
+                                &db_code,
+                                &mut window,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                        }
                         let hit = &hsp.hit;
                         // The Seq-align's endpoints, lower first: the tabular order of a
                         // minus frame is not the XML's.

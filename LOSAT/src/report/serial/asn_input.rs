@@ -246,13 +246,16 @@ impl Names {
         own_serial_message: false,
     };
     /// The input of `losat rpsbproc`: `Blast4-archive` objects in ASN.1 text (`rpsbproc::archive`).
+    /// NCBI's rpsbproc catches every exception of its reader, ends the input there and prints
+    /// none of it.
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:780-792
     pub(crate) const ARCHIVE: Names = Names {
         document: "archive",
         reader: "rpsbproc",
         input: "input",
         allocator: "NCBI's rpsbproc",
         one_stream: false,
-        own_serial_message: false,
+        own_serial_message: true,
     };
     /// The bytes of a delayed member that a writer reads again (`CDelayBuffer::Update`). The read
     /// that kept them took them whole, so no length passes their end.
@@ -754,6 +757,18 @@ impl<S: AsnSource> TextInput<S> {
             // Every error of the lexical reader that this reader meets names NCBI's throw; one
             // that did not would be refused, not reported in LOSAT's words.
             _ => Fail::unsupported(error.message),
+        }
+    }
+
+    /// Whether [`read_pointer_type`](Input::read_pointer_type) reads `This` here: the byte after
+    /// the white space starts none of `NULL`, `@n` and `:Type`, so the value of the declared type
+    /// follows and nothing is taken. False leaves the position at that byte, where
+    /// `read_pointer_type` reads the same byte again; an error is the one it reports.
+    #[inline]
+    pub(crate) fn pointer_is_value(&mut self) -> R<bool> {
+        match self.r.skip_white_space() {
+            Ok(c) => Ok(!matches!(c, b'N' | b'@' | b':')),
+            Err(e) => Err(self.fail(e)),
         }
     }
 

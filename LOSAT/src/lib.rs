@@ -12,7 +12,7 @@
 //! `api` and the module `web_adapter`, reads and sets the field `FastaRecord::source` (what the
 //! BLAST archive writes besides the letters) and calls the methods of `FastaRecord`'s hidden `impl`
 //! (`believed`, `shown_id`, `subject_tabular_id` and the others there); the tests use the module
-//! `wording`.
+//! `wording` and the function `write_reach_report`.
 
 // The NCBI BLAST+ release that LOSAT's output follows. This is the one place in the code that
 // names the release: `-version` says "output compatible with blast 2.17.0", and `crate::wording`
@@ -132,6 +132,12 @@ pub(crate) mod cli;
 // The body of the `losat` binary (`src/main.rs`): the one item of this crate that the binary names.
 #[doc(hidden)]
 pub use cli::main_entry::main_entry;
+// No NCBI counterpart: the sides that the conditional switches took (`LOSAT_X_REACH`), written
+// into its directory. The command line writes them at a run's end (`utils::xexit::write`); a
+// process that searches through `api` writes none, so the tests of a switch whose rule only the
+// library's calls reach (LOSAT_X_PSIARCH: several formats of one call) write them with this.
+#[doc(hidden)]
+pub use utils::xreach::write_report as write_reach_report;
 
 // The type of `api::FastaRecord`: private, so that rustdoc inlines its re-exports (record.rs).
 mod record;

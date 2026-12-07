@@ -490,8 +490,12 @@ fn run_main_entry() -> Result<()> {
             // environment and registry files (`psiblast.ini`, then `.ncbirc`) before its own
             // code runs; LOSAT rejects the settings that change the output.
             let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = psiblast::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
+            // NCBI's argument object outlives `Run`: its `-out_ascii_pssm` stream writes what
+            // its buffer holds after the run's report, posts and error archive; a save of the
+            // run that failed, that write included, ends the run (`PssmVersions::end`).
+            let pssm_streams = args.pssm_versions.clone();
+            if let Err(error) = psiblast::run(args, settings).and_then(|()| pssm_streams.end()) {
+                crate::cli::exit_on_native_error_deleting(&error, pssm_streams);
                 return Err(error);
             }
         }
@@ -501,8 +505,14 @@ fn run_main_entry() -> Result<()> {
             // environment and registry files (`deltablast.ini`, then `.ncbirc`) before its own
             // code runs; LOSAT rejects the settings that change the output.
             let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = crate::algorithm::deltablast::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
+            // NCBI's argument object outlives `Run`: its `-out_ascii_pssm` stream writes what
+            // its buffer holds after the run's report, posts and error archive; a save of the
+            // run that failed, that write included, ends the run (`PssmVersions::end`).
+            let pssm_streams = args.pssm_versions.clone();
+            if let Err(error) =
+                crate::algorithm::deltablast::run(args, settings).and_then(|()| pssm_streams.end())
+            {
+                crate::cli::exit_on_native_error_deleting(&error, pssm_streams);
                 return Err(error);
             }
         }

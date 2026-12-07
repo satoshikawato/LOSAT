@@ -918,7 +918,7 @@ fn sbjct_positions_past_int4_are_their_values() {
         }
     };
     for &start in starts {
-        let width = digit_count(start + 14 - 1);
+        let width = digit_count((start + 14 - 1) as u64);
         assert_eq!(width, 10, "{start}");
         for minus in [false, true] {
             let (s_start, s_end) = if minus {
@@ -947,7 +947,13 @@ fn sbjct_positions_past_int4_are_their_values() {
                     &blastn_config,
                     &PlainRows,
                 )),
-                rows("ACGTA", "|||||", s_start, s_end, digit_count(start + 4 - 1)),
+                rows(
+                    "ACGTA",
+                    "|||||",
+                    s_start,
+                    s_end,
+                    digit_count((start + 4 - 1) as u64)
+                ),
                 "blastn subject {s_start}..{s_end}"
             );
         }

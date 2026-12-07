@@ -204,6 +204,7 @@ fn invalid_query(message: &[u8]) -> XmlQuery<'_> {
         result: ResultSet::Unsearched,
         masks: &[],
         joins_held: false,
+        found: false,
     }
 }
 
@@ -394,6 +395,7 @@ fn the_rounds_of_an_iterative_report_are_its_iterations() {
             writer.document_mut().resume(carries.take(1));
             let query = XmlQuery {
                 joins_held: round > 1,
+                found: false,
                 ..invalid_query(&message)
             };
             writer
@@ -1204,6 +1206,7 @@ fn one_hsp_at(
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer
@@ -1358,6 +1361,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
             result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
+            found: false,
         };
         let mut out = Vec::new();
         writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
@@ -1450,6 +1454,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
         result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
+        found: false,
     };
     let (hit_from, hit_to) = if minus { (10, 5) } else { (5, 10) };
     let mut out = Vec::new();
@@ -2046,6 +2051,7 @@ fn many_hits_16(
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut out = Vec::new();
     writer.start(None, &mut out).unwrap();
@@ -2298,6 +2304,7 @@ fn a_joined_result_is_the_next_search_of_the_held_report() {
         len: 40,
         message: Some(&second),
         joins_held: true,
+        found: false,
         ..invalid_query(&first)
     };
     let first_text = String::from_utf8(first.clone()).unwrap();
@@ -2977,6 +2984,7 @@ fn hits_report_to(
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
+        found: false,
     };
     let mut document = PartsDocument::default();
     let mut out = Vec::new();

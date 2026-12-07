@@ -1216,8 +1216,7 @@ impl WriteDb {
         match self.columns.get_mut(col_id) {
             None => Err(invalid_column_id()),
             Some(ColumnSlot::Mask) => Err(WriteDbError::Unsupported(
-                "the blobs of the mask column are made from the masked ranges (SetMaskData)"
-                    .to_string(),
+                "the blobs of the mask column are made from the masked ranges".to_string(),
             )),
             Some(ColumnSlot::User { blobs, have, .. }) => {
                 if *have > 1 {

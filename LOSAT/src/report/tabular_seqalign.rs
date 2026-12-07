@@ -7,11 +7,12 @@
 //! TBLASTN, TBLASTX, RPSTBLASTN, PSI-TBLASTN).
 //!
 //! What a row reads of a Seq-align, in NCBI's order: its scores (`GetAlnScores`), the query's
-//! coverage (`hsp_percent_coverage`, else the span over the query's length; where a Std-seg's
-//! query range throws, the query block's `catch` ends the row there: `RowPlan::leaves`), and
-//! where a field needs the alignment block its Dense-seg (a Dense-diag Seq-align's made by
-//! `CreateDensegFromDendiag`, a Std-seg Seq-align's by `CreateDensegFromStdseg`, of two
-//! nucleotide rows then `CreateTranslatedDensegFromNADenseg`), reversed where it is not
+//! coverage (`hsp_percent_coverage`, else the span over the query's length; where a Std-seg's or
+//! discontinuous segments' query range throws, the query block's `catch` ends the row there:
+//! `RowPlan::leaves`), and where a field needs the alignment block its Dense-seg (a Dense-diag
+//! Seq-align's made by `CreateDensegFromDendiag`, a Std-seg Seq-align's by
+//! `CreateDensegFromStdseg`, of two nucleotide rows then `CreateTranslatedDensegFromNADenseg`;
+//! of discontinuous segments NCBI's exception, `RowPlan::counts_stop`), reversed where it is not
 //! translated and its first strand is minus, as `CAlnVec` reads it
 //! (`query_anchored::aln_vec::AlnMap`: the lengths, the rows' letters translated on a row of width
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
@@ -195,18 +196,24 @@ pub(crate) struct RowPlan {
     /// The Dense-seg of the counts' block (`None` where it does not open).
     ds: Option<PairDenseg>,
     /// Whether the row ends at the query block's `catch` (tabular.cpp:782-799, `bioseqs_found`
-    /// false): a Std-seg whose query range throws (`GetSeqRange`, BLASTX's HSPs of length 0).
+    /// false): a Std-seg (BLASTX's HSPs of length 0) or discontinuous segments whose query range
+    /// throws (`GetSeqRange`).
     /// The row shows the Seq-align's query id (`SetQueryId` of the id of its row 0,
     /// `GetSeq_id`), its scores, the query's length, the subject's fields, `qcovhsp` `N/A` and
     /// `x_ResetFields`' 0 for the rest.
     pub(crate) leaves: bool,
+    /// Where the counts' block opens on discontinuous segments: `GetDenseg`'s exception
+    /// (`ReadAlign::dense_seg`), which the driver raises after the subject block and the
+    /// lengths, where NCBI meets it (tabular.cpp:932-933).
+    pub(crate) counts_stop: Option<ReadStop>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-905
 /// The plan of the row of `align` whose scores are `scores`: the query block's coverage
-/// (`x_SetQueryCovSeqalign`; a Std-seg's query range that throws ends the row there,
-/// `RowPlan::leaves`) and whether the counts' block opens (`opens_counts`), whose Dense-seg it
-/// reads (`ReadAlign::dense_seg`, whose exceptions are NCBI's, after the rows before). A BLASTN row
+/// (`x_SetQueryCovSeqalign`; a Std-seg's or discontinuous segments' query range that throws ends
+/// the row there, `RowPlan::leaves`) and whether the counts' block opens (`opens_counts`), whose
+/// Dense-seg it reads (`ReadAlign::dense_seg`, whose exceptions are NCBI's, after the rows
+/// before; that of discontinuous segments is `RowPlan::counts_stop`). A BLASTN row
 /// (`no_fetch`) that prints a count of identities that the Seq-align does not hold (`nident`,
 /// `pident`, `mismatch` from NCBI's -1) is refused: the shared writer counts identities without
 /// a sign.
@@ -223,6 +230,7 @@ pub(crate) fn row_plan(
         qcovhsp,
         ds,
         leaves,
+        counts_stop: None,
     };
     if !counts && !query_block {
         return Ok(plan(0, None, false));
@@ -232,15 +240,18 @@ pub(crate) fn row_plan(
     if query_block && !ctx.query_found {
         return Ok(plan(-1, None, true));
     }
-    let translated = align.variant() == "std";
+    let disc = align.variant() == "disc";
     // The coverage of the query block (`x_SetQueryCovSeqalign`) reads the Seq-align's range
-    // of the query: a Std-seg's own (whose exceptions the block catches), else its Dense-seg's.
+    // of the query: a Std-seg's or discontinuous segments' own (`ReadAlign::row_range`, whose
+    // exceptions the block's `catch` of a `CException` catches), else its Dense-seg's.
     let mut ds = None;
-    let qcovhsp = if translated {
+    let qcovhsp = if disc || align.variant() == "std" {
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
-                Err(ReadStop::Stop(Stop::Exception(_))) => return Ok(plan(-1, None, true)),
+                Err(ReadStop::Stop(
+                    Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. },
+                )) => return Ok(plan(-1, None, true)),
                 Err(other) => return Err(other),
             }
         } else {
@@ -258,6 +269,12 @@ pub(crate) fn row_plan(
     };
     if !counts {
         return Ok(plan(qcovhsp, None, false));
+    }
+    if disc {
+        return Ok(RowPlan {
+            counts_stop: align.dense_seg(false).err(),
+            ..plan(qcovhsp, None, false)
+        });
     }
     let ds = match ds {
         Some(ds) => ds,
@@ -687,7 +704,8 @@ fn empty_hsp<'r>() -> TabularHsp<'r> {
 /// `x_SetQueryCovSeqalign`: the Seq-align's `hsp_percent_coverage` cut to an `int`, else its
 /// span of the query (the absolute difference of row 0's `GetSeqStop` and `GetSeqStart`, plus 1)
 /// in percent of the query's length, 0.5 added below 99 (`serial::seqalign::query_coverage`): of
-/// the Dense-seg `ds`, or a Std-seg's own range (`None`, whose exceptions are NCBI's). A value
+/// the Dense-seg `ds`, or the Seq-align's own range (`None`: a Std-seg's or discontinuous
+/// segments', `ReadAlign::row_range`, whose exceptions are NCBI's). A value
 /// whose cast is undefined (past the `int` range, a query of length 0) is refused.
 fn query_coverage_per_hsp(
     align: &ReadAlign<'_>,
@@ -699,7 +717,7 @@ fn query_coverage_per_hsp(
         None => {
             let (from, to) = match ds {
                 Some(ds) => align.seq_range(ds, 0),
-                None => align.std_range(0)?,
+                None => align.row_range(0)?,
             };
             let span = (to.wrapping_sub(from) as i32).unsigned_abs() as i64 + 1;
             let query_length = i32::try_from(query_length)
@@ -867,18 +885,30 @@ fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
     Ok(crate::report::tabular::union_length(&mut ranges) as u64)
 }
 
+/// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part
+/// (`uniq_seq_coverage`).
+const QCOVUS_STD: &str =
+    "qcovus of Std-seg Seq-aligns of a subject whose subject ranges overlap in part";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1155
+/// The refusal of qcovus where a Seq-align after one of Dense-diags, whose subject range overlaps
+/// in part, is of other segments (`uniq_seq_coverage`): NCBI's `CException` names its source file.
+const QCOVUS_AFTER_DENDIAG: &str = "qcovus of a subject whose first Seq-align is of Dense-diags \
+     and a later one, whose subject range overlaps in part, of other segments, where NCBI \
+     BLAST+ throws an exception that names its source file";
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
 /// `GetUniqSeqCoverage`: the query letters of the Seq-aligns of one subject, where a part of a
 /// Seq-align whose subject letters a Seq-align before it covered does not count (its query
 /// positions mapped through the alignment's columns: the Dense-seg as it is, a Dense-diag
-/// Seq-align's made by `CreateDensegFromDendiag`, which the first Seq-align's form decides).
-/// The ranges are BLASTN's (`algorithm::blastn::tabular`).
+/// Seq-align's made by `CreateDensegFromDendiag`, which the first Seq-align's form decides; the
+/// first's ranges are read in every form, discontinuous segments too). The ranges are BLASTN's
+/// (`algorithm::blastn::tabular`).
 pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop> {
     use crate::algorithm::blastn::tabular::{RangeCollection, SeqRange};
     let Some((first, rest)) = group.split_first() else {
         return Ok(0);
     };
-    let variant = first.variant();
     // The subject's ranges in 64 bits (a long subject's positions, as the search's
     // `subject_range`), the query's in NCBI's `TSeqPos` (`query_row_range`).
     let subject_range = |align: &ReadAlign<'_>| -> Result<SeqRange<u64>, ReadStop> {
@@ -906,20 +936,24 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
             subject_ranges.combine_with(align_subject);
             continue;
         }
-        if align.variant() != variant {
-            return Err(ReadStop::Unsupported(
-                "the Seq-aligns of a subject in more than one of the Dense-seg, Dense-diag and \
-                 Std-seg forms",
-            ));
+        // The Dense-seg of a Dense-diag Seq-align where the first is one (`CreateDensegFromDendiag`,
+        // whose `CException` on another form names no input), else the Seq-align's own
+        // (`GetDenseg()`, NCBI's `CInvalidChoiceSelection` on another form).
+        match (first.variant(), align.variant()) {
+            ("std", _) | (_, "std") => return Err(ReadStop::Unsupported(QCOVUS_STD)),
+            ("dendiag", "dendiag") => {}
+            ("dendiag", _) => return Err(ReadStop::Unsupported(QCOVUS_AFTER_DENDIAG)),
+            (_, "denseg") => {}
+            (_, current) => {
+                return Err(ReadStop::Stop(Stop::InvalidSelection {
+                    module: "NCBI-Seqalign",
+                    type_name: "Seq-align.segs",
+                    required: "denseg",
+                    current,
+                }))
+            }
         }
-        if variant == "std" {
-            // `GetDenseg()` of a Std-seg Seq-align: NCBI's `CInvalidChoiceSelection`.
-            return Err(ReadStop::Unsupported(
-                "qcovus of Std-seg Seq-aligns of a subject whose subject ranges overlap in part, \
-                 where NCBI BLAST+ reads a Dense-seg of a Std-seg",
-            ));
-        }
-        let ds = align.dense_seg(false)?;
+        let ds = align.pair_dense_seg()?;
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
             ds.stored_starts(),

@@ -112,8 +112,10 @@ pub(super) fn print_object(
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetches = prefetches(prefetch_limit, sets);
-    let prefetched =
-        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
+    let prefetch = prefetches
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .transpose()?
+        .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();
 
     let spec = SamSpec::parse(&inputs.choice.spec);
@@ -288,23 +290,23 @@ pub(super) fn print_object(
         }
     }
 
-    // The texts of the loads of the database subjects: the prefetch's, then those of the reads of
-    // the subjects that it does not load (all of them where it is off), all before the records,
-    // which the formatter writes at its end (NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=1`).
+    // The texts of the loads of the database subjects: the prefetch's (then its warning), then
+    // those of the reads of the subjects that it does not load (all of them where it is off), all
+    // before the records, which the formatter writes at its end (NCBI BLAST+ 2.17.0 with
+    // `PRE_FETCH_SEQS_LIMIT=1`).
     let mut load_texts = load_texts_of(
         inputs,
         &subjects.sources[..prefetched_subjects],
         LoadsAt::Prefetch,
     )?;
+    if prefetch.threw {
+        load_texts.extend(prefetch_warning_of(None));
+    }
     load_texts.extend(load_texts_of(
         inputs,
         &subjects.sources[prefetched_subjects..],
         LoadsAt::Reads,
     )?);
-
-    if prefetches && !prefetched {
-        sink.post(&prefetch_warning_of(None));
-    }
     sink.post(&load_texts);
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
@@ -381,6 +383,8 @@ impl<'a> Slots<'a> {
                 }
                 ReportedHeader::Stored(_) => id.clone(),
             },
+            // No Bioseq (length 0: the record has no clip after its alignment).
+            SubjectSource::NoBioseq(_) => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
             SubjectSource::Query(at) => {
                 let bioseq = scope.queries[*at]
@@ -538,6 +542,8 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::Database { ordinal, .. } => {
                     self.database_letters(ordinal, from, to, out)
                 }
+                // Length 0: no range of it is read (`report::sam`).
+                SubjectSource::NoBioseq(_) => Ok(()),
             },
         }
     }

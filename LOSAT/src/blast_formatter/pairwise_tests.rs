@@ -271,9 +271,14 @@ fn plan_of(
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
-        sorted_placeholders: Vec::new(),
+        placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
+        table_unchecked: false,
+        table_rows: 0,
+        sorted_table: false,
+        sort_failures: None,
+        sources_before: 0,
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
     }
@@ -560,6 +565,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                     subject_length,
                     title: b"",
                     translated: Some(translated),
+                    table: None,
                 };
                 let letters = RowLetters {
                     query: RowSequence {

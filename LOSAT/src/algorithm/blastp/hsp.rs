@@ -187,6 +187,10 @@ impl BlastpHsp {
     ///   passing through `ChunkMergeHsp::merge_subject_frame`) never run on PHI-BLAST lists, and
     ///   [`Self::take_phi_occurrence`] resets `subject_frame` back to `0` in `split_occurrences`
     ///   before any reporting runs.
+    /// - The copy of the lists before the cut that a search keeps for psiblast's archive
+    ///   (`report_prep::UncutLists`, LOSAT_X_PSIARCH) is shifted without that split, so its HSPs
+    ///   would keep the index; a PHI-BLAST search keeps no such copy (`BlastpArgs::archive_joins`
+    ///   leaves the archive of `-phi_pattern` a search of its own).
     #[inline]
     pub(crate) fn with_phi_occurrence(mut self, occurrence: PhiOccurrenceIndex) -> Self {
         self.subject_frame = (occurrence.0 + 1) as i32;

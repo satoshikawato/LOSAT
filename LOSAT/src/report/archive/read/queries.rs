@@ -30,7 +30,7 @@ use crate::seqid::mask_handle::{handle_fasta_is_own, mask_handle_key};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
-use super::request::Bioseq;
+use super::request::{self, Bioseq};
 use crate::report::serial::asn_types::table::member;
 use crate::writedb::asn_defline::bioseq_defline_input;
 
@@ -366,8 +366,8 @@ struct QueryBioseq<'a> {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1410
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1977
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2055
-/// The Bioseqs of an entry in the order of `CBioseq_CI` (depth first, as the request's model
-/// walks them: `n_nested`, `n_nested_deep`), each with its parents. Each element of the queries
+/// The Bioseqs of an entry in the order of `CBioseq_CI` (`request::walk_entries`, the request's
+/// model's walk: `n_nested`, `n_nested_deep`), each with its parents. Each element of the queries
 /// set is added as a top-level entry of its own, so the queries set is no parent (its descriptors
 /// reach no title: probe I-D58a `d58t_*`), and every set of the entry is (`d58_*`, `x_two_levels`).
 /// Annotations, of a set or a Bioseq, are refused: the generator names a Bioseq without a title
@@ -375,11 +375,9 @@ struct QueryBioseq<'a> {
 /// the import does not model.
 fn entry_bioseqs(entry: V<'_>) -> Result<Vec<QueryBioseq<'_>>, RenderError> {
     let mut queries = Vec::new();
-    // The sets above the entry walked, outermost first, and the entries to walk with the number
-    // of their parents.
+    // The descriptors of the sets above the entry walked, outermost first.
     let mut parents: Vec<&[Value]> = Vec::new();
-    let mut todo = vec![(entry, 0)];
-    while let Some((entry, depth)) = todo.pop() {
+    request::walk_entries(std::iter::once(entry), |entry, depth| {
         parents.truncate(depth);
         match entry.choice() {
             ("seq", bioseq) => {
@@ -400,16 +398,10 @@ fn entry_bioseqs(entry: V<'_>) -> Result<Vec<QueryBioseq<'_>>, RenderError> {
                     ));
                 }
                 parents.push(descriptors(set.get(member::bioseq_set::DESCR)));
-                let at = todo.len();
-                todo.extend(
-                    set.field(member::bioseq_set::SEQ_SET)
-                        .items()
-                        .map(|entry| (entry, depth + 1)),
-                );
-                todo[at..].reverse();
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(queries)
 }
 

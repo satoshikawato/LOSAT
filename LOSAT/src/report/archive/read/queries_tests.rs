@@ -167,6 +167,15 @@ fn the_sets_of_an_entry_are_its_bioseqs_parents() {
             vec![set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
             ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product\n",
         ),
+        // x_sibling_after_set (probe I-D58b): a Bioseq after a nested set has the outer set only.
+        (
+            String::new(),
+            vec![set(
+                "source { org { taxname \"Mus musculus\" } }",
+                &[set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
+            )],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product [Mus musculus]\n",
+        ),
     ];
     for (top, entries, want) in cases {
         let text = format!(
@@ -204,6 +213,26 @@ fn an_autodef_user_object_is_refused_for_a_nucleotide_query_only() {
             }
             (Ok(bytes), Some(want)) => assert_eq!(String::from_utf8_lossy(&bytes), want),
             (other, _) => panic!("{inst}: {other:?}"),
+        }
+    }
+}
+
+/// A map query without a title, its own or a set's, is refused: the generator's title of a map
+/// Bioseq (`x_SetTitleFromMap`) is not modelled. With a title it is written (`r_map`).
+#[test]
+fn a_map_query_without_a_title_is_refused() {
+    for descr in [
+        "",
+        "descr { source { org { taxname \"Homo sapiens\" } } }, ",
+    ] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ set {{ {descr}seq-set {{ seq {{ id {{ local str \"Q1\" }}, inst {{ repr map, mol na, length 4 }} }} }} }} }} }}"
+        );
+        match render(text.as_bytes()) {
+            Err(RenderError::Unsupported(part)) => {
+                assert_eq!(part, "a segmented or map query Bioseq without a title");
+            }
+            other => panic!("{descr}: {other:?}"),
         }
     }
 }

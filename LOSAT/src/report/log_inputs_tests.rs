@@ -1369,6 +1369,42 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     }
 }
 
+// Line WQA D41: `blastdbcmd -entry_batch` opens the id indexes of the kinds of the ids in its file
+// (both files of each pair are there in g4), and the header and sequence files of a volume where
+// it can find them. The check reads the file only for a `-logfile` that names one of those files,
+// and then refuses exactly what its ids open: a string id the string index, a GI the GI index, a
+// bare number both (the string index first on version 4); the standard input every kind.
+#[test]
+fn blastdbcmd_entry_batch_refuses_the_indexes_of_its_ids() {
+    let dir = fresh_dir("d41-entry-batch");
+    let g4 = idlist_fixtures().join("g4");
+    let db = |ext: &str| idlist_fixtures().join(format!("g4.{ext}"));
+    for (ids, read, unread) in [
+        (
+            "n3\n",
+            &["psi", "psd", "phr", "psq"][..],
+            &["pni", "pnd"][..],
+        ),
+        ("gi|1001\n", &["pni", "pnd", "phr"], &["psi", "psd"]),
+        ("1001\n", &["pni", "psi"], &[]),
+    ] {
+        let batch = dir.join("ids.txt");
+        std::fs::write(&batch, ids).unwrap();
+        let words = db_words(&g4, &["-entry_batch", batch.to_str().unwrap()]);
+        for ext in read {
+            assert!(refused("blastdbcmd", &words, &db(ext)), "{ids:?}: {ext}");
+        }
+        for ext in unread {
+            assert!(!refused("blastdbcmd", &words, &db(ext)), "{ids:?}: {ext}");
+        }
+    }
+    let stdin = db_words(&g4, &["-entry_batch", "-"]);
+    for ext in ["psi", "pni", "phr"] {
+        assert!(refused("blastdbcmd", &stdin, &db(ext)), "-: {ext}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 review r2 (M3): a version 5 volume opens the LMDB file that its index file names,
 // which is the database's for a volume of a database that makeblastdb split (`-max_file_sz`):
 // `-db big.00` opens `big.ndb`, not `big.00.ndb`.

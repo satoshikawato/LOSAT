@@ -235,3 +235,57 @@ fn the_output_reads_what_its_format_writes() {
     assert_eq!(reads("%f %b"), none);
     assert_eq!(reads("no specifier"), none);
 }
+
+// Line WQA D41: the id kinds that `-entry` and `-entry_batch` look up decide which id index files
+// the `-logfile` check counts. A bare number is a GI first and a string id after; a `gnl|ti|` id
+// falls back to the string index of a volume without a trace-id index; an ordinal id reads none.
+#[test]
+fn entry_ids_name_the_kinds_of_index_they_look_up() {
+    let kinds = |string, gi, ti, oid, numeric| EntryKinds {
+        string,
+        gi,
+        ti,
+        pig: false,
+        oid,
+        numeric,
+        ti_string_fallback: ti,
+    };
+    let rows: [(&[u8], EntryKinds); 7] = [
+        (b"gi|1001", kinds(false, true, false, false, false)),
+        (b"1001", kinds(false, true, false, false, true)),
+        (b"gnl|ti|7", kinds(false, false, true, false, false)),
+        (b"gnl|BL_ORD_ID|3", kinds(false, false, false, true, false)),
+        (b"n3", kinds(true, false, false, false, false)),
+        (b"n3,1001", kinds(true, true, false, false, true)),
+        (
+            b"gnl|PIG|5",
+            EntryKinds {
+                pig: true,
+                ..EntryKinds::default()
+            },
+        ),
+    ];
+    for (entry, want) in rows {
+        assert_eq!(
+            entry_kinds(entry),
+            want,
+            "{}",
+            String::from_utf8_lossy(entry)
+        );
+    }
+    let dir = crate::utils::test_dir::TempDir::unique("d41-entry-batch");
+    let file = dir.join("ids.txt");
+    std::fs::write(&file, "n3\n1001 1-5\n").unwrap();
+    assert_eq!(
+        entry_batch_kinds(file.as_os_str()),
+        kinds(true, true, false, false, true)
+    );
+    // The standard input and a file that is not a regular one are read by the run alone: every
+    // kind. A missing file stops the run before any lookup: none.
+    assert_eq!(entry_batch_kinds(OsStr::new("-")), EntryKinds::ALL);
+    assert_eq!(entry_batch_kinds(dir.as_os_str()), EntryKinds::ALL);
+    assert_eq!(
+        entry_batch_kinds(dir.join("nosuch.txt").as_os_str()),
+        EntryKinds::default()
+    );
+}

@@ -2470,12 +2470,13 @@ impl SeqDb {
     /// each volume's `.nog`, or each volume's columns), and the component files of each of
     /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has (line
     /// WQA D41: the missing file of a half pair that the volume's headers decide goes to the
-    /// second set, [`PendingRead::Headers`], unread). A run that opens no database ([`DbUse::opens_database`]) reads none of them. The id lists of
-    /// the alias files (`GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look
-    /// their ids up ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a
-    /// version 5 volume is the one that its index file names ([`SeqDb::volume_lmdb_file`]), with
-    /// the files beside it; a version 4 volume has none; where the index does not read, the run
-    /// stops at it and the names beside the volume are counted.
+    /// second set, [`PendingRead::Headers`], unread). A run that opens no database
+    /// ([`DbUse::opens_database`]) reads none of them. The id lists of the alias files (`GILIST`,
+    /// `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look their ids up
+    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
+    /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
+    /// a version 4 volume has none; where the index does not read, the run stops at it and the
+    /// names beside the volume are counted.
     fn found_files(
         tree: &alias::AliasTree,
         volumes: &[Vec<u8>],

@@ -592,6 +592,56 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     assert_eq!(split.looked_up.len() + split.found.len(), got.len());
 }
 
+// Line WQA D41: the missing file of a half id-index pair (`v.nni` beside `v.nnd`) is one that a
+// search opens only where the volume's sequences hold GIs, which only its headers tell. The check
+// leaves it unread (`PendingRead::Headers`) and reads the headers only for a `-logfile` that names
+// it: LOSAT Web's start of a run without `-logfile`, or with one that names another file, reads
+// no header and does not count the file; one that names it reads the headers (these do not read:
+// every kind, so the file is counted).
+#[test]
+fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it() {
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d41-half-pair");
+    for ext in ["nin", "nhr", "nsq", "nnd"] {
+        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    let base = dir.as_os_str().as_encoded_bytes();
+    let name = [base, b"/v"].concat();
+    let search = DbUse::of_program("blastn");
+    let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    let nni = [base, b"/v.nni"].concat();
+    assert!(
+        matches!(
+            split.pending.as_slice(),
+            [crate::seqdb::PendingRead::Headers { file, ext: "ni", .. }] if file.ends_with(b"v.nni")
+        ),
+        "{:?}",
+        split.pending
+    );
+    let files = |log: Option<&[u8]>| {
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+    };
+    let other_dir = [base, b"/o/v.nnd"].concat();
+    for log in [None, Some(b"v.nsi".as_slice()), Some(other_dir.as_slice())] {
+        let got = files(log);
+        assert!(!got.contains(&nni), "{log:?}: {got:?}");
+        assert!(!got.iter().any(|file| file.ends_with(b"v.nnd")), "{got:?}");
+    }
+    for log in [nni.as_slice(), b"v.nni", b"o/v.nni"] {
+        let got = files(Some(log));
+        assert!(
+            got.iter().any(|file| file.ends_with(b"v.nni")),
+            "{log:?}: {got:?}"
+        );
+    }
+    // A pair with both files is counted without the headers.
+    std::fs::write(dir.join("v.nni"), b"x").unwrap();
+    let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    assert!(complete.pending.is_empty(), "{:?}", complete.pending);
+    let got = files(None);
+    assert!(got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()));
+}
+
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
 // files, the LMDB file and the id indexes whose two files the volume has (string, GI and trace ids;

@@ -1232,19 +1232,21 @@ pub(crate) fn database_files(
             .to_vec()
     };
     let mut seen = std::collections::HashSet::with_capacity(read.files.len());
-    let mut files = DatabaseFiles::default();
-    files.pending = read
-        .pending
-        .into_iter()
-        .map(|mut pending| {
-            let relative = relative_of(pending.file());
-            match &mut pending {
-                super::PendingRead::Headers { file, .. }
-                | super::PendingRead::EntryBatch { file } => *file = relative,
-            }
-            pending
-        })
-        .collect();
+    let mut files = DatabaseFiles {
+        pending: read
+            .pending
+            .into_iter()
+            .map(|mut pending| {
+                let relative = relative_of(pending.file());
+                match &mut pending {
+                    super::PendingRead::Headers { file, .. }
+                    | super::PendingRead::EntryBatch { file } => *file = relative,
+                }
+                pending
+            })
+            .collect(),
+        ..DatabaseFiles::default()
+    };
     for (index, path) in read.files.iter().enumerate() {
         let relative = relative_of(path);
         if !seen.insert(relative.clone()) {

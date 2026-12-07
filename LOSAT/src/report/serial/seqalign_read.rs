@@ -210,7 +210,9 @@ pub(crate) struct PairDenseg {
 impl PairDenseg {
     /// The Dense-seg of `starts` (two per segment, -1 to 2^63 - 1) and `lens` (one per segment),
     /// the first segment's `strands` and the rows' `widths`; neither translated nor reversed, no
-    /// row wrapped (the fields say otherwise where they are set).
+    /// row wrapped (the fields say otherwise where they are set). The tests' maker: the readers
+    /// make the cells in place (`of_cells`).
+    #[cfg(test)]
     pub(crate) fn new(
         starts: &[SubjectPos],
         lens: impl IntoIterator<Item = u32>,
@@ -732,7 +734,8 @@ impl<'a> ReadAlign<'a> {
             [1, 1],
         );
         pair.first_minus = first(0) == Some(2);
-        checked_pair::<true>(pair)
+        check_pair::<true>(pair.stored_starts(), pair.lens(), pair.widths)?;
+        Ok(pair)
     }
 
     /// `pair_dense_seg` of Dense-diags (`CreateDensegFromDendiag`): each Dense-diag a segment, its
@@ -786,7 +789,8 @@ impl<'a> ReadAlign<'a> {
             [1, 1],
         );
         pair.first_minus = first(0) == Some(2);
-        checked_pair::<true>(pair)
+        check_pair::<true>(pair.stored_starts(), pair.lens(), pair.widths)?;
+        Ok(pair)
     }
 
     /// The Std-segs of a Std-seg Seq-align: the piece's, else every one.
@@ -840,7 +844,11 @@ impl<'a> ReadAlign<'a> {
         }
         let segs = self.std_segs();
         let mut lens: Vec<u32> = Vec::with_capacity(segs.len());
-        let mut starts: Vec<i64> = Vec::with_capacity(segs.len().saturating_mul(2));
+        // The starts as the Dense-seg stores them (`subject_pos::narrow`, -1 as `NARROW_NONE`),
+        // cell `dim * segment + row`, in the cells that then take the lengths: made with the room
+        // of two rows (`PairDenseg::of_cells`).
+        let mut cells: Vec<u32> = Vec::with_capacity(segs.len().saturating_mul(3));
+        let mut wide = WidePositions::default();
         let mut rows: Vec<StdRow> = Vec::new();
         let mut determined: Vec<bool> = Vec::with_capacity(segs.len());
         let mut ids: Vec<&ParsedSeqId> = Vec::new();
@@ -874,7 +882,7 @@ impl<'a> ReadAlign<'a> {
                                 "a Std-seg interval that starts past 2^31 - 1",
                             ));
                         }
-                        starts.push(from as i64);
+                        cells.push(wide.encode(cells.len(), from));
                         // NCBI's `TSeqPos` length (`to - from + 1` with its wrap, the low 32 bits
                         // of the same sum in 64 bits): a segment's letters below 2^32. Where the
                         // interval runs backwards (`to` below `from`) the length wraps and the
@@ -926,7 +934,7 @@ impl<'a> ReadAlign<'a> {
                         value.field(member::seq_interval::ID).seq_id()
                     }
                     "empty" => {
-                        starts.push(-1);
+                        cells.push(NARROW_NONE);
                         if seg == 0 {
                             rows[row].strand = 0;
                         }
@@ -998,7 +1006,7 @@ impl<'a> ReadAlign<'a> {
                 success = true;
                 continue;
             }
-            if let Some(row) = (0..dim).find(|&row| starts[seg * dim + row] >= 0) {
+            if let Some(row) = (0..dim).find(|&row| cells[seg * dim + row] != NARROW_NONE) {
                 match rows[row].width {
                     3 => lens[seg] /= 3,
                     0 => failure = true,
@@ -1051,17 +1059,25 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [rows[0].width, rows[1].width];
         }
-        check_counts(lens.len(), starts.len())?;
-        checked_pair::<CHECK_LETTERS>(PairDenseg {
-            translated: true,
-            wrapped: [rows[0].wrapped, rows[1].wrapped],
-            ..PairDenseg::new(
-                &starts,
-                lens.iter().copied(),
-                [strand(rows[0].strand), strand(rows[1].strand)],
-                pair_widths,
-            )
-        })
+        check_counts(lens.len(), cells.len())?;
+        check_pair::<CHECK_LETTERS>(
+            StoredStarts {
+                cells: &cells,
+                wide: &wide,
+            },
+            &lens,
+            pair_widths,
+        )?;
+        cells.extend_from_slice(&lens);
+        let mut pair = PairDenseg::of_cells(
+            cells,
+            wide,
+            [strand(rows[0].strand), strand(rows[1].strand)],
+            pair_widths,
+        );
+        pair.translated = true;
+        pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
+        Ok(pair)
     }
 }
 
@@ -1076,7 +1092,7 @@ fn seq_pos(value: V<'_>) -> Result<u64, ReadStop> {
 }
 
 /// The cell of a Dense-seg's or Dense-diag's segment length `len`: a length outside `u32` is
-/// stored one past its range, 2^31 - 2 (`checked_pair` refuses it).
+/// stored one past its range, 2^31 - 2 (`check_pair` refuses it).
 #[inline(always)]
 fn length_cell(len: i64) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
@@ -1097,7 +1113,8 @@ fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
     Ok(())
 }
 
-/// The pair Dense-seg `ds` once its cells hold the rows' ranges: the lengths to 2^31 - 2; then
+/// That a pair Dense-seg's starts `starts` (two per segment, in their cells) and lengths `lens`, of
+/// the rows' `widths`, hold the rows' ranges: the lengths to 2^31 - 2; then
 /// segment by segment the query row's (0) start from -1 to 2^31 - 1 (NCBI's `TSignedSeqPos`) and
 /// the subject row's from -1 (a start of 2^31 or more is a long subject's true position, which a
 /// BLAST archive's subject row holds: `Storage::Position`) with the segment's letters ending
@@ -1105,10 +1122,14 @@ fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
 /// letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled). The
 /// first start outside its row's range names the refusal. The one check of a Dense-seg's, a
 /// Dense-diag's (`ReadAlign::pair_dense_seg`) and a Std-seg's (`ReadAlign::std_dense_seg`)
-/// rows, read in their cells (`subject_pos::narrow`).
+/// rows, read in their cells (`subject_pos::narrow`) before or once they are the Dense-seg's: by
+/// reference, so that a Std-seg's cells are checked where they are made, without a copy.
 #[inline]
-fn checked_pair<const CHECK_LETTERS: bool>(ds: PairDenseg) -> Result<PairDenseg, ReadStop> {
-    let (starts, lens) = (ds.stored_starts(), ds.lens());
+fn check_pair<const CHECK_LETTERS: bool>(
+    starts: StoredStarts<'_>,
+    lens: &[u32],
+    widths: [u32; 2],
+) -> Result<(), ReadStop> {
     if lens.iter().any(|&len| len >= i32::MAX as u32) {
         return Err(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
@@ -1126,7 +1147,7 @@ fn checked_pair<const CHECK_LETTERS: bool>(ds: PairDenseg) -> Result<PairDenseg,
         // of a width below 2^32) below 2^63; an escaped one is checked at its value.
         if pair[1] == NARROW_ESCAPE {
             let start = starts.get(2 * seg + 1);
-            let letters = SubjectPos::from(len) * SubjectPos::from(ds.widths[1].max(1));
+            let letters = SubjectPos::from(len) * SubjectPos::from(widths[1].max(1));
             if start < -1 || start.checked_add(letters).is_none() {
                 return Err(ReadStop::Unsupported(
                     "a segment start below -1 or whose letters end past 2^63 - 1",
@@ -1137,7 +1158,7 @@ fn checked_pair<const CHECK_LETTERS: bool>(ds: PairDenseg) -> Result<PairDenseg,
     if CHECK_LETTERS && !cells_have_letters(starts.cells) {
         return Err(ReadStop::Unsupported("an alignment row without letters"));
     }
-    Ok(ds)
+    Ok(())
 }
 
 /// Whether each row of the checked start cells `cells` (two per segment) has letters in a

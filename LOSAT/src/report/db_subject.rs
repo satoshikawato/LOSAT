@@ -114,22 +114,32 @@ pub fn use_this_seqid(subject: Option<&ParsedSubject>) -> &[Vec<u8>] {
     subject.map_or(&[], ParsedSubject::use_this_seqid)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2747
+/// Whether `id` is an accession with a version, which `CScope::GetAccVer` (the
+/// `eGetId_ForceAcc` of `forced_accession`) gives back as it is, without a lookup.
+pub(crate) fn is_acc_ver(id: &ParsedSeqId) -> bool {
+    id.textseq().is_some_and(text_acc_ver)
+}
+
+/// Whether the text Seq-id `id` has an accession and a version (`is_acc_ver`).
+fn text_acc_ver(id: &crate::seqid::model::TextseqId) -> bool {
+    id.accession.is_some() && id.version.is_some()
+}
+
 /// `AdjustSeqIdType` with `eGetId_ForceAcc` (`ParsedSubject::sam_id`) of a Bioseq with the ids
 /// `ids` and the Seq-align id `alignment_id`.
 pub fn forced_accession<'a>(
     alignment_id: &'a ParsedSeqId,
     ids: impl IntoIterator<Item = &'a ParsedSeqId>,
 ) -> &'a ParsedSeqId {
-    let acc_ver =
-        |id: &crate::seqid::model::TextseqId| id.accession.is_some() && id.version.is_some();
-    if alignment_id.textseq().is_some_and(acc_ver) {
+    if is_acc_ver(alignment_id) {
         return alignment_id;
     }
     let mut found = None;
     for id in ids {
         if let Some(text) = id.textseq() {
             found = Some(id);
-            if acc_ver(text) {
+            if text_acc_ver(text) {
                 break;
             }
         }

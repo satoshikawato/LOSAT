@@ -1215,9 +1215,9 @@ fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
 // reads that map: an untitled protein's organism through its CDS walks the map, which NCBI's
 // `CSeqMap` does not build of `seq-data` without the `inst` length, nor without `seq-data` of a
 // raw Bioseq of length 0; an untitled segmented Bioseq's title reads its unset `ext`. LOSAT's
-// makeblastdb ends at each, so the title is refused, as it is of that Bioseq in a database
-// (without the index, the first and the last would be `unnamed protein product [Homo sapiens]`
-// and the second `Unknown`).
+// makeblastdb ends at each of them as an entry of its own, so its title is refused (without the
+// index, the first and the last would be `unnamed protein product [Homo sapiens]` and the second
+// `Unknown`).
 #[test]
 fn a_request_bioseq_whose_map_is_not_of_its_letters_takes_makeblastdb_s_titles() {
     const REFUSED: &str = "whose title LOSAT's makeblastdb does not make either (it refuses that \

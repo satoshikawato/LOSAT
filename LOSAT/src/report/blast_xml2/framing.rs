@@ -703,15 +703,15 @@ impl<F: SideFiles> Xml2Document<F> {
     }
 
     /// The report that `start_report_in_parts` started raised `exception` while it was made
-    /// (`CaughtException`), before any of it was written: as `report` handles a failed report.
+    /// (`CaughtException`), before any of it was written: as `report` handles a failed report
+    /// (`report_ended`). Its making posted nothing that waits for it (`report` holds a failed
+    /// making with `MadeReport::default()`), so no post is placed (`failed`).
     pub(crate) fn report_failed(
         &mut self,
         exception: crate::ncbi_exception::NcbiException,
     ) -> Result<()> {
         self.posts.cut = true;
-        // It made no posts of its loads (as `report` takes a caught exception:
-        // `MadeReport::default()`), so no offset of the output is read.
-        self.failed(MadeReport::default(), exception, 0)
+        self.report_ended(exception)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2334-2354
@@ -737,6 +737,13 @@ impl<F: SideFiles> Xml2Document<F> {
                 .into_iter()
                 .map(|post| DocumentPost { at, ..post }),
         );
+        self.report_ended(exception)
+    }
+
+    /// The end of a failed report after its posts (`failed`, `report_failed`): counted as
+    /// written; `exception` is handed back (outfmt 15 and 16) or ends the run after the posts
+    /// (outfmt 13 and 14, whose report file is written empty).
+    fn report_ended(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()> {
         match self.kind {
             Xml2Kind::Single16 | Xml2Kind::Single15 => {
                 self.written += 1;

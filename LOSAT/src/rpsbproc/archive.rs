@@ -51,7 +51,7 @@ use crate::report::serial::asn_text_reader::{
     AsnTextError, AsnTextErrorKind, Frame, List, Members, Reader, Result, StreamSource,
 };
 use crate::report::serial::asn_types::read::{
-    Built, ObjectStream, PostSink, ReadError, TypedReader,
+    Built, Classes, ObjectStream, PostSink, ReadError, TypedReader,
 };
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{self, Value};
@@ -341,7 +341,7 @@ pub(crate) struct Mask {
 /// reader's posts (`P`, rpsbproc's report, which writes each) when it is posted: the hand
 /// grammar's posts (`Reader::string`) and the typed reader's.
 pub(crate) struct ArchiveStream<R: Read, P: PostSink> {
-    objects: ObjectStream<TextInput<StreamSource<R>>, P>,
+    objects: ObjectStream<TextInput<StreamSource<R>>, P, Built>,
     done: bool,
 }
 
@@ -2109,8 +2109,8 @@ fn source_taxid(source: &Value) -> i64 {
 /// the first matching feature title (`Gene-ref.desc` when `is_na`, else the first `Prot-ref.name`)
 /// or the first `NULL` `Seq-feat` reached while `found` is `AnnotTitle::None`.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:325-361
-fn read_ftable_title<I: Input, P: PostSink>(
-    r: &mut TypedReader<I, P>,
+fn read_ftable_title<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
     ftable_ty: u16,
     is_na: bool,
     found: &mut AnnotTitle,

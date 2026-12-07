@@ -132,6 +132,7 @@
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+use crate::cli::NativeError;
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::cell::Cell;
 #[cfg(all(
@@ -1269,13 +1270,15 @@ fn x_prepare_compressed_block(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
 /// Phase 2 of building the next compressed-table block: finishes Pass 2/3 on `XFlatSpare` (now
 /// recycled from the preceding block's table after its preliminary scan) and splits any remaining
-/// window into `next_state`.
+/// window into `next_state`. `None`: no values (the queries left are one block that builds its own
+/// table); `Some(Err)`: the allocator refused the build (out of memory, item X-wasmcell of line
+/// RG-X), which ends the run as the refusal of a block's own build does.
 fn x_finish_compressed_block(
     prepared: XPreparedCompressedBlock,
     args: &ResolvedBlastpArgs,
     searched_queries: &[FastaRecord],
     pool: &SearchPool<'_>,
-) -> Option<XCompressedBlockBuilt> {
+) -> Option<Result<XCompressedBlockBuilt, NativeError>> {
     let (
         queries_range,
         batches,
@@ -1299,12 +1302,15 @@ fn x_finish_compressed_block(
                 prev_pairs,
                 pass1,
             } = *ready;
-            // A build that ends with an error (out of memory, item X-wasmcell of line RG-X) gives no
-            // values, as one that gives none (`run_compressed_blocks`): the queries left are one
-            // block whose own search builds its table and raises the error there.
-            let built =
-                x_bp_compressed_block_finish(pass1, &query, pool, XLookupFlat::reuse_args(pool))?
-                    .ok()?;
+            let built = match x_bp_compressed_block_finish(
+                pass1,
+                &query,
+                pool,
+                XLookupFlat::reuse_args(pool),
+            )? {
+                Ok(built) => built,
+                Err(error) => return Some(Err(error)),
+            };
             (
                 queries_range,
                 batches,
@@ -1333,7 +1339,7 @@ fn x_finish_compressed_block(
             let scaled_threshold =
                 crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold);
             let batch_ends = x_batch_offset_ends(&batches, &contexts, query.len());
-            let built = x_bp_build_compressed_block(
+            let built = match x_bp_build_compressed_block(
                 args.scoring.matrix,
                 args.word_size,
                 scaled_threshold,
@@ -1344,8 +1350,10 @@ fn x_finish_compressed_block(
                 carry,
                 pool,
                 XLookupFlat::reuse_args(pool),
-            )?
-            .ok()?;
+            )? {
+                Ok(built) => built,
+                Err(error) => return Some(Err(error)),
+            };
             (
                 queries_range,
                 batches,
@@ -1382,7 +1390,7 @@ fn x_finish_compressed_block(
         built.carry,
     );
     let key = x_key(&searched_queries[block_range.clone()]);
-    Some(XCompressedBlockBuilt {
+    Some(Ok(XCompressedBlockBuilt {
         block_range,
         lookup: XAheadLookup {
             key,
@@ -1396,13 +1404,13 @@ fn x_finish_compressed_block(
             max_batch_words: built.max_batch_words,
             _pairs: built.pairs.or(prev_pairs),
         },
-    })
+    }))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
 /// Builds the next compressed-table block inline from `state` (`XCompressedBlockState`), closing
 /// inside the 4 B record fill with zero pre-count and carrying over any recorded appends past the
-/// cut for the following block.
+/// cut for the following block (`None` and `Some(Err)` as `x_finish_compressed_block`'s).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_build_next_compressed_block(
     args: &ResolvedBlastpArgs,
@@ -1411,7 +1419,7 @@ pub(super) fn x_build_next_compressed_block(
     block_letters: usize,
     pool: &SearchPool<'_>,
     state: XCompressedBlockState,
-) -> Option<XCompressedBlockBuilt> {
+) -> Option<Result<XCompressedBlockBuilt, NativeError>> {
     let prepared = x_prepare_compressed_block(
         args,
         searched_queries,
@@ -1501,11 +1509,6 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             next: None,
             largest_hits: Cell::new(0),
         }
-    }
-
-    /// Whether build-ahead is active for this block loop.
-    pub(super) fn acts(&self) -> bool {
-        self.acts
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (module header)
@@ -1671,8 +1674,12 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             if result.is_err() {
                 return (result, None);
             }
-            if let Some(next_built) = x_take_built(built) {
-                return (result, Some(Ok(next_built)));
+            match x_take_built(built) {
+                Some(Ok(next_built)) => return (result, Some(Ok(next_built))),
+                // The allocator refused the next block's build: the run ends out of memory once
+                // this block is done, where that block's own build would end it.
+                Some(Err(error)) => return (result.and(Err(error.into())), None),
+                None => {}
             }
             let fallback = pending_state
                 .into_inner()
@@ -1750,7 +1757,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             // Whether the block's table was built ahead (`[X_STATS] BPLKPAHEAD`): not the first
             // block's (the block search's probe) and not one built here.
             let (built, built_ahead) = match next_step.take() {
-                Some(Ok(built)) => (Some(built), index != 0),
+                Some(Ok(built)) => (Some(Ok(built)), index != 0),
                 Some(Err(state)) => (
                     x_build_next_compressed_block(
                         self.args,
@@ -1764,12 +1771,18 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 ),
                 None => (None, false),
             };
-            let Some(current) = built else {
-                // A build that gave no values (its error is dropped): the queries left are one
-                // block whose own search builds its table, so that every query is searched and an
-                // error is raised by the same call at the same point as without the build.
-                let rest = searched_to..searched_queries.len();
-                return run_one_block(index, rest, true, XAheadBlock::none());
+            let current = match built {
+                Some(Ok(current)) => current,
+                // The allocator refused the block's build (out of memory): the run ends here, as
+                // where the block's own build is refused.
+                Some(Err(error)) => return Err(error.into()),
+                None => {
+                    // A build that gave no values: the queries left are one block whose own search
+                    // builds its table, so that every query is searched and an error is raised by
+                    // the same call at the same point as without the build.
+                    let rest = searched_to..searched_queries.len();
+                    return run_one_block(index, rest, true, XAheadBlock::none());
+                }
             };
             debug_assert_eq!(current.block_range.start, searched_to);
             searched_to = current.block_range.end;

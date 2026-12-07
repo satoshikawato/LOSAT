@@ -8409,14 +8409,18 @@ fn x_run_block_mode(
             block_letters,
             run_one_block,
         ),
+        XBlockRunMode::Refused(error) => Err(error.into()),
     }
 }
 
 // No NCBI counterpart: chooses between pre-planned static blocks and in-build dynamic compressed
-// block closing for `LOSAT_X_BPQBLOCK`.
+// block closing for `LOSAT_X_BPQBLOCK`; `Refused`: the allocator refused the first dynamic block's
+// build (out of memory, item X-wasmcell of line RG-X), so the block search ends with that error
+// where its first block would start.
 enum XBlockRunMode {
     Static(Vec<std::ops::Range<usize>>, Vec<u64>),
     DynamicCompressed(Option<Box<x_lookup_ahead::XCompressedBlockBuilt>>),
+    Refused(crate::cli::NativeError),
 }
 
 // No NCBI counterpart: resolves whether `blocks` run via in-build dynamic compressed closing
@@ -8436,14 +8440,17 @@ fn x_resolve_block_mode(
 ) -> Option<XBlockRunMode> {
     if x_cut_in_build(args) {
         if blocks.len() == 1 {
-            let first = x_lookup_ahead::x_build_next_compressed_block(
+            let first = match x_lookup_ahead::x_build_next_compressed_block(
                 args,
                 searched_queries,
                 all_batches,
                 block_letters,
                 pool,
                 x_lookup_ahead::XCompressedBlockState::default(),
-            )?;
+            )? {
+                Ok(first) => first,
+                Err(error) => return Some(XBlockRunMode::Refused(error)),
+            };
             if first.block_range.end == searched_queries.len() {
                 *x_initial_lookup.lock().unwrap_or_else(|e| e.into_inner()) = Some(first.lookup);
                 return None;

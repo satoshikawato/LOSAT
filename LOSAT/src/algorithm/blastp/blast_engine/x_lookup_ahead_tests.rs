@@ -1176,6 +1176,79 @@ fn blocks_closed_in_the_build_hold_the_values_each_block_builds_itself() {
     }
 }
 
+// Item X-wasmcell of line RG-X: the allocator's refusal of the build of a block closed in the
+// build (`X_TEST_REFUSED_BYTES`, set on this thread, which makes every build of a one-thread
+// search: from the start, or once block 0 is searched) ends the block search with the
+// out-of-memory error after the blocks before it: no block is searched without its values (the
+// queries left as one block whose own build may take the reference builder). Limits 4^1..4^13
+// bytes; without a refusal the blocks tile the queries.
+#[test]
+fn a_refused_block_build_ends_the_block_search_out_of_memory() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_TEST_REFUSED_BYTES;
+    let batch_size = 3000;
+    let records = protein_records_with_split(0xd1b5_4a32_d192_ed03, 150);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    let mut args = test_args_of("blastp-fast", None);
+    args.threshold = 14.0;
+    let out_of_memory = crate::cli::NativeError::out_of_memory().to_string();
+    let mut refusals = [0usize; 2];
+    for refused_from in [0usize, 1] {
+        for limit in (1..=13).map(|k| 4usize.pow(k)).chain([usize::MAX]) {
+            let what = format!("refused from block {refused_from} at {limit} bytes");
+            X_TEST_REFUSED_BYTES.set(if refused_from == 0 { limit } else { usize::MAX });
+            let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
+            let result = crate::utils::threading::with_search_pool(1, "blastp", |pool| {
+                let subjects = XBlockSubjects::new(&[], Vec::new());
+                let pool = pool.x_with_ext(&subjects);
+                let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
+                Ok(ahead.run_compressed_blocks(
+                    None,
+                    &records,
+                    &all_batches,
+                    usize::MAX,
+                    |index, block, _, mut x_block| {
+                        assert!(
+                            x_block.take_prebuilt(&records[block.clone()]).is_some(),
+                            "{what}: block {index} ({block:?}) without its values"
+                        );
+                        blocks.push(block);
+                        if index + 1 == refused_from {
+                            X_TEST_REFUSED_BYTES.set(limit);
+                        }
+                        Ok(())
+                    },
+                ))
+            })
+            .expect("pool");
+            X_TEST_REFUSED_BYTES.set(usize::MAX);
+            match result {
+                Ok(()) => {
+                    let ends: Vec<usize> = blocks.iter().map(|block| block.end).collect();
+                    assert!(
+                        blocks.len() >= 2
+                            && blocks[0].start == 0
+                            && blocks[1..]
+                                .iter()
+                                .map(|block| block.start)
+                                .eq(ends[..ends.len() - 1].iter().copied())
+                            && ends.last() == Some(&records.len()),
+                        "{what}: {blocks:?}"
+                    );
+                }
+                Err(error) => {
+                    assert_eq!(error.to_string(), out_of_memory, "{what}");
+                    assert!(blocks.len() >= refused_from, "{what}: {blocks:?}");
+                    refusals[refused_from] += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        refusals.iter().all(|&count| count > 0),
+        "no refusal reached: {refusals:?}"
+    );
+}
+
 /// Holds the pool's threads but this one (`threads` in all) in tasks that wait until the returned
 /// flag is set, so that a task spawned on this thread runs only where this thread takes it
 /// (`rayon::yield_local`).
@@ -1250,7 +1323,8 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
                 &pool,
                 XCompressedBlockState::default(),
             )
-            .expect("block 0's values");
+            .expect("block 0's values")
+            .expect("no refusal");
             assert!(next_state.has_more(&all_batches), "{what}: one block");
             let BlastpRuntimeLookup::CompressedFlat(given) = lookup.table else {
                 panic!("{what}: block 0's table is not flat");
@@ -1343,7 +1417,7 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
                     "{what}: Phase 2 did not wait for the block's search (after it: {after_run})"
                 );
             }
-            let Some(XBuilt::Values(next)) = built else {
+            let Some(XBuilt::Values(Ok(next))) = built else {
                 panic!("{what}: no values built ahead");
             };
             let queries = &records[next.block_range.clone()];

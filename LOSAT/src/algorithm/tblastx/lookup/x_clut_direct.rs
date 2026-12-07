@@ -2640,8 +2640,10 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         self.last.clear();
         if self.last.capacity() < n {
             // `new` gave the first block `X_RECORD_FIRST_FLOOR` entries and later blocks hold
-            // `BLOCK`: only a unit test's record of fewer entries per block (or a record refused
-            // when made, which makes no appends) is short of a sink call's room.
+            // `BLOCK`; `from_first` a kept segment cut to its entries (`XSegmentPool::keep`, at
+            // least one). So a unit test's record of fewer entries per block, a record refused
+            // when made (which makes no appends) and one on a kept segment shorter than a sink
+            // call's room are short of it: this room is at most `X_SINK_MOST` entries.
             self.last.reserve_exact(n);
         }
     }

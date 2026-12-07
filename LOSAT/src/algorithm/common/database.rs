@@ -5088,7 +5088,7 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
             crate::report::query_bioseq::check(
                 seen,
                 subject,
-                || oids.oid(ordinal),
+                crate::report::query_bioseq::Named::Database(&|| oids.oid(ordinal)),
                 (query, ordinal),
                 &crate::report::query_bioseq::ReportedHsps {
                     num_ident: 1,

@@ -1773,7 +1773,7 @@ impl ReportedSubjects {
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
-                        || oid,
+                        crate::report::query_bioseq::Named::Database(&|| oid),
                         (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
                         // A nucleotide query is never compared with the protein sequence.
                         &crate::report::query_bioseq::ReportedHsps {

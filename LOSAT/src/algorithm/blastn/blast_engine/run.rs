@@ -6500,7 +6500,9 @@ pub fn run(
     mut args: BlastnArgs,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    args.id_scope = args.parse_deflines.then(Default::default);
+    args.id_scope = args
+        .parse_deflines
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
     // The command line's progress bar (`BlastnArgs::progress_bar`; no NCBI counterpart). The
     // library API and the web entries come through `run_local` and leave it off.
     args.progress_bar = true;

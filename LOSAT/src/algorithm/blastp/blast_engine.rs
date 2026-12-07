@@ -4915,7 +4915,9 @@ pub fn run(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
     // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
-    args.id_scope = args.parse_deflines.then(Default::default);
+    args.id_scope = args
+        .parse_deflines
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
     use crate::blastinput::app;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627

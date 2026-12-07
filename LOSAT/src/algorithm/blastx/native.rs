@@ -187,8 +187,9 @@ fn run_inner(
     let program = args.program();
     // `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and `-subject`
     // query-repeat checks); skipping it on `-db` avoids unused per-query hashing and map growth.
-    let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> =
-        (args.parse_deflines && args.db.is_none()).then(Default::default);
+    let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> = (args.parse_deflines
+        && args.db.is_none())
+    .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;

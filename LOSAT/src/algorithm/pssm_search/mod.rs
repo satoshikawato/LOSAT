@@ -273,7 +273,7 @@ pub(crate) fn scope_of_subjects(
     if !parse_deflines {
         return Ok(None);
     }
-    let scope = crate::seqid::id_scope::IdScope::default();
+    let scope = crate::seqid::id_scope::IdScope::new(false);
     for believed in subjects.iter().filter_map(FastaRecord::believed) {
         scope.add_record(&believed.ids, None, "subject", program)?;
     }

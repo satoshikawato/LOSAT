@@ -1040,9 +1040,12 @@ impl<R: Read> FastaReader<R> {
 
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
     /// in `seq_data` are in upper case, whether or not they are packed next. Cold: no reader without
-    /// the option has an id scope.
+    /// the option has an id scope. A record that the scope finds as another record of the other
+    /// role is refused here where the search does not resolve its finds (`IdScope::new`), else read
+    /// as a record of its own (`Collision::Differs`; the search resolves it,
+    /// `query_batch::SubjectFinds::resolve`).
     fn add_to_id_scope(&mut self) -> Result<(), ReadError> {
-        use crate::seqid::id_scope::RecordMark;
+        use crate::seqid::id_scope::{Collision, RecordMark};
         let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
             return Ok(());
         };
@@ -1054,9 +1057,13 @@ impl<R: Read> FastaReader<R> {
                 self.gaps.iter().map(|gap| (gap.position, gap.length)),
             )
         });
-        let shared = scope
+        let shared = match scope
             .add_record(&believed.ids, mark, self.config.role, self.config.program)
-            .map_err(ReadError::Unsupported)?;
+            .map_err(ReadError::Unsupported)?
+        {
+            Collision::Shared(shared) => Some(shared),
+            Collision::None | Collision::Differs { .. } => None,
+        };
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;

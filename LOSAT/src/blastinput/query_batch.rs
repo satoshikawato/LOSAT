@@ -1136,6 +1136,141 @@ pub(crate) fn believed_queries(
     parse_deflines || (pssm_query && records.iter().any(|record| record.believed().is_some()))
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492 (cited at
+// `relation::mapper_synonyms`: BLASTX's and TBLASTN's remap takes the pair for one sequence)
+/// The `-subject` records of a search under `-parse_deflines` that NCBI's scope finds as a query
+/// with other contents (line RG-XT item X7-6, Owner Q-X76-15 = A, `DECISIONS.md` OQ-1130-XT): the
+/// reports write them as the found query, as against a database (`report::query_bioseq::check`
+/// with `Named::Record`, `FoundShown`), where LOSAT's writers write NCBI's bytes, and refuse them
+/// otherwise (`id_scope::subject_find_refusal`, the words of the read's refusal). Resolved once
+/// for a batch after its queries are read and before its search, only where a read added a record
+/// that the scope finds as another (`IdScope::differs`): empty, with no allocation, in an ordinary
+/// run, whose reports then ask nothing.
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the programs use it in their steps of line RG-XT item X7-6"
+    )
+)]
+pub(crate) struct SubjectFinds {
+    /// The subject indices of the records found, ascending.
+    finds: Vec<u32>,
+    /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`).
+    named: Vec<crate::seqid::ParsedSeqId>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the programs use it in their steps of line RG-XT item X7-6"
+    )
+)]
+impl SubjectFinds {
+    /// The finds of the `-subject` records `subjects` (their subject indices, ascending, and their
+    /// records, `ParsedSubject::of_record`) read in the scope `scope`, against the queries of the
+    /// batch's scope `queries` (`QueryScopes::of_query`; `record(item)`: the query record of each
+    /// number of that scope), for the run's reports `writers` of `program`. A record that the
+    /// scope's lookups of its Seq-align id or display id find a query for (`QueryFinds::found`,
+    /// else `display_found`) and that is not that query's record (`IdScope::collision`) is refused,
+    /// in this order:
+    /// 1. BLASTX and TBLASTN, where the remap's mapper takes the record and the found query for one
+    ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
+    ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
+    /// 2. a find by the Seq-align id where the run writes the `-subject` archive
+    ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq;
+    /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
+    ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
+    ///    whose title it does not write (`FoundWriters::describes_found`).
+    ///
+    /// Else the record is found (`finds`). The refusal names the id of the found query that the
+    /// scope finds the record by (`IdScope::collision` of the query's ids), else the record's.
+    pub(crate) fn resolve<'s, 'r>(
+        scope: &crate::seqid::id_scope::IdScope,
+        queries: crate::seqid::relation::QueryFinds<'_>,
+        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        program: &str,
+    ) -> anyhow::Result<Self> {
+        use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
+        use crate::seqid::id_scope::Collision;
+        let mut resolved = Self::default();
+        if !scope.differs() {
+            return Ok(resolved);
+        }
+        let reports = |pick: &dyn Fn(&FoundWriter<'_>) -> bool| writers.writers.iter().any(pick);
+        let pairwise = |writer: &FoundWriter<'_>| {
+            matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+        };
+        let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
+        let refuses_own = reports(&|writer| {
+            pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
+        });
+        let refuses_display = reports(&pairwise) && !writers.describes_found();
+        let mapper = matches!(program, "BLASTX" | "TBLASTN");
+        for (index, subject) in subjects {
+            let keys = subject.reported_keys();
+            let (found, own) = match queries.found(keys) {
+                Some(found) => (found, true),
+                None => match queries.display_found(keys) {
+                    Some(found) => (found, false),
+                    None => continue,
+                },
+            };
+            let ids = subject.bioseq_ids();
+            let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
+                continue;
+            };
+            let query = match found {
+                crate::seqid::relation::Found::Query { item, .. } => {
+                    record(item).and_then(|record| record.believed)
+                }
+                _ => None,
+            };
+            let named = query
+                .and_then(|query| match scope.collision(&query.ids, "query") {
+                    Collision::Differs { id } => query.ids.get(id),
+                    _ => None,
+                })
+                .unwrap_or(&ids[met])
+                .clone();
+            let refused = (mapper
+                && query.is_some_and(|query| {
+                    crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
+                }))
+                || (own && (archive || refuses_own))
+                || (!own && refuses_display);
+            if refused {
+                return Err(crate::seqid::id_scope::subject_find_refusal(
+                    &named, program,
+                ));
+            }
+            debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
+            resolved.finds.push(index);
+            resolved.named.push(named);
+        }
+        Ok(resolved)
+    }
+
+    /// The subject indices of the records found, ascending: the reports check each reported
+    /// (query, record) of these (`report::query_bioseq::check` with `Named::Record` of `named`).
+    pub(crate) fn finds(&self) -> &[u32] {
+        &self.finds
+    }
+
+    /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name
+    /// (`report::query_bioseq::Named::Record`); `None` for a record not found.
+    pub(crate) fn named(&self, subject: u32) -> Option<&crate::seqid::ParsedSeqId> {
+        let at = self.finds.binary_search(&subject).ok()?;
+        self.named.get(at)
+    }
+}
+
 /// The scopes of the query records of a search under `-parse_deflines`, by searched query:
 /// NCBI's scope finds a sequence by its id, so two queries of one scope with one id show as one
 /// (the first: its letters are searched for both), and a reported database sequence with the id

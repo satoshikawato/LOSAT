@@ -484,7 +484,8 @@ pub fn read_search_inputs(
     subject: &[u8],
 ) -> Result<InputRecords, Error> {
     let parse_deflines = parse_deflines_of(command);
-    let scope = parse_deflines.then(Default::default);
+    let scope =
+        parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
     let source = |role: Role, bytes| {
         let config = reader_config(program, role, writes_archive, data_loaders)
             .with_parse_deflines(parse_deflines);

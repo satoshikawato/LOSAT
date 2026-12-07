@@ -2194,12 +2194,14 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
         scope
             .add_record(std::slice::from_ref(&id), mark(b"MKV"), "query", "BLASTP")
             .unwrap(),
-        None
+        super::id_scope::Collision::None
     );
-    assert!(scope
-        .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
-        .unwrap()
-        .is_some());
+    assert!(matches!(
+        scope
+            .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
+            .unwrap(),
+        super::id_scope::Collision::Shared(_)
+    ));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -2254,6 +2256,138 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
         version: Some(1),
     });
     assert_eq!(refused(&bare, &other, "BLASTX"), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Line RG-XT item X7-6: what the scope finds for each pair of the probe (`x76/fx`, subjects read
+// first as in `-subject` searches): a record found as another (`Collision::Differs`, the index of
+// the first such id) is refused with today's words where the search does not resolve its finds
+// (`IdScope::new(false)`), else kept and marked (`differs`); `collision` answers the same, adding
+// nothing.
+#[test]
+fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
+    use super::id_scope::{Collision, IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    // (subject, query, the query's collision, the subject's collision after the query).
+    let rows = [
+        ("lcl|kco1", "lcl|kco1", Collision::Differs { id: 0 }),
+        (
+            "gb|KCW91004|",
+            "gb|KCW91004.1|",
+            Collision::Differs { id: 0 },
+        ),
+        ("pir|KCPIR7|", "pir||KCPIR7", Collision::Differs { id: 0 }),
+        (
+            "gi|91008|lcl|kcd8",
+            "lcl|kcd8",
+            Collision::Differs { id: 0 },
+        ),
+        ("ref|NP_000001.1|", "ref|NP_000001|", Collision::None),
+        ("lcl|kco2", "lcl|kco3", Collision::None),
+    ];
+    for (subject, query, want) in rows {
+        let (subject, query) = (ids(subject), ids(query));
+        // Today's behaviour: refused as it is read, in today's words, naming the query's id.
+        let scope = IdScope::new(false);
+        let read = scope
+            .add_record(&subject, mark(b"MKW"), "subject", "BLASTP")
+            .expect("the first record");
+        assert_eq!(read, Collision::None, "{subject:?}");
+        let refused = scope.add_record(&query, mark(b"MKV"), "query", "BLASTP");
+        assert!(!scope.differs());
+        match want {
+            Collision::Differs { id } => {
+                let today = super::id_scope::subject_find_refusal(&query[id], "BLASTP");
+                assert_eq!(
+                    refused.expect_err("refused").to_string(),
+                    today.to_string(),
+                    "{query:?}"
+                );
+            }
+            _ => assert_eq!(refused.expect("runs"), want, "{query:?}"),
+        }
+        // A search that resolves its finds keeps the record.
+        let scope = IdScope::new(true);
+        scope
+            .add_record(&subject, mark(b"MKW"), "subject", "BLASTP")
+            .expect("the first record");
+        assert_eq!(
+            scope
+                .add_record(&query, mark(b"MKV"), "query", "BLASTP")
+                .expect("kept"),
+            want,
+            "{query:?}"
+        );
+        assert_eq!(scope.differs(), want != Collision::None, "{query:?}");
+        // Read-only: the same answer for the query, and the subject's side of the pair.
+        let subject_side = scope.collision(&subject, "subject");
+        for _ in 0..2 {
+            assert_eq!(scope.collision(&query, "query"), want, "{query:?}");
+            assert_eq!(
+                scope.collision(&subject, "subject"),
+                subject_side,
+                "{subject:?}"
+            );
+        }
+        if want != Collision::None {
+            assert!(
+                matches!(subject_side, Collision::Differs { .. }),
+                "{subject:?}: {subject_side:?}"
+            );
+        }
+    }
+    // The display id: the record's second id is the one found.
+    let scope = IdScope::new(true);
+    scope
+        .add_record(&ids("lcl|kcd8"), mark(b"MKV"), "query", "BLASTP")
+        .expect("the query");
+    assert_eq!(
+        scope
+            .add_record(&ids("gi|91008|lcl|kcd8"), mark(b"MKW"), "subject", "BLASTP")
+            .expect("kept"),
+        Collision::Differs { id: 1 }
+    );
+    // The same record in both roles (one mark) is shared, not found as another; nothing differs.
+    let scope = IdScope::new(true);
+    for (role, want) in [
+        ("subject", Collision::None),
+        ("query", Collision::Shared(super::id_scope::SharedRecord)),
+    ] {
+        assert_eq!(
+            scope
+                .add_record(&ids("lcl|kco1"), mark(b"MKV"), role, "BLASTP")
+                .expect("one record"),
+            want
+        );
+    }
+    assert!(!scope.differs());
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "subject"),
+        Collision::Shared(super::id_scope::SharedRecord)
+    );
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "query"),
+        Collision::Shared(super::id_scope::SharedRecord)
+    );
+    // A record of a role that the scope never read has no mark: found as another, if found.
+    let scope = IdScope::new(true);
+    assert_eq!(scope.collision(&ids("lcl|kco1"), "query"), Collision::None);
+    scope
+        .add_record(&ids("lcl|kco1"), mark(b"MKV"), "subject", "BLASTP")
+        .expect("the subject");
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "query"),
+        Collision::Differs { id: 0 }
+    );
+    assert!(!scope.differs());
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a

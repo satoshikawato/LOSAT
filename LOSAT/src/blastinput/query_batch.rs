@@ -1179,6 +1179,10 @@ impl SubjectFinds {
     /// so such a query shows the record as itself where a batch before looked its id up, or NCBI
     /// reads the query's letters in the record's and fails (review R-b of #1991, FINDING 1), and
     /// LOSAT does not follow which batch looked the id up (line RG-XT item X7-6, fix round F1).
+    /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
+    /// does not see the queries of the calls before it either: there a record that the scope
+    /// finds as another (`IdScope::collision`) is refused also where no query of the call finds
+    /// it, naming the record's id.
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1217,19 +1221,22 @@ impl SubjectFinds {
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
-            let (found, own) = match queries.found(keys) {
-                Some(found) => (found, true),
-                None => match queries.display_found(keys) {
-                    Some(found) => (found, false),
-                    None => continue,
-                },
+            // `None`: no query of the call finds the record (`unseen`).
+            let found = match queries.found(keys) {
+                Some(found) => Some((found, true)),
+                None => queries.display_found(keys).map(|found| (found, false)),
             };
+            let unseen = found.is_none();
+            if unseen && read.start > 0 {
+                continue;
+            }
             let ids = subject.bioseq_ids();
             let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
                 continue;
             };
+            let own = found.is_some_and(|(_, own)| own);
             let (item, query) = match found {
-                crate::seqid::relation::Found::Query { item, .. } => {
+                Some((crate::seqid::relation::Found::Query { item, .. }, _)) => {
                     (Some(item), record(item).and_then(|record| record.believed))
                 }
                 _ => (None, None),
@@ -1243,11 +1250,13 @@ impl SubjectFinds {
                 };
             let named = match item {
                 Some(_) => query.and_then(met_id),
+                None if unseen => None,
                 None => (0..read.end).find_map(|item| record(item)?.believed.and_then(met_id)),
             }
             .unwrap_or(&ids[met])
             .clone();
-            let refused = item.is_some_and(|item| item >= read.start)
+            let refused = unseen
+                || item.is_some_and(|item| item >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
@@ -1375,8 +1384,11 @@ pub(crate) struct QueryScopes {
     input_records: usize,
     scope_input: usize,
     /// The input records of the run's first batch (skipped ones too): the scope's numbers below it
-    /// are that batch's queries (`read_items`).
+    /// are that batch's queries (`read_items`); 0 in a call after others of one run
+    /// (`after_calls`), which holds none of them.
     first_end: usize,
+    /// Whether the scope is of a call after others of one run (`after_calls`).
+    after_calls: bool,
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
@@ -2480,6 +2492,7 @@ impl QueryScopes {
             input_records: 0,
             scope_input: 0,
             first_end: 0,
+            after_calls: false,
             repeats: Vec::new(),
         }
     }
@@ -2530,6 +2543,14 @@ impl QueryScopes {
             }
             Some(BatchScope::Repeats(_)) | None => {}
         }
+        self
+    }
+
+    /// With `after`, the scope of a call after others of one run (`api::run_batches`' calls after
+    /// the first, `first_query_ordinal` above 0): none of its queries is of the run's first batch,
+    /// so every query read is of a later one (`read_items` from 0, `SubjectFinds::resolve`).
+    pub(crate) fn after_calls(mut self, after: bool) -> Self {
+        self.after_calls = after;
         self
     }
 
@@ -2950,7 +2971,7 @@ impl QueryScopes {
         }
         scope.records += records_read;
         self.input_records += records_read;
-        if first_batch {
+        if first_batch && !self.after_calls {
             self.first_end = self.input_records;
         }
         match self.span {
@@ -3046,8 +3067,8 @@ impl QueryScopes {
     }
 
     /// The scope's numbers (input records, skipped ones too) of the queries read: those of the
-    /// run's first batch end at `start`, those of the batches added at `end`
-    /// (`SubjectFinds::resolve`).
+    /// run's first batch end at `start` (0 in a call after others of one run, `after_calls`),
+    /// those of the batches added at `end` (`SubjectFinds::resolve`).
     pub(crate) fn read_items(&self) -> std::ops::Range<usize> {
         self.first_end..self.input_records
     }

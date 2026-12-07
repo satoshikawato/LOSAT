@@ -2075,6 +2075,7 @@ fn tblastn_query_scopes(
     .map(|scopes| {
         scopes
             .with_batch_scope(args.batch_scope.clone())
+            .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,

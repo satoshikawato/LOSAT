@@ -1254,6 +1254,105 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     }
 }
 
+/// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
+const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
+
+/// Line RG-XT item X7-6, fix round F1 of #1991 (review R-b, FINDING 1): NCBI's scope keeps a
+/// `-subject` record's first lookup for the run, and LOSAT refuses a record that its scope finds as
+/// a query of a batch after the first. `run_batches` searches each batch in a call of its own,
+/// which does not see the queries of the calls before it: under `BATCH_SIZE=1` BLASTN's call of
+/// the second query refuses the record that the scope finds as that query (R-b's mb3,
+/// `qnn_batch_later.fna`), and the record found as the first batch's query (mb2,
+/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal, which the command line's
+/// table also makes), after the first call's hits, with the command line's words. The variable is
+/// set in a child process (`LATER_BATCH_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI") || name == "BATCH_SIZE"
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("BATCH_SIZE", "1")
+        .env(LATER_BATCH_CHILD, "1")
+        .args([
+            "library_api::run_batches_later_batch_finds_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`LATER_BATCH_CHILD`] it does
+/// nothing.
+#[test]
+fn run_batches_later_batch_finds_child() {
+    if std::env::var_os(LATER_BATCH_CHILD).is_none() {
+        return;
+    }
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    let search = validate(Program::Blastn, options).unwrap();
+    let subject_path = fixture("kcn.fa");
+    let subject_bytes = std::fs::read(&subject_path).unwrap();
+    for (query, id) in [
+        ("qnn_batch_later.fna", "gb|KCW91004.1|"),
+        ("qnn_batch_first.fna", "lcl|kco1"),
+    ] {
+        let query_path = fixture(query);
+        let query_bytes = std::fs::read(&query_path).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        assert_eq!(batches.len(), 2, "{query}");
+        let first = batches[0]
+            .as_ref()
+            .unwrap_or_else(|error| panic!("{query}: {error}"));
+        assert_eq!(first.query_indices, 0..1, "{query}");
+        let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
+        let words = format!("a query and a subject record have the Seq-id {id} under");
+        assert!(refusal.contains(&words), "{query}: {refusal}");
+        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal.
+        let output = command(env!("CARGO_BIN_EXE_losat"))
+            .arg("blastn")
+            .arg("-query")
+            .arg(&query_path)
+            .arg("-subject")
+            .arg(&subject_path)
+            .args(options)
+            .args(["-outfmt", "6"])
+            .output()
+            .expect("run the command line");
+        assert!(!output.status.success(), "{query}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&words), "{query}: {stderr}");
+        let rows = output
+            .stdout
+            .split(|&byte| byte == b'\n')
+            .filter(|row| !row.is_empty());
+        assert_eq!(rows.count(), first.hsps.len(), "{query}");
+    }
+}
+
 /// The search of `program` with `options` on the FASTA bytes `query` and `subject`: its
 /// `-outfmt 6` report is the command line's, and each HSP's ids are the bytes of its row's first
 /// two columns (`Report::spans`) and those of `query_ids[q_idx]` and `subject_ids[s_idx]`. Returns

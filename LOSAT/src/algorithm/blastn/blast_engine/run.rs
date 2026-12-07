@@ -8821,6 +8821,7 @@ fn blastn_query_scopes(
     .map(|scopes| {
         scopes
             .with_batch_scope(args.batch_scope.clone())
+            .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())

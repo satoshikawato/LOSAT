@@ -7405,6 +7405,7 @@ fn blastp_query_scopes(
     .map(|scopes| {
         scopes
             .with_batch_scope(args.batch_scope.clone())
+            .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch

@@ -185,6 +185,7 @@ fn search_records(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
+        args.first_query_ordinal > 0,
         subject_finds,
     )?;
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
@@ -247,6 +248,7 @@ fn search_records(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
+            after_calls: args.first_query_ordinal > 0,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -307,6 +309,9 @@ struct RunReports<'a> {
     parse_deflines: bool,
     /// `BlastxArgs::batch_scope`: the library's refusal or pre-applied repeats of the call's batch.
     batch_scope: Option<&'a crate::blastinput::query_batch::BatchScope>,
+    /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
+    /// `query_batch::QueryScopes::after_calls`).
+    after_calls: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -370,6 +375,7 @@ fn scan_xml_titles(
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
+    after_calls: bool,
     subject_finds: SubjectFinding<'_>,
 ) -> Result<super::blast_xml::QueryScan> {
     let structured: Vec<u8> = resolved
@@ -392,6 +398,7 @@ fn scan_xml_titles(
         };
         scopes
             .with_batch_scope(batch_scope.cloned())
+            .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
@@ -704,6 +711,7 @@ fn write_run(
         serial_batches,
         parse_deflines,
         batch_scope,
+        after_calls,
         ref database,
         archive,
         strategy,
@@ -744,6 +752,7 @@ fn write_run(
                 None => scopes,
             }
             .with_batch_scope(batch_scope.cloned())
+            .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
         })
@@ -1503,6 +1512,7 @@ fn search_database(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
+        args.first_query_ordinal > 0,
         None,
     )?;
     report_batches(
@@ -1520,6 +1530,7 @@ fn search_database(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
+            after_calls: args.first_query_ordinal > 0,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,

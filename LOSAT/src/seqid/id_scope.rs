@@ -99,9 +99,10 @@ pub enum Collision {
 /// LOSAT's refusal of a query and a subject record with the Seq-id `id` under `-parse_deflines`
 /// that NCBI's scope finds as one sequence, in `program`'s words (BLASTX and TBLASTN, whose query
 /// and subjects are of two molecule types, with their own): the one text of every such refusal,
-/// at the read (`IdScope::add_record`), at the resolution of a batch's finds
-/// (`query_batch::SubjectFinds::resolve`) and at the report (`report::query_bioseq::check` with
-/// `Named::Record`).
+/// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`), at the report
+/// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
+/// the PSSM's query (`pssm_search::PsiSearch::query_record_in`) and the library's records
+/// (`api::read_search_inputs`).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
     label::fasta(id, &mut fasta);
@@ -133,11 +134,6 @@ struct RoleIds {
 #[derive(Debug, Default)]
 pub struct IdScope {
     records: Mutex<Records>,
-    /// Whether the search resolves the records that the scope finds as a record of the other role
-    /// after its reads (`query_batch::SubjectFinds::resolve`, line RG-XT item X7-6), where a
-    /// search that does not refuses such a record as it is read (`add_record`). Set per program
-    /// until each program resolves (`new`; `Default`: false).
-    resolves: bool,
 }
 
 /// What `IdScope` holds.
@@ -151,13 +147,10 @@ struct Records {
 }
 
 impl IdScope {
-    /// A scope of a search that resolves the records it finds as records of the other role after
-    /// its reads (`resolves`), or refuses them as they are read.
-    pub fn new(resolves: bool) -> Self {
-        Self {
-            records: Mutex::default(),
-            resolves,
-        }
+    /// A scope of a search, which keeps the records it finds as records of the other role
+    /// (`differs`) and resolves them after its reads (line RG-XT item X7-6).
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Whether a record added to this scope was found as another record of the other role
@@ -174,12 +167,11 @@ impl IdScope {
     }
 
     /// A scope with the ids added so far, for a read that the search repeats later (BLASTX's reads
-    /// of the query file before the search): it refuses the record the search will refuse and
-    /// leaves this scope as it is.
+    /// of the query file before the search): it finds what the search will find and leaves this
+    /// scope as it is.
     pub fn copy(&self) -> Self {
         Self {
             records: Mutex::new(self.lock().clone()),
-            resolves: self.resolves,
         }
     }
 
@@ -190,10 +182,10 @@ impl IdScope {
     // accession alone finds a name with nothing else, `eOnlyName`, 1385-1390 and 1480-1487)
     /// What NCBI's scope finds for a record with the ids `ids` and the mark `mark` among the records
     /// of the other role (`Collision`), and adds the ids. A record that it finds as another record
-    /// (`Collision::Differs`) is LOSAT's refusal (`subject_find_refusal`, in `program`'s words) where
-    /// the search does not resolve its finds (`resolves`), else it is kept and the search resolves
-    /// it (`differs`, line RG-XT item X7-6). NCBI looks a subject's id up among the queries first: a query with that id itself
-    /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
+    /// (`Collision::Differs`) is kept, and the search resolves it (`differs`, line RG-XT item X7-6):
+    /// it writes the find or refuses it (`subject_find_refusal`). NCBI looks a subject's id up
+    /// among the queries first: a query with that id itself (`scope_keys`), else one that the id
+    /// matches weakly (`weak_keys` against `kind_keys`: an
     /// accession without a version finds its versions, a name its ids by NCBI's rule of
     /// accessions and releases, in any of GenBank, EMBL and DDBJ, and a `pir` or `prf` accession
     /// alone a query's name with nothing else). So `-subject` `emb||LOCUSY` shows as the query
@@ -203,19 +195,19 @@ impl IdScope {
     /// found as itself. The order of the readers does not change it (`pssm_search` reads the
     /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
     /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
-    /// with their own text where they do not resolve it: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
-    /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
-    /// fs of fix round 2 of X7-1w). A pair that the scope does not find runs, though its ids
-    /// `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject` `ref|NP_1.1|`, which the scope
-    /// finds the other way round; `tr||N` beside `sp||N`); where an alignment's remap takes them for
-    /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
+    /// with their own text where they do not write it: NCBI BLAST+ 2.17.0 shows the subject as the
+    /// query, or stops with one of several C++ exceptions or an engine error, by the formats and
+    /// the batches (probes fw and fs of fix round 2 of X7-1w). A pair that the scope does not find
+    /// runs, though its ids `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject`
+    /// `ref|NP_1.1|`, which the scope finds the other way round; `tr||N` beside `sp||N`); where an
+    /// alignment's remap takes them for one sequence, it stops there
+    /// (`serial::seqalign::subject_remap_stop`).
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
         mark: Option<RecordMark>,
         role: &str,
-        program: &str,
-    ) -> anyhow::Result<Collision> {
+    ) -> Collision {
         let mut records = self.lock();
         let query = role == "query";
         let Records {
@@ -232,10 +224,7 @@ impl IdScope {
         for (index, id) in ids.iter().enumerate() {
             Self::keys_of(id, query, (&mut keys, &mut weak));
             collision = Self::met(collision, index, other, (&keys, &weak), Some(mark));
-            if let Collision::Differs { id: first } = collision {
-                if !self.resolves {
-                    return Err(subject_find_refusal(&ids[first], program));
-                }
+            if let Collision::Differs { .. } = collision {
                 *differs = true;
             }
             for &key in &keys {
@@ -243,7 +232,7 @@ impl IdScope {
             }
             own.weak.extend(weak.iter().copied());
         }
-        Ok(collision)
+        collision
     }
 
     /// What NCBI's scope finds for a record with the ids `ids` of the role `role` that was added

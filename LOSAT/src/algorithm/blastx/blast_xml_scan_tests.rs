@@ -386,13 +386,14 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
             )],
             None,
             "subject",
-            "BLASTX",
         )
     };
     // Original `IdScope` has seen no queries yet (subject q1 does not conflict until main stream).
-    assert!(other_subject(&orig_scope.copy()).is_ok());
+    let differs =
+        |collision| matches!(collision, crate::seqid::id_scope::Collision::Differs { .. });
+    assert!(!differs(other_subject(&orig_scope.copy())));
     assert_eq!(search_reads(&settings, file, 100).len(), 3);
-    assert!(other_subject(&orig_scope.copy()).is_err());
+    assert!(differs(other_subject(&orig_scope.copy())));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

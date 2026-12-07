@@ -3959,7 +3959,8 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
 
 // A refused `-subject` find stops the run at the batch of its found query, where the read's
 // refusal of the record stopped it, after the reports of the batches before (line RG-XT item
-// X7-6, `stop_at_refused_batch`): two batches of one query each, the refused query in the second.
+// X7-6, `QueryBatches::stop_at_refused_find`): two batches of one query each, the refused query
+// in the second.
 #[test]
 fn refused_subject_find_stops_at_its_query_batch() {
     let batches = || crate::blastinput::query_batch::QueryBatches {
@@ -3974,7 +3975,7 @@ fn refused_subject_find_stops_at_its_query_batch() {
         xml_refusals: Vec::new(),
     };
     let mut second = batches();
-    stop_at_refused_batch(&mut second, 1, anyhow::anyhow!("refused"));
+    second.stop_at_refused_find(1, anyhow::anyhow!("refused"));
     assert_eq!(second.starts, vec![(0, 0)]);
     assert_eq!((second.input_done, second.searched_done), (1, 1));
     assert_eq!(second.warnings[0], b"first");
@@ -3985,12 +3986,12 @@ fn refused_subject_find_stops_at_its_query_batch() {
     );
     // In the first batch, no batch is reported.
     let mut first = batches();
-    stop_at_refused_batch(&mut first, 0, anyhow::anyhow!("refused"));
+    first.stop_at_refused_find(0, anyhow::anyhow!("refused"));
     assert!(first.starts.is_empty());
     assert_eq!((first.input_done, first.searched_done), (0, 0));
     // A query past the searched batches changes nothing.
     let mut past = batches();
-    stop_at_refused_batch(&mut past, 2, anyhow::anyhow!("refused"));
+    past.stop_at_refused_find(2, anyhow::anyhow!("refused"));
     assert_eq!(past.starts, vec![(0, 0), (1, 1)]);
     assert!(past.stop.is_none());
 }

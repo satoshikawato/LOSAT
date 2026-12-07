@@ -263,21 +263,20 @@ impl PssmQueryStop {
 /// query of a PSSM search joins in the records' entries, as the command line's query joins the
 /// scope it read its subjects in (`PsiSearch::query_record_in`); `None` without
 /// `-parse_deflines`. The subjects' marks are not kept: the PSSM's query has none, so a subject
-/// with one of its ids is refused whatever its mark (`IdScope::add_record`), as on the command
-/// line.
+/// with one of its ids is refused whatever its mark (`PsiSearch::query_record_in`), as on the
+/// command line.
 pub(crate) fn scope_of_subjects(
     parse_deflines: bool,
     subjects: &[FastaRecord],
-    program: &str,
-) -> anyhow::Result<Option<crate::seqid::id_scope::IdScope>> {
+) -> Option<crate::seqid::id_scope::IdScope> {
     if !parse_deflines {
-        return Ok(None);
+        return None;
     }
-    let scope = crate::seqid::id_scope::IdScope::new(false);
+    let scope = crate::seqid::id_scope::IdScope::new();
     for believed in subjects.iter().filter_map(FastaRecord::believed) {
-        scope.add_record(&believed.ids, None, "subject", program)?;
+        scope.add_record(&believed.ids, None, "subject");
     }
-    Ok(Some(scope))
+    Some(scope)
 }
 
 impl PsiSearch {
@@ -403,7 +402,7 @@ impl PsiSearch {
             // (line RG-XT item X7-6, lead answer 3): its forms write no such find
             // (`FoundWriters::finds_of`), in the words of the read's refusal.
             if let crate::seqid::id_scope::Collision::Differs { id } =
-                scope.add_record(&believed.ids, None, "query", program)?
+                scope.add_record(&believed.ids, None, "query")
             {
                 return Err(crate::seqid::id_scope::subject_find_refusal(
                     &believed.ids[id],

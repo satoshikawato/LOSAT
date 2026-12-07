@@ -857,7 +857,7 @@ pub fn run(
     // batches resolve it (`resolve_subject_finds`, line RG-XT item X7-6).
     args.id_scope = args
         .parse_deflines
-        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(true)));
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // NCBI's score block looks for the file of a `-matrix` that its tables do not have when it
     // sets up a batch (`TblastxArgs::find_matrix_file`); the run refuses it there, as the name
     // that NCBI aborts on (`run_in_pool`).
@@ -3944,6 +3944,7 @@ fn resolve_subject_finds(
         &found_writers(&formats, true),
         args.app().name(),
     )
+    .map_err(|refused| refused.error)
 }
 
 /// Line RG-XT item X7-6: the check of the batch of the searched queries `start..end`

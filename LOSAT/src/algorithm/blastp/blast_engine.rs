@@ -4933,7 +4933,7 @@ pub fn run(
     // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
     args.id_scope = args
         .parse_deflines
-        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(true)));
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     use crate::blastinput::app;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
@@ -5970,11 +5970,8 @@ fn run_local_formats(
     // psiblast `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids
     // join the scope of the subject records read (`PsiSearch::scope_of_subjects`).
     if let Some(psi) = args.psi_search.clone() {
-        let id_scope = crate::algorithm::pssm_search::scope_of_subjects(
-            args.parse_deflines,
-            subject_records,
-            args.app.name(),
-        )?;
+        let id_scope =
+            crate::algorithm::pssm_search::scope_of_subjects(args.parse_deflines, subject_records);
         return search_pssm_query(
             args,
             &psi,
@@ -7354,9 +7351,7 @@ fn refuse_rounds_join(
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports): `None` where no read met such a
 /// record (`IdScope::differs`, an ordinary run) or no batch is searched. The `-subject` scope is
 /// the run's (`QueryScopeSpan::Run`), and the run reads its queries before it searches: a refused
-/// find stops the run at the batch of its found query, as the read's refusal of the record did
-/// there, after the reports of the batches before (`stop_at_refused_batch`), which write the
-/// other records' finds (line RG-XT item X7-6).
+/// find stops the run at the batch of its found query (`QueryBatches::resolve_run_finds`).
 #[cold]
 #[inline(never)]
 fn resolve_subject_finds(
@@ -7367,8 +7362,6 @@ fn resolve_subject_finds(
     batches: &mut crate::blastinput::query_batch::QueryBatches,
 ) -> Option<Arc<crate::blastinput::query_batch::SubjectFinds>> {
     let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
-    let &first = batches.starts.first()?;
-    let scopes = batches.query_scopes.as_ref()?;
     // The reports' requests fail the run in its call where they fail; no find is resolved then.
     let (formats, _) = call_setup::requested_reports(args, outputs).ok()?;
     let writers = BlastpReport::found_writers_of(args, &formats, None, true);
@@ -7378,99 +7371,9 @@ fn resolve_subject_finds(
             .map(|record| (record.believed(), record.title.as_slice())),
         args.show_gis,
     );
-    // `SubjectFinds::resolve` asks `record` for the found query of the record it judges (its
-    // searched query, `judged`) as it judges it, and stops at the record it refuses (`last`): a
-    // refused record is left out and the rest resolved again, so that the stop is the earliest
-    // refused find's batch, and the batches before it write the records found in them. The two
-    // cells rely on `resolve` judging the records in order and stopping at the one it refuses.
-    let judged = std::cell::Cell::new(None::<usize>);
-    let record = |query: usize| {
-        judged.set(Some(query));
-        Some(crate::report::query_bioseq::QueryRecordRef::of(
-            searched.get(query)?,
-        ))
-    };
-    let mut refused: Vec<u32> = Vec::new();
-    let mut stop: Option<(usize, anyhow::Error)> = None;
-    let finds = loop {
-        let last = std::cell::Cell::new(None::<u32>);
-        let resolved = crate::blastinput::query_batch::SubjectFinds::resolve(
-            scope,
-            scopes.of_query(first.1),
-            parsed
-                .iter()
-                .enumerate()
-                .filter_map(|(index, subject)| {
-                    Some((u32::try_from(index).ok()?, subject.as_deref()?))
-                })
-                .filter(|(index, _)| !refused.contains(index))
-                .inspect(|&(index, _)| {
-                    last.set(Some(index));
-                    judged.set(None);
-                }),
-            &record,
-            &writers,
-            args.app.name(),
-        );
-        match resolved {
-            Ok(finds) => break finds,
-            Err(error) => {
-                // A find of several queries or of none numbered stops at the first batch.
-                let query = judged.get().unwrap_or(first.1);
-                if stop.as_ref().is_none_or(|&(at, _)| query < at) {
-                    stop = Some((query, error));
-                }
-                let in_first = stop.as_ref().is_some_and(|&(at, _)| {
-                    batches
-                        .starts
-                        .partition_point(|&(_, searched)| searched <= at)
-                        <= 1
-                });
-                match last.get() {
-                    // No batch is reported before the stop: no find is read.
-                    Some(index) if !in_first => refused.push(index),
-                    _ => break Default::default(),
-                }
-            }
-        }
-    };
-    if let Some((query, error)) = stop {
-        stop_at_refused_batch(batches, query, error);
-    }
-    (!finds.finds().is_empty()).then(|| Arc::new(finds))
-}
-
-/// Stops the run `batches` at the batch of its searched query `query` with `error`, LOSAT's
-/// refusal of a `-subject` record that the scope finds as that query (`resolve_subject_finds`):
-/// the state that the read's refusal of the record left, which the run's query reading stopped
-/// at that batch (`QueryReading::Error`; the batch's reader messages go with it, the batches
-/// after it are not read). A query past the batches that the run searches changes nothing (an
-/// earlier stop holds).
-fn stop_at_refused_batch(
-    batches: &mut crate::blastinput::query_batch::QueryBatches,
-    query: usize,
-    error: anyhow::Error,
-) {
-    if query >= batches.searched_done || batches.starts.is_empty() {
-        return;
-    }
-    let batch = batches
-        .starts
-        .partition_point(|&(_, searched)| searched <= query)
-        .saturating_sub(1);
-    let start = batches.starts[batch];
-    let warnings = batches
-        .warnings
-        .get_mut(start.1)
-        .map(std::mem::take)
-        .unwrap_or_default();
-    batches.starts.truncate(batch);
-    batches.xml_refusals.retain(|&(at, _)| at < batch);
-    batches.input_done = start.0;
-    batches.searched_done = start.1;
-    batches.stop_batch = None;
-    batches.scope_refusal = false;
-    batches.stop = Some((warnings, error));
+    batches
+        .resolve_run_finds(scope, &parsed, searched, &writers, args.app.name())
+        .map(Arc::new)
 }
 
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of

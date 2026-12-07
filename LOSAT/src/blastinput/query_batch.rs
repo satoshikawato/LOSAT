@@ -1173,8 +1173,11 @@ impl SubjectFinds {
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
     ///    whose title it does not write (`FoundWriters::describes_found`).
     ///
-    /// Else the record is found (`finds`). The refusal names the id of the found query that the
-    /// scope finds the record by (`IdScope::collision` of the query's ids), else the record's.
+    /// Else the record is found (`finds`). Every record is judged: where some are refused, the
+    /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
+    /// read's refusal of such a record came at the first query read that the scope found as it. The
+    /// refusal names the id of the found query that the scope finds the record by
+    /// (`IdScope::collision` of the query's ids), else the record's.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
@@ -1182,7 +1185,7 @@ impl SubjectFinds {
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, RefusedFind> {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
         use crate::seqid::id_scope::Collision;
         let mut resolved = Self::default();
@@ -1199,6 +1202,9 @@ impl SubjectFinds {
         });
         let refuses_display = reports(&pairwise) && !writers.describes_found();
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
+        // The found query's number of the refused record kept (`RefusedFind::query`), and the id
+        // its refusal names.
+        let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             let (found, own) = match queries.found(keys) {
@@ -1212,11 +1218,11 @@ impl SubjectFinds {
             let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
                 continue;
             };
-            let query = match found {
+            let (item, query) = match found {
                 crate::seqid::relation::Found::Query { item, .. } => {
-                    record(item).and_then(|record| record.believed)
+                    (Some(item), record(item).and_then(|record| record.believed))
                 }
-                _ => None,
+                _ => (None, None),
             };
             let named = query
                 .and_then(|query| match scope.collision(&query.ids, "query") {
@@ -1232,15 +1238,29 @@ impl SubjectFinds {
                 || (own && (archive || refuses_own))
                 || (!own && refuses_display);
             if refused {
-                return Err(crate::seqid::id_scope::subject_find_refusal(
-                    &named, program,
-                ));
+                // A find of several queries or of none numbered is the first query's; of one
+                // query's finds, the first record's.
+                let earliest = |query: Option<usize>| query.unwrap_or(0);
+                if refusal
+                    .as_ref()
+                    .is_none_or(|&(kept, _)| earliest(item) < earliest(kept))
+                {
+                    refusal = Some((item, named));
+                }
+                continue;
             }
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             resolved.named.push(named);
         }
-        Ok(resolved)
+        match refusal {
+            None => Ok(resolved),
+            Some((query, named)) => Err(RefusedFind {
+                query,
+                error: crate::seqid::id_scope::subject_find_refusal(&named, program),
+                found: resolved,
+            }),
+        }
     }
 
     /// The subject indices of the records found, ascending: the reports check each reported
@@ -1255,6 +1275,22 @@ impl SubjectFinds {
         let at = self.finds.binary_search(&subject).ok()?;
         self.named.get(at)
     }
+}
+
+/// LOSAT's refusal of a `-subject` record that a batch's scope finds as a query
+/// (`SubjectFinds::resolve`): the refusal of the earliest found query's record, the found query's
+/// number, so that a run that reads its queries before it searches stops at that query's batch
+/// (`QueryBatches::resolve_run_finds`), and the other records found, which the batches before it
+/// write.
+#[derive(Debug)]
+pub(crate) struct RefusedFind {
+    /// The found query's number in the batch's scope (its searched number, `Found::Query`); `None`
+    /// for a find of several queries or of none numbered, which stops at the first batch.
+    pub(crate) query: Option<usize>,
+    /// LOSAT's refusal (`id_scope::subject_find_refusal`).
+    pub(crate) error: anyhow::Error,
+    /// The records found besides the refused ones.
+    pub(crate) found: SubjectFinds,
 }
 
 /// The scopes of the query records of a search under `-parse_deflines`, by searched query:
@@ -3406,6 +3442,82 @@ impl QueryBatches {
             .starts
             .partition_point(|&(_, searched)| searched <= query);
         self.starts[after.saturating_sub(1)]
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    /// The finds of the `-subject` records `parsed` (their reports' records, by subject index) in
+    /// the scope `scope` of a run under `-parse_deflines` that reads its queries `searched` (by
+    /// searched number) before it searches, against the scope of its first batch
+    /// (`QueryScopeSpan::Run`), for the run's reports `writers` of `program`
+    /// (`SubjectFinds::resolve`): `None` where no batch is searched or no record is found. A refused
+    /// find stops the run at the batch of its found query, as the read's refusal of the record did
+    /// there, after the reports of the batches before, which write the other records' finds
+    /// (`stop_at_refused_find`; line RG-XT item X7-6).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn resolve_run_finds(
+        &mut self,
+        scope: &crate::seqid::id_scope::IdScope,
+        parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+        searched: &[FastaRecord],
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        program: &str,
+    ) -> Option<SubjectFinds> {
+        let &first = self.starts.first()?;
+        let scopes = self.query_scopes.as_ref()?;
+        let record = |query: usize| {
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
+                searched.get(query)?,
+            ))
+        };
+        let resolved = SubjectFinds::resolve(
+            scope,
+            scopes.of_query(first.1),
+            parsed.iter().enumerate().filter_map(|(index, subject)| {
+                Some((u32::try_from(index).ok()?, subject.as_deref()?))
+            }),
+            &record,
+            writers,
+            program,
+        );
+        let finds = match resolved {
+            Ok(finds) => finds,
+            Err(refused) => {
+                self.stop_at_refused_find(refused.query.unwrap_or(first.1), refused.error);
+                refused.found
+            }
+        };
+        // No batch is reported before the stop: no find is read.
+        (!finds.finds().is_empty() && !self.starts.is_empty()).then_some(finds)
+    }
+
+    /// Stops the run at the batch of its searched query `query` with `error`, LOSAT's refusal of a
+    /// `-subject` record that the scope finds as that query (`resolve_run_finds`): the state that
+    /// the read's refusal of the record left, which the run's query reading stopped at that batch
+    /// (`QueryReading::Error`; the batch's reader messages go with it, the batches after it are not
+    /// read). A query past the batches that the run searches changes nothing (an earlier stop
+    /// holds).
+    pub(crate) fn stop_at_refused_find(&mut self, query: usize, error: anyhow::Error) {
+        if query >= self.searched_done || self.starts.is_empty() {
+            return;
+        }
+        let batch = self
+            .starts
+            .partition_point(|&(_, searched)| searched <= query)
+            .saturating_sub(1);
+        let start = self.starts[batch];
+        let warnings = self
+            .warnings
+            .get_mut(start.1)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        self.starts.truncate(batch);
+        self.xml_refusals.retain(|&(at, _)| at < batch);
+        self.input_done = start.0;
+        self.searched_done = start.1;
+        self.stop_batch = None;
+        self.scope_refusal = false;
+        self.stop = Some((warnings, error));
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262

@@ -4797,23 +4797,18 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     // (the subject, the query) of the probe's pairs: own, display (`x76/fx`).
     let resolve = |(subject_ids, query_ids): (&str, &str),
-                   resolves: bool,
                    writers: Vec<FoundWriter<'static>>,
                    program: (Program, &str)| {
-        let scope = IdScope::new(resolves);
+        let scope = IdScope::new();
         let subject_record = believed(subject_ids);
-        scope
-            .add_record(&subject_record.ids, mark(b"MKW"), "subject", program.1)
-            .unwrap();
-        // The queries, separated by a space; a refusal at the read where the search does not
-        // resolve.
+        scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
+        // The queries, separated by a space.
         let queries: Vec<_> = query_ids
             .split(' ')
             .map(|ids| (believed(ids), &b"query"[..], 3))
             .collect();
         for (query, ..) in &queries {
-            let read = scope.add_record(&query.ids, mark(b"MKV"), "query", program.1);
-            assert_eq!(read.is_err(), !resolves);
+            scope.add_record(&query.ids, mark(b"MKV"), "query");
         }
         let record = records(&queries);
         let index = crate::blastinput::query_batch::index_of_shown(
@@ -4841,19 +4836,24 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
                 finds.named(3).cloned(),
             )
         })
-        .map_err(|refusal| refusal.to_string())
+        .map_err(|refused| refused.error.to_string())
     };
     let own = ("lcl|kco1", "lcl|kco1");
     let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
     let blastp = (Program::Blastp, "BLASTP");
     let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
-    // Nothing differs (a run that refuses at the read, an ordinary run): no find, no allocation.
-    let none = resolve(own, false, vec![FoundWriter::Table(None)], blastp).unwrap();
+    // Nothing differs (an ordinary run, whose ids differ): no find, no allocation.
+    let none = resolve(
+        ("lcl|kco1", "lcl|kco2"),
+        vec![FoundWriter::Table(None)],
+        blastp,
+    )
+    .unwrap();
     assert_eq!(none, (Vec::new(), None, None));
     // Found, by the Seq-align id and by the display id: the find list and the id named.
     for (pair, named) in [(own, "lcl|kco1"), (display, "lcl|kcd8")] {
         assert_eq!(
-            resolve(pair, true, vec![FoundWriter::Table(None)], blastp),
+            resolve(pair, vec![FoundWriter::Table(None)], blastp),
             Ok((vec![4], Some(id(named)), None)),
             "{pair:?}"
         );
@@ -4864,12 +4864,12 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
     for (pair, named) in [(weak, "gb|KCW91004.1|"), (several, "gb|KCW91004|")] {
         assert_eq!(
-            resolve(pair, true, vec![FoundWriter::Table(None)], blastp),
+            resolve(pair, vec![FoundWriter::Table(None)], blastp),
             Ok((vec![4], Some(id(named)), None)),
             "{pair:?}"
         );
         assert_eq!(
-            resolve(pair, true, vec![FoundWriter::SubjectArchive], blastp),
+            resolve(pair, vec![FoundWriter::SubjectArchive], blastp),
             Err(words(named, "BLASTP")),
             "{pair:?}"
         );
@@ -4877,37 +4877,37 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     // 1. BLASTX and TBLASTN: the mapper takes the record and the query for one sequence.
     for program in [(Program::Blastx, "BLASTX"), (Program::Tblastn, "TBLASTN")] {
         assert_eq!(
-            resolve(own, true, vec![FoundWriter::Table(None)], program),
+            resolve(own, vec![FoundWriter::Table(None)], program),
             Err(words("lcl|kco1", program.1)),
             "{program:?}"
         );
     }
     // 2. The `-subject` archive refuses a find by the Seq-align id, and writes a display find.
     assert_eq!(
-        resolve(own, true, vec![FoundWriter::SubjectArchive], blastp),
+        resolve(own, vec![FoundWriter::SubjectArchive], blastp),
         Err(words("lcl|kco1", "BLASTP"))
     );
     assert_eq!(
-        resolve(display, true, vec![FoundWriter::SubjectArchive], blastp),
+        resolve(display, vec![FoundWriter::SubjectArchive], blastp),
         Ok((vec![4], Some(id("lcl|kcd8")), None))
     );
     // 3. A pairwise report that refuses the find (TBLASTX's), or that does not write the found
     // query's title (a display find beside psiblast's next PSSM, or of a program that refuses).
     let tblastx = (Program::Tblastx, "TBLASTX");
     assert_eq!(
-        resolve(own, true, vec![FoundWriter::Pairwise], tblastx),
+        resolve(own, vec![FoundWriter::Pairwise], tblastx),
         Err(words("lcl|kco1", "TBLASTX"))
     );
     assert_eq!(
-        resolve(display, true, vec![FoundWriter::Anchored], tblastx),
+        resolve(display, vec![FoundWriter::Anchored], tblastx),
         Err(words("lcl|kcd8", "TBLASTX"))
     );
     assert_eq!(
-        resolve(own, true, vec![FoundWriter::Pairwise], blastp),
+        resolve(own, vec![FoundWriter::Pairwise], blastp),
         Ok((vec![4], Some(id("lcl|kco1")), None))
     );
     assert_eq!(
-        resolve(display, true, vec![FoundWriter::Anchored], blastp),
+        resolve(display, vec![FoundWriter::Anchored], blastp),
         Ok((vec![4], Some(id("lcl|kcd8")), None))
     );
 }

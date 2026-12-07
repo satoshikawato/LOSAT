@@ -323,7 +323,7 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     const QUERY: &[u8] =
         b">q1 t\nACGT\n>NM_000001 t\nACGT\n>ref|NM_000002.1| t\nACGT\n>NM_000003.1 t\nACGT\n\
               >gb|AAA00007.1|NAMEA t\nACGT\n>gb||NAMEB t\nACGT\n";
-    for (subject, refused) in [
+    for (subject, found) in [
         (&b">s1 t\nACGT\n"[..], false),
         (b">NM_000002.2 t\nACGT\n", false),
         (b">q1 t\nACGT\n", false),
@@ -348,21 +348,16 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         // The order of the readers does not change it (`pssm_search` reads the subjects first).
         for subjects_first in [false, true] {
             let scope = std::sync::Arc::new(IdScope::default());
-            let read = if subjects_first {
+            if subjects_first {
                 read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
-                read_in(&scope, "query", "BLASTN", false, QUERY)
+                read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
             } else {
                 read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
-                read_in(&scope, "subject", "BLASTN", false, subject)
-            };
-            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
-            assert_eq!(read.is_err(), refused, "{text}");
-            if refused {
-                assert!(
-                    read.unwrap_err().contains("a query and a subject"),
-                    "{text}"
-                );
+                read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
             }
+            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
+            // Found as the other record: read, and marked for the search to resolve.
+            assert_eq!(scope.differs(), found, "{text}");
         }
     }
 }
@@ -371,10 +366,11 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
 // a name with nothing else, in any case and of any text type (not `sp||X` or `tr||X`, which have a
 // release), and shows the query for the subject; a query's accession is not found for a subject's
 // name (line RG-XT probe x72l). The order of the readers does not change it (`pssm_search`
-// reads the subjects first).
+// reads the subjects first). The reads keep such a subject for the search to resolve (line RG-XT
+// item X7-6).
 #[test]
-fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
-    for (query, subject, refused) in [
+fn a_subject_whose_id_finds_a_query_weakly_is_found_as_it() {
+    for (query, subject, found) in [
         (
             &b">pir||KCPIR7 t\nACGT\n"[..],
             &b">pir|KCPIR7| t\nACGT\n"[..],
@@ -404,25 +400,19 @@ fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
     ] {
         for subjects_first in [false, true] {
             let scope = std::sync::Arc::new(IdScope::default());
-            let read = if subjects_first {
+            if subjects_first {
                 read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
-                read_in(&scope, "query", "BLASTP", true, query)
+                read_in(&scope, "query", "BLASTP", true, query).unwrap();
             } else {
                 read_in(&scope, "query", "BLASTP", true, query).unwrap();
-                read_in(&scope, "subject", "BLASTP", true, subject)
-            };
+                read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
+            }
             let text = format!(
                 "{} {} {subjects_first}",
                 String::from_utf8_lossy(query),
                 String::from_utf8_lossy(subject)
             );
-            assert_eq!(read.is_err(), refused, "{text}");
-            if refused {
-                assert!(
-                    read.unwrap_err().contains("a query and a subject"),
-                    "{text}"
-                );
-            }
+            assert_eq!(scope.differs(), found, "{text}");
         }
     }
 }
@@ -481,8 +471,9 @@ fn believed_ids_size_and_written_ids_flag() {
     )
     .unwrap();
     read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 t\nACGT\n").unwrap();
-    let error = read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap_err();
-    assert!(error.contains("a query and a subject"), "{error}");
+    assert!(!scope.differs());
+    read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap();
+    assert!(scope.differs());
 }
 
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).
@@ -490,8 +481,8 @@ fn believed_ids_size_and_written_ids_flag() {
 fn a_nucleotide_and_a_protein_reader_do_not_read_one_record() {
     let scope = std::sync::Arc::new(IdScope::default());
     read_in(&scope, "query", "TBLASTN", true, b">q1 t\nACGT\n").unwrap();
-    let error = read_in(&scope, "subject", "TBLASTN", false, b">q1 t\nACGT\n").unwrap_err();
-    assert!(error.contains("a query and a subject"), "{error}");
+    read_in(&scope, "subject", "TBLASTN", false, b">q1 t\nACGT\n").unwrap();
+    assert!(scope.differs());
 }
 
 // DECISIONS 16: the ids belong to one search, not to the process.
@@ -499,9 +490,11 @@ fn a_nucleotide_and_a_protein_reader_do_not_read_one_record() {
 fn the_ids_of_a_search_do_not_reach_the_next_search() {
     let first = std::sync::Arc::new(IdScope::default());
     read_in(&first, "query", "BLASTN", false, b">kept1 t\nACGT\n").unwrap();
-    read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap_err();
+    read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
+    assert!(first.differs());
     let second = std::sync::Arc::new(IdScope::default());
     read_in(&second, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
+    assert!(!second.differs());
 }
 
 // NCBI BLAST+ 2.17.0 (probe `DI7/ws/pd_sub.py` `subjname`, `noid`): a `-subject` record with a

@@ -6507,7 +6507,7 @@ pub fn run(
     // the batch's reads (`run_in_pool`, `query_batch::SubjectFinds`; line RG-XT item X7-6).
     args.id_scope = args
         .parse_deflines
-        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(true)));
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // The command line's progress bar (`BlastnArgs::progress_bar`; no NCBI counterpart). The
     // library API and the web entries come through `run_local` and leave it off.
     args.progress_bar = true;
@@ -9194,6 +9194,7 @@ fn resolve_subject_finds<'r>(
         &found_writers(output_formats, true),
         program,
     )
+    .map_err(|refused| refused.error)
 }
 
 /// Checks the reported pairs of one query batch (its queries from `start`) and the `-subject`

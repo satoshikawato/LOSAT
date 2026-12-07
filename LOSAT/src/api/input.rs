@@ -484,8 +484,7 @@ pub fn read_search_inputs(
     subject: &[u8],
 ) -> Result<InputRecords, Error> {
     let parse_deflines = parse_deflines_of(command);
-    let scope =
-        parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(false)));
+    let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {
         let config = reader_config(program, role, writes_archive, data_loaders)
             .with_parse_deflines(parse_deflines);
@@ -498,12 +497,48 @@ pub fn read_search_inputs(
         source
     };
     let subject = read_source(source(Role::Subject, subject), Role::Subject)?;
-    let (query, query_end) = read_query_source(source(Role::Query, query), query);
+    let (mut query, mut query_end) = read_query_source(source(Role::Query, query), query);
+    if let Some(scope) = scope.as_deref().filter(|scope| scope.differs()) {
+        refuse_subject_finds(scope, program.reader_name(), &mut query, &mut query_end);
+    }
     Ok(InputRecords {
         query,
         query_end,
         subject,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// The query records `query` (their reading's end `end`) of `read_search_inputs` under
+/// `-parse_deflines`, where the scope `scope` found a query as a subject record with other contents
+/// (`IdScope::differs`): the library's search of the records has no scope of their reads to resolve
+/// such a find with (`query_batch::SubjectFinds::resolve`), so LOSAT refuses it here, in today's
+/// words (`id_scope::subject_find_refusal`, `program`'s), as the command line's reader refused it
+/// before line RG-XT item X7-6: the first such query ends the reading, the records before it are
+/// kept and its reader messages go with the refusal. Rare: an ordinary reading never comes here.
+#[cold]
+#[inline(never)]
+fn refuse_subject_finds(
+    scope: &crate::seqid::id_scope::IdScope,
+    program: &str,
+    query: &mut Vec<FastaRecord>,
+    end: &mut QueryEnd,
+) {
+    use crate::seqid::id_scope::Collision;
+    let Some((at, id)) = query.iter().enumerate().find_map(|(at, record)| {
+        let believed = record.believed()?;
+        match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
+            Collision::None | Collision::Shared(_) => None,
+        }
+    }) else {
+        return;
+    };
+    let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
+    let warnings = std::mem::take(&mut query[at].warnings);
+    query.truncate(at);
+    *end = QueryEnd::Error(QueryError::new(error, warnings));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799

@@ -191,7 +191,7 @@ fn run_inner(
     // batch (`SubjectRecords::resolve`, line RG-XT item X7-6), not refused at its read.
     let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> = (args.parse_deflines
         && args.db.is_none())
-    .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new(true)));
+    .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;
@@ -2395,6 +2395,7 @@ impl<'a> SubjectRecords<'a> {
             &self.writers,
             self.program,
         )
+        .map_err(|refused| refused.error)
     }
 }
 

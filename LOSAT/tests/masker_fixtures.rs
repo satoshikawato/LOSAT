@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 154] = [
+const REFUSED_ROWS: [RefusedRow; 156] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1037,7 +1037,26 @@ const REFUSED_ROWS: [RefusedRow; 154] = [
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession",
+        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
+    },
+    // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
+    // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
+    // tblastn and tblastx archives differ from run to run).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjlcl_gis0",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "the -show_gis GI of the outfmt 0 to 4 description line of a local or SRA subject Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjlcl_gis3",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "the -show_gis GI of the outfmt 0 to 4 description line of a local or SRA subject Seq-id",
     },
     // An SRA Seq-id that neither holds, at -outfmt 7: NCBI follows the null Bioseq handle of the
     // query (its exception with a stack trace of its own binary), as for a local id.
@@ -1067,7 +1086,7 @@ const REFUSED_ROWS: [RefusedRow; 154] = [
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession",
+        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
     },
     // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
     // (item 6h), at -outfmt 6: the table follows the null pointer at the subject's accession
@@ -1078,7 +1097,7 @@ const REFUSED_ROWS: [RefusedRow; 154] = [
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession",
+        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
     },
     // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
     // (item 6h), at -outfmt 7: the table follows the null pointer at the subject's accession
@@ -1089,7 +1108,7 @@ const REFUSED_ROWS: [RefusedRow; 154] = [
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession",
+        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
     },
     // A query location of a general Seq-id of another database than SRA that neither holds:
     // NCBI asks its servers (no network here).

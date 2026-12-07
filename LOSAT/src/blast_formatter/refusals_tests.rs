@@ -73,7 +73,8 @@ fn the_texts_are_losat_s() {
         .reason(),
         "the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a row of a local \
          or SRA subject Seq-id that neither the request nor the database holds (NCBI BLAST+ \
-         follows a null pointer at its accession) are not supported by LOSAT's BLAST_FORMATTER"
+         follows a null pointer at its accession fields; LOSAT does not write the other tables \
+         yet) are not supported by LOSAT's BLAST_FORMATTER"
     );
     // A refusal travels as an error to `catch_all`, which writes its reason.
     let error: anyhow::Error = Refusal::FatalMessage.into();

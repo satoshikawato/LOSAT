@@ -2663,9 +2663,11 @@ fn source_facts(
 /// ([`SubjectSource::NoBioseq`]): NCBI's table keeps no Seq-id of the subject for its accession
 /// fields (`sacc`, `saccver`, the default table's second field), whose best choice of no Seq-id it
 /// follows as a null pointer, an exception whose trace changes from run to run (exit 255); its
-/// other formats write the subject.
+/// other formats write the subject. A table without those fields (`-outfmt "6 qseqid slen"`) is
+/// deterministic in NCBI BLAST+, and LOSAT does not write the other tables yet.
 pub(super) const NO_BIOSEQ_ROW: &str = "a row of a local or SRA subject Seq-id that neither the \
-     request nor the database holds (NCBI BLAST+ follows a null pointer at its accession)";
+     request nor the database holds (NCBI BLAST+ follows a null pointer at its accession \
+     fields; LOSAT does not write the other tables yet)";
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
@@ -2723,7 +2725,9 @@ fn lookup_database_oid(
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
-/// `asks_no_server` no sequence and no ask (`Refusal::NotInDatabase`); a lookup that throws, a
+/// `asks_no_server` no sequence and no ask (`SubjectSource::NoBioseq`: an empty Bioseq handle,
+/// which the pairwise, structured and organism formats write as NCBI does and the tables refuse,
+/// [`NO_BIOSEQ_ROW`]); a lookup that throws, a
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,

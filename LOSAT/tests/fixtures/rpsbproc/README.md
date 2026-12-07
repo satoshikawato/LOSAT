@@ -92,6 +92,11 @@ spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `ref
     the report cut as for a parse error (NCBI run under `prlimit --as=4294967296`).
   - `arch/mfirst_delta.asn`: `mfirst.asn` with its query as `repr delta`, the residues in two `ext delta` literals
     (NCBIeaa, 100 and 85 residues); case `both.mfirst_delta` with `sites/`.
+  - `arch/mfirst_stdaa28.asn`: `mfirst.asn` with its residues as NCBIstdaa codes, residue 49 the code 28 and
+    residue 62 the code 255; `arch/mfirst_ncbi8aa.asn`: as NCBI8aa codes, residue 51 the code 200 (cases
+    `both.mfirst_stdaa28` and `both.mfirst_ncbi8aa`, with `sites/`). NCBI converts both encodings with one table,
+    which gives every code from 28 the byte 0xff: the site lines print that byte in place of the letter, and the
+    `HKY` site of the NCBIstdaa query, whose `H` is residue 62, fails its motif and does not print.
 - The cases of the second PS16b review (2026-11-12, oracle O2 on ws: NCBI's binary and Bioconda's 0.5.1, the same
   bytes), as above: `rd15` `Hx(4611686018427387903)K` and `rd18` `Hx(9223372036854775806)K`, minimal maps of 2^62 and
   2^63 - 1 letters, which NCBI's C++20 builds allocate (`max_size()` is 2^63 - 1) and fail with `std::bad_alloc`
@@ -449,3 +454,29 @@ reading without a message. The rows below are `arch/one.asn` edited; NCBI's offi
 - `refuse_descr_null_before_taxid.asn` and `refuse_descr_null_before_title.asn` (`refused/`): the query of
   `first_level_descr_null_after_title_taxid.asn` with the `NULL` between the title and the `source`, and between the
   `source` and the title (the title last). NCBI stops on it with a NULL pointer stack trace (refused by LOSAT).
+
+## A `DefLine` that is not a string
+
+For a query with a local id, rpsbproc asks for the `DefLine` field of each `CFastaReader` user object as a string. A
+value of another kind ends the run with exit status 3 and NCBI's invalid choice selection
+(`CUser_field::C_Data::GetStr()`, naming the kind). The rows below are `arch/one.asn` edited, with NCBI's 0.5.1 bytes:
+
+- `defline_non_string_int.asn`, `defline_non_string_fields.asn`, `defline_non_string_object.asn` and
+  `defline_non_string_objects.asn`: the `DefLine` value is an `int`, `fields`, `object` or `objects`.
+- `defline_str_then_int.asn`: a `str` `DefLine` and then an `int` one in the same object; the second one ends the run.
+- `defline_non_string_nonlocal.asn`: an `int` `DefLine` on a query whose id is `other` (not local): the query is
+  processed (exit status 0).
+- `defline_int_no_length.asn` (no `inst.length`) and `defline_int_ncbipaa.asn` (`seq-data ncbipaa`), each with an
+  `int` `DefLine`: rpsbproc reads the residues and the length first, so the run ends with the error of the length
+  (`CSeq_inst::GetLength()`) or of the conversion (`Requested conversion not implemented`).
+- `defline_int_stdaa28.asn`: an `int` `DefLine` on a query whose `seq-data` is NCBIstdaa `'1C1C'H`: the codes from
+  28 convert to the byte 0xff, and the `DefLine` ends the run.
+- `defline_int_gap.asn`: an `int` `DefLine` on a query whose `seq-data` is `gap`: rpsbproc converts `gap` data to no
+  residues without an error, so the `DefLine` ends the run (without such an error, LOSAT refuses a `gap` query).
+- `defline_int_before_descr_null.asn`: the descriptors are a title, a `source` whose organism gives a taxon id, a
+  `CFastaReader` object with an `int` `DefLine`, then `NULL`. rpsbproc reads every descriptor of a local-id query in
+  order for its `DefLine`, and the `int` one ends the run before the `NULL`.
+- `refuse_descr_null_before_defline_int.asn` and `refuse_descr_null_before_taxid_local.asn` (`refused/`): the query of
+  `defline_int_before_descr_null.asn` with the `NULL` before the `CFastaReader` object, and without the `source`
+  (rpsbproc's search for a taxon id reaches the `NULL` before the `DefLine`). NCBI stops on the `NULL` with a NULL
+  pointer stack trace (refused by LOSAT).

@@ -115,9 +115,8 @@ fn refusals_of_translated_hits() {
 }
 
 // `Get1LetterSeqData` (biodata_core.cpp:199-253, cited at `one_letter_residues`): the
-// literals of `ext delta` one after another (NCBIstdaa converted), cut to `inst.length`;
-// the `seq-data` first when both are set; a literal in an encoding LOSAT does not convert is
-// refused as a `seq-data` in it is.
+// literals of `ext delta` one after another (NCBIstdaa and NCBI8aa converted), cut to
+// `inst.length`; the `seq-data` first when both are set.
 #[test]
 fn residues_of_delta_literals() {
     let query =
@@ -142,16 +141,131 @@ fn residues_of_delta_literals() {
         residues(query(Some(("iupacaa", b"WW".to_vec())), delta)).ok(),
         Some(b"WW".to_vec())
     );
-    let Err(ProcessError::Unsupported(message)) = residues(query(
-        None,
-        vec![("ncbieaa", b"MK".to_vec()), ("ncbi8aa", vec![1])],
-    )) else {
-        panic!("a literal of NCBI8aa is refused");
-    };
     assert_eq!(
-        message,
-        "a query whose Seq-data of a delta literal is ncbi8aa is not supported by LOSAT's rpsbproc"
+        residues(query(
+            None,
+            vec![("ncbieaa", b"MK".to_vec()), ("ncbi8aa", vec![1, 28, 255])],
+        ))
+        .ok(),
+        Some(vec![b'M', b'K', b'A', 0xff, 0xff])
     );
+}
+
+// `CStdaaToEaa` (sequtil_tables.cpp:1822-1855, cited at `one_letter`): NCBIstdaa and NCBI8aa
+// codes from 28 are the byte 0xff, so a query with them meets NCBI's later errors: the
+// unassigned `inst.length`, then a `DefLine` that is not a string.
+#[test]
+fn ncbistdaa_codes_from_28() {
+    let query = |name: &'static str, length: Option<u32>, defline_error| Query {
+        ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))],
+        mol: 3,
+        length,
+        seq_data: Some((name, vec![0, 27, 28, 255])),
+        defline_error,
+        ..Query::default()
+    };
+    let message = |result: Result<_, ProcessError>| match result {
+        Ok(_) => panic!("an error"),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => {
+            panic!("{message}")
+        }
+    };
+    let int = Some(DeflineError::NonString("int"));
+    for name in ["ncbistdaa", "ncbi8aa"] {
+        assert_eq!(
+            fill_sequence(&mut query(name, Some(4), None))
+                .map(|(_, _, _, residues)| residues)
+                .ok(),
+            Some(vec![b'-', b'J', 0xff, 0xff])
+        );
+        assert_eq!(
+            message(fill_sequence(&mut query(name, None, int))),
+            "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length"
+        );
+        assert_eq!(
+            message(fill_sequence(&mut query(name, Some(4), int))),
+            "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+        );
+    }
+}
+
+// `SeqDataTo1LtrSeq` of `gap` data (biodata_core.cpp:193-194, cited at `fill_sequence`): no
+// letters and no exception, so NCBI meets its later errors (the unassigned `inst.length`, a
+// `DefLine` that is not a string) first; LOSAT refuses the gap data after them.
+#[test]
+fn gap_data_is_refused_after_ncbis_errors() {
+    let query = |length: Option<u32>, defline_error| Query {
+        ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))],
+        mol: 3,
+        length,
+        seq_data: Some(("gap", Vec::new())),
+        defline_error,
+        ..Query::default()
+    };
+    let message = |result: Result<_, ProcessError>| match result {
+        Ok(_) => panic!("an error"),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => message,
+    };
+    let int = Some(DeflineError::NonString("int"));
+    assert_eq!(
+        message(fill_sequence(&mut query(None, int))),
+        "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length"
+    );
+    assert_eq!(
+        message(fill_sequence(&mut query(Some(79), int))),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+    );
+    assert_eq!(
+        message(fill_sequence(&mut query(Some(79), None))),
+        "a query whose Seq-data is gap is not supported by LOSAT's rpsbproc"
+    );
+}
+
+// A `NULL` `Seqdesc` (`Query::descr_null`, `Query::defline_error`, cited at `fill_sequence`): one
+// that the title or the taxid scan reaches is refused before the title for any query; a later one
+// is reached by `ObtainUserDeflineFromBioseq` only, for a local-id query, in document order with
+// the failures of the `CFastaReader` objects (an `int` `DefLine` before it throws `GetStr`).
+#[test]
+fn a_null_seqdesc_is_refused_where_ncbi_reaches_it() {
+    let query = |local: bool, descr_null, defline_error| Query {
+        ids: vec![if local {
+            ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))
+        } else {
+            ParsedSeqId::Gi(5)
+        }],
+        title: Some(b"q".to_vec()),
+        mol: 3,
+        length: Some(4),
+        seq_data: Some(("ncbieaa", b"MKAL".to_vec())),
+        descr_null,
+        defline_error,
+        ..Query::default()
+    };
+    let outcome = |mut query: Query| match fill_sequence(&mut query) {
+        Ok(_) => "processed".to_string(),
+        Err(ProcessError::Exception(exception)) => {
+            String::from_utf8(exception.get_msg().to_vec()).unwrap()
+        }
+        Err(ProcessError::Unsupported(message) | ProcessError::Std(message)) => message,
+    };
+    let refused = "a query Bioseq that reaches a NULL Seqdesc in Bioseq.descr (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc";
+    let int = Some(DeflineError::NonString("int"));
+    let null = Some(DeflineError::NullSeqdesc);
+    for local in [true, false] {
+        assert_eq!(outcome(query(local, Some(true), int)), refused);
+    }
+    assert_eq!(
+        outcome(query(true, Some(false), int)),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+    );
+    assert_eq!(outcome(query(true, Some(false), null)), refused);
+    assert_eq!(outcome(query(false, Some(false), null)), "processed");
 }
 
 // `SeqDataTo1LtrSeq` of the nucleotide encodings (biodata_core.cpp:149-197 and the
@@ -238,6 +352,17 @@ fn choice_selection_messages() {
             "int"
         )),
         "CSeq_loc::GetPacked_int(): Invalid choice selection: NCBI-Seqloc::Seq-loc.int"
+    );
+    // The CHOICE type of a member (a `.` in its name), as NCBI's rpsbproc printed it for a
+    // `CFastaReader` `DefLine` whose value is not a string.
+    assert_eq!(
+        message(choice_selection(
+            "NCBI-General",
+            "User-field.data",
+            "str",
+            "int"
+        )),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
     );
 }
 

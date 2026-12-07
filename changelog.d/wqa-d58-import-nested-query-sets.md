@@ -5,5 +5,6 @@
   [Homo sapiens]`), a set's title is used only for a PDB query, and molinfo, keywords, comments and
   the Unverified and Unreviewed user objects count as on the query itself. Descriptors of the query
   set itself still change nothing. A query's own molinfo, source, GenBank, EMBL, comment and PDB
-  descriptors, refused before, are now read the same way. Still refused: annotations in a query's
-  entry, and a nucleotide query with an `AutodefOptions` user object.
+  descriptors and its user objects (other than `CFastaReader` and `OriginalID`), refused before,
+  are now read the same way. Still refused: annotations in a query's entry, and a nucleotide
+  query with an `AutodefOptions` user object.

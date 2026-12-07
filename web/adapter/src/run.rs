@@ -245,8 +245,9 @@ enum Parsed {
 /// the argv's program runs another program's strategy as the command line does. A file that is
 /// not registered is the command line's file that is not accessible.
 /// A run gives its start (`started_command`): the posts of an argument error go to the run's
-/// `-logfile` target, as the command line's (`try_parse_cli`).
-fn parse_printing(words: &[&str], started: Option<&CallerStart>) -> Result<Parsed, String> {
+/// `-logfile` target, as the command line's, and the reader takes the reading of the arguments
+/// that the start's `-logfile` check made (`try_parse_cli`).
+fn parse_printing(words: &[&str], started: Option<&mut CallerStart>) -> Result<Parsed, String> {
     // The formats come from `Program::formats`, and every program accepts the CLI's
     // default `-outfmt 0`, so the host's words are parsed exactly as on the command line,
     // with the CLI's binary name: an error (an unknown program too) is the CLI's message.
@@ -890,14 +891,15 @@ enum Next {
 /// refused fields.
 fn started_command(
     words: &[&str],
-    started: &CallerStart,
+    started: &mut CallerStart,
     run_files: &RunFiles,
     to_log: bool,
 ) -> Result<Next, String> {
     if let Some(text) = started.version() {
         return Ok(Next::Prints(text.to_string()));
     }
-    let (program, command, imported) = match parse_printing(words, to_log.then_some(started))? {
+    let logged = to_log.then_some(&mut *started);
+    let (program, command, imported) = match parse_printing(words, logged)? {
         Parsed::Prints(text) => return Ok(Next::Prints(text)),
         Parsed::Command(program, command, supplied) => (program, *command, supplied.is_some()),
     };
@@ -1097,7 +1099,7 @@ pub fn validate_with(
     let registry = crate::files::registry_files();
     let run_names = search_run_files(words, &registry);
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
-    let started =
+    let mut started =
         start(words, &registry, &no_files, &mut std::io::sink()).map_err(|(message, _)| message)?;
     let parse_deflines = if started.version().is_some() {
         Some(false)
@@ -1116,7 +1118,8 @@ pub fn validate_with(
             parse_deflines,
         });
     }
-    let (program, command, requested) = match started_command(words, &started, &no_files, false)? {
+    let next = started_command(words, &mut started, &no_files, false)?;
+    let (program, command, requested) = match next {
         Next::Search(parsed, _) => *parsed,
         // A run that prints reads no input; the command line prints before it refuses settings.
         Next::Prints(_) => {

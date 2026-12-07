@@ -45,8 +45,8 @@ use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
     chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, LookupTables, MaskError, QueryLetters,
-    SequenceData, SubjectMetadata,
+    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
+    QueryLetters, SequenceData, SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -5071,9 +5071,10 @@ struct BlastnReportInputs<'a> {
     subject_listing: &'a crate::report::db_subject::ArchiveListing,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
-    /// The DUST-only masks of every query (outfmt 11's `LCaseMask`), or with
-    /// `-window_masker_db` the WindowMasker masks; empty without outfmt 11.
-    archive_dust: &'a [Vec<MaskedInterval>],
+    /// The masks from which outfmt 11 writes each query's `LCaseMask`: the DUST-only masks of
+    /// every query, or with `-window_masker_db` the WindowMasker masks; with `LOSAT_X_ARCHDUST`
+    /// the search's masks where they give the same (`archive::DustMasks`); none without outfmt 11.
+    archive_dust: archive::DustMasks<'a>,
     /// With `-filtering_db`, the repeat hits of every query that its batch's set-up found
     /// (outfmt 11's `LCaseMask`, `BatchResults::repeat_hits`); empty without outfmt 11 or without
     /// the option.
@@ -5986,6 +5987,11 @@ fn post_process_hits_and_write(
         .iter()
         .filter(|format| format.is_structured_xml())
         .all(|format| format.xml2_kind().is_some());
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats = report
+        .archive
+        .map(crate::report::archive::ArchiveHandle::formats);
     for (format_index, (format, &output_format)) in
         outputs.formats.iter_mut().zip(output_formats).enumerate()
     {
@@ -5994,7 +6000,9 @@ fn post_process_hits_and_write(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a search with several formats, `run_local`).
+        // messages (a search with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = report.archive {
             handle.set_muted(output_format != BlastnOutputFormat::Archive);
         }
@@ -6289,10 +6297,10 @@ fn post_process_hits_and_write(
         // the formats after it are written then.
         format.refusal.check(written)?;
     }
-    // Without an output format the warnings are written all at once.
-    if let Some(handle) = report.archive {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
+    // Without an output format the warnings are written all at once.
     if let Some(before) = warning_lines {
         for query_warnings in before {
             query_warnings.write(&mut *outputs.diagnostics, report.archive)?;
@@ -10256,7 +10264,9 @@ fn run_in_pool(
             let prefetch_error = match prefetch {
                 None => None,
                 Some(Ok(posts)) => {
-                    batch_warnings_slice!()[0].append(&posts);
+                    // The prefetch follows the first format: its posts are the first format's
+                    // own (`Posts::first_format`).
+                    batch_warnings_slice!()[0].first_format(&posts);
                     None
                 }
                 Some(Err(error))
@@ -10365,12 +10375,14 @@ fn run_in_pool(
                     &messages,
                 );
                 match result_warnings {
-                    true => bw[index].lines(&text),
+                    true => bw[index].first_format_lines(&text),
                     false => bw[index].later(&text),
                 }
             }
+            // The texts of the first format's fetches one by one are its own, as its result
+            // warnings (`Posts::first_format`).
             for (index, messages) in query_fetches.into_iter().enumerate() {
-                bw[index].lines(&messages);
+                bw[index].first_format_lines(&messages);
             }
         }
         // NCBI's `Int4` count of the batch's successful initial extensions.
@@ -10970,7 +10982,26 @@ fn write_reports_untimed(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:456-459
     // (`ExtractUserSpecifiedMasks`, which the archive's request reads, remote_blast.cpp:1358-1359:
     // the query vector's masks after `x_CalculateMasks`, both frames of every interval.)
-    let archive_dust = if output_formats.contains(&BlastnOutputFormat::Archive) {
+    // EXPERIMENT (LOSAT_X_ARCHDUST): the masks that the search made (`BatchResults::query_masks`)
+    // where they give the archive the same `LCaseMask` (`archive::search_masks_serve`), and DUST
+    // made again here only for the other queries (`archive::dust_again`); with `=0` (the previous
+    // code, below) DUST is made again for every query.
+    let writes_archive = output_formats.contains(&BlastnOutputFormat::Archive);
+    let x_search_masks = writes_archive && x_archive_dust();
+    let x_dust_again = if x_search_masks {
+        let serial = crate::utils::threading::SearchPool::x_serial();
+        let again = archive::dust_again(
+            args,
+            query_records,
+            &ranges.queries.placements,
+            x_pool.unwrap_or(&serial),
+        );
+        super::super::coordination::x_archive_dust_count(query_records.len(), again.len());
+        again
+    } else {
+        Vec::new()
+    };
+    let archive_dust = if writes_archive && !x_search_masks {
         match &args.window_masker {
             Some(window_masker) => {
                 let minus = QueryStrand::from_option(&args.strand) == QueryStrand::Minus;
@@ -11119,7 +11150,17 @@ fn write_reports_untimed(
         ranges,
         subject_listing: subjects.listing,
         query_masks: results.query_masks,
-        archive_dust: &archive_dust,
+        archive_dust: if x_search_masks {
+            archive::DustMasks {
+                masks: results.query_masks,
+                again: &x_dust_again,
+            }
+        } else {
+            archive::DustMasks {
+                masks: &archive_dust,
+                again: &[],
+            }
+        },
         // With `-filtering_db` the query vector's masks of a query with repeat hits are its masks
         // combined with the hits (`repeat_filter::RepeatFilter::add_masks`): those that the
         // batch's set-up found.

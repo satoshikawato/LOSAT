@@ -63,14 +63,6 @@ impl<'a> QueryFile<'a> {
             QueryFile::Pssm(path) | QueryFile::Alignment(path) => path,
         }
     }
-
-    /// The command line's option that names the file.
-    pub(crate) fn option(self) -> &'static str {
-        match self {
-            QueryFile::Pssm(_) => "in_pssm",
-            QueryFile::Alignment(_) => "in_msa",
-        }
-    }
 }
 
 /// The files of a search that show its input records as its reader gives them: the BLAST archive
@@ -618,24 +610,15 @@ pub struct Inputs<'a> {
 }
 
 impl<'a> Inputs<'a> {
-    /// The inputs that the call's argv does not name, which the call's start reads as the command
-    /// line's words for them where it refuses a `-logfile` that names a file the run reads
-    /// (`report::log_inputs`, line WQA D23): the database (`-db`), the query's file (`-in_pssm`,
-    /// `-in_msa`) and what the strategy makes the run read (`-import_search_strategy`, whose
-    /// import named the database the inputs show).
+    /// What the call's start reads of these inputs beyond the call's words (`Search::words`,
+    /// which name each of them as the command line does) where it refuses a `-logfile` that names
+    /// a file the run reads (`report::log_inputs`, line WQA D23): the words' options of what the
+    /// call holds in memory (`search::IN_MEMORY`), and what the strategy makes the run read (its
+    /// import's, which named the database the inputs show).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
-        match self.strategy {
-            Some(strategy) => crate::report::log_inputs::Supplied {
-                strategy: strategy.reads(),
-                ..Default::default()
-            },
-            None => crate::report::log_inputs::Supplied {
-                database: self
-                    .database
-                    .then_some(std::ffi::OsStr::new(self.subject_name)),
-                query_file: self.query_file.map(|file| (file.option(), file.path())),
-                strategy: None,
-            },
+        crate::report::log_inputs::Supplied {
+            in_memory: super::search::IN_MEMORY,
+            strategy: self.strategy.and_then(super::strategy::Strategy::reads),
         }
     }
 

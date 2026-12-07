@@ -1,6 +1,5 @@
 use super::*;
 use crate::api::{validate, Program};
-use crate::blastinput::ncbi_environment::DiagTarget;
 
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
@@ -35,20 +34,20 @@ fn groups_follow_the_hit_list_sizes() {
     let inputs = Inputs::new(&[], &[]);
     let plain = validate(Program::Blastp, &[])
         .unwrap()
-        .command(inputs, &DiagTarget::Stderr)
+        .command_alone(inputs)
         .unwrap();
     assert_eq!(search_groups(&plain, &[6, 0, 7]), vec![vec![0, 1, 2]]);
     // -num_alignments changes the pairwise formats' hit list size only: two searches, the
     // tabular formats first.
     let split = validate(Program::Blastp, &["-num_alignments", "1"])
         .unwrap()
-        .command(inputs, &DiagTarget::Stderr)
+        .command_alone(inputs)
         .unwrap();
     assert_eq!(search_groups(&split, &[0, 6, 7]), vec![vec![1, 2], vec![0]]);
     // -max_target_seqs sets every format's size.
     let same = validate(Program::Blastp, &["-max_target_seqs", "5"])
         .unwrap()
-        .command(inputs, &DiagTarget::Stderr)
+        .command_alone(inputs)
         .unwrap();
     assert_eq!(search_groups(&same, &[0, 6]), vec![vec![0, 1]]);
 }
@@ -62,7 +61,7 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     let command = |program, options: &[&str]| {
         validate(program, options)
             .unwrap()
-            .command(inputs, &DiagTarget::Stderr)
+            .command_alone(inputs)
             .unwrap()
     };
     let psiblast = command(Program::Psiblast, &[]);
@@ -342,5 +341,151 @@ fn each_html_report_of_a_call_of_several_formats_is_its_report_alone() {
                 );
             }
         }
+    }
+}
+
+/// The query and subject inputs of a search of `program` whose queries post on read (hyphens,
+/// a protein query's digits: `tests/fasta/outfmt11`).
+fn queries_that_post(program: Program) -> (Search, Vec<FastaRecord>, Vec<FastaRecord>) {
+    let (query, subject) = match program {
+        Program::Blastp => ("arch_bp_warn.faa", "arch_bp_s.faa"),
+        Program::Blastn => ("arch_tbx_warn.fna", "arch_tbx_s.fna"),
+        Program::Blastx => ("arch_tbx_warn.fna", "arch_bx_s.faa"),
+        Program::Tblastn => ("arch_bp_warn.faa", "arch_tbn_s.fna"),
+        _ => ("arch_tbx_warn.fna", "arch_tbx_s.fna"),
+    };
+    let read = |name: &str| {
+        std::fs::read(format!(
+            "{}/tests/fasta/outfmt11/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    };
+    let search = validate(program, &[]).unwrap();
+    let (queries, subjects) =
+        crate::api::read_inputs(&search, &read(query), &read(subject)).unwrap();
+    assert!(
+        queries.iter().any(|query| !query.warnings.is_empty()),
+        "{program:?}: the reader's posts"
+    );
+    (search, queries, subjects)
+}
+
+const POSTING_PROGRAMS: [Program; 5] = [
+    Program::Blastp,
+    Program::Blastn,
+    Program::Blastx,
+    Program::Tblastn,
+    Program::Tblastx,
+];
+
+// The archive of a search with other formats, after them, saves the messages that the archive
+// of the search alone saves: the reader's posts of its queries, which the first format writes
+// with the archive's handle muted (`ArchiveHandle::at_query`), and not the first format's own
+// posts (its queries' result warnings, `Posts::first_format`). The other format's report and the
+// diagnostics are those of the format alone.
+#[test]
+fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
+    for program in POSTING_PROGRAMS {
+        let (search, queries, subjects) = queries_that_post(program);
+        let inputs = Inputs::new(&queries, &subjects);
+        let alone = run_collect(&search, inputs, &["11"]).unwrap();
+        for first in ["6", "0"] {
+            let before = run_collect(&search, inputs, &[first]).unwrap();
+            let both = run_collect(&search, inputs, &[first, "11"]).unwrap();
+            assert!(
+                both.reports[1].bytes == alone.reports[0].bytes,
+                "{program:?} [{first}, 11]: the archive"
+            );
+            assert!(
+                both.reports[0].bytes == before.reports[0].bytes,
+                "{program:?} [{first}, 11]: -outfmt {first}"
+            );
+            assert!(
+                both.diagnostics == before.diagnostics,
+                "{program:?} [{first}, 11]: the diagnostics"
+            );
+        }
+    }
+}
+
+/// A writer whose every write fails, as a closed stream.
+struct ClosedWriter;
+
+impl Write for ClosedWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// A format after the archive that fails (its writer closed) ends the call the same way whichever
+// format came first: the archive written after another format (`[6, 11, 7]`) gives the bytes of
+// the archive that came first (`[11, 7]`), its posts held and saved where it reached its queries,
+// with the same end, in every program.
+#[test]
+fn a_format_that_fails_after_the_archive_leaves_the_archive_of_the_archive_first() {
+    for program in POSTING_PROGRAMS {
+        let (search, queries, subjects) = queries_that_post(program);
+        let inputs = Inputs::new(&queries, &subjects);
+        let mut archives = Vec::new();
+        for formats in [&["11", "7"][..], &["6", "11", "7"]] {
+            let mut archive: Vec<u8> = Vec::new();
+            let mut first: Vec<u8> = Vec::new();
+            let mut closed = ClosedWriter;
+            let mut diagnostics: Vec<u8> = Vec::new();
+            let mut reports: Vec<(&str, &mut (dyn Write + Send))> = match formats.len() {
+                2 => vec![("11", &mut archive), ("7", &mut closed)],
+                _ => vec![("6", &mut first), ("11", &mut archive), ("7", &mut closed)],
+            };
+            let result = crate::api::run(&search, inputs, &mut reports, &mut diagnostics);
+            drop(reports);
+            archives.push((result.map_err(|error| error.to_string()), archive));
+        }
+        assert!(
+            archives[0] == archives[1],
+            "{program:?}: {:?} vs {:?}",
+            archives[0].0,
+            archives[1].0
+        );
+    }
+}
+
+// The archive of a BLASTP search with other formats (one search: BLASTP cuts no list) saves the
+// messages of its queries that the archive of a search of its own saves: the reader's posts that
+// the first format writes to the diagnostics with the archive muted (`ArchiveHandle::at_query`),
+// and not the result warning of a query without a valid context, which the archive's format does
+// not write.
+#[test]
+fn blastp_archive_beside_other_formats_keeps_its_queries_messages() {
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let mut query =
+        b">q1 hyphen\nMKTAYIAKQ-RQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n"
+            .to_vec();
+    query.extend_from_slice(
+        b">q2 digit\nMKTAYIAKQRQIS1FVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKAL\n",
+    );
+    query.extend_from_slice(b">q3 x\nXXXXXXXXXXXXXXXXXXXX\n");
+    let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    assert!(
+        queries[0].warnings.len() + queries[1].warnings.len() > 0,
+        "the reader's posts"
+    );
+    let (_, subjects) = one_protein();
+    let inputs = Inputs::new(&queries, &subjects);
+    let alone = run_collect(&search, inputs, &["11"])
+        .unwrap()
+        .reports
+        .remove(0)
+        .bytes;
+    for formats in [&["0", "6", "7", "11"][..], &["6", "11"]] {
+        let outcome = run_collect(&search, inputs, formats).unwrap();
+        assert!(
+            outcome.reports.last().unwrap().bytes == alone,
+            "{formats:?}: the archive"
+        );
     }
 }

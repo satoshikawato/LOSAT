@@ -23,7 +23,7 @@ const HELP: &str = include_str!("help.txt");
 /// prefix on its diagnostics.
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.hpp:41-56
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "makembindex",
     refusal_name: crate::dbindex::PROGRAM,
     help: HELP,

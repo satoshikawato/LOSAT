@@ -554,8 +554,13 @@ pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
     pub(super) subject_reads: SubjectReads,
+    /// NCBI's posts of the titles that each batch's Seq-aligns read (with those of its prefetch's
+    /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`, a call of one format
+    /// only), by the batch's first query, which go before the batch's prefetch posts (`posts`):
+    /// the BLAST archive's too, not the first format's own (`query_warnings::query_posts`).
+    pub(super) title_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
-    /// reader's messages of the batch (`query_warnings::query_posts`).
+    /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own.
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
@@ -1660,30 +1665,26 @@ pub(super) fn prefetch_reported_subjects(
         .chain(prefetch_posts)
         .collect();
     let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
-    let (posts, title_decodes) = match (listed_titles.as_ref(), database) {
+    let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
-            titles
-                .title_posts(
-                    database,
-                    hit_lists,
-                    query_batches.iter().map(|batch| {
-                        (
-                            &batch.searched,
-                            batch_prefetch
-                                .report_read(batch.searched.start, ranges.batch_base())
-                                .batch,
-                        )
-                    }),
-                    prefetched,
-                )?
-                .into_iter()
-                .chain(prefetch_posts)
-                .collect(),
+            titles.title_posts(
+                database,
+                hit_lists,
+                query_batches.iter().map(|batch| {
+                    (
+                        &batch.searched,
+                        batch_prefetch
+                            .report_read(batch.searched.start, ranges.batch_base())
+                            .batch,
+                    )
+                }),
+                prefetched,
+            )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).
             titles.title_decodes(database),
         ),
-        _ => (prefetch_posts, Default::default()),
+        _ => Default::default(),
     };
     // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1): of every
     // report of the call, also of a held one that a later arrival makes (`held_reads`).
@@ -1699,7 +1700,8 @@ pub(super) fn prefetch_reported_subjects(
     );
     Ok(ReportedPrefetch {
         subject_reads,
-        posts,
+        title_posts,
+        posts: prefetch_posts,
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())

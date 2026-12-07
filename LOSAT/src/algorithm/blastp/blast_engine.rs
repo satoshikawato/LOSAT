@@ -12827,17 +12827,21 @@ fn prefetch_call<'a>(
             _ => Ok(()),
         })
         .map_err(|error| {
-            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(
-                error,
-                &mut prefetched.posts,
-            )
+            // The batch's title posts before its prefetch's, as written before its report.
+            let mut posts = std::mem::take(&mut prefetched.title_posts);
+            posts.append(&mut prefetched.posts);
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
         })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
     // own prefetch diagnostics before stopping; the others' go with their batch's first report.
     if posts_as_made(&args) {
-        for (_, posts) in std::mem::take(&mut prefetched.posts) {
+        let title_posts = std::mem::take(&mut prefetched.title_posts);
+        for (_, posts) in title_posts
+            .into_iter()
+            .chain(std::mem::take(&mut prefetched.posts))
+        {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -13375,6 +13379,8 @@ fn report_call(
             .into_iter()
             .chain(prefetched.search_posts)
             .collect(),
+        // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
+        prefetched.title_posts,
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),
@@ -13458,6 +13464,12 @@ fn report_call(
         blastp_parallel_pool,
         prolog_only: subject_start_exception.is_some(),
     };
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats = args
+        .archive
+        .as_ref()
+        .map(crate::report::archive::ArchiveHandle::formats);
     for (format_index, (format, &outfmt)) in outputs
         .formats
         .iter_mut()
@@ -13503,7 +13515,9 @@ fn report_call(
             _ => None,
         };
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = args.archive.as_ref() {
             handle.set_muted(outfmt != BlastpReport::Archive);
         }
@@ -13570,8 +13584,8 @@ fn report_call(
             break;
         }
     }
-    if let Some(handle) = args.archive.as_ref() {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_call(

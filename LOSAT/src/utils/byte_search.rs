@@ -133,7 +133,8 @@ fn equal_bytes_8(bytes: &[u8; HALF], byte: u8) -> u64 {
     !(((x & LOW7) + LOW7) | x | LOW7)
 }
 
-/// The byte index (`0..8`) of the lowest set high bit in a non-zero mask from [`equal_bytes_8`].
+/// The byte index (`0..8`) of the lowest set high bit in a non-zero mask from [`equal_bytes_8`]: of
+/// the lowest byte that is not 0 in any non-zero word ([`leading_bytes`]).
 #[inline(always)]
 fn first_high_bit(mask: u64) -> usize {
     (mask.trailing_zeros() >> 3) as usize
@@ -276,6 +277,26 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         from = at + 1;
     }
     None
+}
+
+/// The number of bytes at the start of `haystack` that are `byte` (the spaces of an indentation
+/// that a model of NCBI's object stream buffer skips, `serial::out_buffer`): 8 bytes a step, a
+/// word whose XOR with `byte` in every byte is not 0 holding the first other byte at its lowest
+/// non-zero byte (the words are read little-endian on every target), the last bytes one by one. A
+/// byte-by-byte count costs 5 instructions a byte (callgrind of `blastn -outfmt 16`: the
+/// indentation was 45 % of the model's instructions).
+#[inline(always)]
+pub(crate) fn leading_bytes(haystack: &[u8], byte: u8) -> usize {
+    let spread = u64::from_ne_bytes([byte; HALF]);
+    let mut at = 0;
+    while let Some(word) = haystack.get(at..at + HALF) {
+        let differs = u64::from_le_bytes(word.try_into().expect("8 bytes")) ^ spread;
+        if differs != 0 {
+            return at + first_high_bit(differs);
+        }
+        at += HALF;
+    }
+    at + haystack[at..].iter().take_while(|&&b| b == byte).count()
 }
 
 /// The bytes of `haystack` that are `byte` (the ends of line of a text that an object stream

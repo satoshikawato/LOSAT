@@ -256,7 +256,14 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     posts.mark(2, 2, |_| Ok(())).unwrap();
     posts.mark(2, 3, |texts| texts.write_all(b"T3\n")).unwrap();
     posts
-        .write(b",\n{1}\n", &mut report, &mut sink, |_, _, _| Ok(()))
+        .write(
+            b",\n{1}\n",
+            &mut report,
+            &mut sink,
+            |_, _, _| Ok(()),
+            &mut crate::report::ostream::CursorCarry::default(),
+            true,
+        )
         .unwrap();
     report.flush().unwrap();
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();

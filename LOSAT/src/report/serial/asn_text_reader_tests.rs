@@ -465,7 +465,7 @@ fn apply<S: AsnSource>(
         "ptr" => format!("ptr {:?}", r.pointer_type()?),
         "choice" => {
             let next = in_frames(levels, &Frame::ROOT, |at| {
-                r.choice(at, names, &mut Built::default())
+                r.choice::<NO_TYPE>(at, names, &mut Built::default())
                     .map(|variant| variant.next)
             })?;
             levels.push(Level {
@@ -490,10 +490,10 @@ fn apply<S: AsnSource>(
         "members" | "list" => {
             let block_start = in_frames(levels, &Frame::ROOT, |at| {
                 if name == "list" {
-                    r.begin_list(at, &mut Built::default())
+                    r.begin_list::<NO_TYPE>(at, &mut Built::default())
                         .map(|list| list.block_start)
                 } else {
-                    r.begin_members(at, names)
+                    r.begin_members::<NO_TYPE>(at, names, &mut Built::default())
                         .map(|members| members.block_start)
                 }
             })?;
@@ -539,7 +539,7 @@ fn apply<S: AsnSource>(
         }
         "each" => {
             let mut elements = Vec::new();
-            r.each(&Frame::ROOT, &mut Built::default(), |r, _| {
+            r.each::<NO_TYPE>(&Frame::ROOT, &mut Built::default(), |r, _| {
                 elements.push(r.int4()?);
                 Ok(())
             })?;

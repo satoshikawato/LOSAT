@@ -956,7 +956,9 @@ impl Built {
     /// [`NO_TYPE`], whose members are not known).
     #[inline(always)]
     pub(crate) fn passed(&self, ty: u16) -> usize {
-        self.passed.get(usize::from(ty)).map_or(0, |&at| usize::from(at))
+        self.passed
+            .get(usize::from(ty))
+            .map_or(0, |&at| usize::from(at))
     }
 
     /// The trailing members of the SEQUENCE `ty` from `from` passed at its end.
@@ -991,7 +993,6 @@ impl Built {
         );
     }
 }
-
 
 /// A value being read that waits for a value inside it (`TypedReader::read_value`).
 enum Open {

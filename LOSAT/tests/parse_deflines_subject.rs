@@ -141,7 +141,19 @@ fn run_in(
 /// message, before any byte of outfmt `outfmt`. A protein accession (`NP_`) on nucleotide letters
 /// reads identically across programs, so one name serves every program.
 fn refused(tag: &str, queries: &[&str], subjects: &[&str], outfmt: &str, expected: &str) {
-    for (program, query_letters, subject_letters) in PROGRAMS {
+    refused_by(&PROGRAMS, tag, queries, subjects, outfmt, expected);
+}
+
+/// `refused` by the programs `programs` (of `PROGRAMS`) alone.
+fn refused_by(
+    programs: &[(&str, &str, &str)],
+    tag: &str,
+    queries: &[&str],
+    subjects: &[&str],
+    outfmt: &str,
+    expected: &str,
+) {
+    for &(program, query_letters, subject_letters) in programs {
         let (status, stdout, stderr) = run(
             tag,
             program,
@@ -182,17 +194,26 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
     );
 }
 
+// BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as
+// NCBI's reports write it (line RG-XT item X7-6); BLASTX and TBLASTN, where NCBI stops with
+// `eBadAlignment` (the query and the record are of two molecule types), refuse it. The written
+// cases of a record found by its own id are the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`;
+// a generated id (`Subject_1`, `Query_1`) and a found query after another query have no row, so
+// their first line here is NCBI BLAST+ 2.17.0's on these records (local oracle, 2026-12-08).
 #[test]
-fn a_query_and_a_subject_with_one_id_are_refused() {
+fn a_query_and_a_subject_with_one_id_are_written_or_refused_by_the_program() {
+    let mappers = &PROGRAMS[2..4];
     // Other titles, or other letters: another record.
-    refused(
+    refused_by(
+        mappers,
         "title",
         &["same1 a"],
         &["same1 b"],
         "6",
         "a query and a subject record have the Seq-id lcl|same1",
     );
-    refused(
+    refused_by(
+        mappers,
         "qeqs",
         &["q1 a", "same1 b"],
         &["s1 x", "lcl|same1 y"],
@@ -200,26 +221,50 @@ fn a_query_and_a_subject_with_one_id_are_refused() {
         "a query and a subject record have the Seq-id lcl|same1",
     );
     // A generated id is an id like the others (`Subject_1`, `Query_1`).
-    refused(
+    refused_by(
+        mappers,
         "gen",
         &["Subject_1 a"],
         &[""],
         "6",
         "a query and a subject record have the Seq-id lcl|Subject_1",
     );
+    for (tag, queries, subjects, first) in [
+        (
+            "qeqs",
+            &["q1 a", "same1 b"][..],
+            &["s1 x", "lcl|same1 y"][..],
+            "q1\tsame1\t",
+        ),
+        ("gen", &["Subject_1 a"], &[""], "Subject_1\ta\t"),
+    ] {
+        for (program, query_letters, subject_letters) in [PROGRAMS[0], PROGRAMS[1], PROGRAMS[4]] {
+            let (status, stdout, stderr) = run(
+                tag,
+                program,
+                query_letters,
+                subject_letters,
+                queries,
+                subjects,
+                "6",
+            );
+            assert_eq!((status, stderr.as_str()), (0, ""), "{program} {tag}");
+            assert!(stdout.starts_with(first.as_bytes()), "{program} {tag}");
+        }
+    }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
-// BLASTP's query-anchored formats 1 to 4 read the queries as outfmt 0 does: the refusal of a query
-// with a subject's id comes with the query's batch, after the prolog that NCBI's application writes
-// before its first batch, the same bytes as outfmt 0's (line RG T3a review D3). The reference bytes
-// are LOSAT's own outfmt 0 run, which is LOSAT's refusal too, not bytes of NCBI's.
+// BLASTP's query-anchored formats write a query with a subject's id as NCBI does (line RG-XT item
+// X7-6): the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
+// `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` hold NCBI's bytes; format 4, which
+// has no row, wrote NCBI BLAST+ 2.17.0's bytes on these records after the prolog's first line
+// (local oracle, 2026-12-08).
 #[test]
-fn blastp_formats_1_to_4_refuse_a_query_with_a_subject_s_id_after_outfmt_0_s_prolog() {
-    // One directory: the prolog names the subject file.
+fn blastp_formats_0_to_4_write_a_query_with_a_subject_s_id() {
     let dir = temp_dir("anchored");
-    let refuse = |outfmt: &str| {
-        run_in(
+    let prolog = concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n");
+    for outfmt in ["0", "1", "2", "3", "4"] {
+        let (status, stdout, stderr) = run_in(
             &dir,
             "blastp",
             PROTEIN,
@@ -228,32 +273,25 @@ fn blastp_formats_1_to_4_refuse_a_query_with_a_subject_s_id_after_outfmt_0_s_pro
             &["same1 b"],
             outfmt,
             &[],
-        )
-    };
-    let (status, prolog, stderr) = refuse("0");
-    assert_eq!(status, 1, "{stderr}");
-    assert!(
-        prolog.starts_with(concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n").as_bytes())
-    );
-    assert!(!prolog.windows(6).any(|window| window == b"Query="));
-    for outfmt in ["1", "2", "3", "4"] {
-        let (status, stdout, stderr) = refuse(outfmt);
-        assert_eq!(status, 1, "outfmt {outfmt}: {stderr}");
-        assert_eq!(stdout, prolog, "outfmt {outfmt}");
+        );
+        assert_eq!((status, stderr.as_str()), (0, ""), "outfmt {outfmt}");
+        assert!(stdout.starts_with(prolog.as_bytes()), "outfmt {outfmt}");
         assert!(
-            stderr.contains("a query and a subject record have the Seq-id lcl|same1"),
-            "outfmt {outfmt}: {stderr}"
+            stdout.windows(7).any(|window| window == b"Query= "),
+            "outfmt {outfmt}"
         );
     }
 }
 
 // NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
 // fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
-// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`); BLASTX and TBLASTN stop with a C++
-// exception (rc 255) either way.
+// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), which LOSAT writes (line RG-XT item X7-6,
+// the rows `db.x76.{blastn,blastp,tblastx}.weak_unver.p2.f6`); BLASTX and TBLASTN stop with a C++
+// exception (rc 255) either way, and LOSAT refuses.
 #[test]
-fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
-    refused(
+fn blastx_and_tblastn_refuse_a_subject_without_a_version_beside_the_query_s_version() {
+    refused_by(
+        &PROGRAMS[2..4],
         "qver",
         &["NP_000001.1 a"],
         &["NP_000001 x"],

@@ -1600,8 +1600,8 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     // D19b: `-db` missing alias file `.nal` refused at validate and run (CLI creates and reads it back).
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
-    // alike (one producer): the string index that the volume has (part 2, R4: a search opens the id indexes that the
-    // volume has), the group alias file, a lookup candidate of a database that does not resolve, with a mask option
+    // alike (one producer): the string index of a pair whose two files exist (part 2, with D41's rule: a run opens an id index
+    // only where the other file of its pair exists and it looks that kind of id up), the group alias file, a lookup candidate of a database that does not resolve, with a mask option
     // the columns of a database without GI masks, and the GI-mask index of the alias file's MASKLIST and the GI of
     // each OID (`.nog`) of a database with GI masks. A file of the database that this run cannot open (an id index
     // that the volume does not have, the `.nog` and the GI-mask files without a mask option) or of the database's

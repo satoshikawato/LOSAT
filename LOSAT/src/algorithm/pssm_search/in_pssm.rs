@@ -705,30 +705,67 @@ pub(crate) fn psi_search_and_object_of(
         .is_none()
         .then(|| crate::report::query_warnings::invalid_residues_error(&residues.invalid))
         .flatten();
-    // A nucleotide Bioseq (`mol` dna, rna or na) is the query set-up's first error
-    // (`SetupQueries_OMF` checks each query's molecule before its letters), also for a PSSM of
-    // frequency ratios only, whose engine sets the query up first too.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:242-248, 419-447
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgrfree_query_data.cpp:92-99
+    // The query set-up's errors come in NCBI's order, also for a PSSM of frequency ratios only,
+    // whose engine sets the query up the same way first (`PsiBlastComputePssmScores` ->
+    // `MakeLocalQueryData`, `scores_error`; for a PSSM with scores `CPsiBlast::Run`'s,
+    // `setup_error`). NCBI's query source checks the Bioseq as it takes it
+    // (`x_BioseqSanityCheck`): a Seq-inst `repr` other than `raw` first
+    // (`report::query_warnings::repr_not_supported_error`), then a nucleotide Bioseq (`mol` dna,
+    // rna or na; a `mol` not-set or other passes), whatever the Seq-data (NCBI BLAST+ 2.17.0,
+    // psiblast and tblastn: repr virtual, seg and other with mol aa, repr virtual with mol dna,
+    // line WQA D48 probes B-D48b2 and I-D48w6a).
     let nucleotide_query = matches!(query.inst.mol.1, 1 | 2 | 4);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:317-321
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-104, 131-152, 310-328
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:532-543, 609-652
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:469-473
-    // Then the set-up takes the query's title (`GetTitle`, before its letters), which reads every
-    // descriptor's variant: an empty descriptor is the query's error
+    // Then `SetupQueries_OMF` takes the query's title (`GetTitle`, before its letters), which
+    // reads every descriptor's variant: an empty descriptor is the query's error
     // (`report::query_warnings::null_descriptor_error`; NCBI BLAST+ 2.17.0, psiblast and tblastn,
     // on every report path and with a PSSM of frequency ratios only, probe D3c-3b `probe4`).
-    // Then `GetBlastSequence` checks `CanGetLength` before `seq-data` and the residues: a query
-    // Seq-inst without `length` ends with `Warning: Cannot get sequence length `
-    // (`report::query_warnings::missing_length_error`, exit status 3, valgrind clean: in
-    // `PsiBlastComputePssmScores` -> `MakeLocalQueryData` for frequency ratios only,
-    // `scores_error`, and in `SetupQueries_OMF` for a PSSM with scores, `setup_error`).
+    // Then `GetBlastSequence` checks `CanGetLength`, then `CanGetSeq_data`, then converts the
+    // letters to NCBIstdaa, then reads the residues: a query Seq-inst without `length` ends with
+    // `Warning: Cannot get sequence length ` (`report::query_warnings::missing_length_error`,
+    // exit status 3, valgrind clean), one without Seq-data with `Warning: Cannot get sequence
+    // data ` (`missing_data_error`), letters in a nucleotide coding with
+    // `Warning: Unknown conversion. ` (`unknown_conversion_error`; empty letters or a `length`
+    // of 0 convert nothing; NCBI BLAST+ 2.17.0, iupacna, ncbi2na and ncbi4na, with mol aa or
+    // other, line WQA D48 probes B-D48b2 and I-D48w6a), and a coding that NCBI's query source
+    // does not convert at all (ncbi8na, ncbipna, ncbi8aa, ncbipaa or gap: `SeqData::Other`) with
+    // `Warning: Encoding not handled in <its constructor> <choice>` whatever the letters and the
+    // `length` (`unhandled_encoding_error`, in LOSAT's words; NCBI's number of the choice is one
+    // above LOSAT's; NCBI BLAST+ 2.17.0, psiblast with scores or frequency ratios only and tblastn,
+    // probe I-D48w6a2).
+    let unhandled_choice = match &query.inst.seq_data {
+        Some(data @ SeqData::Other(_)) => Some(data.variant().1 + 1),
+        _ => None,
+    };
+    let nucleotide_letters = matches!(
+        &query.inst.seq_data,
+        Some(SeqData::Iupacna(letters) | SeqData::Ncbi2na(letters) | SeqData::Ncbi4na(letters))
+            if !letters.is_empty()
+    ) && query.inst.length.is_some_and(|length| length > 0);
     let query_error = if validation_error.is_some() {
         None
+    } else if query.inst.repr.1 != 2 {
+        Some(crate::report::query_warnings::repr_not_supported_error(
+            query.inst.repr.0,
+        ))
     } else if nucleotide_query {
         Some("Nucleotide Bioseq specified in program which expects protein query".to_string())
     } else if query.has_empty() {
         Some(crate::report::query_warnings::null_descriptor_error())
     } else if query.inst.length.is_none() {
         Some(crate::report::query_warnings::missing_length_error())
+    } else if query.inst.seq_data.is_none() {
+        Some(crate::report::query_warnings::missing_data_error())
+    } else if let Some(choice) = unhandled_choice {
+        Some(crate::report::query_warnings::unhandled_encoding_error(
+            choice,
+        ))
+    } else if nucleotide_letters {
+        Some(crate::report::query_warnings::unknown_conversion_error())
     } else {
         invalid_residues
     };
@@ -763,9 +800,10 @@ pub(crate) fn psi_search_and_object_of(
     // PSSM (`PrintAsciiPssm` reads the coding, the letters up to the Seq-inst's length and the
     // scores by the PSSM's sizes: `ascii`, the refusal of that file, `InPssmFile::ascii_refusal`),
     // then `CPsiBlast::Run` sets the query up (`setup_error`), where NCBI's own error of that
-    // set-up (`query_error`: its molecule, its title, its length or a residue without a code)
-    // comes first: a query that it stops at is never searched (line WQA D48, review r3 M1 and L1,
-    // DECISIONS 156). A refused value is not converted (`value_refused`).
+    // set-up (`query_error`: its Seq-inst's representation, its molecule, its title, its length,
+    // its Seq-data, a coding that it does not convert or a residue without a code) comes first: a
+    // query that it stops at is never searched (line WQA D48, review r3 M1 and L1, DECISIONS 156
+    // and 157). A refused value is not converted (`value_refused`).
     let mut ascii_refusal = None;
     let mut value_refused = false;
     let mut refuse_value = |scores_error: &mut Option<StopError>,
@@ -789,7 +827,13 @@ pub(crate) fn psi_search_and_object_of(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-125, 310-328
     // A coding of the query's letters that LOSAT's search does not read: NCBI converts it where
     // its query set-up gets the letters (`GetBlastSequence`: the PSSM engine's for a PSSM of
-    // frequency ratios only) and psiblast's ASCII PSSM file reads them.
+    // frequency ratios only) and psiblast's ASCII PSSM file reads them. Letters in a nucleotide
+    // coding are NCBI's set-up error first (`query_error`, above); this refusal stays for
+    // psiblast's ASCII PSSM of them (NCBI writes part of it, then ends with `Unknown conversion.`,
+    // status 255: LOSAT refuses the file before any output, line WQA D48 review r4), for empty
+    // letters or a `length` of 0 (NCBI converts nothing and goes on), and for psiblast's ASCII
+    // PSSM of a coding that NCBI's query source does not convert at all (`SeqData::Other`, whose
+    // query NCBI's set-up stops, `query_error`).
     if let Some(
         data
         @ (SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_)),
@@ -925,15 +969,19 @@ pub(crate) fn psi_search_and_object_of(
     } else {
         None
     };
-    // NCBI's ASCII PSSM reads neither: no refusal of the file (above).
-    if !(matches!(query.inst.mol.1, 1..=4) || mol_other.is_some()) || query.inst.repr.1 != 2 {
+    // A Seq-inst `repr` other than `raw` and a nucleotide molecule are NCBI's set-up errors
+    // (`query_error`, above). A molecule that is not set passes NCBI's query source
+    // (`x_BioseqSanityCheck` stops only a nucleotide molecule); LOSAT's search reads `aa`, and
+    // `other` in a protein coding (`mol_other`). NCBI's ASCII PSSM does not read the molecule: no
+    // refusal of the file (above).
+    if !(matches!(query.inst.mol.1, 1..=4) || mol_other.is_some()) {
         refuse_value(
             &mut scores_error,
             &mut setup_error,
             false,
             format!(
-                "a PSSM query whose Seq-inst is not a raw protein (repr {}, mol {})",
-                query.inst.repr.0, query.inst.mol.0
+                "a PSSM query whose Seq-inst is not a protein (mol {})",
+                query.inst.mol.0
             ),
         );
     }

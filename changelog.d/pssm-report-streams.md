@@ -16,7 +16,9 @@
   scores, the query's Seq-ids and titles that NCBI's reports show differently, a score outside -32,768 to 32,767 and
   column sums of 2^30 or more; `tblastn -in_pssm` writes the prolog and the request, then refuses. With
   `-out_ascii_pssm`, `psiblast` refuses the Seq-data coding, letters or sizes of a PSSM with scores before any output
-  (NCBI's file reads them first). A query that NCBI's query set-up stops at (a nucleotide query, for example) ends with
-  NCBI's error there instead. A run whose search strategy's request NCBI's stream cannot write ends
+  (NCBI's file reads them first). A query that NCBI's query set-up stops at ends with
+  NCBI's error there instead (exit status 3): a nucleotide query, and now also a Seq-inst that is not `raw` and letters
+  in a coding that NCBI does not convert to a protein one (iupacna, ncbi2na, ncbi4na, ncbi8na, ncbipna, ncbi8aa, ncbipaa, a gap),
+  which LOSAT refused. A run whose search strategy's request NCBI's stream cannot write ends
   there with NCBI's error (exit status 255), with no PSSM file, `-outfmt 11` included for `tblastn -in_pssm`, where LOSAT
   refused the PSSM or the format before.

@@ -276,7 +276,8 @@ fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> s
 }
 
 /// A query Seq-inst of repr `virtual`, a nucleotide query (mol `dna`) and its Seq-data in iupacna:
-/// edits of the B-D48b2 probes (those of `psiblast_pssm_files.rs`'s `mod b2`).
+/// edits of the B-D48b2 probes; no Seq-data and its Seq-data in ncbi8aa: edits of the I-D48w6a
+/// and I-D48w6a2 probes (those of `psiblast_pssm_files.rs`'s `mod b2`).
 #[cfg(target_os = "linux")]
 mod b2 {
     pub const VIRTUAL: (&str, &str) = (
@@ -291,6 +292,14 @@ mod b2 {
         "<Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>",
         "<Seq-data_iupacna>\n                        <IUPACna>A</IUPACna>\n                      </Seq-data_iupacna>",
     );
+    pub const NO_DATA: (&str, &str) = (
+        "                  <Seq-inst_seq-data>\n                    <Seq-data>\n                      <Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>\n                    </Seq-data>\n                  </Seq-inst_seq-data>\n",
+        "",
+    );
+    pub const NCBI8AA: (&str, &str) = (
+        "<Seq-data_ncbistdaa>\n                        <NCBIstdaa>0C</NCBIstdaa>\n                      </Seq-data_ncbistdaa>",
+        "<Seq-data_ncbi8aa>\n                        <NCBI8aa>0C</NCBI8aa>\n                      </Seq-data_ncbi8aa>",
+    );
 }
 
 // NCBI 2.17.0 (probes c.T, m1.tbn.na of B-D48b2, line WQA D48, 2026-12-07; review r3 rows (c),
@@ -300,14 +309,18 @@ mod b2 {
 // 255, after the prolog and the request's bytes before the throw). A nucleotide query (mol `dna`,
 // Seq-data iupacna) of `ps9_xml_dl_base.xml`: NCBI writes the whole request, then its query set-up
 // stops the run with the engine error "Nucleotide Bioseq specified in program which expects
-// protein query", status 3 (blast_setup_cxx.cpp:485-652).
+// protein query", status 3 (blast_setup_cxx.cpp:485-652). The other set-up errors of that query
+// source end the same way after the whole request (probes c.W and w5.tbn.na of B-D48b2, t.nodata
+// of I-D48w6a, t.8aa of I-D48w6a2; DECISIONS 157 (a)): a Seq-inst of repr `virtual`, no Seq-data,
+// letters in iupacna (`Unknown conversion.`) and in ncbi8aa, which NCBI's query source does not
+// convert (`Encoding not handled`, in LOSAT's words).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops() {
     let dir = temp_support::unique_dir("losat_tblastn_in_pssm_b2");
     let file = dir.join("s.asn");
     let inputs = dir.join("in");
-    let rows: [(&str, &str, &[(&str, &str)], i32, &str, &str); 2] = [
+    let rows: [(&str, &str, &[(&str, &str)], i32, &str, &str); 6] = [
         (
             "virtual.xml",
             "ps9_xml_dl_ovf.xml",
@@ -323,6 +336,38 @@ fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops()
             3,
             "db.xml.ps.b2_m1.err",
             "db.xml.tbn.b2_m1_na.strat.asn",
+        ),
+        (
+            "w5_virtual.xml",
+            "ps9_xml_dl_base.xml",
+            &[b2::VIRTUAL],
+            3,
+            "db.xml.ps.b2_virtual.err",
+            "db.xml.tbn.b2_w5_virtual.strat.asn",
+        ),
+        (
+            "w5_na.xml",
+            "ps9_xml_dl_base.xml",
+            &[b2::IUPACNA],
+            3,
+            "db.xml.ps.b2_conversion.err",
+            "db.xml.tbn.b2_w5_na.strat.asn",
+        ),
+        (
+            "nodata.xml",
+            "ps9_xml_dl_base.xml",
+            &[b2::NO_DATA],
+            3,
+            "db.xml.ps.w6a_nodata.err",
+            "db.xml.tbn.w6a_nodata.strat.asn",
+        ),
+        (
+            "8aa.xml",
+            "ps9_xml_dl_base.xml",
+            &[b2::NCBI8AA],
+            3,
+            "db.xml.ps.w6a2_8aa.err",
+            "db.xml.tbn.w6a2_8aa.strat.asn",
         ),
     ];
     for (name, pssm, edits, status, err, request) in rows {

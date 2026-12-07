@@ -328,12 +328,27 @@ fn the_query_entry_joins_the_scope_as_ncbis_object_manager_adds_it() {
     assert_eq!(plain.matches(annot).count(), 1);
     let go_on = plain.replace(annot, "");
     let pssm = crate::blastinput::pssm_text::read_pssm_with_parameters(go_on.as_bytes()).unwrap();
-    // A PSSM with scores whose query NCBI's set-up takes (mol aa with a length): LOSAT refuses
-    // the coding that its search does not read where NCBI's run first reads it, at the query
-    // set-up after round 1's `-out_pssm` (`Stage::Setup`, line WQA DECISIONS 153 row 4, D48
-    // review r3 M1); a query that NCBI's set-up stops at keeps that error first
-    // (`a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values`).
-    written_back_before_the_set_up(&pssm, "whose Seq-data is ncbi8aa");
+    // A PSSM with scores whose query's coding NCBI's query source does not convert (ncbi8aa):
+    // NCBI's set-up error at the query set-up after round 1's `-out_pssm` (`Stage::Setup`, line
+    // WQA DECISIONS 157 (a), probe I-D48w6a2), and LOSAT's refusal of psiblast's ASCII PSSM of
+    // it (`ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding`).
+    let (search, file) = psi_search_and_object(pssm, PssmReader::PSIBLAST).unwrap();
+    assert_eq!(
+        search.stop_before_search(false, true),
+        Some(crate::algorithm::pssm_search::PssmQueryStop::Setup(
+            crate::algorithm::pssm_search::StopError::Engine(
+                crate::report::query_warnings::unhandled_encoding_error(7)
+            )
+        ))
+    );
+    assert!(file.valid);
+    assert!(
+        file.ascii_refusal
+            .as_deref()
+            .is_some_and(|ascii| ascii.contains("whose Seq-data is ncbi8aa")),
+        "{:?}",
+        file.ascii_refusal
+    );
     // Two Seq-ids of one handle (GenBank and EMBL share an accession alone): NCBI's exception
     // with the spelling of the handle's first Seq-id (`r5/out_ids5/ncbi/ps.one_emb_gb`).
     let two = |ids: &str, database: bool| {
@@ -1188,27 +1203,36 @@ fn a_ratios_only_pssm_stops_at_its_scores_on_a_residue_without_a_code() {
 
 // Line WQA D48, review r3 M1: a nucleotide query (`mol` dna) is NCBI's query set-up error, which a
 // PSSM with scores meets after the request and round 1's files (`PssmQueryStop::Setup`), whatever
-// the query's coding, letters or Seq-inst: NCBI's search reads none of them (LOSAT stopped an
-// iupacna coding, missing letters and a virtual Seq-inst at the PSSM's scores before). psiblast's
-// ASCII PSSM of round 1 reads the coding and the letters before that error: LOSAT refuses that
-// file (`InPssmFile::ascii_refusal`), not the run.
+// the query's coding or letters: NCBI's search reads none of them (LOSAT stopped an iupacna coding
+// and missing letters at the PSSM's scores before). A Seq-inst `repr` other than `raw` is NCBI's
+// error before the molecule's (DECISIONS 157 (a), probe B-D48b2 m1.virtual). psiblast's ASCII PSSM
+// of round 1 reads the coding and the letters before that error: LOSAT refuses that file
+// (`InPssmFile::ascii_refusal`), not the run.
 #[test]
 fn a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values() {
     use crate::algorithm::pssm_search::PssmQueryStop;
     use crate::report::serial::pssm::SeqInst;
-    let cases: [(fn(&mut SeqInst), Option<&str>); 4] = [
+    let nucleotide = "Nucleotide Bioseq specified in program which expects protein query";
+    let virtual_repr = crate::report::query_warnings::repr_not_supported_error("virtual");
+    let cases: [(fn(&mut SeqInst), Option<&str>, &str); 4] = [
         (
             |inst: &mut SeqInst| inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30])),
             Some("whose Seq-data is iupacna"),
+            nucleotide,
         ),
         (
             |inst: &mut SeqInst| inst.seq_data = None,
             Some("whose letters are missing"),
+            nucleotide,
         ),
-        (|inst: &mut SeqInst| inst.repr = ("virtual", 1), None),
-        (|_: &mut SeqInst| {}, None),
+        (
+            |inst: &mut SeqInst| inst.repr = ("virtual", 1),
+            None,
+            virtual_repr.as_str(),
+        ),
+        (|_: &mut SeqInst| {}, None, nucleotide),
     ];
-    for (change, ascii) in cases {
+    for (change, ascii, error) in cases {
         let mut pssm = rnd();
         let inst = &mut pssm
             .pssm
@@ -1223,9 +1247,7 @@ fn a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values() {
         let (search, file) = psi_search_and_object(pssm, PssmReader::PSIBLAST).unwrap();
         assert_eq!(
             search.stop_before_search(false, true),
-            Some(PssmQueryStop::Setup(StopError::Engine(
-                "Nucleotide Bioseq specified in program which expects protein query".to_string()
-            ))),
+            Some(PssmQueryStop::Setup(StopError::Engine(error.to_string()))),
             "{ascii:?}"
         );
         assert!(file.valid, "{ascii:?}");
@@ -1243,34 +1265,164 @@ fn a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-104, 131-152, 310-328, 419-447
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:59-68, 105-112
-// Line WQA D48, review r3 M1 and L1 (DECISIONS 156): a coding that LOSAT's search does not read
-// (iupacna) of a protein query that NCBI's set-up takes is refused where NCBI first reads it: for
-// a PSSM of frequency ratios only in `CPsiBlastImpl`'s constructor, whose PSSM engine reads the
-// query (`Stage::Scores`, before round 1's files); for a PSSM with scores, which that constructor
-// reads no query value of, at the query set-up after round 1's `-out_pssm` (`Stage::Setup`), and
-// in round 1's ASCII PSSM. Before, both stopped at `Stage::Scores`.
+// Line WQA D48, DECISIONS 157 (a): NCBI's query source stops a protein query's Seq-inst `repr`
+// other than `raw`, then (in `GetBlastSequence`) a Seq-inst without Seq-data, then letters in a
+// nucleotide coding (`Unknown conversion.`) or in a coding that NCBI's query source does not
+// convert at all (ncbi8na, ncbipna, ncbi8aa, ncbipaa, gap: `Encoding not handled`, whatever the
+// letters and the `length`), each NCBI's engine error (NCBI BLAST+ 2.17.0, probes B-D48b2,
+// I-D48w6a and I-D48w6a2): for a PSSM of frequency ratios only in `CPsiBlastImpl`'s constructor,
+// whose PSSM engine sets the query up (`PssmQueryStop::Scores`, before round 1's files), for a
+// PSSM with scores at the query set-up after round 1's `-out_pssm` (`PssmQueryStop::Setup`).
+// psiblast's ASCII PSSM of round 1 reads the coding and the letters before that: LOSAT refuses
+// that file (`InPssmFile::ascii_refusal`). Empty letters and a `length` of 0 in a nucleotide
+// coding convert nothing in NCBI's set-up: LOSAT's refusal of the coding at the set-up.
 #[test]
-fn a_query_coding_is_refused_where_ncbi_first_reads_it() {
-    let iupacna = |pssm: &mut PssmWithParameters| {
+fn ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding() {
+    use crate::algorithm::pssm_search::PssmQueryStop;
+    use crate::report::query_warnings::{
+        missing_data_error, repr_not_supported_error, unhandled_encoding_error,
+        unknown_conversion_error,
+    };
+    use crate::report::serial::pssm::SeqInst;
+    fn query(pssm: &mut PssmWithParameters) -> &mut SeqInst {
         let Some(SeqEntry::Seq(query)) = pssm.pssm.query.as_mut() else {
             panic!("a Bioseq query");
         };
         assert_eq!((query.inst.mol, query.inst.length), (("aa", 3), Some(30)));
-        query.inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30]));
+        &mut query.inst
+    }
+    let ratios = || {
+        crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(
+            "pssm/ps5_ratio30_noparams.asn.gz",
+        ))
+        .unwrap()
     };
-    let mut ratios = crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(
-        "pssm/ps5_ratio30_noparams.asn.gz",
-    ))
-    .unwrap();
-    iupacna(&mut ratios);
-    let (search, file) = psi_search_and_object(ratios, PssmReader::PSIBLAST).unwrap();
-    let refusal = refused_at(&search, Stage::Scores);
-    assert!(refusal.contains("whose Seq-data is iupacna"), "{refusal}");
-    assert!(!file.valid);
-    let mut scores = rnd();
-    iupacna(&mut scores);
-    written_back_before_the_set_up(&scores, "whose Seq-data is iupacna");
+    type Case = (fn(&mut SeqInst), String, Option<&'static str>);
+    let cases: [Case; 11] = [
+        (
+            |inst: &mut SeqInst| inst.repr = ("virtual", 1),
+            repr_not_supported_error("virtual"),
+            None,
+        ),
+        (
+            |inst: &mut SeqInst| inst.repr = ("seg", 3),
+            repr_not_supported_error("seg"),
+            None,
+        ),
+        (
+            |inst: &mut SeqInst| inst.repr = ("other", 255),
+            repr_not_supported_error("other"),
+            None,
+        ),
+        (
+            |inst: &mut SeqInst| {
+                inst.repr = ("virtual", 1);
+                inst.length = None;
+                inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30]));
+            },
+            repr_not_supported_error("virtual"),
+            Some("whose Seq-data is iupacna"),
+        ),
+        (
+            |inst: &mut SeqInst| inst.seq_data = None,
+            missing_data_error(),
+            Some("whose letters are missing"),
+        ),
+        (
+            |inst: &mut SeqInst| inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30])),
+            unknown_conversion_error(),
+            Some("whose Seq-data is iupacna"),
+        ),
+        (
+            |inst: &mut SeqInst| inst.seq_data = Some(SeqData::Ncbi2na(vec![0; 8])),
+            unknown_conversion_error(),
+            Some("whose Seq-data is ncbi2na"),
+        ),
+        (
+            |inst: &mut SeqInst| {
+                inst.mol = ("other", 255);
+                inst.seq_data = Some(SeqData::Ncbi4na(vec![0x11; 15]));
+            },
+            unknown_conversion_error(),
+            Some("whose Seq-data is ncbi4na"),
+        ),
+        (
+            |inst: &mut SeqInst| {
+                inst.seq_data = Some(SeqData::Other(Value::Choice(
+                    6,
+                    Box::new(Value::Octets(vec![12; 30])),
+                )))
+            },
+            unhandled_encoding_error(7),
+            Some("whose Seq-data is ncbi8aa"),
+        ),
+        (
+            |inst: &mut SeqInst| {
+                inst.seq_data = Some(SeqData::Other(Value::Choice(
+                    8,
+                    Box::new(Value::Octets(vec![0; 30 * 30])),
+                )))
+            },
+            unhandled_encoding_error(9),
+            Some("whose Seq-data is ncbipaa"),
+        ),
+        (
+            |inst: &mut SeqInst| {
+                inst.length = Some(0);
+                inst.seq_data = Some(SeqData::Other(Value::Choice(
+                    4,
+                    Box::new(Value::Octets(Vec::new())),
+                )));
+            },
+            unhandled_encoding_error(5),
+            Some("whose Seq-data is ncbi8na"),
+        ),
+    ];
+    assert_eq!(
+        unhandled_encoding_error(7),
+        "Warning: Encoding not handled in the query's Seq-data, choice 7 "
+    );
+    for (change, error, ascii) in cases {
+        let mut scores = rnd();
+        change(query(&mut scores));
+        let (search, file) = psi_search_and_object(scores, PssmReader::PSIBLAST).unwrap();
+        assert_eq!(
+            search.stop_before_search(false, true),
+            Some(PssmQueryStop::Setup(StopError::Engine(error.clone())))
+        );
+        assert!(file.valid, "{error}");
+        match ascii {
+            Some(what) => assert!(
+                file.ascii_refusal.as_deref().is_some_and(|refusal| {
+                    refusal.starts_with("an ASCII PSSM (-out_ascii_pssm) of ")
+                        && refusal.contains(what)
+                }),
+                "{error}: {:?}",
+                file.ascii_refusal
+            ),
+            None => assert_eq!(file.ascii_refusal, None, "{error}"),
+        }
+        let mut ratios = ratios();
+        change(query(&mut ratios));
+        let (search, file) = psi_search_and_object(ratios, PssmReader::PSIBLAST).unwrap();
+        assert_eq!(
+            search.stop_before_search(false, true),
+            Some(PssmQueryStop::Scores(StopError::Engine(error.clone())))
+        );
+        assert!(!file.valid, "{error}");
+        assert_eq!(file.ascii_refusal, None, "{error}");
+    }
+    // Empty letters and a `length` of 0: no conversion, LOSAT's refusal of the coding.
+    let mut empty = rnd();
+    query(&mut empty).seq_data = Some(SeqData::Iupacna(Vec::new()));
+    written_back_before_the_set_up(&empty, "whose Seq-data is iupacna");
+    let mut length_0 = rnd();
+    let inst = query(&mut length_0);
+    inst.length = Some(0);
+    inst.seq_data = Some(SeqData::Iupacna(vec![b'A'; 30]));
+    written_back_before_the_set_up(&length_0, "whose Seq-data is iupacna");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:530-547,566-569 (cited at `query_residues`) and c++/src/objtools/align_format/tabular.cpp:996-1022

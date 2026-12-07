@@ -2115,6 +2115,68 @@ pub fn missing_length_error() -> String {
     setup_error("Cannot get sequence length")
 }
 
+/// The set-up's error of a query whose Seq-inst has a `length` and no Seq-data:
+/// `CBlastQuerySourceBioseqSet::GetBlastSequence` throws `"Cannot get sequence data"` after its
+/// check of the length, a warning of the query as `missing_length_error`'s (NCBI BLAST+ 2.17.0,
+/// psiblast with scores or frequency ratios only and tblastn, line WQA D48 probe I-D48w6a rows
+/// r.nodata, w.nodata and t.nodata).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:322-325
+pub fn missing_data_error() -> String {
+    setup_error("Cannot get sequence data")
+}
+
+/// The set-up's error of a protein query whose letters are in a nucleotide coding (iupacna,
+/// ncbi2na, ncbi4na) with a letter and a `length` above 0: `CBlastSeqVectorFromCSeq_data` holds
+/// them as NCBI4na or NCBI2na (expanded), and `GetSequenceProtein` asks for NCBIstdaa, which
+/// `CSeqConvert` has no conversion to (`writedb::convert::unknown_conversion`); `SetupQueries_OMF`
+/// catches it as a warning of the query, as `invalid_residues_error`'s (NCBI BLAST+ 2.17.0,
+/// psiblast with scores or frequency ratios only and tblastn, mol `aa` or `other`, line WQA D48
+/// probes B-D48b2 rows w5.na.asn and w5.tbn.na and I-D48w6a rows r.na, w.n2na, w.n4na and
+/// w.molother_na). Empty letters or a `length` of 0 convert nothing and throw nothing.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-104, 131-152
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:884
+/// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.hpp:61-63
+pub fn unknown_conversion_error() -> String {
+    let exception = crate::writedb::convert::unknown_conversion();
+    setup_error(&crate::wording::quoted_ncbi_message(exception.get_msg()))
+}
+
+/// The set-up's error of a query whose Seq-data is in a coding that NCBI's query source does not
+/// convert at all (ncbi8na, ncbipna, ncbi8aa, ncbipaa or gap; `choice`, NCBI's number of the
+/// Seq-data CHOICE, `CSeq_data::Which()`: 5, 6, 7, 9 or 11): `CBlastSeqVectorFromCSeq_data`
+/// throws `Encoding not handled in <its constructor> <choice>` after the checks of the length and
+/// the Seq-data, whatever the letters and the length, a warning of the query as
+/// `missing_data_error`'s (NCBI BLAST+ 2.17.0, psiblast with scores or frequency ratios only and
+/// tblastn, line WQA D48 probe I-D48w6a2 rows w.8na, w.pna, w.8aa, w.paa, w.gap, r.8aa and
+/// t.8aa). The constructor's name is NCBI's C++ Toolkit's: LOSAT's words name the query's
+/// Seq-data (`crate::wording`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-84, 123-126, 316-328
+pub fn unhandled_encoding_error(choice: u8) -> String {
+    let ncbi = format!(
+        "Encoding not handled in ncbi::blast::CBlastSeqVectorFromCSeq_data::CBlastSeqVectorFromCSeq_data(const ncbi::objects::CSeq_data&, ncbi::TSeqPos) {choice}"
+    );
+    setup_error(&crate::wording::internal_names_text(&ncbi))
+}
+
+/// The error of a query Bioseq whose Seq-inst `repr` is not `raw` (`repr`: the name of its value,
+/// `report::serial::pssm::SEQ_INST_REPR`), the first check of NCBI's query source
+/// (`CBlastQuerySourceBioseqSet::x_BioseqSanityCheck`, before the molecule's), which throws it
+/// outside `SetupQueries_OMF`'s catch: the application reports it as `BLAST engine error: <that
+/// text>` (exit status 3; NCBI BLAST+ 2.17.0, psiblast with scores or frequency ratios only and
+/// tblastn, repr `virtual` with mol `aa` or `dna`, `seg` and `other` with mol `aa`, line WQA D48
+/// probes B-D48b2 rows w5.virtual, m1.virtual and c.W and I-D48w6a rows r.virtual, w.seg and
+/// w.rother).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:419-433
+pub fn repr_not_supported_error(repr: &str) -> String {
+    format!(
+        "{repr} is not supported for BLAST query sequence data - Use object manager interface or provide raw representation"
+    )
+}
+
 /// The text of the set-up's error of one query whose one message is the warning `message`
 /// (`push_search_message`).
 pub(crate) fn setup_error(message: &str) -> String {

@@ -1300,113 +1300,115 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     let mut capped_fits = 0usize;
 
     if batch_locs.len() > 1 {
-        XBucketPasses::with_gang(parts, |passes| {
-            for (batch, locs) in batch_locs.iter().enumerate().skip(1) {
-                if locs.is_empty() {
-                    accepted_batches += 1;
-                    batch_runs.push((total_runs, 0));
-                    continue;
+        // One-latch passes, not a gang (`XGang`): a thread leaves a pass once its items are taken,
+        // so between the passes and the serial steps here the pool's threads run the search's
+        // jobs that run beside the build (line RG item X 3a, hs 16 t).
+        let passes = XBucketPasses::latched(parts, None);
+        for (batch, locs) in batch_locs.iter().enumerate().skip(1) {
+            if locs.is_empty() {
+                accepted_batches += 1;
+                batch_runs.push((total_runs, 0));
+                continue;
+            }
+            let cuts = if parts > 1 {
+                let Ok(cuts) = x_offset_parts(word_size, locs, run_pieces) else {
+                    // The allocator refused the room of the batch's runs: out of memory.
+                    refused = true;
+                    break;
+                };
+                cuts
+            } else {
+                vec![locs.clone()]
+            };
+            if block_words <= k_most {
+                // Case A: prior words stay within `k_most`, so this batch fits regardless of size.
+                let slots: Vec<usize> = (total_runs..total_runs + cuts.len()).collect();
+                let recorded = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+                    words,
+                    word_size,
+                    query,
+                    &cuts,
+                    &slots,
+                    wave_letters,
+                    counts(batch),
+                    max_batch_words.max(k_most + 1 - block_words),
+                    wave_buckets,
+                    block_appends,
+                    max_appends,
+                    parts,
+                    passes,
+                    first_cap,
+                    &worker_pool,
+                    &seg_pool,
+                    segments.map(|pool| &pool.dead),
+                );
+                if recorded.stopped || block_appends + recorded.appends > max_appends {
+                    block_appends += recorded.appends;
+                    overflow_max = true;
+                    break;
                 }
-                let cuts = if parts > 1 {
-                    let Ok(cuts) = x_offset_parts(word_size, locs, run_pieces) else {
-                        // The allocator refused the room of the batch's runs: out of memory.
+                if WAVED {
+                    all_word_starts.extend(recorded.starts);
+                }
+                if !recorded.uncounted.is_empty() {
+                    debug_assert!(uncounted.is_empty(), "one batch of a block stops its count");
+                    uncounted = recorded.uncounted;
+                    settled_words = recorded.words;
+                }
+                block_appends += recorded.appends;
+                block_words += recorded.words;
+                max_batch_words = max_batch_words.max(recorded.words);
+                total_runs += cuts.len();
+                batch_runs.push((total_runs, recorded.appends));
+                accepted_batches += 1;
+            } else {
+                // Case B: prior words exceed `k_most`; this batch fits only within remaining `room`.
+                let room = k_most
+                    .saturating_add(max_batch_words)
+                    .saturating_sub(block_words);
+                match x_record_capped_batch::<BLOCK, WAVED>(
+                    words,
+                    word_size,
+                    query,
+                    &cuts,
+                    wave_letters,
+                    wave_buckets,
+                    total_runs,
+                    block_appends,
+                    room,
+                    max_appends,
+                    parts,
+                    passes,
+                    &worker_pool,
+                    &seg_pool,
+                    segments.map(|pool| &pool.dead),
+                ) {
+                    XCappedBatch::Fits {
+                        word_starts,
+                        appends,
+                        words: batch_words,
+                    } => {
+                        capped_fits += 1;
+                        if WAVED {
+                            all_word_starts.extend(word_starts);
+                        }
+                        block_appends += appends;
+                        block_words += batch_words;
+                        total_runs += cuts.len();
+                        batch_runs.push((total_runs, appends));
+                        accepted_batches += 1;
+                    }
+                    XCappedBatch::Overflow(carry) => {
+                        carry_out = Some(carry);
+                        break;
+                    }
+                    XCappedBatch::Refused => {
                         refused = true;
                         break;
-                    };
-                    cuts
-                } else {
-                    vec![locs.clone()]
-                };
-                if block_words <= k_most {
-                    // Case A: prior words stay within `k_most`, so this batch fits regardless of size.
-                    let slots: Vec<usize> = (total_runs..total_runs + cuts.len()).collect();
-                    let recorded = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
-                        words,
-                        word_size,
-                        query,
-                        &cuts,
-                        &slots,
-                        wave_letters,
-                        counts(batch),
-                        max_batch_words.max(k_most + 1 - block_words),
-                        wave_buckets,
-                        block_appends,
-                        max_appends,
-                        parts,
-                        passes,
-                        first_cap,
-                        &worker_pool,
-                        &seg_pool,
-                        segments.map(|pool| &pool.dead),
-                    );
-                    if recorded.stopped || block_appends + recorded.appends > max_appends {
-                        block_appends += recorded.appends;
-                        overflow_max = true;
-                        break;
-                    }
-                    if WAVED {
-                        all_word_starts.extend(recorded.starts);
-                    }
-                    if !recorded.uncounted.is_empty() {
-                        debug_assert!(uncounted.is_empty(), "one batch of a block stops its count");
-                        uncounted = recorded.uncounted;
-                        settled_words = recorded.words;
-                    }
-                    block_appends += recorded.appends;
-                    block_words += recorded.words;
-                    max_batch_words = max_batch_words.max(recorded.words);
-                    total_runs += cuts.len();
-                    batch_runs.push((total_runs, recorded.appends));
-                    accepted_batches += 1;
-                } else {
-                    // Case B: prior words exceed `k_most`; this batch fits only within remaining `room`.
-                    let room = k_most
-                        .saturating_add(max_batch_words)
-                        .saturating_sub(block_words);
-                    match x_record_capped_batch::<BLOCK, WAVED>(
-                        words,
-                        word_size,
-                        query,
-                        &cuts,
-                        wave_letters,
-                        wave_buckets,
-                        total_runs,
-                        block_appends,
-                        room,
-                        max_appends,
-                        parts,
-                        passes,
-                        &worker_pool,
-                        &seg_pool,
-                        segments.map(|pool| &pool.dead),
-                    ) {
-                        XCappedBatch::Fits {
-                            word_starts,
-                            appends,
-                            words: batch_words,
-                        } => {
-                            capped_fits += 1;
-                            if WAVED {
-                                all_word_starts.extend(word_starts);
-                            }
-                            block_appends += appends;
-                            block_words += batch_words;
-                            total_runs += cuts.len();
-                            batch_runs.push((total_runs, appends));
-                            accepted_batches += 1;
-                        }
-                        XCappedBatch::Overflow(carry) => {
-                            carry_out = Some(carry);
-                            break;
-                        }
-                        XCappedBatch::Refused => {
-                            refused = true;
-                            break;
-                        }
                     }
                 }
             }
-        });
+        }
     }
 
     if overflow_max || refused {
@@ -1518,7 +1520,9 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         hits.is_empty() && hits.capacity() >= total,
         "one-wave hits: no room for the partition"
     );
-    let (filled, firsts) = XBucketPasses::with_gang(parts, |passes| {
+    let (filled, firsts) = {
+        // One-latch passes, as in `x_pass1_close_block`.
+        let passes = XBucketPasses::latched(parts, None);
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,
             res.run_count,
@@ -1551,7 +1555,7 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
             keep_segments,
         );
         (stats, firsts)
-    });
+    };
     if keep_segments {
         let exact_cap = x_mapped_record_entries();
         unused_segments.extend(
@@ -1741,7 +1745,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
 
-    let run_waves = |passes: XBucketPasses<'_>| -> Result<(), XFlatStop> {
+    let mut run_waves = |passes: XBucketPasses<'_>| -> Result<(), XFlatStop> {
         for wave_index in 0..waves {
             let is_last = wave_index + 1 == waves;
             let (wave, workers, wave_total) = match first_wave.take() {
@@ -1867,7 +1871,8 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
         Ok(())
     };
 
-    let waved = XBucketPasses::with_gang(parts, run_waves);
+    // One-latch passes, as in `x_pass1_close_block`.
+    let waved = run_waves(XBucketPasses::latched(parts, None));
     drop(record_pool);
     drop(fill_pool);
     if let Err(XFlatStop::OutOfMemory) = waved {

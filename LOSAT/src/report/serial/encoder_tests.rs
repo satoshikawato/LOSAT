@@ -509,15 +509,16 @@ fn drop_front_removes_the_bytes_dropped_once_they_outnumber_those_held() {
     assert_eq!((start, &out[..]), (4, &b"pre|"[..]), "all dropped: removed");
 }
 
-/// Each encoder drops the bytes handed on by an offset (`drop_front`), by `drop_held` and by
-/// its own partial `flush_to` (after a drop that kept the bytes dropped and after one that
-/// removed them): after drops of every size, those that leave more bytes held than dropped and
-/// those that leave fewer, it holds what a removal from the front of its buffer leaves (`held`,
-/// `held_count`, `buffered`), its document ends as the one written with no drop, and the buffer keeps what
-/// preceded the document where the encoder holds none of it (ASN.1 text, XML), or nothing (the
-/// binary and JSON streams hold and hand it on with the document). A drop after every element
-/// of a `Traced` gives the bytes and the posts, with their lines or offsets, of one hand-on at
-/// the end. Each with bytes before the document and with none.
+/// Each encoder drops the bytes handed on by an offset (`drop_front`; the binary encoder removes
+/// them, `Encoder::drop_held`), by `drop_held` and by its own partial `flush_to` (after a drop that
+/// kept the bytes dropped and after one that removed them): after drops of every size, those that
+/// leave more bytes held than dropped and those that leave fewer, it holds what a removal from the
+/// front of its buffer leaves (`held`, `held_count`, `buffered`), its document ends as the one
+/// written with no drop, and the buffer keeps what preceded the document where the encoder holds
+/// none of it (ASN.1 text, XML), or nothing (the binary and JSON streams hold and hand it on with
+/// the document). A drop after every element of a `Traced` gives the bytes and the posts, with
+/// their lines or offsets, of one hand-on at the end. Each with bytes before the document and with
+/// none.
 #[test]
 fn encoders_drop_the_bytes_handed_on_by_an_offset() {
     use crate::report::serial::asn_ber::AsnBinaryEncoder;

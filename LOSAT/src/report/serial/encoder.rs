@@ -627,7 +627,10 @@ pub trait Encoder {
     }
     /// Drops the first `count` bytes of `held`, which `Traced` (or the ASN.1 text or XML
     /// encoder's own `flush_to`) has handed on (the bytes that NCBI's buffer has written to its
-    /// output; the encoders drop them by an offset, `drop_front`). The default holds nothing.
+    /// output). The ASN.1 text, XML and JSON encoders drop them by an offset (`drop_front`); the
+    /// binary encoder removes them (`drain`): it writes no indentation, so a deep document does
+    /// not make what it holds long, and without an offset `Traced`'s calls and the writers' steps
+    /// read only its buffer's length (`held_count`, `buffered`). The default holds nothing.
     fn drop_held(&mut self, count: usize) {
         let _ = count;
     }
@@ -1451,8 +1454,9 @@ impl<E: Encoder, P> Traced<E, P> {
     /// stay in bounded memory.
     fn drop_handed(&mut self, done: usize) {
         if done > 0 {
-            // The encoder drops by an offset (`drop_front`): what it holds after is what a
-            // removal of the bytes handed on from the front of its buffer leaves.
+            // The encoder drops by an offset (`drop_front`) or removes them (the binary
+            // encoder): what it holds after is what a removal of the bytes handed on from the
+            // front of its buffer leaves.
             #[cfg(debug_assertions)]
             let kept = self.inner.held()[done..].to_vec();
             self.inner.drop_held(done);

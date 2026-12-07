@@ -1634,17 +1634,17 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
 /// `starts` in cells with their side list as a table of starts stores them
 /// (`WidePositions::push_cells`): what `Denseg::set_pair` and `HspAlnVec::set` copy
 /// (`Stored::view`).
-struct Stored(Vec<u32>, WidePositions);
+pub(super) struct Stored(Vec<u32>, WidePositions);
 
 impl Stored {
-    fn of(starts: &[SubjectPos]) -> Self {
+    pub(super) fn of(starts: &[SubjectPos]) -> Self {
         let mut cells = Vec::new();
         let mut wide = WidePositions::default();
         wide.push_cells(&mut cells, starts.iter().map(|&start| start as u64));
         Stored(cells, wide)
     }
 
-    fn view(&self) -> StoredStarts<'_> {
+    pub(super) fn view(&self) -> StoredStarts<'_> {
         StoredStarts {
             cells: &self.0,
             wide: &self.1,

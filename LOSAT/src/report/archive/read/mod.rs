@@ -509,6 +509,19 @@ pub(crate) fn seq_align_id(align: V<'_>, row: usize) -> Result<&ParsedSeqId, Sto
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:355-370
+/// The Seq-id of the row `row` of one Std-seg as `CSeq_align::GetSeq_id` reads it: its ids' of
+/// the row, else its location's of the row (`seq_loc_id`); `None` where neither names one.
+pub(crate) fn std_seg_row_id(seg: V<'_>, row: usize) -> Option<&ParsedSeqId> {
+    match seg.get(member::std_seg::IDS).and_then(|ids| ids.item(row)) {
+        Some(id) => Some(id.seq_id()),
+        None => seg
+            .field(member::std_seg::LOC)
+            .item(row)
+            .and_then(seq_loc_id),
+    }
+}
+
 /// `CSeq_align::GetSeq_id(): can not get seq-id for the row requested.` (Seq_align.cpp:396).
 pub(crate) fn invalid_row() -> Stop {
     seqalign_exception(
@@ -562,15 +575,7 @@ fn align_row_id<'a>(
             .items()
             .find_map(|seg| seg.field(member::dense_diag::IDS).item(row))
             .map(|id| id.seq_id())),
-        "std" => Ok(segs.items().find_map(|seg| {
-            match seg.get(member::std_seg::IDS).and_then(|ids| ids.item(row)) {
-                Some(id) => Some(id.seq_id()),
-                None => seg
-                    .field(member::std_seg::LOC)
-                    .item(row)
-                    .and_then(seq_loc_id),
-            }
-        })),
+        "std" => Ok(segs.items().find_map(|seg| std_seg_row_id(seg, row))),
         "disc" => {
             let at = todo.len();
             todo.extend(segs.items());

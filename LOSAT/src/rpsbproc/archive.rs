@@ -1373,8 +1373,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 }
                 "user" => {
                     if self.user_object(&variant)? && query.unread_descriptor.is_none() {
-                        query.unread_descriptor =
-                            Some("a CFastaReader user object whose DefLine is not a string");
+                        query.unread_descriptor = Some(
+                            "a user object of type CFastaReader whose DefLine is not a string",
+                        );
                     }
                 }
                 _ => self.typed_member(named::SEQDESC, &variant)?,

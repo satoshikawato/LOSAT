@@ -205,18 +205,26 @@ pub struct SeqDbAssert {
 }
 
 impl SeqDbAssert {
-    /// `Validation failed: [<cond>] at <NCBI_BUILD_ROOT>/<file>:<line>` thrown from
-    /// `SeqDB_ThrowException` (`seqdbatlas.cpp:77`).
+    /// The exception thrown from `SeqDB_ThrowException` (`seqdbatlas.cpp:77`), whose text NCBI
+    /// writes as `Validation failed: [<cond>] at <NCBI_BUILD_ROOT>/<file>:<line>`: in LOSAT's
+    /// words `Validation failed: ` and `check`, the check in words (the site's sentence,
+    /// [`SeqDbError::Integrity`]'s message), or NCBI's text where the word table holds LOSAT's
+    /// words for it (`crate::wording`, the check whose text a frozen file of NCBI's holds), which
+    /// the report maps (`NcbiException::what`).
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2255-2262
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:70-82
-    pub(crate) fn exception(self) -> crate::ncbi_exception::NcbiException {
-        let message = format!(
+    pub(crate) fn exception(self, check: &str) -> crate::ncbi_exception::NcbiException {
+        let ncbi = format!(
             "Validation failed: [{}] at {}/{}:{}",
             self.cond,
             crate::ncbi_exception::NCBI_BUILD_ROOT,
             self.file,
             self.line
         );
+        let message = match crate::wording::internal_names_text(&ncbi) {
+            std::borrow::Cow::Owned(_) => ncbi,
+            std::borrow::Cow::Borrowed(_) => format!("Validation failed: {check}"),
+        };
         crate::ncbi_exception::NcbiException::new(
             seqdb_site(
                 "src/objtools/blast/seqdb_reader/seqdbatlas.cpp",
@@ -1164,8 +1172,10 @@ impl SeqDbError {
     pub(crate) fn integrity_exception(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match self {
             SeqDbError::Integrity {
-                assert: Some(site), ..
-            } => Some(site.exception()),
+                message,
+                assert: Some(site),
+                ..
+            } => Some(site.exception(message)),
             _ => None,
         }
     }

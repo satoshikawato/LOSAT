@@ -69,7 +69,7 @@ pub(crate) fn guess_encoding<R: IoRead>(input: R) -> Guessed<R> {
             let encoding = match guessed.format {
                 Format::TextAsn | Format::BinaryAsn if guessed.fasta_undecided => {
                     Err(GuessStop::Undecided(
-                        "TestFormatFasta searches for '|' past a buffer of 10 bytes or fewer",
+                        "NCBI's test for a FASTA file searches for '|' past a buffer of 10 bytes or fewer",
                     ))
                 }
                 Format::TextAsn => Ok(Encoding::Text),

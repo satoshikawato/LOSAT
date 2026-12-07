@@ -493,7 +493,7 @@ pub(crate) fn for_each_batch(
                 if !shown.is_empty() {
                     masks.push(MaskEntry {
                         id: record.local_id.clone(),
-                        best: record.believed().map(|ids| ids.best.clone()),
+                        best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                         frame: Frame::Plus1,
                         intervals: shown,
                     });
@@ -522,7 +522,7 @@ pub(crate) fn for_each_batch(
             if !intervals.is_empty() {
                 lcase_masks.push(MaskEntry {
                     id: record.local_id.clone(),
-                    best: record.believed().map(|ids| ids.best.clone()),
+                    best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                     frame: Frame::Plus1,
                     intervals,
                 });

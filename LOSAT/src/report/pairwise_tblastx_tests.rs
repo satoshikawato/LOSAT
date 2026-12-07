@@ -1469,7 +1469,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         &parsed,
         None,
-        1,
+        (1, |_: &PairwiseHit| None),
         &hits[&1],
         &[1, 2],
         0..2,

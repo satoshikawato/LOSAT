@@ -106,6 +106,31 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
     (PARALLEL && on() && pool.enabled() && pool.threads() > 1).then_some(pool)
 }
 
+/// The subject Seq-id of a subject's alignments as NCBI's display compares it with the last shown
+/// alignment's (`previousId`, `QueryGroup::continues`).
+pub(crate) enum AlignId<'i> {
+    /// NCBI shows none of the subject's alignments (its heading `HeadingStarts::Never`).
+    Hidden,
+    /// A parsed Seq-align id, which matches another as `CSeq_id::Match` (`joined_in_reports`).
+    Parsed(&'i crate::seqid::ParsedSeqId),
+    /// A database sequence's `gnl|BL_ORD_ID|n` (its OID), equal only to its own.
+    Oid(u32),
+    /// An id LOSAT does not hold here, which matches no other.
+    Unknown,
+}
+
+impl AlignId<'_> {
+    fn matches(&self, other: &AlignId<'_>) -> bool {
+        match (self, other) {
+            (AlignId::Parsed(a), AlignId::Parsed(b)) => {
+                crate::report::db_subject::joined_in_reports(a, b)
+            }
+            (AlignId::Oid(a), AlignId::Oid(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// How many alignment headings NCBI's display starts for one subject of a query
 /// (`QueryGroup::heading_rank`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +140,7 @@ pub(crate) enum HeadingStarts {
     /// One for each alignment: the heading's title cannot be made, so each alignment tries it.
     EachAlignment,
     /// None: the subject's load throws before its heading is started, or its alignments follow
-    /// one of its Seq-align id (`QueryGroup::continues`).
+    /// a shown alignment of a matching Seq-align id (`QueryGroup::continues`).
     Never,
 }
 
@@ -188,24 +213,18 @@ impl<'h> QueryGroup<'h> {
     /// whose load throws or whose subject the scope does not give `continue`s before it). Only such
     /// subjects lie between two hits of one id in the input order (`PlannedQuery::runs` of
     /// `blast_formatter`), else a sort puts two hits of one id next to each other.
-    /// `id_of(subject)`: `None` for a subject none of whose alignments NCBI shows (its heading
-    /// `HeadingStarts::Never`), else the Seq-align id of its alignments where LOSAT has it parsed
-    /// (`Some(None)` matches no other). Made once, at the first call.
-    pub(crate) fn continues<'i>(
-        &self,
-        s_idx: u32,
-        id_of: impl Fn(u32) -> Option<Option<&'i crate::seqid::ParsedSeqId>>,
-    ) -> bool {
+    /// `id_of(subject)`: the Seq-align id of the subject's alignments (`AlignId`). Made once, at
+    /// the first call.
+    pub(crate) fn continues<'i>(&self, s_idx: u32, id_of: impl Fn(u32) -> AlignId<'i>) -> bool {
         let continued = self.continued.get_or_init(|| {
             let mut continued = HashSet::new();
-            let mut previous: Option<&crate::seqid::ParsedSeqId> = None;
+            let mut previous = AlignId::Unknown;
             for &subject in &self.subject_order {
-                let Some(id) = id_of(subject) else {
+                let id = id_of(subject);
+                if matches!(id, AlignId::Hidden) {
                     continue;
-                };
-                if previous.zip(id).is_some_and(|(previous, id)| {
-                    crate::report::db_subject::joined_in_reports(previous, id)
-                }) {
+                }
+                if previous.matches(&id) {
                     continued.insert(subject);
                 }
                 previous = id;
@@ -326,12 +345,11 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects
-    /// shown in its hit.
+    /// shown in its hit (0 for a subject shown in another's hit).
     pub(crate) fn own_hsps(&self, s_idx: u32) -> usize {
-        self.subject_hits[&s_idx]
-            .iter()
-            .filter(|hit| hit.hit.s_idx == s_idx)
-            .count()
+        self.subject_hits.get(&s_idx).map_or(0, |hits| {
+            hits.iter().filter(|hit| hit.hit.s_idx == s_idx).count()
+        })
     }
 
     /// The subjects of the description table (the first `num_descriptions`; psiblast's two-part

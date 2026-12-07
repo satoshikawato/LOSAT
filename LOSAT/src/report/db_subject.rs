@@ -7411,13 +7411,14 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`), or copies of one database record (`joins_as_copy`).
+/// records (`of_record`), two Seq-ids that no Bioseq holds (`no_bioseq`: `blast_formatter`'s
+/// `lcl|nowhere` and `lcl|NOWHERE`, each alignment's line naming its own), or copies of one
+/// database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`).
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    (earlier.record
-        && later.record
+    (((earlier.record && later.record) || (earlier.scope_finds_none && later.scope_finds_none))
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }

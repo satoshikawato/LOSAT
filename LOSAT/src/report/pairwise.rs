@@ -1109,7 +1109,7 @@ fn write_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, |_: &PairwiseHit| None),
         retry,
         place,
         write_hsp,
@@ -1328,7 +1328,8 @@ fn group_heading<'g>(
 /// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
 /// (`QueryGroup::heading_rank` with `heading_of`), made only then. A subject whose alignments
-/// follow one of its Seq-align id has no heading (`QueryGroup::continues`, `write_continued_part`).
+/// follow a shown alignment of a matching Seq-align id has no heading (`QueryGroup::continues`,
+/// `write_continued_part`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1346,19 +1347,25 @@ fn write_subject_part<'h, W: Write>(
 ) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1972-1975
     // The Seq-align id that NCBI's display compares with the last shown alignment's: none shown
-    // of a subject whose load throws or whose scope gets no Bioseq (`DatabaseHeading::loaded`).
-    let id_of = |subject: u32| match heading_of(subject) {
-        SubjectHeading::Database(DatabaseHeading::Skipped(_)) => None,
-        SubjectHeading::Database(DatabaseHeading::Parsed(parsed, _)) => {
-            Some(Some(parsed.alignment_id()))
-        }
-        SubjectHeading::Database(DatabaseHeading::Title(..)) => Some(None),
-        SubjectHeading::Record(_) => Some(
-            records
+    // of a subject whose load throws or whose scope gets no Bioseq (`DatabaseHeading::loaded`),
+    // `gnl|BL_ORD_ID|n` of a database sequence without parsed Seq-ids (its OID).
+    let id_of = |subject: u32| {
+        use super::x_pairwise_par::AlignId;
+        match heading_of(subject) {
+            SubjectHeading::Database(DatabaseHeading::Skipped(_)) => AlignId::Hidden,
+            SubjectHeading::Database(DatabaseHeading::Parsed(parsed, _)) => {
+                AlignId::Parsed(parsed.alignment_id())
+            }
+            SubjectHeading::Database(DatabaseHeading::Title(..)) => oids
+                .and_then(|oids| oids.get(subject as usize))
+                .map_or(AlignId::Unknown, |&oid| AlignId::Oid(oid)),
+            SubjectHeading::Record(_) => records
                 .get(subject as usize)
                 .and_then(Option::as_deref)
-                .map(crate::report::db_subject::ParsedSubject::alignment_id),
-        ),
+                .map_or(AlignId::Unknown, |parsed| {
+                    AlignId::Parsed(parsed.alignment_id())
+                }),
+        }
     };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
@@ -1381,10 +1388,33 @@ fn write_subject_part<'h, W: Write>(
         }),
         posts: &posts,
     });
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    // The line in place of an alignment of another subject shown in the hit (`joins_in_hit`)
+    // names that alignment's own Seq-id (`avRef->GetSeqId(1)`) where its load fails too.
+    let own_skip = |hit: &PairwiseHit| {
+        if hit.hit.s_idx == s_idx {
+            return None;
+        }
+        match heading_of(hit.hit.s_idx) {
+            SubjectHeading::Database(DatabaseHeading::Skipped(id)) => Some(id.to_vec()),
+            _ => None,
+        }
+    };
     match heading_of(s_idx) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
-            writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
-            place, write_hsp,
+            writer,
+            probe,
+            heading,
+            protein,
+            records,
+            oids,
+            (s_idx, own_skip),
+            hits,
+            indices,
+            part,
+            html,
+            place,
+            write_hsp,
         ),
         SubjectHeading::Record(title) => write_subject_alignments_part(
             writer, probe, s_idx, records, title, protein, hits, indices, part, html, place,
@@ -1453,7 +1483,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             true,
             parsed_subjects,
             None,
-            s_idx,
+            (s_idx, |_: &PairwiseHit| None),
             &group.subject_hits[&s_idx],
             &group.subject_hit_indices[&s_idx],
             part,
@@ -1511,6 +1541,8 @@ fn write_heading_lines<W: Write>(
 /// `previousId` only after a heading, so each alignment of a skipped subject makes its heading
 /// again: with `-html` the next one's attempt is `retry` with the heading's `-html` data (its id
 /// links, whose reads of the registries `place` writes before the line, `place_heading_posts`).
+/// The line names each Seq-align's own id: `own_skip` of an HSP of another subject shown in the
+/// hit whose own line differs (`lcl|NOWHERE` after `lcl|nowhere`, both of no Bioseq).
 #[allow(clippy::too_many_arguments)]
 fn write_hsps_or_skips<W: Write>(
     writer: &mut W,
@@ -1518,7 +1550,7 @@ fn write_hsps_or_skips<W: Write>(
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
-    mut skipped: Option<Vec<u8>>,
+    (mut skipped, own_skip): (Option<Vec<u8>>, impl Fn(&PairwiseHit) -> Option<Vec<u8>>),
     mut retry: Option<(impl FnMut() -> io::Result<Option<Vec<u8>>>, HtmlHeading<'_>)>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
@@ -1541,7 +1573,10 @@ fn write_hsps_or_skips<W: Write>(
         }
         match &skipped {
             None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, id)?,
+            Some(id) => match own_skip(hit) {
+                Some(own) => write_skipped_alignment(writer, &own)?,
+                None => write_skipped_alignment(writer, id)?,
+            },
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1582,7 +1617,7 @@ fn write_database_subject_alignments_part<W: Write>(
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    s_idx: u32,
+    (s_idx, own_skip): (u32, impl Fn(&PairwiseHit) -> Option<Vec<u8>>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1640,7 +1675,7 @@ fn write_database_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, own_skip),
         retry,
         place,
         write_hsp,
@@ -7465,7 +7500,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 self.parsed_subjects,
                 None,
-                s_idx,
+                (s_idx, |_: &PairwiseHit| None),
                 &group.subject_hits[&s_idx],
                 &group.subject_hit_indices[&s_idx],
                 part,

@@ -10,7 +10,8 @@
 //!   with `-parse_deflines` by its ids, else its local id (`Query_N`, `Subject_N`); a database
 //!   sequence by its parsed Seq-ids (`ParsedSubject::anchored_label`), else by its OID.
 //! - Found queries: where the scope of a query finds a query's Bioseq for a database subject
-//!   (line RG item X7-3, `report_prep::HeldLetters`), that query's rows read the found Bioseq's
+//!   (line RG item X7-3, `report_prep::HeldLetters`) or a `-subject` record (line RG-XT item
+//!   X7-6), that query's rows read the found Bioseq's
 //!   letters, length and label, as outfmt 0's rows and description lines read them.
 //! - Masks: the query's `TMaskedQueryRegions` (`query_record_masks`) and each subject's
 //!   `-lcase_masking` runs of its HSP list with the query (`x_soft_subject::x_subject_masks`).
@@ -45,6 +46,9 @@ pub(super) struct AnchoredSequences<'a> {
     /// search's ordinal ids with their OIDs and parsed Seq-ids by rank
     /// (`report_write::ReportView::subject_names`, which the Seq-aligns read too).
     pub(super) names: SubjectNames<'a>,
+    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
+    /// query and subject index (`report_write::ReportView::subject_seen`, line RG-XT item X7-6).
+    pub(super) subject_seen: crate::report::query_bioseq::FoundFrom<'a>,
     pub(super) show_gis: bool,
     pub(super) query_masks: Option<&'a [Vec<(i32, i32)>]>,
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,
@@ -60,14 +64,19 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    /// A `-subject` record read with `-parse_deflines` that is the query's record
-    /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
-    /// the query's own Bioseq (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
+    /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
+    /// the scope of the query finds the query's own Bioseq (`subject_is_query_record`, line RG-XT
+    /// item X7-6), or a database sequence for which it finds the query's own Bioseq
+    /// (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SubjectNames::Records(records) => {
                 match (self.queries.records.get(q_idx), records.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
+                    (Some(query), Some(subject)) => subject_is_query_record(
+                        query,
+                        subject,
+                        self.subject_seen.of_with_own(q_idx, s_idx),
+                    ),
                     _ => false,
                 }
             }
@@ -152,8 +161,13 @@ impl ReportSequences for AnchoredSequences<'_> {
                     out,
                 )
             }
+            // A `-subject` record: the found query's record where the scope of the query finds
+            // one (`HeldLetters::found_records`, line RG-XT item X7-6), else its own ids.
             SubjectNames::Records(records) => {
-                record_label(&records[s_idx as usize], self.show_gis, out)
+                match self.held.found_records().record(q_idx, s_idx) {
+                    Some(found) => found.anchored_label(out),
+                    None => record_label(&records[s_idx as usize], self.show_gis, out),
+                }
             }
         }
     }

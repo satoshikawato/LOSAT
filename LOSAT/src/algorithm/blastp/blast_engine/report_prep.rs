@@ -67,10 +67,14 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
     /// Whether the scope of some query finds its Bioseq for a reported subject of the call
-    /// (`listed_titles`, `ListedTitles::seen`, `FoundFrom::any`), made once for the call: only
-    /// then do the query-anchored abort check of a database search and the readers of the found
-    /// subjects (`HeldLetters::recounted`) ask which.
+    /// (`listed_titles`, `ListedTitles::seen`, `FoundFrom::any`; a `-subject` record's,
+    /// `subject_seen`), made once for the call: only then do the query-anchored abort checks and
+    /// the readers of the found subjects (`HeldLetters::recounted`) ask which.
     pub(super) finds_queries: bool,
+    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
+    /// query and the subject index (`blast_engine::check_subject_finds`, line RG-XT item X7-6);
+    /// the default (no find) otherwise.
+    pub(super) subject_seen: crate::report::query_bioseq::FoundFrom<'a>,
     pub(super) subject_records: &'a [FastaRecord],
     /// The `-subject` records whose ids `-parse_deflines` read, by subject index
     /// (`db_subject::parsed_records`; empty for a database search and without them).
@@ -2176,6 +2180,7 @@ pub(super) fn refuse_unreportable(
         database,
         listed_titles,
         finds_queries,
+        subject_seen,
         subject_records,
         subject_titles,
         records_parsed,
@@ -2235,18 +2240,27 @@ pub(super) fn refuse_unreportable(
         .filter(|_| finds_queries);
     if let (Some(view), true) = (anchored_view, args.parse_deflines) {
         for (q_idx, record) in query_records.iter().enumerate() {
+            // A `-subject` record that the scope finds as a query is that query's own Bioseq
+            // where the find is the query itself (`FoundShown::of_with_own`, line RG-XT item
+            // X7-6).
             let is_query = |s_idx: u32| match own_found {
                 Some(titles) => titles
                     .found_at(q_idx, s_idx as usize)
                     .is_some_and(|(_, own)| own),
                 None => subject_records.get(s_idx as usize).is_some_and(|subject| {
-                    crate::report::query_anchored::subject_is_query_record(record, subject, None)
+                    crate::report::query_anchored::subject_is_query_record(
+                        record,
+                        subject,
+                        subject_seen.of_with_own(q_idx, s_idx),
+                    )
                 }),
             };
             let asked = match database {
-                None => crate::report::query_anchored::subject_section_asked(record, false, || {
-                    reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)
-                }),
+                None => crate::report::query_anchored::subject_section_asked(
+                    record,
+                    finds_queries,
+                    || reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query),
+                ),
                 Some(_) => {
                     own_found.is_some()
                         && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)

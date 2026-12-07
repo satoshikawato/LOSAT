@@ -31,3 +31,7 @@
   formats (`1` to `4`) and the sorts of `-sorthits` and `-sorthsps` (`1` to `4`) of such an archive are refused by
   name: LOSAT wrote the second hit's rows after the hits between them, where NCBI BLAST+ writes the rows of one
   sequence together, and kept the hits apart where a sort puts them next to each other and NCBI BLAST+ joins them.
+- `blast_formatter` `-outfmt 0` to `4` with `-sorthits` or `-sorthsps` (`1` to `4`) on an archive where a query has
+  two hits of a subject that no sequence holds (a local or SRA Seq-id that neither the database nor the `-subject`
+  sequences hold) and the sort puts them next to each other: refused by name, where NCBI BLAST+ joins the two in one
+  hit. LOSAT showed two hits. Unsorted, and where the sort keeps them apart, the report is NCBI's as before.

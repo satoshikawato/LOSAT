@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 158] = [
+const REFUSED_ROWS: [RefusedRow; 159] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1259,6 +1259,17 @@ const REFUSED_ROWS: [RefusedRow; 158] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "two hits of one subject Bioseq",
+    },
+    // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
+    // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the
+    // sort, LOSAT's hits stay the runs of the Seq-aligns (line DBID #1936 fix 15, review 15 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_db_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "two hits of one subject that no sequence holds",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).

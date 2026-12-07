@@ -237,12 +237,12 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
     // An error of another kind inside a class found (the `CUtilException` of a number in text):
     // NCBI's, as the class's reader throws it (psiblast 2.17.0: its exception report, probe
     // D3c-3b probe9).
-    let read = read_built(
+    let got = read_built(
         named::PSSMWITHPARAMETERS,
         Names::PSSM.start,
         "PssmWithParameters ::= { pssm { numRows 1, numColumns 1 }, params :Object-id id x }",
     );
-    assert!(matches!(read, Err(ReadError::Exception(_))), "{read:?}");
+    assert!(matches!(got, Err(ReadError::Exception(_))), "{got:?}");
     let other_date_std = other_pointer(
         "Date-std",
         &[0x30, 0x80, 0xa0, 0x80, 0x02, 0x02, 0x07, 0xea, 0, 0, 0, 0],

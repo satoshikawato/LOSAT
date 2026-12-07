@@ -538,16 +538,9 @@ impl<S: AsnSource, C: Classes> ObjectStream<BerReader<S>, Vec<Post>, C> {
     }
 }
 
-impl<S: AsnSource> ObjectStream<XmlInput<S>> {
-    /// Objects in NCBI's XML of the `style` from `src`, which LOSAT's messages call by `names`.
-    pub(crate) fn xml(src: S, style: XmlStyle, names: Names) -> Self {
-        ObjectStream::xml_with(src, style, names, NoClasses)
-    }
-}
-
 impl<S: AsnSource, C: Classes> ObjectStream<XmlInput<S>, Vec<Post>, C> {
-    /// [`xml`](ObjectStream::xml) in a program that keeps NCBI's registry of classes in
-    /// `classes` (`Built`).
+    /// Objects in NCBI's XML of the `style` from `src`, which LOSAT's messages call by `names`,
+    /// with the program's registry of classes in `classes` (`Built`).
     pub(crate) fn xml_with(src: S, style: XmlStyle, names: Names, classes: C) -> Self {
         ObjectStream {
             reader: TypedReader::new(XmlInput::new(src, style, names), names, Vec::new(), classes),

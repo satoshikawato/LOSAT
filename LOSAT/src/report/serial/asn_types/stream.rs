@@ -28,7 +28,7 @@ pub(crate) enum Encoding {
     Text,
     /// `eBinaryASN`: read by [`ObjectStream::binary`].
     Binary,
-    /// `eXml`: read by [`ObjectStream::xml`].
+    /// `eXml`: read by [`ObjectStream::xml_with`].
     Xml,
     /// Any other answer (`eUnknown`, `eJSON`, another format): the caller's invalid input.
     Other,

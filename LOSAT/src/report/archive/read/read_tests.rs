@@ -513,7 +513,7 @@ fn the_objects_of_a_stream_end_as_ncbis_did() {
     }
 }
 
-/// Binary and XML archives read back through `ObjectStream::binary` and `ObjectStream::xml`
+/// Binary and XML archives read back through `ObjectStream::binary` and `ObjectStream::xml_with`
 /// produce the exact ASN.1 text of their text twins (single object and multi-object batches).
 #[test]
 fn binary_and_xml_archives_match_their_text_twins() {

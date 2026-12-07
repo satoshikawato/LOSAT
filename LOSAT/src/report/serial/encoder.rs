@@ -1144,7 +1144,10 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let (before, last) = (self.inner.held_count(), Self::byte_before(&self.inner, piece));
+        let (before, last) = (
+            self.inner.held_count(),
+            Self::byte_before(&self.inner, piece),
+        );
         write(&mut self.inner);
         if !self.follow_in_room(piece, before, last) {
             self.follow(piece, before, last, &[], &mut Vec::new());
@@ -1204,7 +1207,9 @@ impl<E: Encoder, P> Traced<E, P> {
             return false;
         }
         let inner = &self.inner;
-        buffer.add_in_room(piece, inner.held_count() - before, || &inner.held()[before..])
+        buffer.add_in_room(piece, inner.held_count() - before, || {
+            &inner.held()[before..]
+        })
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last

@@ -92,12 +92,46 @@ fn exception(stop: Stop) -> (&'static str, u32, &'static str, String) {
 }
 
 /// The archives of rpsbproc's tests that are copies of NCBI's edited by hand
-/// (`fixtures/rpsbproc/README.md`: no query `seq-data`, a `delta` query): rpsbproc's own cases,
-/// not NCBI's writer's layout. (The whole `fixtures/rpsbproc/root/` directory holds synthetic
-/// root/bad-char/syntax-error inputs for rpsbproc and is skipped below alongside `arch/bad`.)
-const EDITED: [&str; 2] = [
+/// (`fixtures/rpsbproc/README.md`: no query `seq-data`, a `delta` query, `:Type` prefixes and
+/// `NULL` pointers in the archive's grammar): rpsbproc's own cases, not NCBI's writer's layout.
+/// (The whole `fixtures/rpsbproc/root/` directory holds synthetic root/bad-char/syntax-error
+/// inputs for rpsbproc and is skipped below alongside `arch/bad`.)
+const EDITED: [&str; 35] = [
     "fixtures/rpsbproc/arch/q_nodata.asn",
     "fixtures/rpsbproc/arch/mfirst_delta.asn",
+    "fixtures/rpsbproc/arch/first_level_type_prefixes.asn",
+    "fixtures/rpsbproc/arch/first_level_optional_nulls.asn",
+    "fixtures/rpsbproc/arch/first_level_ignored_list_nulls.asn",
+    "fixtures/rpsbproc/arch/first_level_bad_type_stop.asn",
+    "fixtures/rpsbproc/arch/first_level_type_bad_char.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_seq_id.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_seq_descr.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_absent_member.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_read_before.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_not_built.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_present_member.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_absent_list.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_skipped.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_skipped_unknown.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_named_list.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_passed_at_end.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_annot_variant.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_annot_member.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_annot_passed_before.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_annot_passed_at_end.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_annot_named_list.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_titleless_variant.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_titleless_passed_at_end.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_variant.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_root.asn",
+    "fixtures/rpsbproc/arch/first_level_descr_null_after_title_taxid.asn",
+    "fixtures/rpsbproc/arch/refuse_entry_null.asn",
+    "fixtures/rpsbproc/arch/refuse_field_null.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_taxid.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_title.asn",
+    "fixtures/rpsbproc/arch/defline_int_before_descr_null.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_defline_int.asn",
+    "fixtures/rpsbproc/arch/refuse_descr_null_before_taxid_local.asn",
 ];
 
 /// The archives of blast_formatter's rows that are broken or edited by hand on purpose

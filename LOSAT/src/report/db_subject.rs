@@ -5070,6 +5070,43 @@ impl ParsedSubject {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+    /// The subject of a Seq-align id `alignment_id` that no Bioseq of NCBI's scope holds and for
+    /// which NCBI asks no server (a local or SRA Seq-id that neither the request nor the database
+    /// holds, as in a database rebuilt without it after the search): the scope gets no Bioseq for
+    /// it (`scope_finds_none`), so the reports write what they write of an empty Bioseq handle
+    /// (`Unknown`, `no longer exists in database...alignment skipped`) from the Seq-align id
+    /// alone. Its one definition line holds that id and no title; it is no database sequence.
+    pub fn no_bioseq(alignment_id: ParsedSeqId) -> Self {
+        Self {
+            set: DeflineSet {
+                deflines: vec![BlastDefline {
+                    ids: vec![alignment_id.clone()],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            },
+            alignment_id,
+            target: 0,
+            described: 0,
+            described_other: None,
+            unfetchable: false,
+            resolution: ScopeResolution::default(),
+            scope_finds_none: true,
+            load_throws: false,
+            sequence: None,
+            show_gis: false,
+            source: SourceTaxname::Unnamed,
+            record: false,
+            local_record: false,
+            use_this_seqid: Vec::new(),
+            saccver: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
+            masks_id: None,
+            skipped_id: std::sync::OnceLock::new(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-498
     /// Whether the outfmt 0, XML and archive reports show this `-subject` record as one read
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its

@@ -11,10 +11,10 @@ fn written_at(
 ) -> Vec<u64> {
     let mut buffer = OutBuffer::new(stream);
     for (piece, bytes) in before {
-        buffer.put(*piece, bytes, &[], &mut Vec::new());
+        buffer.put(*piece, bytes, None, &[], &mut Vec::new());
     }
     let mut written = Vec::new();
-    buffer.put(piece, bytes, posts, &mut written);
+    buffer.put(piece, bytes, None, posts, &mut written);
     written
 }
 
@@ -29,7 +29,7 @@ fn a_full_buffer_keeps_its_back_limit() {
     );
     for (stream, written) in [(Stream::Xml, 4095), (Stream::AsnBinary, 4096)] {
         let mut buffer = OutBuffer::new(stream);
-        buffer.put(Piece::Octets, &chars[..4097], &[], &mut Vec::new());
+        buffer.put(Piece::Octets, &chars[..4097], None, &[], &mut Vec::new());
         assert_eq!(buffer.written(), written);
     }
     // The next flush comes when the buffer is full again.
@@ -45,8 +45,8 @@ fn a_call_that_does_not_fit_flushes_before_it() {
     // 4090 bytes, then a name of 10 bytes: the buffer is flushed before the name (4010 of
     // 4090 bytes written, 80 kept), not at 4096.
     let mut buffer = OutBuffer::new(Stream::AsnText);
-    buffer.put(Piece::Str, &[b'a'; 4090], &[], &mut Vec::new());
-    buffer.put(Piece::Number, b"1234567890", &[], &mut Vec::new());
+    buffer.put(Piece::Str, &[b'a'; 4090], None, &[], &mut Vec::new());
+    buffer.put(Piece::Number, b"1234567890", None, &[], &mut Vec::new());
     assert_eq!(buffer.written(), 4010);
     assert_eq!(buffer.used, 90);
 }
@@ -77,8 +77,14 @@ fn a_long_string_fills_the_buffer_up() {
 /// calls of `piece`.
 fn after(stream: Stream, before: usize, piece: Piece, bytes: &[u8]) -> OutBuffer {
     let mut buffer = OutBuffer::new(stream);
-    buffer.put(Piece::Number, &vec![b'1'; before], &[], &mut Vec::new());
-    buffer.put(piece, bytes, &[], &mut Vec::new());
+    buffer.put(
+        Piece::Number,
+        &vec![b'1'; before],
+        None,
+        &[],
+        &mut Vec::new(),
+    );
+    buffer.put(piece, bytes, None, &[], &mut Vec::new());
     buffer
 }
 
@@ -160,7 +166,7 @@ fn a_call_larger_than_the_buffer_doubles_it() {
         (buffer.written(), buffer.used, buffer.capacity),
         (20, 5080, 8192)
     );
-    buffer.put(Piece::Markup, &[b'n'; 4000], &[], &mut Vec::new());
+    buffer.put(Piece::Markup, &[b'n'; 4000], None, &[], &mut Vec::new());
     assert_eq!(
         (buffer.written(), buffer.used, buffer.capacity),
         (5020, 4080, 8192)
@@ -178,14 +184,21 @@ fn an_xml_value_attribute_takes_the_tag_end_back() {
     // `<T_b>` ends the buffer; `value` replaces its `>`: one byte of the buffer is given
     // back before the attribute.
     let mut buffer = OutBuffer::new(Stream::Xml);
-    buffer.put(Piece::Markup, b"\n<T_b>", &[], &mut Vec::new());
-    buffer.put(Piece::Bool, b" value=\"true\"/>", &[], &mut Vec::new());
+    buffer.put(Piece::Markup, b"\n<T_b>", None, &[], &mut Vec::new());
+    buffer.put(
+        Piece::Bool,
+        b" value=\"true\"/>",
+        None,
+        &[],
+        &mut Vec::new(),
+    );
     assert_eq!(buffer.used, 6 - 1 + 15);
     // An element whose tag opens in the same call.
     let mut buffer = OutBuffer::new(Stream::Xml);
     buffer.put(
         Piece::Enum,
         b"\n  <T_E value=\"plus\"/>",
+        None,
         &[],
         &mut Vec::new(),
     );
@@ -273,8 +286,8 @@ fn a_call_in_the_room_puts_what_its_calls_put() {
             for before in fills {
                 let mut fast = after(stream, before, Piece::Number, b"");
                 let mut calls = fast.clone();
-                fast.put(piece, &bytes, &[], &mut Vec::new());
-                calls.put_calls(piece, &bytes, &[], &mut Vec::new());
+                fast.put(piece, &bytes, None, &[], &mut Vec::new());
+                calls.put_calls(piece, &bytes, None, &[], &mut Vec::new());
                 assert_eq!(
                     (fast.pieces(), fast.used, fast.written, fast.capacity),
                     (calls.pieces(), calls.used, calls.written, calls.capacity),
@@ -500,4 +513,183 @@ fn a_failed_window_keeps_what_the_held_object_gave() {
             "case {case}: {pieces:?} at {at}"
         );
     }
+}
+
+/// One `Encoder` call of `deep_document`.
+enum Op {
+    Header,
+    Sequence,
+    EndSequence,
+    Member(&'static str),
+    EndMember,
+    List,
+    Element,
+    EndList,
+    Variant(&'static str),
+    EndVariant,
+    Int(i32),
+    Str(&'static [u8]),
+    End,
+}
+
+impl Op {
+    /// The call's piece, as `encoder::Traced` gives it.
+    fn piece(&self) -> Piece {
+        match self {
+            Op::Header => Piece::Header,
+            Op::End => Piece::End,
+            Op::Int(_) => Piece::Number,
+            Op::Str(_) => Piece::Str,
+            _ => Piece::Markup,
+        }
+    }
+
+    fn apply<E: crate::report::serial::encoder::Encoder>(&self, enc: &mut E) {
+        match *self {
+            Op::Header => enc.begin_document("Doc"),
+            Op::Sequence => enc.begin_sequence("Doc"),
+            Op::EndSequence => enc.end_sequence(),
+            Op::Member(name) => enc.member(name, 0),
+            Op::EndMember => enc.end_member(),
+            Op::List => enc.begin_list(false),
+            Op::Element => enc.element(),
+            Op::EndList => enc.end_list(),
+            Op::Variant(name) => enc.variant("Pick", name, 0),
+            Op::EndVariant => enc.end_variant(),
+            Op::Int(value) => enc.int(value),
+            Op::Str(value) => enc.visible_str(value),
+            Op::End => enc.end_document(),
+        }
+    }
+}
+
+/// A document `depth` SEQUENCEs deep, whose indentation passes the buffer's 4,096 bytes; every
+/// 100 levels a string that wraps in ASN.1 text, a string that starts with spaces, a list and a
+/// CHOICE.
+fn deep_document(depth: usize) -> Vec<Op> {
+    const WORDS: &[u8] =
+        b"aaaa    bbbb  cccc dddd    eeee ffff gggg  hhhh iiii    jjjj kkkk llll mmmm  nnnn \
+                           oooo pppp    qqqq rrrr ssss tttt  uuuu vvvv wwww    xxxx yyyy zzzz";
+    let mut ops = vec![Op::Header, Op::Sequence];
+    for level in 0..depth {
+        ops.extend([Op::Member("sub"), Op::Sequence]);
+        if level % 100 == 0 {
+            ops.extend([
+                Op::Member("title"),
+                Op::Str(WORDS),
+                Op::EndMember,
+                Op::Member("note"),
+                Op::Str(b"    starts with spaces"),
+                Op::EndMember,
+                Op::Member("items"),
+                Op::List,
+                Op::Element,
+                Op::Int(level as i32),
+                Op::Element,
+                Op::Variant("pick"),
+                Op::Int(1),
+                Op::EndVariant,
+                Op::EndList,
+                Op::EndMember,
+            ]);
+        }
+    }
+    for _ in 0..depth {
+        ops.extend([Op::EndSequence, Op::EndMember]);
+    }
+    ops.extend([Op::EndSequence, Op::End]);
+    ops
+}
+
+#[test]
+fn the_indentation_the_encoder_hands_gives_the_calls_of_the_counted_one() {
+    use crate::report::serial::asn_text::AsnTextEncoder;
+    use crate::report::serial::encoder::{Encoder, Traced};
+    use crate::report::serial::json::JsonEncoder;
+
+    // Each call's bytes as `Traced::follow` takes them (from the byte before them when the call
+    // changed it: a string's wrap) and the indentation that the encoder hands after it; the
+    // buffer fed them with that indentation and the buffer that counts the spaces make the same
+    // calls after every call, and `Traced` makes them too.
+    fn check<E: Encoder>(mut enc: E, traced: Traced<E>, stream: Stream) {
+        let ops = deep_document(2100);
+        let mut handed = OutBuffer::new(stream);
+        let mut counted = OutBuffer::new(stream);
+        let mut past_room = 0;
+        for op in &ops {
+            let before = enc.held().len();
+            let last = enc.held().last().copied();
+            op.apply(&mut enc);
+            let held = enc.held();
+            let start = if before > 0 && held.get(before - 1).copied() != last {
+                before - 1
+            } else {
+                before
+            };
+            let (piece, bytes, eol_indent) = (op.piece(), &held[start..], enc.eol_indent());
+            assert!(
+                eol_indent.is_some(),
+                "{stream:?}: the encoder hands no indentation"
+            );
+            if bytes.contains(&b'\n') && handed.used + bytes.len() >= handed.capacity {
+                past_room += 1;
+            }
+            handed.put(piece, bytes, eol_indent, &[], &mut Vec::new());
+            counted.put(piece, bytes, None, &[], &mut Vec::new());
+            assert_eq!(
+                (
+                    handed.pieces(),
+                    handed.used,
+                    handed.written,
+                    handed.capacity
+                ),
+                (
+                    counted.pieces(),
+                    counted.used,
+                    counted.written,
+                    counted.capacity
+                ),
+                "{stream:?} {piece:?} of {} bytes",
+                bytes.len()
+            );
+        }
+        assert!(
+            past_room > 1000,
+            "{stream:?}: {past_room} calls past the room"
+        );
+        let mut traced = traced;
+        for op in &ops {
+            op.apply(&mut traced);
+        }
+        assert_eq!(traced.held_len(), enc.held().len(), "{stream:?}");
+        assert_eq!(traced.pieces(), counted.pieces(), "{stream:?}");
+    }
+
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    check(
+        AsnTextEncoder::new(&mut a),
+        Traced::new(AsnTextEncoder::new(&mut b), 0),
+        Stream::AsnText,
+    );
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    check(
+        JsonEncoder::new(&mut a),
+        Traced::new(JsonEncoder::new(&mut b), 0),
+        Stream::Json,
+    );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "the indentation handed differs")]
+fn a_handed_indentation_other_than_the_spaces_fails_the_guard() {
+    // Past the room, so that the call's calls are made one by one.
+    let mut buffer = after(Stream::AsnText, 4090, Piece::Number, b"");
+    buffer.put(
+        Piece::Markup,
+        b",\n    name ",
+        Some(2),
+        &[],
+        &mut Vec::new(),
+    );
 }

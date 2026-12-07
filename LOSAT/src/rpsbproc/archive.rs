@@ -48,11 +48,13 @@ use std::io::Read;
 
 use crate::report::serial::asn_input::{Input, Names, TextInput, R};
 use crate::report::serial::asn_text_reader::{
-    AsnTextError, AsnTextErrorKind, Frame, Reader, Result, StreamSource,
+    AsnTextError, AsnTextErrorKind, Frame, List, Members, Reader, Result, StreamSource,
 };
-use crate::report::serial::asn_types::read::{ObjectStream, PostSink, ReadError, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Built, Classes, ObjectStream, PostSink, ReadError, TypedReader,
+};
 use crate::report::serial::asn_types::table::{member, named};
-use crate::report::serial::asn_types::{self};
+use crate::report::serial::asn_types::{self, Value};
 use crate::report::serial::pssm::{SEQ_INST_MOL, SEQ_INST_REPR};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
@@ -110,6 +112,9 @@ pub(crate) enum ParamValue {
     Cutoff(Cutoff),
     /// Another `Blast4-value` variant, by name.
     Other(&'static str),
+    /// A `NULL` `Blast4-parameter` element reached in `algorithm-options` before this parameter
+    /// was found (NCBI's `CBlast4_parameters::GetParamByName` dereferences it with a stack trace).
+    NullElement,
 }
 
 /// `Blast4-cutoff`.
@@ -119,11 +124,12 @@ pub(crate) enum Cutoff {
     RawScore,
 }
 
-/// A `Seq-entry` of the query set: a Bioseq, or a nested `set`.
+/// A `Seq-entry` of the query set: a Bioseq, a nested `set`, or a `NULL` pointer element.
 #[derive(Debug)]
 pub(crate) enum SeqEntry {
     Seq(Query),
     Set,
+    Null,
 }
 
 /// What `GetDescrTitleFromBioseq` finds in a title-less query Bioseq's `annot`.
@@ -141,16 +147,29 @@ pub(crate) enum AnnotTitle {
     NullElement(&'static str),
 }
 
+/// The first failure that `ObtainUserDeflineFromBioseq` meets as it walks a query's descriptors
+/// in order, and the `User-field`s of each `CFastaReader` `User-object` among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeflineError {
+    /// A `DefLine` field whose `User-field.data` holds a non-string variant, by ASN.1 variant
+    /// name (NCBI's `CUser_field::C_Data::GetStr()` throws `CInvalidChoiceSelection::eFail`).
+    NonString(&'static str),
+    /// A `NULL` `User-field` element (NCBI dereferences it with a stack trace).
+    NullField,
+    /// A `NULL` `Seqdesc` element of `Bioseq.descr` (NCBI dereferences it with a stack trace).
+    NullSeqdesc,
+}
+
 /// A query `Bioseq`, with what `FillSequenceFromBioseq` takes from it.
 #[derive(Debug, Default)]
 pub(crate) struct Query {
     pub(crate) ids: Vec<ParsedSeqId>,
     /// The first `title` descriptor.
     pub(crate) title: Option<Vec<u8>>,
-    /// The first descriptor that LOSAT does not read for this query: a `CFastaReader` user
-    /// object whose `DefLine` field is not a string (`ObtainUserDeflineFromBioseq` asks for its
-    /// string).
-    pub(crate) unread_descriptor: Option<&'static str>,
+    /// The first failure, in document order, that `ObtainUserDeflineFromBioseq` meets when the
+    /// query has a local id: a `NULL` `Seqdesc` in `Bioseq.descr`, or a `NULL` `User-field`
+    /// element or a non-string `DefLine` field of a `CFastaReader` `User-object`.
+    pub(crate) defline_error: Option<DeflineError>,
     /// What `GetDescrTitleFromBioseq` takes from `annot` when `title` is `None`.
     pub(crate) annot_title: AnnotTitle,
     /// `inst.mol`.
@@ -162,6 +181,19 @@ pub(crate) struct Query {
     /// The `seq-data` of the literals of `inst.ext delta`, in order (literals without data or
     /// with `gap` data and `loc` items are left out, as `Get1LetterSeqData` skips them).
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
+    /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
+    pub(crate) null_element: Option<&'static str>,
+    /// Whether `Bioseq.descr` holds a `NULL` `Seqdesc` (`Some`), and whether the first one comes
+    /// before the first `title` or before the first `source` whose `org` gives a non-zero taxid
+    /// (`true`): NCBI dereferences each descriptor up to the first title
+    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), so such a `NULL`
+    /// is reached for any query. A `NULL` after both is reached only by
+    /// `ObtainUserDeflineFromBioseq`, for a query with a local id, and only when no failure comes
+    /// before it in document order (`defline_error`).
+    pub(crate) descr_null: Option<bool>,
+    /// A `NULL` `Delta-seq` element inside `inst.ext delta` (NCBI dereferences it in
+    /// `Get1LetterSeqData` when `inst.seq-data` is absent).
+    pub(crate) delta_null: bool,
 }
 
 /// `Blast4-get-search-results-reply`, with what rpsbproc reads.
@@ -184,16 +216,34 @@ pub(crate) struct Align {
     /// The first of those scores whose value is not of the type rpsbproc asks for
     /// (`CScore::C_Value::GetInt` or `GetReal` would throw).
     pub(crate) score_of_other_type: Option<&'static str>,
+    /// A `NULL` `Score` element in `Seq-align.score` (NCBI's `ParseAlignScores` dereferences it
+    /// with a stack trace).
+    pub(crate) null_score: bool,
 }
 
-/// `Seq-align.segs`: a `Dense-seg`, the `Std-seg`s of a translated search (rpstblastn), or the
-/// name of another variant.
+impl Align {
+    fn scratch() -> Self {
+        Align {
+            segs: Segs::Other("dendiag"),
+            score: None,
+            e_value: None,
+            bit_score: None,
+            num_ident: None,
+            score_of_other_type: None,
+            null_score: false,
+        }
+    }
+}
+
+/// `Seq-align.segs`: a `Dense-seg`, the `Std-seg`s of a translated search (rpstblastn), the name
+/// of another variant, or a `NULL` `Seq-align` element in `results.alignments`.
 #[derive(Debug)]
 pub(crate) enum Segs {
     Denseg(DenseSeg),
     /// (Boxed: its two Seq-ids would make every `Segs` four times as large.)
     Std(Box<StdAlign>),
     Other(&'static str),
+    NullElement(&'static str),
 }
 
 /// The `Std-seg`s of a Seq-align as far as rpsbproc reads them: the query row's id that
@@ -206,6 +256,8 @@ pub(crate) struct StdAlign {
     pub(crate) query_id: QueryRowId,
     /// `ids[1]` of the first segment; `None` when it has fewer than 2 ids.
     pub(crate) hit_id: Option<ParsedSeqId>,
+    /// Whether `ids[1]` of the first segment was `NULL` (NCBI dereferences it with a stack trace).
+    pub(crate) null_hit_id: bool,
     pub(crate) segs: Vec<StdPair>,
 }
 
@@ -218,6 +270,8 @@ pub(crate) enum QueryRowId {
     /// A first location of another variant (`packed-int`, `mix`, ...), by name, whose id LOSAT
     /// does not look up.
     Location(&'static str),
+    /// A `NULL` `Std-seg`, `Seq-id`, or `Seq-loc` reached while looking up row 0's id.
+    NullElement(&'static str),
     /// No segment gives an id.
     Missing,
 }
@@ -251,6 +305,8 @@ pub(crate) enum StdLoc {
     },
     /// Another variant (`packed-int`, `packed-pnt`, `mix`, `equiv`, `bond`, `feat`).
     Other,
+    /// A `NULL` `Std-seg` or `Seq-loc` element (NCBI dereferences it with a stack trace).
+    NullElement,
 }
 
 /// A `Seq-interval` as read.
@@ -265,6 +321,9 @@ struct Interval {
 #[derive(Debug)]
 pub(crate) struct DenseSeg {
     pub(crate) ids: Vec<ParsedSeqId>,
+    /// Index of the first `NULL` `Seq-id` in `ids` among indices 0 or 1 (NCBI dereferences it
+    /// with a stack trace; `NULL` at index 2+ is never read).
+    pub(crate) null_id: Option<usize>,
     pub(crate) starts: Vec<i32>,
     pub(crate) lens: Vec<u32>,
 }
@@ -277,6 +336,8 @@ pub(crate) enum MaskLocation {
     PackedInt(Vec<ParsedSeqId>),
     /// Another `Seq-loc` variant, by name.
     Other(&'static str),
+    /// A `NULL` `Blast4-mask`, `Seq-loc`, or `Seq-interval` element reached by `check_masks`.
+    NullElement(&'static str),
 }
 
 /// A `Blast4-mask` with locations (a mask without any is not used).
@@ -291,7 +352,7 @@ pub(crate) struct Mask {
 /// reader's posts (`P`, rpsbproc's report, which writes each) when it is posted: the hand
 /// grammar's posts (`Reader::string`) and the typed reader's.
 pub(crate) struct ArchiveStream<R: Read, P: PostSink> {
-    objects: ObjectStream<TextInput<StreamSource<R>>, P>,
+    objects: ObjectStream<TextInput<StreamSource<R>>, P, Built>,
     done: bool,
 }
 
@@ -613,45 +674,206 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     #[cold]
     #[inline(never)]
     fn typed_member(&mut self, parent: u16, at: &Frame<'_>) -> Result<()> {
-        let name = at.name().expect("a member or variant is being read");
-        let ty = asn_types::members(parent)[asn_types::member_index(parent, name)].ty;
-        let root = self.r().root;
-        match self.objects.read_value(ty, root, at.steps()) {
+        let ty = Self::member_type(parent, at);
+        self.hand_parts().2.ahead(ty);
+        match self
+            .objects
+            .read_value(ty, named::BLAST4_ARCHIVE, at.steps())
+        {
             Ok(()) => Ok(()),
-            Err(ReadError::Unsupported(what)) => Err(self.r().not_supported(&format!(
-                "an archive value that LOSAT's reader does not read ({what})"
-            ))),
-            // Only the kind of this error is read: `next_archive` ends the input at a format
-            // error without a message, as NCBI's rpsbproc ends it at any exception of its reader,
-            // which it catches whatever its class, so this text is never shown.
-            Err(_) => Err(self.r().error("the typed reader failed")),
+            Err(error) => Err(self.typed_failure(error)),
         }
+    }
+
+    /// [`typed_member`](Self::typed_member) of a value that rpsbproc uses: kept and returned
+    /// (`ObjectStream::read_kept_value`).
+    #[cold]
+    #[inline(never)]
+    fn typed_kept_member(&mut self, parent: u16, at: &Frame<'_>) -> Result<Value> {
+        let ty = Self::member_type(parent, at);
+        self.hand_parts().2.ahead(ty);
+        match self
+            .objects
+            .read_kept_value(ty, named::BLAST4_ARCHIVE, at.steps())
+        {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.typed_failure(error)),
+        }
+    }
+
+    /// The type of the member or variant of the frame `at` of the SEQUENCE or CHOICE `parent`.
+    fn member_type(parent: u16, at: &Frame<'_>) -> u16 {
+        let name = at.name().expect("a member or variant is being read");
+        asn_types::members(parent)[asn_types::member_index(parent, name)].ty
+    }
+
+    /// The archive's error for a failure of the typed reader: LOSAT's refusal, or the end of the
+    /// input for any other (`next_archive` ends it at a format error without a message, as
+    /// NCBI's rpsbproc ends it at any exception of its reader, which it catches whatever its
+    /// class, so this text is never shown).
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:780-792
+    #[cold]
+    #[inline(never)]
+    fn typed_failure(&mut self, error: ReadError) -> AsnTextError {
+        match error {
+            ReadError::Unsupported(what) => self.r().not_supported(&format!(
+                "an archive value that LOSAT's reader does not read ({what})"
+            )),
+            _ => self.r().error("the typed reader failed"),
+        }
+    }
+
+    /// `ReadPointer` of the `CRef<>` to a value of the type `declared` (the table's index) that
+    /// the member or element of the frame `at` holds, whose value `read` reads (given the stream):
+    /// `None` for `NULL`, the value else. The value's reader notes its type first, as the pointer
+    /// does (`Built::begin`), which NCBI's reader asks for where the member or element that holds
+    /// it is read; its first byte tells the value itself from the pointer's other forms
+    /// (`pointer_form`), so that a pointer costs its value nothing.
+    #[inline(always)]
+    fn pointer<T>(
+        &mut self,
+        declared: u16,
+        at: &Frame<'_>,
+        mut read: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Option<T>> {
+        match read(self) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => self.pointer_form(error, declared, at, read),
+        }
+    }
+
+    /// [`pointer`](Self::pointer) whose value failed with `error`: where it failed at its first
+    /// byte, `N`, `@` or `:` (`Reader::at_pointer_form`), the pointer is read there
+    /// (`pointer_of`): `NULL`, or the value of `declared` as it is or after `:` and its name,
+    /// which `read` reads again; `@n` and a value of another type are the typed reader's. The
+    /// class of `declared` is noted already: `read` begins its value (`begin` of `declared`)
+    /// before it reads the first byte.
+    #[cold]
+    #[inline(never)]
+    fn pointer_form<T>(
+        &mut self,
+        error: AsnTextError,
+        declared: u16,
+        at: &Frame<'_>,
+        mut read: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Option<T>> {
+        if !self.r().at_pointer_form(at) {
+            return Err(error);
+        }
+        if self.pointer_of(declared, at)? {
+            read(self).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// `ReadPointer` of the `CRef<>` to a value of the type `declared` that the member or element
+    /// of the frame `at` holds, once noted: false for `NULL`, true for its value, which the caller
+    /// reads. `@n` and a value of another type are the typed reader's (`ObjectStream::pointer`):
+    /// the end of the input after what NCBI posts there, or LOSAT's refusal.
+    #[inline]
+    fn pointer_of(&mut self, declared: u16, at: &Frame<'_>) -> Result<bool> {
+        match self
+            .objects
+            .pointer(declared, named::BLAST4_ARCHIVE, || at.steps())
+        {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.typed_failure(error)),
+        }
+    }
+
+    /// An OPTIONAL `CRef<>` member delegated to `typed_member`: its pointer first (`NULL` leaves
+    /// the member unset).
+    fn typed_optional_ref(&mut self, parent: u16, at: &Frame<'_>) -> Result<()> {
+        let declared = Self::member_type(parent, at);
+        self.hand_parts().2.ahead(declared);
+        if self.pointer_of(declared, at)? {
+            self.typed_member(parent, at)?;
+        }
+        Ok(())
     }
 
     fn real(&mut self) -> Result<f64> {
         self.r().real()
     }
 
-    /// The reader and where its posts go, for a value whose strings post as they are read.
+    /// The reader, where its posts go and NCBI's registry of classes that the typed reader keeps
+    /// (`Built`), for a value whose strings post as they are read or whose types NCBI's reader
+    /// asks for.
     #[inline]
-    fn reader_and_posts(&mut self) -> (&mut Reader<StreamSource<R>>, &mut P) {
-        let (input, posts) = self.objects.input_and_posts();
-        (&mut input.r, posts)
+    fn hand_parts(&mut self) -> (&mut Reader<StreamSource<R>>, &mut P, &mut Built) {
+        let (input, posts, built) = self.objects.hand_parts();
+        (&mut input.r, posts, built)
+    }
+
+    /// The next member of `members` (`Reader::next_member`).
+    #[inline]
+    fn next_member(&mut self, members: &mut Members<'_>) -> Result<Option<usize>> {
+        let (r, _, built) = self.hand_parts();
+        r.next_member(members, built)
+    }
+
+    /// The start of the SEQUENCE `TY` of the members `names` held by `at`
+    /// (`Reader::begin_members`).
+    #[inline]
+    fn begin_members<'a, const TY: u16>(
+        &mut self,
+        at: &'a Frame<'a>,
+        names: &'static [&'static str],
+    ) -> Result<Members<'a>> {
+        let (r, _, built) = self.hand_parts();
+        r.begin_members::<TY>(at, names, built)
+    }
+
+    /// The variant of the CHOICE `TY` of the variants `names` held by `at` (`Reader::choice`).
+    #[inline]
+    fn choice<'a, const TY: u16>(
+        &mut self,
+        at: &'a Frame<'a>,
+        names: &'static [&'static str],
+    ) -> Result<Frame<'a>> {
+        let (r, _, built) = self.hand_parts();
+        r.choice::<TY>(at, names, built)
+    }
+
+    /// The start of the list `TY` held by `at` (`Reader::begin_list`).
+    #[inline]
+    fn begin_list<'a, const TY: u16>(&mut self, at: &'a Frame<'a>) -> Result<List<'a>> {
+        let (r, _, built) = self.hand_parts();
+        r.begin_list::<TY>(at, built)
+    }
+
+    /// The elements of the list `TY` held by `at`, each read by `element` (`Reader::each`).
+    fn each<const TY: u16>(
+        &mut self,
+        at: &Frame<'_>,
+        element: impl FnMut(&mut Reader<StreamSource<R>>, &Frame<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let (r, _, built) = self.hand_parts();
+        r.each::<TY>(at, built, element)
     }
 
     fn string(&mut self, at: &Frame<'_>) -> Result<Vec<u8>> {
-        let (r, posts) = self.reader_and_posts();
+        let (r, posts, _) = self.hand_parts();
         r.string(at, posts)
     }
 
     fn seq_id(&mut self, at: &Frame<'_>) -> Result<ParsedSeqId> {
-        let (r, posts) = self.reader_and_posts();
-        r.seq_id(at, posts)
+        let (r, posts, built) = self.hand_parts();
+        let mut other = None;
+        let id = r.seq_id(at, posts, built, &mut other);
+        match other {
+            None => id,
+            Some(other) => {
+                let error = self.objects.other_type(named::BLAST4_ARCHIVE, other);
+                Err(self.typed_failure(error))
+            }
+        }
     }
 
     fn object_id(&mut self, at: &Frame<'_>) -> Result<ObjectId> {
-        let (r, posts) = self.reader_and_posts();
-        r.object_id(at, posts)
+        let (r, posts, built) = self.hand_parts();
+        r.object_id(at, posts, built)
     }
 
     /// `ReadFileHeader` and the type check of the root reader, then the object. Each object is
@@ -661,14 +883,20 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/objutils.hpp:75-83
     fn archive_object(&mut self) -> Result<Archive> {
         self.objects.input_mut().new_object();
-        let r = self.r();
+        let root = Frame::root(named::BLAST4_ARCHIVE);
+        let (r, _, built) = self.hand_parts();
+        built.resolve(named::BLAST4_ARCHIVE);
         let id = r.file_header()?;
         if !id.is_empty() && r.bytes(id) != r.root.as_bytes() {
             return Err(r.error("incompatible type"));
         }
-        let mut members = r.begin_members(&Frame::ROOT, &["request", "results", "messages"])?;
+        let mut members = r.begin_members::<{ named::BLAST4_ARCHIVE }>(
+            &root,
+            &["request", "results", "messages"],
+            built,
+        )?;
         let (mut request, mut results) = (None, None);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => request = Some(self.request(members.at())?),
                 1 => results = Some(self.results(members.at())?),
@@ -678,6 +906,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let (Some((ident, body)), Some(results)) = (request, results) else {
             return Err(self.r().error("a mandatory member is missing"));
         };
+        self.hand_parts().2.check();
         Ok(Archive {
             ident,
             body,
@@ -687,13 +916,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:56-63
     fn request(&mut self, at: &Frame<'_>) -> Result<(Option<Vec<u8>>, RequestBody)> {
-        let mut members = self.r().begin_members(at, &["ident", "body"])?;
+        let mut members =
+            self.begin_members::<{ named::BLAST4_REQUEST }>(at, &["ident", "body"])?;
         let (mut ident, mut body) = (None, None);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => ident = Some(self.string(members.at())?),
                 _ => {
-                    let variant = self.r().choice(members.at(), &REQUEST_BODY)?;
+                    let variant =
+                        self.choice::<{ named::BLAST4_REQUEST_BODY }>(members.at(), &REQUEST_BODY)?;
                     body = Some(if variant.index() == 8 {
                         RequestBody::QueueSearch(self.queue_search(&variant)?)
                     } else {
@@ -721,7 +952,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             "program-options",
             "format-options",
         ];
-        let mut members = self.r().begin_members(at, &NAMES)?;
+        let mut members =
+            self.begin_members::<{ named::BLAST4_QUEUE_SEARCH_REQUEST }>(at, &NAMES)?;
         let (mut program, mut service, mut queries, mut subject) = (None, None, None, None);
         let mut search = QueueSearch {
             program: Vec::new(),
@@ -731,13 +963,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             matrix_name: None,
             evalue_threshold: None,
         };
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             let at = members.at();
             match index {
                 0 => program = Some(self.string(at)?),
                 1 => service = Some(self.string(at)?),
                 2 => {
-                    let variant = self.r().choice(at, &BLAST4_QUERIES)?;
+                    let variant = self.choice::<{ named::BLAST4_QUERIES }>(at, &BLAST4_QUERIES)?;
                     queries = Some(if variant.index() == 2 {
                         Queries::BioseqSet(self.bioseq_set(&variant)?)
                     } else {
@@ -746,7 +978,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     });
                 }
                 3 => {
-                    let variant = self.r().choice(at, &BLAST4_SUBJECT)?;
+                    let variant = self.choice::<{ named::BLAST4_SUBJECT }>(at, &BLAST4_SUBJECT)?;
                     subject = Some(if variant.index() == 0 {
                         Subject::Database(self.string(&variant)?)
                     } else {
@@ -758,13 +990,17 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.string(at)?;
                 }
                 5 => {
-                    search.has_algorithm_options = true;
-                    let (matrix, evalue) = self.parameters(at)?;
-                    search.matrix_name = matrix;
-                    search.evalue_threshold = evalue;
+                    let parameters = |s: &mut Self| s.parameters(at, true);
+                    if let Some((matrix, evalue)) =
+                        self.pointer(named::BLAST4_PARAMETERS, at, parameters)?
+                    {
+                        search.has_algorithm_options = true;
+                        search.matrix_name = matrix;
+                        search.evalue_threshold = evalue;
+                    }
                 }
                 _ => {
-                    self.parameters(at)?;
+                    self.pointer(named::BLAST4_PARAMETERS, at, |s| s.parameters(at, false))?;
                 }
             }
         }
@@ -783,13 +1019,31 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// `EvalueThreshold`.
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:464-467,505
     // NCBI reference (598d8ae6): c++/src/objects/blast/Blast4_parameters.cpp:186-198
-    fn parameters(&mut self, at: &Frame<'_>) -> Result<(Option<ParamValue>, Option<ParamValue>)> {
+    fn parameters(
+        &mut self,
+        at: &Frame<'_>,
+        track_null: bool,
+    ) -> Result<(Option<ParamValue>, Option<ParamValue>)> {
         let (mut matrix, mut evalue) = (None, None);
-        let mut items = self.r().begin_list(at)?;
+        let mut items = self.begin_list::<{ named::BLAST4_PARAMETERS }>(at)?;
         while self.r().next_item(&mut items)? {
-            let mut members = self.r().begin_members(items.at(), &["name", "value"])?;
+            let at = items.at();
+            let members = |s: &mut Self| {
+                s.begin_members::<{ named::BLAST4_PARAMETER }>(at, &["name", "value"])
+            };
+            let Some(mut members) = self.pointer(named::BLAST4_PARAMETER, at, members)? else {
+                if track_null {
+                    if matrix.is_none() {
+                        matrix = Some(ParamValue::NullElement);
+                    }
+                    if evalue.is_none() {
+                        evalue = Some(ParamValue::NullElement);
+                    }
+                }
+                continue;
+            };
             let (mut name, mut value) = (None, None);
-            while let Some(index) = self.r().next_member(&mut members)? {
+            while let Some(index) = self.next_member(&mut members)? {
                 match index {
                     0 => name = Some(self.string(members.at())?),
                     _ => value = Some(self.blast4_value(members.at())?),
@@ -811,7 +1065,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// A `Blast4-value` (the variants listed at `BLAST4_VALUE`).
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:375-378
     fn blast4_value(&mut self, at: &Frame<'_>) -> Result<ParamValue> {
-        let variant = self.r().choice(at, &BLAST4_VALUE)?;
+        let variant = self.choice::<{ named::BLAST4_VALUE }>(at, &BLAST4_VALUE)?;
         let name = BLAST4_VALUE[variant.index()];
         match name {
             "big-integer" => {
@@ -823,8 +1077,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             "cutoff" => {
                 return Ok(ParamValue::Cutoff(
                     if self
-                        .r()
-                        .choice(&variant, &["e-value", "raw-score"])?
+                        .choice::<{ named::BLAST4_CUTOFF }>(&variant, &["e-value", "raw-score"])?
                         .index()
                         == 0
                     {
@@ -854,30 +1107,58 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:433-438,454-457
     fn results(&mut self, at: &Frame<'_>) -> Result<Results> {
         let mut results = Results::default();
-        let mut members = self
-            .r()
-            .begin_members(at, &BLAST4_GET_SEARCH_RESULTS_REPLY)?;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        let mut members = self.begin_members::<{ named::BLAST4_GET_SEARCH_RESULTS_REPLY }>(
+            at,
+            &BLAST4_GET_SEARCH_RESULTS_REPLY,
+        )?;
+        while let Some(index) = self.next_member(&mut members)? {
             let at = members.at();
             match index {
-                0 => results.alignments = Some(self.seq_align_set(at)?),
+                0 => {
+                    results.alignments =
+                        self.pointer(named::SEQ_ALIGN_SET, at, |s| s.seq_align_set(at))?;
+                }
+                1 => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
                 2 => {
                     let mut masks = Vec::new();
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self
+                        .begin_list::<{ member::blast4_get_search_results_reply::MASKS.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        masks.push(self.blast4_mask(items.at())?);
+                        let at = items.at();
+                        if let Some(mask) =
+                            self.pointer(named::BLAST4_MASK, at, |s| s.blast4_mask(at))?
+                        {
+                            masks.push(mask);
+                        } else {
+                            masks.push(Mask {
+                                first: Some(MaskLocation::NullElement(
+                                    "a NULL Blast4-mask in results.masks",
+                                )),
+                            });
+                        }
                     }
                     self.r().end_block()?;
                     results.masks = Some(masks);
                 }
                 3 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{
+                        member::blast4_get_search_results_reply::KA_BLOCKS.ty
+                    }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        let mut members = self
-                            .r()
-                            .begin_members(items.at(), &["lambda", "k", "h", "gapped"])?;
+                        let at = items.at();
+                        let members = |s: &mut Self| {
+                            s.begin_members::<{ named::BLAST4_KA_BLOCK }>(
+                                at,
+                                &["lambda", "k", "h", "gapped"],
+                            )
+                        };
+                        let Some(mut members) =
+                            self.pointer(named::BLAST4_KA_BLOCK, at, members)?
+                        else {
+                            continue;
+                        };
                         let mut seen = 0;
-                        while let Some(index) = self.r().next_member(&mut members)? {
+                        while let Some(index) = self.next_member(&mut members)? {
                             seen += 1;
                             if index == 3 {
                                 self.r().boolean()?;
@@ -892,27 +1173,36 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.r().end_block()?;
                 }
                 4 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{
+                        member::blast4_get_search_results_reply::SEARCH_STATS.ty
+                    }>(at)?;
                     while self.r().next_item(&mut items)? {
                         self.string(items.at())?;
                     }
                     self.r().end_block()?;
                 }
-                _ => self.typed_member(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
+                _ => self.typed_optional_ref(named::BLAST4_GET_SEARCH_RESULTS_REPLY, at)?,
             }
         }
         Ok(results)
     }
 
     fn blast4_mask(&mut self, at: &Frame<'_>) -> Result<Mask> {
-        let mut members = self.r().begin_members(at, &["locations", "frame"])?;
+        let mut members =
+            self.begin_members::<{ named::BLAST4_MASK }>(at, &["locations", "frame"])?;
         let (mut first, mut locations, mut frame) = (None, false, false);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             if index == 0 {
                 locations = true;
-                let mut items = self.r().begin_list(members.at())?;
+                let mut items =
+                    self.begin_list::<{ member::blast4_mask::LOCATIONS.ty }>(members.at())?;
                 while self.r().next_item(&mut items)? {
-                    let location = self.mask_location(items.at())?;
+                    let at = items.at();
+                    let location = self
+                        .pointer(named::SEQ_LOC, at, |s| s.mask_location(at))?
+                        .unwrap_or(MaskLocation::NullElement(
+                            "a NULL Seq-loc in Blast4-mask.locations",
+                        ));
                     if first.is_none() {
                         first = Some(location);
                     }
@@ -933,7 +1223,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // NCBI reference (598d8ae6): c++/src/objects/seqloc/seqloc.asn:93-101
     // `from` and `to` are `TSeqPos` (unsigned) in NCBI's classes.
     fn mask_location(&mut self, at: &Frame<'_>) -> Result<MaskLocation> {
-        let variant = self.r().choice(at, &SEQ_LOC)?;
+        let variant = self.choice::<{ named::SEQ_LOC }>(at, &SEQ_LOC)?;
         match SEQ_LOC[variant.index()] {
             "int" => {
                 self.seq_interval(&variant)?;
@@ -941,12 +1231,26 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             }
             "packed-int" => {
                 let mut ids = Vec::new();
-                let mut items = self.r().begin_list(&variant)?;
+                let mut saw_null = false;
+                let mut items = self.begin_list::<{ named::PACKED_SEQINT }>(&variant)?;
                 while self.r().next_item(&mut items)? {
-                    ids.push(self.seq_interval(items.at())?);
+                    let at = items.at();
+                    if let Some(id) =
+                        self.pointer(named::SEQ_INTERVAL, at, |s| s.seq_interval(at))?
+                    {
+                        ids.push(id);
+                    } else {
+                        saw_null = true;
+                    }
                 }
                 self.r().end_block()?;
-                Ok(MaskLocation::PackedInt(ids))
+                if saw_null {
+                    Ok(MaskLocation::NullElement(
+                        "a NULL Seq-interval in Packed-seqint",
+                    ))
+                } else {
+                    Ok(MaskLocation::PackedInt(ids))
+                }
             }
             name => {
                 self.typed_member(named::SEQ_LOC, &variant)?;
@@ -962,15 +1266,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     /// A `Seq-interval`.
     fn interval(&mut self, at: &Frame<'_>) -> Result<Interval> {
-        let mut members = self.r().begin_members(at, &SEQ_INTERVAL)?;
+        let mut members = self.begin_members::<{ named::SEQ_INTERVAL }>(at, &SEQ_INTERVAL)?;
         let (mut from, mut to, mut strand, mut id) = (None, None, None, None);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => from = Some(self.r().uint4()?),
                 1 => to = Some(self.r().uint4()?),
                 2 => strand = Some(self.r().enumerated(&NA_STRAND)?.1),
                 3 => id = Some(self.seq_id(members.at())?),
-                _ => self.typed_member(named::SEQ_INTERVAL, members.at())?,
+                _ => self.typed_optional_ref(named::SEQ_INTERVAL, members.at())?,
             }
         }
         match (from, to, id) {
@@ -993,8 +1297,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             "dim", "numseg", "ids", "starts", "present", "lens", "strands", "scores",
         ];
         let mut seen = [false; 8];
-        let mut members = self.r().begin_members(at, &NAMES)?;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        let mut members = self.begin_members::<{ named::PACKED_SEG }>(at, &NAMES)?;
+        while let Some(index) = self.next_member(&mut members)? {
             seen[index] = true;
             match index {
                 0 | 1 => {
@@ -1004,11 +1308,19 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.r().octets()?;
                 }
                 _ => {
-                    let mut items = self.r().begin_list(members.at())?;
+                    let at = members.at();
+                    let mut items = match index {
+                        2 => self.begin_list::<{ member::packed_seg::IDS.ty }>(at)?,
+                        3 => self.begin_list::<{ member::packed_seg::STARTS.ty }>(at)?,
+                        5 => self.begin_list::<{ member::packed_seg::LENS.ty }>(at)?,
+                        6 => self.begin_list::<{ member::packed_seg::STRANDS.ty }>(at)?,
+                        _ => self.begin_list::<{ member::packed_seg::SCORES.ty }>(at)?,
+                    };
                     while self.r().next_item(&mut items)? {
                         match index {
                             2 => {
-                                self.seq_id(items.at())?;
+                                let at = items.at();
+                                self.pointer(named::SEQ_ID, at, |s| s.seq_id(at))?;
                             }
                             3 | 5 => {
                                 self.r().uint4()?;
@@ -1017,15 +1329,11 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                                 self.r().enumerated(&NA_STRAND)?;
                             }
                             _ => {
-                                let mut scratch = Align {
-                                    segs: Segs::Other("dendiag"),
-                                    score: None,
-                                    e_value: None,
-                                    bit_score: None,
-                                    num_ident: None,
-                                    score_of_other_type: None,
-                                };
-                                self.align_score(items.at(), &mut scratch)?;
+                                let at = items.at();
+                                let mut scratch = Align::scratch();
+                                self.pointer(named::SCORE, at, |s| {
+                                    s.align_score(at, &mut scratch)
+                                })?;
                             }
                         }
                     }
@@ -1048,32 +1356,55 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let mut align = StdAlign {
             query_id: QueryRowId::Missing,
             hit_id: None,
+            null_hit_id: false,
             segs: Vec::new(),
         };
-        let mut items = self.r().begin_list(at)?;
+        let mut items = self.begin_list::<{ member::seq_align::segs::STD.ty }>(at)?;
         while self.r().next_item(&mut items)? {
             let first = align.segs.is_empty();
+            let at = items.at();
+            let members = |s: &mut Self| s.begin_members::<{ named::STD_SEG }>(at, &NAMES);
+            let Some(mut members) = self.pointer(named::STD_SEG, at, members)? else {
+                if matches!(align.query_id, QueryRowId::Missing) {
+                    align.query_id = QueryRowId::NullElement("a NULL Std-seg in Seq-align.segs");
+                }
+                if first {
+                    align.null_hit_id = true;
+                }
+                align.segs.push(StdPair {
+                    query: StdLoc::NullElement,
+                    hit: StdLoc::NullElement,
+                });
+                continue;
+            };
             let mut pair = StdPair {
                 query: StdLoc::Missing,
                 hit: StdLoc::Missing,
             };
             let mut ids_found = false;
             let mut loc = false;
-            let mut members = self.r().begin_members(items.at(), &NAMES)?;
-            while let Some(index) = self.r().next_member(&mut members)? {
+            while let Some(index) = self.next_member(&mut members)? {
                 match index {
                     0 => {
                         self.r().int4()?;
                     }
                     1 => {
-                        let mut id_items = self.r().begin_list(members.at())?;
+                        let mut id_items =
+                            self.begin_list::<{ member::std_seg::IDS.ty }>(members.at())?;
                         let mut count = 0usize;
                         while self.r().next_item(&mut id_items)? {
-                            let id = self.seq_id(id_items.at())?;
-                            if count == 0 && matches!(align.query_id, QueryRowId::Missing) {
-                                align.query_id = QueryRowId::Id(id);
+                            let at = id_items.at();
+                            if let Some(id) = self.pointer(named::SEQ_ID, at, |s| s.seq_id(at))? {
+                                if count == 0 && matches!(align.query_id, QueryRowId::Missing) {
+                                    align.query_id = QueryRowId::Id(id);
+                                } else if count == 1 && first {
+                                    align.hit_id = Some(id);
+                                }
+                            } else if count == 0 && matches!(align.query_id, QueryRowId::Missing) {
+                                align.query_id =
+                                    QueryRowId::NullElement("a NULL Seq-id in Std-seg.ids");
                             } else if count == 1 && first {
-                                align.hit_id = Some(id);
+                                align.null_hit_id = true;
                             }
                             count += 1;
                         }
@@ -1082,13 +1413,29 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                     2 => {
                         loc = true;
-                        let mut loc_items = self.r().begin_list(members.at())?;
+                        let mut loc_items =
+                            self.begin_list::<{ member::std_seg::LOC.ty }>(members.at())?;
                         let mut count = 0usize;
                         while self.r().next_item(&mut loc_items)? {
                             let wanted = count == 0
                                 && !ids_found
                                 && matches!(align.query_id, QueryRowId::Missing);
-                            let (location, id, name) = self.std_loc(loc_items.at(), wanted)?;
+                            let at = loc_items.at();
+                            let Some((location, id, name)) =
+                                self.pointer(named::SEQ_LOC, at, |s| s.std_loc(at, wanted))?
+                            else {
+                                if wanted {
+                                    align.query_id =
+                                        QueryRowId::NullElement("a NULL Seq-loc in Std-seg.loc");
+                                }
+                                match count {
+                                    0 => pair.query = StdLoc::NullElement,
+                                    1 => pair.hit = StdLoc::NullElement,
+                                    _ => {}
+                                }
+                                count += 1;
+                                continue;
+                            };
                             if wanted {
                                 align.query_id = match (location, id) {
                                     (_, Some(id)) => QueryRowId::Id(id),
@@ -1106,17 +1453,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         self.r().end_block()?;
                     }
                     _ => {
-                        let mut scratch = Align {
-                            segs: Segs::Other("dendiag"),
-                            score: None,
-                            e_value: None,
-                            bit_score: None,
-                            num_ident: None,
-                            score_of_other_type: None,
-                        };
-                        let mut score_items = self.r().begin_list(members.at())?;
+                        let mut scratch = Align::scratch();
+                        let mut score_items =
+                            self.begin_list::<{ member::std_seg::SCORES.ty }>(members.at())?;
                         while self.r().next_item(&mut score_items)? {
-                            self.align_score(score_items.at(), &mut scratch)?;
+                            let at = score_items.at();
+                            self.pointer(named::SCORE, at, |s| s.align_score(at, &mut scratch))?;
                         }
                         self.r().end_block()?;
                     }
@@ -1141,7 +1483,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         at: &Frame<'_>,
         keep_id: bool,
     ) -> Result<(StdLoc, Option<ParsedSeqId>, &'static str)> {
-        let variant = self.r().choice(at, &SEQ_LOC)?;
+        let variant = self.choice::<{ named::SEQ_LOC }>(at, &SEQ_LOC)?;
         let name = SEQ_LOC[variant.index()];
         let keep = |id: ParsedSeqId| keep_id.then_some(id);
         let (location, id) = match name {
@@ -1161,14 +1503,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 (StdLoc::Int { from, to, strand }, keep(id))
             }
             "pnt" => {
-                let mut members = self.r().begin_members(&variant, &SEQ_POINT)?;
+                let mut members =
+                    self.begin_members::<{ named::SEQ_POINT }>(&variant, &SEQ_POINT)?;
                 let (mut point, mut strand, mut id) = (None, None, None);
-                while let Some(index) = self.r().next_member(&mut members)? {
+                while let Some(index) = self.next_member(&mut members)? {
                     match index {
                         0 => point = Some(self.r().uint4()?),
                         1 => strand = Some(self.r().enumerated(&NA_STRAND)?.1),
                         2 => id = Some(self.seq_id(members.at())?),
-                        _ => self.typed_member(named::SEQ_POINT, members.at())?,
+                        _ => self.typed_optional_ref(named::SEQ_POINT, members.at())?,
                     }
                 }
                 let (Some(point), Some(id)) = (point, id) else {
@@ -1186,11 +1529,16 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:332-337
     fn messages(&mut self, at: &Frame<'_>) -> Result<()> {
-        let mut items = self.r().begin_list(at)?;
+        let mut items = self.begin_list::<{ member::blast4_archive::MESSAGES.ty }>(at)?;
         while self.r().next_item(&mut items)? {
-            let mut members = self.r().begin_members(items.at(), &["code", "message"])?;
+            let at = items.at();
+            let members =
+                |s: &mut Self| s.begin_members::<{ named::BLAST4_ERROR }>(at, &["code", "message"]);
+            let Some(mut members) = self.pointer(named::BLAST4_ERROR, at, members)? else {
+                continue;
+            };
             let mut code = false;
-            while let Some(index) = self.r().next_member(&mut members)? {
+            while let Some(index) = self.next_member(&mut members)? {
                 if index == 0 {
                     self.r().int4()?;
                     code = true;
@@ -1210,17 +1558,19 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// to any depth (the module's comment).
     // NCBI reference (598d8ae6): c++/src/objects/seqset/seqset.asn:22-60
     fn bioseq_set(&mut self, at: &Frame<'_>) -> Result<Vec<SeqEntry>> {
-        let mut members = self.r().begin_members(at, &BIOSEQ_SET)?;
+        let mut members = self.begin_members::<{ named::BIOSEQ_SET }>(at, &BIOSEQ_SET)?;
         let mut entries = None;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             let at = members.at();
             match index {
                 0 => {
-                    self.object_id(at)?;
+                    self.pointer(named::OBJECT_ID, at, |s| s.object_id(at))?;
                 }
                 1 => {
-                    let (r, posts) = self.reader_and_posts();
-                    r.dbtag(at, posts)?;
+                    self.pointer(named::DBTAG, at, |s| {
+                        let (r, posts, built) = s.hand_parts();
+                        r.dbtag(at, posts, built)
+                    })?;
                 }
                 2 => {
                     self.r().int4()?;
@@ -1232,18 +1582,28 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.string(at)?;
                 }
                 5 => {
-                    let (r, posts) = self.reader_and_posts();
-                    r.date(at, posts)?;
+                    self.pointer(named::DATE, at, |s| {
+                        let (r, posts, built) = s.hand_parts();
+                        r.date(at, posts, built)
+                    })?;
                 }
                 6 => {
                     let mut ignored = Query::default();
-                    self.seq_descr(at, &mut ignored)?;
+                    self.pointer(named::SEQ_DESCR, at, |s| {
+                        s.seq_descr(at, &mut ignored, false)
+                    })?;
                 }
                 7 => {
                     let mut list = Vec::new();
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::bioseq_set::SEQ_SET.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        let entry = self.r().choice(items.at(), &["seq", "set"])?;
+                        let at = items.at();
+                        let entry =
+                            |s: &mut Self| s.choice::<{ named::SEQ_ENTRY }>(at, &["seq", "set"]);
+                        let Some(entry) = self.pointer(named::SEQ_ENTRY, at, entry)? else {
+                            list.push(SeqEntry::Null);
+                            continue;
+                        };
                         list.push(if entry.index() == 0 {
                             SeqEntry::Seq(self.bioseq(&entry)?)
                         } else {
@@ -1263,21 +1623,29 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:36-40
     fn bioseq(&mut self, at: &Frame<'_>) -> Result<Query> {
         let mut query = Query::default();
-        let mut members = self.r().begin_members(at, &BIOSEQ)?;
+        let mut members = self.begin_members::<{ named::BIOSEQ }>(at, &BIOSEQ)?;
         let (mut ids, mut inst) = (false, false);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             let at = members.at();
             match index {
                 0 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::bioseq::ID.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        let id = self.seq_id(items.at())?;
-                        query.ids.push(id);
+                        let at = items.at();
+                        if let Some(id) = self.pointer(named::SEQ_ID, at, |s| s.seq_id(at))? {
+                            query.ids.push(id);
+                        } else {
+                            query
+                                .null_element
+                                .get_or_insert("a NULL Seq-id in Bioseq.id");
+                        }
                     }
                     self.r().end_block()?;
                     ids = true;
                 }
-                1 => self.seq_descr(at, &mut query)?,
+                1 => {
+                    self.pointer(named::SEQ_DESCR, at, |s| s.seq_descr(at, &mut query, true))?;
+                }
                 2 => {
                     self.seq_inst(at, &mut query)?;
                     inst = true;
@@ -1310,72 +1678,86 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     #[inline(never)]
     fn bioseq_annot(&mut self, at: &Frame<'_>, is_na: bool) -> Result<AnnotTitle> {
         let annot_list_ty = member::bioseq::ANNOT.ty;
+        self.hand_parts().2.ahead(annot_list_ty);
         let annot_data_idx = member::seq_annot::DATA.index();
         let ftable_idx = member::seq_annot::data::FTABLE.index();
-        let root = self.r().root;
         let mut found = AnnotTitle::None;
-        let read = self.objects.read_typed_member(root, at.steps(), |r| {
-            r.list(annot_list_ty, |r, elem| {
-                let Some(annot_ty) = elem else {
-                    if matches!(found, AnnotTitle::None) {
-                        found = AnnotTitle::NullElement("a NULL Seq-annot in Bioseq.annot");
-                    }
-                    return Ok(());
-                };
-                if !matches!(found, AnnotTitle::None) {
-                    r.value(annot_ty)?;
-                    return Ok(());
-                }
-                r.class(annot_ty, |r, idx, mty| {
-                    if idx != annot_data_idx {
-                        r.value(mty)?;
+        let read = self
+            .objects
+            .read_typed_member(named::BLAST4_ARCHIVE, at.steps(), |r| {
+                r.list(annot_list_ty, |r, elem| {
+                    let Some(annot_ty) = elem else {
+                        if matches!(found, AnnotTitle::None) {
+                            found = AnnotTitle::NullElement("a NULL Seq-annot in Bioseq.annot");
+                        }
+                        return Ok(());
+                    };
+                    if !matches!(found, AnnotTitle::None) {
+                        r.value(annot_ty)?;
                         return Ok(());
                     }
-                    r.choice(mty, |r, vidx, vty| {
-                        if vidx != ftable_idx {
-                            r.value(vty)?;
+                    r.class(annot_ty, |r, idx, mty| {
+                        if idx != annot_data_idx {
+                            r.value(mty)?;
                             return Ok(());
                         }
-                        read_ftable_title(r, vty, is_na, &mut found)
+                        r.choice(mty, |r, vidx, vty| {
+                            if vidx != ftable_idx {
+                                r.value(vty)?;
+                                return Ok(());
+                            }
+                            read_ftable_title(r, vty, is_na, &mut found)
+                        })
                     })
                 })
-            })
-        });
+            });
         match read {
             Ok(()) => Ok(found),
-            Err(ReadError::Unsupported(what)) => Err(self.r().not_supported(&format!(
-                "an archive value that LOSAT's reader does not read ({what})"
-            ))),
-            // Same as `typed_member`: `next_archive` treats any format error as the end of the
-            // input, as NCBI's rpsbproc catches any exception of its reader.
-            Err(_) => Err(self.r().error("the typed reader failed")),
+            Err(error) => Err(self.typed_failure(error)),
         }
     }
 
-    /// A `Seq-descr`, its first title and the descriptors LOSAT does not read noted in
+    /// A `Seq-descr`: its first title, and where its `NULL` elements and the failures of its
+    /// `CFastaReader` `DefLine`s stand (`Query::descr_null`, `Query::defline_error`), noted in
     /// `query`. An empty one is NCBI's error.
     // NCBI reference (598d8ae6): c++/src/objects/seq/Seq_descr.cpp:62-68
     // (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless the environment sets it, which LOSAT's
     // rpsbproc rejects (`reader_variable`), or a registry file does, which
     // the application start rejects, `ApplicationStart::settings`.)
-    fn seq_descr(&mut self, at: &Frame<'_>, query: &mut Query) -> Result<()> {
+    fn seq_descr(&mut self, at: &Frame<'_>, query: &mut Query, track_null: bool) -> Result<()> {
         let mut count = 0usize;
-        let mut items = self.r().begin_list(at)?;
+        // The positions of the first `NULL`, the first title and the first source with a taxid.
+        let (mut null, mut title_at, mut taxid_at) = (None, None, None);
+        let mut items = self.begin_list::<{ named::SEQ_DESCR }>(at)?;
         while self.r().next_item(&mut items)? {
+            let position = count;
             count += 1;
-            let variant = self.r().choice(items.at(), &SEQDESC)?;
+            let at = items.at();
+            let variant = |s: &mut Self| s.choice::<{ named::SEQDESC }>(at, &SEQDESC);
+            let Some(variant) = self.pointer(named::SEQDESC, at, variant)? else {
+                if track_null {
+                    null.get_or_insert(position);
+                    query.defline_error.get_or_insert(DeflineError::NullSeqdesc);
+                }
+                continue;
+            };
             match SEQDESC[variant.index()] {
                 "title" => {
                     let title = self.string(&variant)?;
                     if query.title.is_none() {
                         query.title = Some(title);
+                        title_at = Some(position);
+                    }
+                }
+                "source" if track_null => {
+                    let source = self.typed_kept_member(named::SEQDESC, &variant)?;
+                    if taxid_at.is_none() && source_taxid(&source) != 0 {
+                        taxid_at = Some(position);
                     }
                 }
                 "user" => {
-                    if self.user_object(&variant)? && query.unread_descriptor.is_none() {
-                        query.unread_descriptor = Some(
-                            "a user object of type CFastaReader whose DefLine is not a string",
-                        );
+                    if let Some(error) = self.user_object(&variant)? {
+                        query.defline_error.get_or_insert(error);
                     }
                 }
                 _ => self.typed_member(named::SEQDESC, &variant)?,
@@ -1385,20 +1767,25 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if count == 0 {
             return Err(self.r().error("empty Seq-descr is not allowed"));
         }
+        query.descr_null = null.map(|null| {
+            null < title_at.unwrap_or(usize::MAX) || null < taxid_at.unwrap_or(usize::MAX)
+        });
         Ok(())
     }
 
-    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): whether it is
-    /// a `CFastaReader` object with a `DefLine` field whose value is not a string.
+    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): returns the
+    /// first `DeflineError` in a `CFastaReader` object (either a non-string `DefLine` field with
+    /// its ASN.1 variant name or a `NULL` `User-field` element).
     // NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
     // The fields are read as the module has them; a `str` or `strs` is a UTF8String, which NCBI
     // reads with any byte (`Reader::utf8_string`).
-    fn user_object(&mut self, at: &Frame<'_>) -> Result<bool> {
-        let mut members = self.r().begin_members(at, &["class", "type", "data"])?;
-        let (mut fasta_reader, mut type_seen, mut data_seen, mut bad_defline) =
-            (false, false, false, false);
-        while let Some(index) = self.r().next_member(&mut members)? {
+    fn user_object(&mut self, at: &Frame<'_>) -> Result<Option<DeflineError>> {
+        let mut members =
+            self.begin_members::<{ named::USER_OBJECT }>(at, &["class", "type", "data"])?;
+        let (mut fasta_reader, mut type_seen, mut data_seen, mut error) =
+            (false, false, false, None);
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => {
                     self.string(members.at())?;
@@ -1410,9 +1797,20 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 }
                 _ => {
                     data_seen = true;
-                    let mut items = self.r().begin_list(members.at())?;
+                    let mut items =
+                        self.begin_list::<{ member::user_object::DATA.ty }>(members.at())?;
                     while self.r().next_item(&mut items)? {
-                        bad_defline |= self.user_field(items.at(), fasta_reader)?;
+                        let at = items.at();
+                        let field = |s: &mut Self| s.user_field(at, fasta_reader);
+                        let Some(non_string) = self.pointer(named::USER_FIELD, at, field)? else {
+                            if fasta_reader {
+                                error.get_or_insert(DeflineError::NullField);
+                            }
+                            continue;
+                        };
+                        if let Some(variant) = non_string {
+                            error.get_or_insert(DeflineError::NonString(variant));
+                        }
                     }
                     self.r().end_block()?;
                 }
@@ -1421,21 +1819,23 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(type_seen && data_seen) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok(bad_defline)
+        Ok(error)
     }
 
     /// A `User-field` of a descriptor's `User-object` (above); `fasta_reader`: the object is a
-    /// `CFastaReader` object. Returns whether it is a `DefLine` field whose value is not a string.
+    /// `CFastaReader` object. Returns the ASN.1 variant name of `User-field.data` when it is a
+    /// `DefLine` field whose value is not a `str`.
     /// A value that holds User-objects or User-fields (`object`, `fields`, `objects`), which
     /// rpsbproc does not read, is read by the typed reader, to any depth (the module's comment).
-    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<bool> {
+    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<Option<&'static str>> {
         const FIELD_DATA: [&str; 12] = [
             "str", "int", "real", "bool", "os", "object", "strs", "ints", "reals", "oss", "fields",
             "objects",
         ];
-        let mut members = self.r().begin_members(at, &["label", "num", "data"])?;
-        let (mut defline, mut label, mut data, mut bad_defline) = (false, false, false, false);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        let mut members =
+            self.begin_members::<{ named::USER_FIELD }>(at, &["label", "num", "data"])?;
+        let (mut defline, mut label, mut data, mut non_string) = (false, false, false, None);
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => {
                     label = true;
@@ -1447,9 +1847,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 }
                 _ => {
                     data = true;
-                    let variant = self.r().choice(members.at(), &FIELD_DATA)?;
-                    bad_defline = fasta_reader && defline && variant.index() != 0;
-                    match FIELD_DATA[variant.index()] {
+                    let variant =
+                        self.choice::<{ member::user_field::DATA.ty }>(members.at(), &FIELD_DATA)?;
+                    let variant_name = FIELD_DATA[variant.index()];
+                    if fasta_reader && defline && variant.index() != 0 {
+                        non_string = Some(variant_name);
+                    }
+                    match variant_name {
                         "str" => {
                             self.r().utf8_string()?;
                         }
@@ -1465,18 +1869,22 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         "os" => {
                             self.r().octets()?;
                         }
-                        "strs" => self
-                            .r()
-                            .each(&variant, |reader, _| reader.utf8_string().map(drop))?,
-                        "ints" => self
-                            .r()
-                            .each(&variant, |reader, _| reader.int4().map(drop))?,
-                        "reals" => self
-                            .r()
-                            .each(&variant, |reader, _| reader.real().map(drop))?,
-                        "oss" => self
-                            .r()
-                            .each(&variant, |reader, _| reader.octets().map(drop))?,
+                        "strs" => self.each::<{ member::user_field::data::STRS.ty }>(
+                            &variant,
+                            |reader, _| reader.utf8_string().map(drop),
+                        )?,
+                        "ints" => self.each::<{ member::user_field::data::INTS.ty }>(
+                            &variant,
+                            |reader, _| reader.int4().map(drop),
+                        )?,
+                        "reals" => self.each::<{ member::user_field::data::REALS.ty }>(
+                            &variant,
+                            |reader, _| reader.real().map(drop),
+                        )?,
+                        "oss" => self.each::<{ member::user_field::data::OSS.ty }>(
+                            &variant,
+                            |reader, _| reader.octets().map(drop),
+                        )?,
                         _ => self.typed_member(member::user_field::DATA.ty, &variant)?,
                     }
                 }
@@ -1485,15 +1893,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(label && data) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok(bad_defline)
+        Ok(non_string)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-297
     // `length` is `TSeqPos` (unsigned) in NCBI's class.
     fn seq_inst(&mut self, at: &Frame<'_>, query: &mut Query) -> Result<()> {
-        let mut members = self.r().begin_members(at, &SEQ_INST)?;
+        let mut members = self.begin_members::<{ named::SEQ_INST }>(at, &SEQ_INST)?;
         let (mut repr, mut mol) = (false, false);
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => {
                     self.r().enumerated(&SEQ_INST_REPR)?;
@@ -1504,15 +1912,22 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     mol = true;
                 }
                 2 => query.length = Some(self.r().uint4()?),
+                3 => self.typed_optional_ref(named::SEQ_INST, members.at())?,
                 4 => {
                     self.r().enumerated(&SEQ_INST_TOPOLOGY)?;
                 }
                 5 => {
                     self.r().enumerated(&SEQ_INST_STRAND)?;
                 }
-                6 => query.seq_data = Some(self.seq_data(members.at())?),
-                7 => self.seq_ext(members.at(), query)?,
-                _ => self.typed_member(named::SEQ_INST, members.at())?,
+                6 => {
+                    let at = members.at();
+                    query.seq_data = self.pointer(named::SEQ_DATA, at, |s| s.seq_data(at))?;
+                }
+                7 => {
+                    let at = members.at();
+                    self.pointer(named::SEQ_EXT, at, |s| s.seq_ext(at, query))?;
+                }
+                _ => self.typed_optional_ref(named::SEQ_INST, members.at())?,
             }
         }
         if !(repr && mol) {
@@ -1523,7 +1938,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     /// A `Seq-data`: its variant and its letters (or bytes).
     fn seq_data(&mut self, at: &Frame<'_>) -> Result<(&'static str, Vec<u8>)> {
-        let variant = self.r().choice(at, &SEQ_DATA)?;
+        let variant = self.choice::<{ named::SEQ_DATA }>(at, &SEQ_DATA)?;
         let name = SEQ_DATA[variant.index()];
         let data = match name {
             "iupacna" | "iupacaa" | "ncbieaa" => self.string(&variant)?,
@@ -1544,30 +1959,37 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // seq.def:13-14).
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:151,193-194
     fn seq_ext(&mut self, at: &Frame<'_>, query: &mut Query) -> Result<()> {
-        let variant = self.r().choice(at, &SEQ_EXT)?;
+        let variant = self.choice::<{ named::SEQ_EXT }>(at, &SEQ_EXT)?;
         if variant.index() != 3 {
             return self.typed_member(named::SEQ_EXT, &variant);
         }
-        let mut items = self.r().begin_list(&variant)?;
+        let mut items = self.begin_list::<{ named::DELTA_EXT }>(&variant)?;
         while self.r().next_item(&mut items)? {
-            let item = self.r().choice(items.at(), &DELTA_SEQ)?;
+            let at = items.at();
+            let item = |s: &mut Self| s.choice::<{ named::DELTA_SEQ }>(at, &DELTA_SEQ);
+            let Some(item) = self.pointer(named::DELTA_SEQ, at, item)? else {
+                query.delta_null = true;
+                continue;
+            };
             if item.index() == 0 {
                 self.typed_member(named::DELTA_SEQ, &item)?;
                 continue;
             }
-            let mut members = self.r().begin_members(&item, &SEQ_LITERAL)?;
+            let mut members = self.begin_members::<{ named::SEQ_LITERAL }>(&item, &SEQ_LITERAL)?;
             let mut length = false;
-            while let Some(index) = self.r().next_member(&mut members)? {
+            while let Some(index) = self.next_member(&mut members)? {
                 match index {
                     0 => {
                         self.r().uint4()?;
                         length = true;
                     }
-                    1 => self.typed_member(named::SEQ_LITERAL, members.at())?,
+                    1 => self.typed_optional_ref(named::SEQ_LITERAL, members.at())?,
                     _ => {
-                        let data = self.seq_data(members.at())?;
-                        if data.0 != "gap" {
-                            query.delta_literals.push(data);
+                        let at = members.at();
+                        if let Some(data) = self.pointer(named::SEQ_DATA, at, |s| s.seq_data(at))? {
+                            if data.0 != "gap" && !query.delta_null {
+                                query.delta_literals.push(data);
+                            }
                         }
                     }
                 }
@@ -1582,9 +2004,16 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// A `Seq-align-set` (SET OF Seq-align).
     fn seq_align_set(&mut self, at: &Frame<'_>) -> Result<Vec<Align>> {
         let mut aligns = Vec::new();
-        let mut items = self.r().begin_list(at)?;
+        let mut items = self.begin_list::<{ named::SEQ_ALIGN_SET }>(at)?;
         while self.r().next_item(&mut items)? {
-            aligns.push(self.seq_align(items.at())?);
+            let at = items.at();
+            if let Some(align) = self.pointer(named::SEQ_ALIGN, at, |s| s.seq_align(at))? {
+                aligns.push(align);
+            } else {
+                let mut null_align = Align::scratch();
+                null_align.segs = Segs::NullElement("a NULL Seq-align in results.alignments");
+                aligns.push(null_align);
+            }
         }
         self.r().end_block()?;
         Ok(aligns)
@@ -1592,17 +2021,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:22-51
     fn seq_align(&mut self, at: &Frame<'_>) -> Result<Align> {
-        let mut align = Align {
-            segs: Segs::Other("dendiag"),
-            score: None,
-            e_value: None,
-            bit_score: None,
-            num_ident: None,
-            score_of_other_type: None,
-        };
+        let mut align = Align::scratch();
         let (mut kind, mut segs) = (false, false);
-        let mut members = self.r().begin_members(at, &SEQ_ALIGN)?;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        let mut members = self.begin_members::<{ named::SEQ_ALIGN }>(at, &SEQ_ALIGN)?;
+        while let Some(index) = self.next_member(&mut members)? {
             let at = members.at();
             match index {
                 0 => {
@@ -1613,15 +2035,24 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.r().int4()?;
                 }
                 2 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::seq_align::SCORE.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        self.align_score(items.at(), &mut align)?;
+                        let at = items.at();
+                        // `pointer` of each Score, its value read in place (no `Option` per
+                        // Score): the pointer's other forms only where the value fails.
+                        if let Err(error) = self.align_score(at, &mut align) {
+                            let score = |s: &mut Self| s.align_score(at, &mut align);
+                            if self.pointer_form(error, named::SCORE, at, score)?.is_none() {
+                                align.null_score = true;
+                            }
+                        }
                     }
                     self.r().end_block()?;
                 }
                 3 => {
                     segs = true;
-                    let variant = self.r().choice(at, &SEQ_ALIGN_SEGS)?;
+                    let variant =
+                        self.choice::<{ member::seq_align::SEGS.ty }>(at, &SEQ_ALIGN_SEGS)?;
                     align.segs = match variant.index() {
                         1 => Segs::Denseg(self.dense_seg(&variant)?),
                         2 => Segs::Std(Box::new(self.std_segs(&variant)?)),
@@ -1636,9 +2067,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     };
                 }
                 5 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::seq_align::ID.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        self.object_id(items.at())?;
+                        let at = items.at();
+                        self.pointer(named::OBJECT_ID, at, |s| s.object_id(at))?;
                     }
                     self.r().end_block()?;
                 }
@@ -1655,25 +2087,29 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:283-289
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_blast.cpp:214-262
     fn align_score(&mut self, at: &Frame<'_>, align: &mut Align) -> Result<()> {
-        let mut members = self.r().begin_members(at, &["id", "value"])?;
+        let mut members = self.begin_members::<{ named::SCORE }>(at, &["id", "value"])?;
         let mut name: Option<&'static str> = None;
         let mut value_seen = false;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        while let Some(index) = self.next_member(&mut members)? {
             if index == 0 {
-                name = match self.object_id(members.at())? {
-                    ObjectId::Str(text) => match text.as_slice() {
-                        b"score" => Some("score"),
-                        b"e_value" => Some("e_value"),
-                        b"bit_score" => Some("bit_score"),
-                        b"num_ident" => Some("num_ident"),
-                        _ => None,
-                    },
-                    ObjectId::Id(_) => None,
-                };
+                let at = members.at();
+                // `pointer` of the id, its value read in place as for each Score (`seq_align`).
+                match self.object_id(at) {
+                    Ok(id) => name = Self::score_name(&id),
+                    Err(error) => {
+                        let read = |s: &mut Self| s.object_id(at);
+                        if let Some(id) = self.pointer_form(error, named::OBJECT_ID, at, read)? {
+                            name = Self::score_name(&id);
+                        }
+                    }
+                }
                 continue;
             }
             value_seen = true;
-            let is_real = self.r().choice(members.at(), &["real", "int"])?.index() == 0;
+            let is_real = self
+                .choice::<{ member::score::VALUE.ty }>(members.at(), &["real", "int"])?
+                .index()
+                == 0;
             let wants_real = matches!(name, Some("e_value" | "bit_score"));
             match (name, is_real) {
                 (None, true) => {
@@ -1716,6 +2152,20 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         Ok(())
     }
 
+    /// The name of the fields `ParseAlignScores` reads that a Score's id gives, if any.
+    fn score_name(id: &ObjectId) -> Option<&'static str> {
+        match id {
+            ObjectId::Str(text) => match text.as_slice() {
+                b"score" => Some("score"),
+                b"e_value" => Some("e_value"),
+                b"bit_score" => Some("bit_score"),
+                b"num_ident" => Some("num_ident"),
+                _ => None,
+            },
+            ObjectId::Id(_) => None,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:74-81
     // `starts` are `TSignedSeqPos` and `lens` `TSeqPos` (unsigned) in NCBI's class.
     fn dense_seg(&mut self, at: &Frame<'_>) -> Result<DenseSeg> {
@@ -1724,12 +2174,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         ];
         let mut seg = DenseSeg {
             ids: Vec::new(),
+            null_id: None,
             starts: Vec::new(),
             lens: Vec::new(),
         };
         let mut seen = [false; 7];
-        let mut members = self.r().begin_members(at, &NAMES)?;
-        while let Some(index) = self.r().next_member(&mut members)? {
+        let mut members = self.begin_members::<{ named::DENSE_SEG }>(at, &NAMES)?;
+        while let Some(index) = self.next_member(&mut members)? {
             seen[index] = true;
             let at = members.at();
             match index {
@@ -1737,46 +2188,46 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     self.r().int4()?;
                 }
                 2 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::dense_seg::IDS.ty }>(at)?;
+                    let mut pos = 0usize;
                     while self.r().next_item(&mut items)? {
-                        let id = self.seq_id(items.at())?;
-                        seg.ids.push(id);
+                        let at = items.at();
+                        if let Some(id) = self.pointer(named::SEQ_ID, at, |s| s.seq_id(at))? {
+                            seg.ids.push(id);
+                        } else if pos < 2 && seg.null_id.is_none() {
+                            seg.null_id = Some(pos);
+                        }
+                        pos += 1;
                     }
                     self.r().end_block()?;
                 }
                 3 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::dense_seg::STARTS.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
                         seg.starts.push(self.r().int4()?);
                     }
                     self.r().end_block()?;
                 }
                 4 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::dense_seg::LENS.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
                         seg.lens.push(self.r().uint4()?);
                     }
                     self.r().end_block()?;
                 }
                 5 => {
-                    let mut items = self.r().begin_list(at)?;
+                    let mut items = self.begin_list::<{ member::dense_seg::STRANDS.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
                         self.r().enumerated(&NA_STRAND)?;
                     }
                     self.r().end_block()?;
                 }
                 _ => {
-                    let mut scratch = Align {
-                        segs: Segs::Other("dendiag"),
-                        score: None,
-                        e_value: None,
-                        bit_score: None,
-                        num_ident: None,
-                        score_of_other_type: None,
-                    };
-                    let mut items = self.r().begin_list(at)?;
+                    let mut scratch = Align::scratch();
+                    let mut items = self.begin_list::<{ member::dense_seg::SCORES.ty }>(at)?;
                     while self.r().next_item(&mut items)? {
-                        self.align_score(items.at(), &mut scratch)?;
+                        let at = items.at();
+                        self.pointer(named::SCORE, at, |s| s.align_score(at, &mut scratch))?;
                     }
                     self.r().end_block()?;
                 }
@@ -1789,12 +2240,37 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     }
 }
 
+/// `COrg_ref::GetTaxId` of the `org` of a `BioSource` value: the `id` of the first `Dbtag` of
+/// `org.db` named `taxon` whose tag is an `id` (`NULL` elements passed over), else 0.
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
+// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:184-195
+fn source_taxid(source: &Value) -> i64 {
+    let Some(Value::List(tags)) = source
+        .member(member::biosource::ORG.index())
+        .and_then(|org| org.member(member::org_ref::DB.index()))
+    else {
+        return 0;
+    };
+    for tag in tags {
+        if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db == b"taxon")
+        {
+            continue;
+        }
+        if let Some(Value::Choice(variant, id)) = tag.member(member::dbtag::TAG.index()) {
+            if let (true, Value::Int(id)) = (*variant == member::object_id::ID.at, &**id) {
+                return *id;
+            }
+        }
+    }
+    0
+}
+
 /// Reads a `Seq-annot.data.ftable` (`SET OF Seq-feat`) under `TypedReader`, recording in `found`
 /// the first matching feature title (`Gene-ref.desc` when `is_na`, else the first `Prot-ref.name`)
 /// or the first `NULL` `Seq-feat` reached while `found` is `AnnotTitle::None`.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:325-361
-fn read_ftable_title<I: Input, P: PostSink>(
-    r: &mut TypedReader<I, P>,
+fn read_ftable_title<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
     ftable_ty: u16,
     is_na: bool,
     found: &mut AnnotTitle,

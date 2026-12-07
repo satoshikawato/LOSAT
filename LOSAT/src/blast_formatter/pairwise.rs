@@ -430,9 +430,6 @@ struct SourceShown {
     length: usize,
     /// A database sequence's OID.
     oid: Option<crate::seqdb::Oid>,
-    /// LOSAT's reason where it does not make the titles of a Bioseq (`BioseqRecords::titles`),
-    /// refused where the report shows the subject (`refuse_shown_titles`).
-    title_refusal: Option<&'static str>,
 }
 
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
@@ -853,7 +850,7 @@ pub(super) fn print_object(
             formatting.show_gis,
         )?);
     }
-    refuse_shown_titles(&planned, &shown, psi_task)?;
+    refuse_shown_titles(&planned, &records.title_refusals, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     refuse_description_lines(&planned, &shown, db, protein_subjects)?;
     refuse_writer_groups(&planned, &shown)?;
@@ -1460,15 +1457,16 @@ fn identify_row_sequences(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
-/// The first subject whose titles LOSAT does not make (`SourceShown::title_refusal`) among the
-/// hits that the report shows, refused: NCBI makes a subject's title for its description line
-/// (a hit among a query's first `-num_descriptions`) and its alignment heading (among the first
-/// `-num_alignments`), so a hit past both (`PlannedQuery::unread_from`) is not refused. Under a
-/// sort, and in a PSI-BLAST report (`every_hit`), every hit counts as shown: LOSAT does not
-/// know before the writer which hits those are.
+/// The first hit, in the report's order, of a Bioseq whose titles LOSAT does not make
+/// (`refusals`, `BioseqRecords::title_refusals`) among the hits that the report shows, refused:
+/// NCBI makes a subject's title for its description line (a hit among a query's first
+/// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
+/// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
+/// report (`every_hit`), every hit counts as shown: LOSAT does not know before the writer which
+/// hits those are. The walk is over the refused Bioseqs: none where LOSAT makes every title.
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
-    shown: &[SourceShown],
+    refusals: &[super::tabular::TitleRefusal],
     every_hit: bool,
 ) -> Result<()> {
     for pq in planned {
@@ -1477,9 +1475,14 @@ fn refuse_shown_titles(
         } else {
             pq.hits.min(pq.unread_from)
         };
-        if let Some(what) = pq.runs[..reported]
+        let shown = &pq.runs[..reported];
+        if let Some((_, what)) = refusals
             .iter()
-            .find_map(|&at| shown[at as usize].title_refusal)
+            .filter_map(|refusal| {
+                let first = shown.iter().position(|&at| at as usize == refusal.at)?;
+                Some((first, refusal.what))
+            })
+            .min_by_key(|&(first, _)| first)
         {
             return Err(refused(&format!("a subject Bioseq {what}")));
         }
@@ -3201,7 +3204,6 @@ fn source_shown(
                         source: stored.source.clone(),
                         length,
                         oid: Some(oid),
-                        title_refusal: None,
                     })
                 }
                 ReportedHeader::Parsed(subject) => {
@@ -3228,16 +3230,15 @@ fn source_shown(
                         source: SourceTaxname::default(),
                         length,
                         oid: Some(oid),
-                        title_refusal: None,
                     })
                 }
             }
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
-            // A title that LOSAT does not make is refused for a subject that the report shows
-            // (`refuse_shown_titles`), not for every subject that the object aligns.
-            let titles = records.titles[at].clone().expect("a Bioseq's titles");
+            // A title that LOSAT does not make (`None`) is refused for a subject that the report
+            // shows (`refuse_shown_titles`), not for every subject that the object aligns.
+            let titles = records.titles[at].clone();
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and
@@ -3262,8 +3263,8 @@ fn source_shown(
                     );
                     let subject = ParsedSubject::of_record(&ids, title).showing_gis(show_gis);
                     Arc::new(match &titles {
-                        Ok(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
-                        Err(_) => subject,
+                        Some(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
+                        None => subject,
                     })
                 }
             };
@@ -3274,7 +3275,7 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    if let Ok(titles) = &titles {
+                    if let Some(titles) = &titles {
                         check_bioseq_record_title(titles, protein)?;
                     }
                 }
@@ -3285,7 +3286,6 @@ fn source_shown(
                 source: SourceTaxname::default(),
                 length: records.lengths[at],
                 oid: None,
-                title_refusal: titles.err(),
             })
         }
     }

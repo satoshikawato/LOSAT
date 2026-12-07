@@ -9406,6 +9406,36 @@ fn asn_defline_input<'a>(
     Ok(inp)
 }
 
+/// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds as a Seq-entry of its
+/// own (`asn_source::lone_bioseq_titles`), without a feature index: the flags 0 and
+/// `fLeavePrefixSuffix` of one input (`report::defline::BioseqTitles`). `Ok(None)` where the index
+/// can answer the titles (`index_answers`, given whether the Bioseq has an `AutodefOptions`
+/// descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where a descriptor is stated
+/// as NULL. The accession guide's warnings are not written, as the formatters' other titles write
+/// none (`report::defline::bioseq_facts`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
+pub(super) fn lone_titles_without_index(
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    inst: &Value,
+    shape: BioseqShape,
+    index_answers: impl FnOnce(bool) -> bool,
+) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
+    let mut posts = Vec::new();
+    let mut inp = asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts)?;
+    if index_answers(inp.has_autodef) {
+        return Ok(None);
+    }
+    let heading = generate_defline_core(&inp, None);
+    inp.leave_prefix_suffix = true;
+    let description = generate_defline_core(&inp, None);
+    Ok(Some(crate::report::defline::BioseqTitles::new(
+        heading,
+        description,
+    )))
+}
+
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
 /// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
 ///

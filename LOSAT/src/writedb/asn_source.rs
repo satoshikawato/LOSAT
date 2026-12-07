@@ -8,8 +8,8 @@
 use std::io::Read;
 
 use super::asn_defline::{
-    generate_asn_bioseq_title, make_asn_bioseq_title, AsnTitle, BioseqShape, HandleKey,
-    TseFeatureIndex,
+    generate_asn_bioseq_title, lone_titles_without_index, make_asn_bioseq_title, AsnTitle,
+    BioseqShape, HandleKey, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank;
@@ -460,33 +460,36 @@ pub(crate) enum LoneTitleEnd {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-548
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
-/// The titles that NCBI's formatters make of the Bioseq `bio` (its Seq-ids `ids`, its length
-/// `length`) of a request: an archive's `-subject` or query Bioseq, which their scope holds as a
-/// Seq-entry of its own. They are makeblastdb's title of that Seq-entry (`SeqEntrySource`,
-/// `make_asn_bioseq_title`: one title path), with the flags 0 for the alignment heading and
+/// The titles that NCBI's formatters make of the Bioseq `bio` (its Seq-ids `ids`, its `inst`
+/// `inst`, its `inst.length` `length`) of a request: an archive's `-subject` or query Bioseq, which
+/// their scope holds as a Seq-entry of its own. They are makeblastdb's title of that Seq-entry
+/// (`SeqEntrySource`, `make_asn_bioseq_title`), with the flags 0 for the alignment heading and
 /// `fLeavePrefixSuffix` for the description table; their posts are not written, as the
-/// formatters' other titles write none. The TSE feature index is built where makeblastdb builds
-/// it (`bioseq_needs_feature_index`: features, an `AutodefOptions` title, a delta's gaps), its
-/// `AutodefOptions` capture on, of a copy of the Bioseq without the letters of its `seq-data`
-/// (`lone_entry`); the titles of a titled Bioseq of letters read no index and copy nothing.
+/// formatters' other titles write none. One input makes both titles without a feature index
+/// (`lone_titles_without_index`) unless the index can answer them (`lone_index_answers`): it is
+/// built then as makeblastdb builds it, its `AutodefOptions` capture on, of a copy of the Bioseq
+/// without the letters of its `seq-data` (`lone_entry`).
 pub(crate) fn lone_bioseq_titles(
     bio: &Value,
     ids: &[ParsedSeqId],
-    length: u64,
+    inst: &Value,
+    length: Option<i64>,
 ) -> Result<crate::report::defline::BioseqTitles, LoneTitleEnd> {
     let descr = match bio.member(member::bioseq::DESCR.index()) {
         Some(Value::List(items)) => items.as_slice(),
         _ => &[],
     };
+    let shape = BioseqShape::of_inst(
+        inst,
+        length.and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
+    );
+    let titles = lone_titles_without_index(ids, descr, inst, shape, |has_autodef| {
+        lone_index_answers(bio, inst, shape.repr, length, has_autodef)
+    })
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-    if descr.iter().any(|desc| matches!(desc, Value::Null)) {
-        return Err(LoneTitleEnd::NullDescriptor);
-    }
-    let no_inst = Value::Null;
-    let inst = bio.member(member::bioseq::INST.index()).unwrap_or(&no_inst);
-    let shape = BioseqShape::of_inst(inst, length);
-    if !bioseq_needs_feature_index(bio, false) {
-        return slot_titles(ids, descr, inst, shape, None);
+    .map_err(|()| LoneTitleEnd::NullDescriptor)?;
+    if let Some(titles) = titles {
+        return Ok(titles);
     }
     let mut quiet = |_: &[u8]| {};
     let source = SeqEntrySource::from_root(lone_entry(bio), false, false, true, &mut quiet)
@@ -501,6 +504,54 @@ pub(crate) fn lone_bioseq_titles(
         shape,
         source.features.as_deref(),
     )
+}
+
+/// Whether the TSE feature index of the Bioseq `bio` as a Seq-entry of its own (`lone_entry`)
+/// can answer its titles otherwise than no index does (`lone_bioseq_titles`): makeblastdb builds
+/// it (`bioseq_needs_feature_index`), and the Bioseq has an `AutodefOptions` descriptor
+/// (`has_autodef`: the index's capture makes the AutoDef title), annotations (every other title
+/// query of the index reads the features of the TSE: those of the Bioseq alone here), or a
+/// sequence map other than its letters (`map_of_letters`). The Bioseq's `inst` is `inst`, its
+/// repr `repr` and its `inst.length` `length`.
+fn lone_index_answers(
+    bio: &Value,
+    inst: &Value,
+    repr: i32,
+    length: Option<i64>,
+    has_autodef: bool,
+) -> bool {
+    let annotated = || {
+        bio.member(member::bioseq::ANNOT.index())
+            .is_some_and(|annot| !matches!(annot, Value::List(items) if items.is_empty()))
+    };
+    (has_autodef || annotated() || !map_of_letters(inst, repr, length))
+        && bioseq_needs_feature_index(bio, false)
+}
+
+/// Whether NCBI's `CSeqMap` of a Bioseq of `inst` (its repr `repr`, its `inst.length` `length`)
+/// is made of its letters alone, which reach no other Bioseq and throw nothing
+/// (`TseFeatureIndex::record_bioseq`): a `seq-data`, a length, no `ext`, and a repr other than
+/// `seg`, `ref`, `map` and `delta`, whose titles read the map (`suffix_map_walk`,
+/// `segseq_info_via_cds`, the `ref` chain of `resolve_references`).
+fn map_of_letters(inst: &Value, repr: i32, length: Option<i64>) -> bool {
+    if length.is_none()
+        || matches!(
+            repr,
+            seq_repr::SEG | seq_repr::REF | seq_repr::MAP | seq_repr::DELTA
+        )
+    {
+        return false;
+    }
+    let Value::Sequence(members) = inst else {
+        return false;
+    };
+    let (mut letters, mut ext) = (false, false);
+    for (position, _) in members {
+        let position = usize::from(*position);
+        letters |= position == member::seq_inst::SEQ_DATA.index();
+        ext |= position == member::seq_inst::EXT.index();
+    }
+    letters && !ext
 }
 
 /// The titles of `lone_bioseq_titles` of the Bioseq of a Seq-entry of its own (index 0).

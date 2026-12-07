@@ -362,7 +362,7 @@ pub(super) fn print_object(
                 // The report drops a Bioseq without a Blast-def-line (taxid 0) whatever its
                 // title, which decides only whether NCBI crashes, for a protein
                 // (`TaxDefline::of_record`): a title that LOSAT does not make is refused there.
-                if let Some(Err(what)) = records.titles[at].as_ref().filter(|_| protein) {
+                if let Some(what) = records.title_refusal(at).filter(|_| protein) {
                     return Err(refused(&format!("a subject Bioseq {what}")));
                 }
                 parsed.push(records.parsed[at].clone());
@@ -422,10 +422,7 @@ pub(super) fn print_object(
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
             local_id: records.records[s].local_id.as_bytes(),
             title: &records.records[s].title,
-            titles: match records.titles[s].as_ref().expect("a Bioseq's titles") {
-                Ok(titles) => titles,
-                Err(_) => &untitled,
-            },
+            titles: records.titles[s].as_deref().unwrap_or(&untitled),
         },
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned

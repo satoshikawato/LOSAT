@@ -14,3 +14,6 @@
   of the query whose record is among its subjects ends with that error. A query-anchored report
   on which NCBI BLAST+ crashes because its merge leaves out the rows of the query's own record
   stays refused.
+  `blast_formatter` now refuses the query-anchored formats (`-outfmt 1` to `4`) of a `blastx`,
+  `tblastn` or `tblastx` archive whose alignment names as its query another sequence than the
+  query of its results (only an edited archive has one; LOSAT wrote it unlike NCBI BLAST+).

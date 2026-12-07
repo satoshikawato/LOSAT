@@ -781,7 +781,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 75] = [
+const REFUSED_ROWS: [RefusedRow; 77] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1447,6 +1447,27 @@ const REFUSED_ROWS: [RefusedRow; 75] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "GetMasks: a mask of a query after the last",
+    },
+    // A TBLASTN archive whose second Seq-align's query row names another sequence than its
+    // block's query (AB000011.2 in the block of AB000011.1, joined by an id without version; an
+    // edited archive; line RG-KB item X7-3 PR-D f1d, review D1 LOW-1, carried by item 12h as
+    // KB-F1-4): NCBI's alignment merge throws after the query's preamble (exit status 255),
+    // LOSAT refuses the query-anchored formats.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbd4c_tn_mix_1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Proper row not found for the match",
+        losat_err: "whose query Seq-id names another sequence than its block's query",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbd4c_tn_mix_3",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Proper row not found for the match",
+        losat_err: "whose query Seq-id names another sequence than its block's query",
     },
 ];
 

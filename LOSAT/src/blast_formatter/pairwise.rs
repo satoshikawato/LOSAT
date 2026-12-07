@@ -2269,6 +2269,24 @@ fn validate_object_hits<'r>(
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
+            // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+            // A translated section (BLASTX, TBLASTN, TBLASTX) with a Seq-align whose query id
+            // names another sequence than its block's query (`hsp_queries`: another query's row
+            // or a subject's): NCBI's `CAlnMix` identifies each row by its Seq-id, while LOSAT's
+            // translated sections read every HSP on the block query's row (`*_section_hsps`,
+            // `refuse_anchored_aborts`). Only a made-up archive has one: NCBI BLAST+'s searches
+            // write the block's own location id, and the cut of the results per query
+            // (`Results::alignment_sets`) keeps in a block only query ids that `CSeq_id::Compare`
+            // finds equal to its first, as is the location's id: an id without version and
+            // another version of it (blast_formatter row kbd4c_tn_mix_1, where NCBI's alignment
+            // merge throws; line RG-KB item X7-3 PR-D review D1 LOW-1, carried by item 12h; a
+            // made-up input refused, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+            if translated.is_some() && pq.hsp_queries.iter().any(|&query| query != SeqKey::Query) {
+                return Err(refused(
+                    "a blastx, tblastn or tblastx Seq-align in the query-anchored output formats \
+                     whose query Seq-id names another sequence than its block's query",
+                ));
+            }
             // A section with a sequence on both rows (`query_anchored::merge_stop`).
             let has_self_hit = pq.self_runs.contains(&true)
                 || pq
@@ -2874,6 +2892,11 @@ fn refuse_anchored_aborts(
         hsps
     };
     let is_query = |s_idx: u32| self_runs.get(s_idx as usize).copied().unwrap_or(false);
+    // The query row of each HSP, which BLASTN's and BLASTP's sections read. The translated
+    // sections (`Translated::Tblastx`, `Blastx`, `Tblastn`) take none: their writers read every
+    // HSP on the block query's row, and `validate_object_hits` refuses a translated section with
+    // another query row before this check (line RG-KB X7-3 PR-D review D1 LOW-1), so every key
+    // here is `Query`.
     let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with

@@ -1227,6 +1227,7 @@ pub(super) fn prescan_queries(
     holds_back: bool,
     checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    subject_records: Option<&super::native::SubjectRecords<'_>>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
     let inaccessible = || crate::cli::inaccessible("query", query);
@@ -1235,7 +1236,7 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let mut stream = settings.stream_before_search(file, false);
+        let (mut stream, ids) = settings.stream_in_copy(file, false);
         let scan = scan_query_stream(
             &mut stream,
             options,
@@ -1245,6 +1246,7 @@ pub(super) fn prescan_queries(
             holds_back,
             checks_titles,
             query_scopes,
+            ids.as_deref().zip(subject_records),
         )?;
         file = stream.into_input();
         scan
@@ -1265,12 +1267,17 @@ fn scan_query_stream<R: std::io::Read>(
     holds_back: bool,
     checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    subject_finds: Option<(
+        &crate::seqid::id_scope::IdScope,
+        &super::native::SubjectRecords<'_>,
+    )>,
 ) -> Result<QueryScan> {
     scan_queries(
         options,
         holds_back,
         checks_titles,
         query_scopes,
+        subject_finds,
         &mut |deliver| {
             stream.read_batches(
                 lowercase,
@@ -1307,12 +1314,19 @@ fn scan_query_stream<R: std::io::Read>(
 /// line WQA D10 round 4, 2026-11-20). A refusal that the run's XML failure for its matrix name may
 /// take (`ScopeRefusal::xml_takes`) does not end the read: the search's add of its batch decides
 /// (`native::add_batch_scope`). The batches are the reader's (`read`), as NCBI counts them
-/// (`query_batch::BatchCount`).
+/// (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the read's copy of the search's
+/// ids and the run's records) the read ends at the batch whose find of a `-subject` record the
+/// search refuses (`native::SubjectRecords::resolve`, line RG-XT item X7-6), before that batch's
+/// other refusals, as the search gives them.
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    subject_finds: Option<(
+        &crate::seqid::id_scope::IdScope,
+        &super::native::SubjectRecords<'_>,
+    )>,
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1338,6 +1352,11 @@ pub(super) fn scan_queries(
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
+            if let Some((ids, subjects)) = subject_finds {
+                if subjects.resolve(ids, scopes, batch, written).is_err() {
+                    anyhow::bail!("LOSAT refuses this batch");
+                }
+            }
             if let Err(error) = added {
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)
                     .is_some_and(crate::blastinput::query_batch::ScopeRefusal::xml_takes);

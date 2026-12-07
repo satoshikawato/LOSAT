@@ -313,6 +313,10 @@ pub(crate) enum ShownSubjects<'a> {
         path: &'a Path,
         /// The records whose ids `-parse_deflines` read (empty without the option).
         parsed: &'a RecordsParsed,
+        /// The query Bioseqs that NCBI's scope finds for the records reported in the query batch
+        /// (`native::check_subject_finds`, line RG-XT item X7-6), by the reader batch's query and
+        /// the record's index; the default asks nothing.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     Database {
         name: &'a [u8],
@@ -322,6 +326,15 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The `-subject` records of the query batch whose finds are `seen` (`ShownSubjects::Fasta`);
+    /// a database's subjects as they are.
+    pub(crate) fn with_seen(self, seen: crate::report::query_bioseq::FoundFrom<'a>) -> Self {
+        match self {
+            Self::Fasta { path, parsed, .. } => Self::Fasta { path, parsed, seen },
+            database => database,
+        }
+    }
+
     /// The Seq-align id of subject `index` (`subjects`, the records of the report's subjects): a
     /// `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
     /// (`query_anchored::database_seq_id`).
@@ -658,6 +671,18 @@ pub(super) fn found_writers(
             crate::report::query_bioseq::WrittenFinds::All
         },
     }
+}
+
+/// `found_writers` of a `-subject` run: its archive (outfmt 11) writes every subject record's
+/// Bioseq (`FoundWriter::SubjectArchive`, line RG-XT item X7-6).
+pub(super) fn subject_found_writers(
+    options: &ResolvedOptions,
+) -> crate::report::query_bioseq::FoundWriters<'static> {
+    let mut writers = found_writers(options);
+    if options.outfmt == 11 {
+        writers.writers = vec![crate::report::query_bioseq::FoundWriter::SubjectArchive];
+    }
+    writers
 }
 
 /// Whether the reports of `options` show NCBI's bytes for a reported sequence that the scope finds

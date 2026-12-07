@@ -217,25 +217,30 @@ fn subject_values<'a>(
     no_taxonomy: &'a TabularTaxonomy,
     all_deflines: bool,
 ) -> SubjectValues<'a> {
-    if let ShownSubjects::Database { reported, .. } = shown {
-        if let Some(bioseq) = reported.seen_of(query, oid) {
-            let [id, accession, accession_version] = bioseq.tabular_ids();
-            return SubjectValues {
-                id: std::borrow::Cow::Borrowed(id.as_slice()),
-                accession: accession.as_slice(),
-                accession_version: accession_version.as_slice(),
-                gi: bioseq.gi(),
-                all_ids: if all_deflines {
-                    std::borrow::Cow::Borrowed(bioseq.all_ids())
-                } else {
-                    std::borrow::Cow::Borrowed(&[])
-                },
-                titles: None,
-                length: bioseq.length(),
-                taxonomy: no_taxonomy,
-                failed: None,
-            };
+    let found = match shown {
+        ShownSubjects::Database { reported, .. } => reported.seen_of(query, oid),
+        // A `-subject` record that the scope finds as a query of its batch (line RG-XT item X7-6).
+        ShownSubjects::Fasta { seen, .. } => {
+            u32::try_from(oid).ok().and_then(|oid| seen.of(query, oid))
         }
+    };
+    if let Some(bioseq) = found {
+        let [id, accession, accession_version] = bioseq.tabular_ids();
+        return SubjectValues {
+            id: std::borrow::Cow::Borrowed(id.as_slice()),
+            accession: accession.as_slice(),
+            accession_version: accession_version.as_slice(),
+            gi: bioseq.gi(),
+            all_ids: if all_deflines {
+                std::borrow::Cow::Borrowed(bioseq.all_ids())
+            } else {
+                std::borrow::Cow::Borrowed(&[])
+            },
+            titles: None,
+            length: bioseq.length(),
+            taxonomy: no_taxonomy,
+            failed: None,
+        };
     }
     match shown {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:560-565
@@ -1135,7 +1140,9 @@ fn write_blastx_tax_report(
         .collect();
     let seen = |q_idx: usize, s_idx: usize| match shown {
         ShownSubjects::Database { reported, .. } => reported.seen_of(*ordinals.get(q_idx)?, s_idx),
-        ShownSubjects::Fasta { .. } => None,
+        ShownSubjects::Fasta { seen, .. } => {
+            seen.of(*ordinals.get(q_idx)?, u32::try_from(s_idx).ok()?)
+        }
     };
     let report = report_batch(
         &tax_queries,

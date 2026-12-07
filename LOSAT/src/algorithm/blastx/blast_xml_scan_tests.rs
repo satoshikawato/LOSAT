@@ -30,7 +30,7 @@ fn record(title: &str, letters: usize) -> FastaRecord {
 /// error) or at the end of the queries.
 fn scan(batches: &[Vec<FastaRecord>], stops: bool, holds_back: bool) -> Result<QueryScan> {
     let options = super::super::stage_c_tests::options();
-    scan_queries(&options, holds_back, true, None, &mut |deliver| {
+    scan_queries(&options, holds_back, true, None, None, &mut |deliver| {
         for batch in batches {
             deliver(batch)?;
         }
@@ -75,7 +75,7 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
     // A run whose XML format fails for its matrix name writes no report and no title
     // (`xml_matrix_failure`, probe K4f of line RG): its batches are read, no title is checked.
     let options = super::super::stage_c_tests::options();
-    let found = scan_queries(&options, false, false, None, &mut |deliver| {
+    let found = scan_queries(&options, false, false, None, None, &mut |deliver| {
         deliver(&[bad(), plain()])?;
         deliver(&[bad()])
     })
@@ -132,6 +132,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         false,
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+        None,
         &mut |deliver| {
             deliver(&first)?;
             deliver(&repeat)
@@ -147,6 +148,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         false,
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+        None,
         &mut |deliver| {
             deliver(&first)?;
             deliver(&second)
@@ -178,6 +180,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         false,
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+        None,
         &mut |deliver| {
             deliver(&first)?;
             deliver(&empty)
@@ -265,7 +268,7 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
             #[cfg(unix)]
             let descriptor = std::os::fd::AsRawFd::as_raw_fd(&*file);
             let (scan, mut file) = prescan_queries(
-                file, &path, &settings, &options, false, batch_size, None, false, true, None,
+                file, &path, &settings, &options, false, batch_size, None, false, true, None, None,
             )
             .unwrap();
             assert_eq!(scan.stops_after, None);
@@ -337,6 +340,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
                 false,
                 true,
                 Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+                None,
             )
             .unwrap()
         };

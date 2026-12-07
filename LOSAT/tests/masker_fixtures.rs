@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 96] = [
+const REFUSED_ROWS: [RefusedRow; 99] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1628,6 +1628,35 @@ const REFUSED_ROWS: [RefusedRow; 96] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_d43_ev2nd_s2_sh3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A `seq_` score that does not read in a Seq-align that `-sorthits 3` compares as its hit's first,
+    // before the Std-seg converts (review r7b L1): NCBI ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_t231_ev_sh3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A `seq_` score that does not read in the first Seq-align of a hit the description table shows
+    // (review r7b L2): NCBI ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_ev1st_s1_sh1",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // The same in a hit that `-num_descriptions 3` shows (with 2 it does not; the pw0_ row).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_ev1st_s3_sh1_nd3",
         kind: "NotCovered",
         ncbi_status: 1,
         ncbi_err: "Invalid input format for BLAST Archive.",

@@ -11291,7 +11291,7 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
 fn resolve_seen_queries(
     listed_titles: Option<&mut database::ListedTitles<'_>>,
-    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    hit_lists: &[Option<BlastpHitList>],
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
@@ -11299,6 +11299,7 @@ fn resolve_seen_queries(
     can_show: bool,
 ) -> Result<()> {
     let reports = batch_scopes.reports;
+    let query_batches = batch_scopes.query_batches;
     let psi_reads = BlastpReport::psi_reads(args, reports.psi_round);
     // The formats as their writers read the subjects' Bioseqs (`BlastpReport::read_plans`:
     // PHI-BLAST's archive is its round's outfmt 0 report).

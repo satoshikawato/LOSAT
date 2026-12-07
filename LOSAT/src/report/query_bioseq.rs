@@ -105,7 +105,8 @@ impl FoundQueries {
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
-    /// queries of the span as NCBI's scope finds them ([`SpanHolders`]), made at the span's first
+    /// queries of the span, and the records that a `-query_loc` range skips in its scope, as
+    /// NCBI's scope finds them ([`SpanHolders`]), made at the span's first
     /// sequence that a query holds and read on as a later batch's caller has more of them (the
     /// scope of the run in outfmt 5), so that each query is walked once.
     holders: rustc_hash::FxHashMap<usize, SpanHolders>,
@@ -484,8 +485,10 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 
 /// The queries of a scope's span as NCBI's scope finds them (`seqid::relation::QueryIndex`): the
 /// searched ones numbered by searched query, read from the span's first as far as the callers
-/// have them (`read`), then the records of the span's scope that a `-query_loc` range skips
-/// (`skipped`, numbered from [`SKIPPED_HOLDER`]). NCBI's reader adds those to its scope as it
+/// have them (`read`), and the records of the span's scope that a `-query_loc` range skips
+/// (`skipped`, numbered from [`SKIPPED_HOLDER`]), which `from` adds before the searched ones: the
+/// index is asked only by `found`/`display_found`, which do not depend on the order of `add`.
+/// NCBI's reader adds those to its scope as it
 /// adds the searched ones (`blast_fasta_input.cpp:395`) before it throws for a range that starts
 /// past the record's end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
 /// (`blast_input.cpp:153-155`), and a description line's lookup by a display id finds them

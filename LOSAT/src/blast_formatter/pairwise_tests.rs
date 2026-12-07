@@ -290,45 +290,59 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
 #[test]
 fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     // CSeq_id::Match of text ids: `X` (no version) matches `X.1` and `X.2`, which do not match
-    // each other but share their key; a gi matches no text id.
-    let text = |version: Option<i32>| {
+    // each other but share their key; a gi matches no text id. The plan notes each run's first
+    // id and each later id of a run that is not equal to the one before it.
+    let text = |name: Option<&[u8]>, accession: Option<&[u8]>, version: Option<i32>| {
         ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
-            name: None,
-            accession: Some(b"X".to_vec()),
+            name: name.map(<[u8]>::to_vec),
+            accession: accession.map(<[u8]>::to_vec),
             release: None,
             version,
         })
     };
-    let (x, x1, x2) = (text(None), text(Some(1)), text(Some(2)));
-    // An id equal to `x1`, of another Seq-align.
-    let x1_again = text(Some(1));
+    let (x, x1, x2) = (
+        text(None, Some(b"X"), None),
+        text(None, Some(b"X"), Some(1)),
+        text(None, Some(b"X"), Some(2)),
+    );
     let (g5, g6) = (ParsedSeqId::Gi(5), ParsedSeqId::Gi(6));
     let mut matching = MatchingRuns::default();
-    // Runs of distinct ids (the last Seq-align of each run before the next): nothing shared.
-    matching.note(&x1, None);
-    matching.note(&g5, Some(&x1));
-    matching.note(&g6, Some(&g5));
-    assert!(!matching.take(Some(&g6)));
+    // Runs of distinct ids: nothing shared.
+    for id in [&x1, &g5, &g6] {
+        matching.note(id);
+    }
+    assert!(!matching.take());
     // A later run of `X.2` after one of `X.1`: shared (the writer compares them).
-    matching.note(&x1, None);
-    matching.note(&g5, Some(&x1));
-    matching.note(&x2, Some(&g5));
-    assert!(matching.take(Some(&x2)));
-    // The next query starts without the ids of this one's runs; a run whose last id is its
-    // first (equal, of another Seq-align) adds none.
-    matching.note(&x1, None);
-    assert!(!matching.take(Some(&x1_again)));
+    for id in [&x1, &g5, &x2] {
+        matching.note(id);
+    }
+    assert!(matching.take());
+    // The next query starts without the ids of this one's runs.
+    matching.note(&x1);
+    assert!(!matching.take());
     // Two ids: one run (`X`, then `X.1`: no run before it to continue), or two runs of one id
     // each, which do not `Match` (`X.1`, then `X.2`; the plan makes one run of ids that do).
-    matching.note(&x, None);
-    assert!(!matching.take(Some(&x1)));
-    matching.note(&x1, None);
-    matching.note(&x2, Some(&x1));
-    assert!(!matching.take(Some(&x2)));
-    // More: a run whose last id differs from its first adds the last one's keys.
-    matching.note(&x, None);
-    matching.note(&g5, Some(&x1));
-    assert!(matching.take(Some(&g5)));
+    matching.note(&x);
+    matching.note(&x1);
+    assert!(!matching.take());
+    matching.note(&x1);
+    matching.note(&x2);
+    assert!(!matching.take());
+    // A run `gb||NAME`, `gb|X.1|NAME`, `gb||NAME` and a later run `gb|X.1`: only the run's inner
+    // id `Match`es the later one (by accession; its neighbours by name), which the display
+    // compares where the run's last alignment is skipped or `-sorthsps` shows the inner one last.
+    let (name, x1_name) = (
+        text(Some(b"NAME"), None, None),
+        text(Some(b"NAME"), Some(b"X"), Some(1)),
+    );
+    for id in [&name, &x1_name, &name, &g5, &x1] {
+        matching.note(id);
+    }
+    assert!(matching.take());
+    for id in [&name, &g5, &x1] {
+        matching.note(id);
+    }
+    assert!(!matching.take(), "without the inner id no key is shared");
 }
 
 #[test]

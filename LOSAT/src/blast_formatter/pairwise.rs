@@ -505,51 +505,38 @@ impl<'a> JoinedBioseqs<'a> {
 /// heading for an alignment whose id `Match`es that of the alignment it showed last
 /// (`previousId`), which only the writer knows (`x_pairwise_par::QueryGroup::heading`), so for
 /// such a query the writer is given each HSP's Seq-align id (`PlannedQuery::seq_align_ids`).
-/// `ids`: the query's run boundary ids so far, each run's first and, where another id, its last
-/// (`first`: the current run's first id); `keys`: their `match_keys` (ids that share none never
-/// `Match`), hashed only where the query has more than two such ids. A run can hold ids that
-/// differ, each `Match`ing the one before it (`X`, `X.1`): its first and last ids are those that
-/// the display compares with the runs around it, unless a Seq-align between is skipped (the
-/// heading inside a run that the writer does not make, `QueryGroup::heading`). Two ids are one
-/// run (no run before it to continue) or two runs of one id each, which the plan found not to
-/// `Match` (`same_hit`; `compare` is symmetric): neither needs the writer's ids. Noted once per
-/// run, not per Seq-align: a query whose subjects never repeat adds no work per HSP, and its
-/// writer is given no ids.
+/// `ids`: the query's subject ids so far, each run's first and each later id of a run that is
+/// not equal to the one before it (a run can hold ids that differ, each `Match`ing the one before
+/// it: `X`, `X.1`); `keys`: their `match_keys` (ids that share none never `Match`), hashed only
+/// where the query has more than two such ids. So every id of a run is noted, also one between
+/// its first and last: the display compares a run's first and last SHOWN alignments with the runs
+/// around it, which are inner ones where an alignment at the run's edge is skipped or `-sorthsps`
+/// orders the run's HSPs (`gb||NAME`, `gb|X.1|NAME`, `gb||NAME`: only the inner one `Match`es a
+/// later run's `gb|X.1`). Two ids are one run (no run before it to continue) or two runs of one id
+/// each, which the plan found not to `Match` (`same_hit`; `compare` is symmetric): neither needs
+/// the writer's ids. More ids that share a key give the writer ids it may not need (also an id
+/// noted twice in one run, `X`, `X.1`, `X`), never too few. A run of one id adds no work per
+/// Seq-align but the equality test against the one before it, and a query whose subjects never
+/// repeat gives its writer no ids.
 #[derive(Default)]
 struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,
     ids: Vec<&'a ParsedSeqId>,
-    first: Option<&'a ParsedSeqId>,
 }
 
 impl<'a> MatchingRuns<'a> {
-    /// Notes the run that starts with the subject id `id`, where `last` is the id of the Seq-align
-    /// before it (the last of the run before, `None` for the query's first run).
-    fn note(&mut self, id: &'a ParsedSeqId, last: Option<&'a ParsedSeqId>) {
-        self.note_last(last);
+    /// Notes the subject id `id` of a Seq-align that starts a run, or that continues one under an
+    /// id not equal to that of the Seq-align before it. (Inlined: noted per run and per change of
+    /// id inside one.)
+    #[inline(always)]
+    fn note(&mut self, id: &'a ParsedSeqId) {
         self.ids.push(id);
-        self.first = Some(id);
     }
 
-    /// The last id of the run that ends, where it is not its first (an id equal to the first
-    /// would share its own keys). (Inlined: noted per run.)
+    /// Whether an id of the query shares a key with an earlier one (`PlannedQuery::ids_shared`);
+    /// the next query starts without ids. (Inlined: most queries have one or two ids.)
     #[inline(always)]
-    fn note_last(&mut self, last: Option<&'a ParsedSeqId>) {
-        if let Some(last) = last.filter(|&last| {
-            self.first
-                .is_none_or(|first| !std::ptr::eq(first, last) && first != last)
-        }) {
-            self.ids.push(last);
-        }
-    }
-
-    /// Whether an id of the query shares a key with an earlier one (`PlannedQuery::ids_shared`),
-    /// `last` the id of its last Seq-align; the next query starts without ids. (Inlined: most
-    /// queries have one or two ids.)
-    #[inline(always)]
-    fn take(&mut self, last: Option<&'a ParsedSeqId>) -> bool {
-        self.note_last(last);
-        self.first = None;
+    fn take(&mut self) -> bool {
         let shared = self.ids.len() > 2 && self.keys_shared();
         self.ids.clear();
         shared
@@ -1124,6 +1111,10 @@ pub(super) fn print_object(
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             let s_idx = if same_hit {
+                // Another id of the run (`MatchingRuns`): an id equal to the one before adds no keys.
+                if previous.is_some_and(|(last, _)| last != id) {
+                    matching.note(id);
+                }
                 runs.len() - 1
             } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
                 catch_up_tables!(runs.len().saturating_sub(1));
@@ -1132,7 +1123,7 @@ pub(super) fn print_object(
                      BLAST+ shows as two subjects",
                 ));
             } else {
-                matching.note(id, previous.map(|(last, _)| last));
+                matching.note(id);
                 runs.push(source_at);
                 run_ids.push(id);
                 runs_before += 1;
@@ -1309,7 +1300,7 @@ pub(super) fn print_object(
             placeholders,
             query_id: first_query_id,
             run_ids,
-            ids_shared: matching.take(previous.map(|(last, _)| last)),
+            ids_shared: matching.take(),
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },

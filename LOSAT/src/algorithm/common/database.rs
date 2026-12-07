@@ -4590,8 +4590,10 @@ pub(crate) fn read_header(
 
 /// [`read_header`] of a sequence of a search that has no formatter and so no data loader: no
 /// lookup of its Seq-id is made in the database's id indexes, which NCBI's search of the repeats
-/// of `-filtering_db` opens none of (NCBI reference (598d8ae6):
-/// c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390; line WQA D41).
+/// of `-filtering_db` opens none of (line WQA D41).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
 pub(crate) fn read_header_without_lookup(
     headers: &HeaderReader<'_>,
     ordinal: u32,
@@ -4647,7 +4649,8 @@ pub(crate) fn read_header_of_id(
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of
 /// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id); `mapped`:
-/// the loader's map of ids gave the sequence, no lookup is made ([`read_header_of_id`]).
+/// no lookup of the Seq-id is made, as the loader's map of ids gave the sequence
+/// ([`read_header_of_id`]) or the search has no data loader ([`read_header_without_lookup`]).
 fn reported_header(
     headers: &HeaderReader<'_>,
     header: std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,

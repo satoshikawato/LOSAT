@@ -988,7 +988,8 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
     drop(database);
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
 // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no data loader:
 // NCBI opens no id index (`.nsi`, `.nsd`, `.nni`, `.nnd`) of the repeats database (probe of
 // 2026-12-07, line WQA D41), so its titles are read without the lookup of their Seq-ids that the

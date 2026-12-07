@@ -107,7 +107,8 @@ pub(crate) struct DirWalk {
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
-/// `-filtering_db` (nucleotide, the program's use without the options, which filter `-db` alone),
+/// `-filtering_db` (nucleotide, the reads of its sequences alone, `DbUse::SEQUENCES`: its repeat
+/// search looks up no Seq-id of its hits, and the options filter `-db` alone),
 /// `deltablast`'s `-rpsdb` (protein, RPS + CDD delta), the databases of an imported search
 /// strategy (`import::StrategyReads`, the strategy's program's molecule) and those of
 /// `blast_formatter`'s archive (each request's).
@@ -815,7 +816,8 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 );
             }
             "filtering_db" if is_blastn => {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
                 // The repeat search runs without formatting hits or looking up subject Seq-ids.
                 push_named_database(
                     &mut inputs.named_databases,
@@ -1659,9 +1661,10 @@ impl RunInputs {
     }
 
     /// The names that an imported strategy makes the run read (`reads`): its database as the type
-    /// of its program's subjects, the repeat filter's database (with the program's use alone, as
-    /// `-filtering_db`) and the window masker's database or counts of its taxid. Its MegaBLAST
-    /// index is the run's unless the command line names one (`add_run_index`).
+    /// of its program's subjects, the repeat filter's database (with the reads of its sequences
+    /// alone, `DbUse::SEQUENCES`, as `-filtering_db`) and the window masker's database or counts of
+    /// its taxid. Its MegaBLAST index is the run's unless the command line names one
+    /// (`add_run_index`).
     fn add_strategy(&mut self, reads: &StrategyReads, start: &ApplicationStart) {
         if let Some(database) = &reads.database {
             push_named_database(

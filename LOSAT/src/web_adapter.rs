@@ -104,7 +104,8 @@ pub use crate::report::log_inputs::SearchDatabases;
 
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
-/// BLASTN's `-filtering_db` and a strategy's repeat filter database with the program's use alone),
+/// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
+/// sequences alone, `DbUse::SEQUENCES`: the repeat search looks up no Seq-id of its hits),
 /// plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults
 /// `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
 /// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b, D26).
@@ -206,7 +207,8 @@ pub fn search_database_read_files(
             out.push(tax_file.to_vec());
         }
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
     // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
     // looking up subject Seq-ids in ISAMs.
     let filtering_use = crate::seqdb::DbUse::SEQUENCES;

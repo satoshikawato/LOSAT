@@ -952,6 +952,7 @@ fn value_variant(value: &ParamValue) -> &'static str {
         ParamValue::String(_) => "string",
         ParamValue::Cutoff(_) => "cutoff",
         ParamValue::Other(name) => name,
+        ParamValue::NullElement => unreachable!("handled before value_variant"),
     }
 }
 
@@ -1035,6 +1036,11 @@ fn run_sessions<R: Read>(
             }
         }
         if search.has_algorithm_options {
+            if matches!(search.matrix_name, Some(ParamValue::NullElement)) {
+                return Outcome::refused(
+                    "an archive whose algorithm-options reaches a NULL Blast4-parameter before MatrixName (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc",
+                );
+            }
             if search.matrix_name.is_some() {
                 report.put(b'\t');
             }
@@ -1054,6 +1060,11 @@ fn run_sessions<R: Read>(
                         ),
                     );
                 }
+            }
+            if matches!(search.evalue_threshold, Some(ParamValue::NullElement)) {
+                return Outcome::refused(
+                    "an archive whose algorithm-options reaches a NULL Blast4-parameter before EvalueThreshold (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc",
+                );
             }
             if search.evalue_threshold.is_some() {
                 report.put(b'\t');

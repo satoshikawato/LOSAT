@@ -268,7 +268,7 @@ db-u32	LOSAT/src/writedb/writer.rs	as i32	2	2
 db-u32	LOSAT/src/writedb/writer.rs	as u32	3	3	
 direct-io	LOSAT/src/algorithm/blastp/x_query_blocks.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/blastx/web.rs	stderr	1	1	
-direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	6	6	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	1	1	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stderr	1	1	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/tblastx/stage_dump.rs	file-create	1	1	
@@ -359,8 +359,7 @@ os-text	LOSAT/src/algorithm/blastn/alignment/greedy.rs	to_string_lossy	1	1
 os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
-os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	4	4	
-os-text	LOSAT/src/algorithm/psiblast/rounds.rs	display	2	2	
+os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	1	1	
 os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	to_string_lossy	1	1	
@@ -384,7 +383,7 @@ os-text	LOSAT/src/report/archive/mod.rs	to_string_lossy	1	1
 os-text	LOSAT/src/report/archive/strategy.rs	display	1	1	
 os-text	LOSAT/src/report/formatter_registry.rs	display	1	1	
 os-text	LOSAT/src/report/log_inputs.rs	display	1	1	
-os-text	LOSAT/src/report/run_files.rs	display	7	7	
+os-text	LOSAT/src/report/run_files.rs	display	6	6	
 os-text	LOSAT/src/rpsbproc/mod.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/seqdb/filter.rs	display	1	1	
 os-text	LOSAT/src/seqdb/mod.rs	display	7	7	

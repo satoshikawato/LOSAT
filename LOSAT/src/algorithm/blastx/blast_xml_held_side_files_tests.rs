@@ -326,7 +326,9 @@ fn discard_emits_queued_strategy_posts_to_stderr() {
         fn write_partial(
             &mut self,
             bytes: &[u8],
+            _pieces: &[crate::report::serial::encoder::BufferPiece],
             posts: &[(u64, Vec<u8>)],
+            _end: crate::report::ostream::DocumentEnd,
             diag: &mut dyn Write,
             archive: Option<&ArchiveHandle>,
         ) -> io::Result<()> {

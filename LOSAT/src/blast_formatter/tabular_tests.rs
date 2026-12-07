@@ -1211,13 +1211,16 @@ fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
 // A Bioseq whose title LOSAT's makeblastdb does not make either (`in/bsrc_k2_two.asn`'s second
 // hit Subject_2: genes over the origin of a circular Bioseq and a CDS on both-rev, whose
 // automatic title NCBI picks by the order of Seq-id handles in memory, as `asn_source_tests`'s
 // s2_br) is refused only where the report makes that title: its description line or alignment
 // heading, its XML `Hit`, a row with its subject id. Past `-num_descriptions 1 -num_alignments
 // 1`, past `-max_target_seqs 1`, in rows without a subject id and in the organism report of a
-// nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes).
+// nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes), nor in rows whose subject
+// id is a local id other than `Subject_`, which reads no title (Subject_2 renamed s2: NCBI
+// BLAST+ 2.17.0 writes `q1\ts2`, rc 0, probe I-D59o m22).
 #[test]
 fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
     let archive = std::fs::read(concat!(
@@ -1225,14 +1228,19 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         "/tests/blast_formatter/in/bsrc_k2_two.asn"
     ))
     .unwrap();
-    // `-outfmt` `format` with the options `more`: the exit status and the error stream.
-    let run = |format: &str, more: &str| {
+    // `-outfmt` `format` with the options `more` over `archive`: the exit status, the output and
+    // the error stream.
+    let run_on = |archive: &[u8], format: &str, more: &str| {
         let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
         line.extend(["-outfmt", format].into_iter().map(Into::into));
         line.extend(more.split_whitespace().map(Into::into));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut archive.as_slice(), &mut out, &mut err);
-        (status, String::from_utf8(err).unwrap())
+        let status = super::super::run_with(&line, &mut &archive[..], &mut out, &mut err);
+        (status, out, String::from_utf8(err).unwrap())
+    };
+    let run = |format: &str, more: &str| {
+        let (status, _, err) = run_on(&archive, format, more);
+        (status, err)
     };
     const REFUSAL: &str = "a subject Bioseq whose title LOSAT's makeblastdb does not make either";
     for (format, more) in [
@@ -1255,6 +1263,12 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         let (status, err) = run(format, more);
         assert_eq!(status, 0, "{format} {more}: {err}");
     }
+    let renamed = std::str::from_utf8(&archive)
+        .unwrap()
+        .replace("\"Subject_2\"", "\"s2\"");
+    let (status, out, err) = run_on(renamed.as_bytes(), "6 qseqid sseqid", "");
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out, b"q1\ts1\nq1\ts2\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2386-2575,4092-4095

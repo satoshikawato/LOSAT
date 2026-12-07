@@ -2307,3 +2307,72 @@ fn a_refused_query_definition_comes_after_round_1s_files() {
     );
     assert_eq!(names(&dir), ["a.txt", "p.asn", "s.asn"]);
 }
+
+// NCBI 2.17.0 (probes e.gim and e.ord of B-D48b2, line WQA D48, 2026-12-07; DECISIONS 157 (c)):
+// `-in_msa` with the master sequence of `ps6_b_db_0.aln` named `gim|12345` or `gnl|BL_ORD_ID|3`.
+// NCBI writes the prolog, the request and round 1's `-out_pssm` and `-out_ascii_pssm`, then fails
+// at the report ("Failed to resolve SeqId: gim|12345", status 255) or searches (status 0); LOSAT
+// writes the same files and ends with its refusal of the Seq-id there, status 1, as for the query
+// of an `-in_pssm` PSSM (it refused the alignment at its read before).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_master_id_of_in_msa_comes_after_round_1s_files() {
+    let (base, dir, home) = scratch("b2_in_msa_ids");
+    let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
+    let alignment = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/msa/ps6_b_db_0.aln"),
+    )
+    .unwrap();
+    for (row, id, refusal) in [
+        (
+            "b2_gim",
+            "gim|12345",
+            "is a Geninfo import id, which NCBI BLAST+ cannot resolve",
+        ),
+        ("b2_ord", "gnl|BL_ORD_ID|3", "names a database ordinal"),
+    ] {
+        let input = base.join(format!("{row}.aln"));
+        let named = alignment.replace("q1      TMAG", &format!("{id} TMAG"));
+        assert_ne!(named, alignment);
+        std::fs::write(&input, named).unwrap();
+        for stale in [&file, &asn, &ascii] {
+            std::fs::remove_file(stale).ok();
+        }
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/paja", "-in_msa", path(&input)])
+            .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+            .args(["-out_pssm", path(&asn), "-out_ascii_pssm", path(&ascii)])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{row}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{row}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!(
+                "Error: the query Seq-id {id} of the alignment's master sequence {refusal}; this is not supported by LOSAT's PSIBLAST\n"
+            ),
+            "{row}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            ncbi_file(&format!("db.ps.inmsa.{row}.strat.asn")),
+            "{row}"
+        );
+        assert_eq!(
+            std::fs::read(&asn).unwrap(),
+            ncbi_file(&format!("db.ps.inmsa.{row}.outpssm.asn")),
+            "{row}"
+        );
+        assert_eq!(
+            std::fs::read(&ascii).unwrap(),
+            ncbi_file("db.ps.inmsa.b.strategy.pssm"),
+            "{row}"
+        );
+        assert_eq!(names(&dir), ["a.txt", "p.asn", "s.asn"], "{row}");
+    }
+}

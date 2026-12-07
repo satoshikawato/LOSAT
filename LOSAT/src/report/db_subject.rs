@@ -11367,7 +11367,7 @@ impl HitLoads {
 }
 
 /// The answers of [`HitLoads`] in the scope of a report ([`CallScopes`]): the checks read them
-/// from line DBID hlb step 2b on ([`ScopeLoads`], [`HitLoads::record_reports`]), the writers from
+/// from line DBID hlb step 2b on ([`ScopeLoads`], [`HitLoads::record_scopes`]), the writers from
 /// its later steps; the per-subject answers are the call's record.
 impl HitLoads {
     /// The scope of the call's walk that the report `report` is of ([`CallScopes`]): the
@@ -11521,32 +11521,32 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// The reports, one of each scope, in whose scopes ([`HitLoads::in_report`]) the checks make
-    /// the record of the subject `key` that the reports `reports` (ascending) list. One where the
-    /// call's reports are of one scope, or where no scope holds an entry for the subject (every
-    /// scope's answers are then the subject's own). Else one of each scope of a report of
-    /// `reports` whose batch's scope does not find the subject as a query ([`HitLoads::found`]:
-    /// that query's record is written there), but for a scope without an entry for the subject
-    /// where every load of the call gives the holder whose record the writers write
+    /// The answers in which the checks make the record of the subject `key` that the reports
+    /// `reports` (ascending) list: one of each scope ([`HitLoads::in_report`]) where the call's
+    /// reports are of more than one scope and some scope holds an entry for the subject; else the
+    /// call's record ([`HitLoads::merged`]), the one answer of a call whose reports are of one
+    /// scope, and every scope's where none holds an entry (the subject's own). A scope is left
+    /// out where its batch's scope finds the subject as a query ([`HitLoads::found`]: that
+    /// query's record is written there), or where it holds no entry for the subject and every
+    /// load of the call gives the holder whose record the writers write
     /// ([`HitLoads::writes_shown_records`]): no load of that scope read the subject (a load of it
     /// as itself clears that holder, `note_own`, as one before the first holder keeps it from
     /// being written, `note_shown`), so no writer reads its record there. Where none is left, the
-    /// first of `reports` (0 where none), so that every reported subject is checked.
-    pub fn record_reports<'l>(
+    /// call's record, so that every reported subject is checked as before line DBID hlb.
+    pub fn record_scopes<'l>(
         &'l self,
         key: usize,
         reports: impl Iterator<Item = usize> + 'l,
-    ) -> impl Iterator<Item = usize> + 'l {
+    ) -> impl Iterator<Item = ScopeLoads<'l>> + 'l {
         let records = &self.scoped;
         let every =
             !records.split || records.entries.is_empty() || self.scopes_of(key).next().is_none();
         let holder = !every && self.writes_shown_records(key);
         let mut reports = reports.fuse();
-        let (mut first, mut last, mut given) = (None, None, false);
+        let (mut last, mut given) = (None, false);
         std::iter::from_fn(move || {
             if !every {
                 for report in reports.by_ref() {
-                    first.get_or_insert(report);
                     let scope = records.scope_of(report);
                     if self.found(report, key) || last == Some(scope) {
                         continue;
@@ -11556,10 +11556,10 @@ impl HitLoads {
                         continue;
                     }
                     given = true;
-                    return Some(report);
+                    return Some(self.in_report(report));
                 }
             }
-            (!std::mem::replace(&mut given, true)).then(|| first.unwrap_or(0))
+            (!std::mem::replace(&mut given, true)).then(|| self.merged())
         })
     }
 }
@@ -11579,6 +11579,12 @@ impl<'l> ScopeLoads<'l> {
     /// The call's answers, of which the scope's are one part.
     pub fn loads(&self) -> &'l HitLoads {
         self.loads
+    }
+
+    /// The scope whose answers these are ([`HitLoads::scope_of`] of the report); `None`: the
+    /// call's record, every scope's.
+    pub fn scope(&self) -> Option<u32> {
+        self.report.map(|report| self.loads.scope_of(report))
     }
 
     /// [`HitLoads::load`] (or [`HitLoads::load_in`]).

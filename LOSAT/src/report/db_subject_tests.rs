@@ -8920,6 +8920,131 @@ fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
     assert_eq!(loads.scope_reports(2), 2..3);
 }
 
+// (f) O-6 (hlb step 2b-1): in a scope after the first, a load reads subject 0 as itself before
+// one gives it as sequence 1, and no load of the call gave it as another sequence before. The
+// scope does not write the holder, as a call of one scope does not (`note_shown`): its record
+// knows the scope's own load (`CallScopes::own`), not only those of subjects with a holder.
+#[test]
+fn an_own_load_before_the_first_holder_in_a_later_scope_keeps_that_scopes_holder_unwritten() {
+    let holder = holder_load(1, 1);
+    let mut loaded = rustc_hash::FxHashSet::default();
+    let mut one = writing_loads();
+    one.note_own(0);
+    loaded.insert(0);
+    one.show(0, holder);
+    one.note_shown(0, holder, &loaded);
+    assert!(!one.scoped.split);
+    assert_eq!(one.written_holder(0), None);
+    let mut loads = writing_loads();
+    let mut loaded = rustc_hash::FxHashSet::default();
+    loads.next_scope(1);
+    loads.note_own(0);
+    loaded.insert(0);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loads.scoped.end = 2;
+    assert_eq!(loads.scope_of(1), 1);
+    assert_eq!(loads.written_holder(0), None);
+    assert_eq!(loads.written_holder_in(1, 0), None);
+    assert!(!loads.writes_shown_records_in(1, 0));
+}
+
+/// The scopes and holders that `HitLoads::record_scopes` gives for subject `key` of the reports
+/// `reports`.
+fn record_scopes(
+    loads: &HitLoads,
+    key: usize,
+    reports: std::ops::Range<usize>,
+) -> Vec<(Option<u32>, Option<DbSequence>)> {
+    loads
+        .record_scopes(key, reports)
+        .map(|scope| {
+            (
+                scope.scope(),
+                scope.written_holder(key).map(|(holder, _)| holder),
+            )
+        })
+        .collect()
+}
+
+// (g) The answers in which the checks make a subject's record (hlb step 2b-1): the call's record
+// for a call of one scope and for a subject that no scope holds an entry for; one of each scope
+// that reads it, but for a scope whose batch finds it as a query and a scope without an entry
+// where the call writes the holder; the call's record where no scope is left.
+#[test]
+fn a_subjects_record_is_checked_in_each_scope_that_reads_it() {
+    let holder = holder_load(1, 1);
+    let h = DbSequence::of_unrestricted(1);
+    let mut one = writing_loads();
+    one.show(0, holder);
+    one.note_shown(0, holder, &Default::default());
+    assert_eq!(record_scopes(&one, 0, 0..3), [(None, Some(h))]);
+    // (a): sequence 1's record in the first scope, the subject's own in the second.
+    let mut loads = writing_loads();
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &Default::default());
+    loads.next_scope(1);
+    loads.note_own(0);
+    loads.scoped.end = 2;
+    assert_eq!(
+        record_scopes(&loads, 0, 0..2),
+        [(Some(0), Some(h)), (Some(1), None)]
+    );
+    assert_eq!(record_scopes(&loads, 7, 0..2), [(None, None)]);
+    loads.found.insert((1, 0));
+    assert_eq!(record_scopes(&loads, 0, 0..2), [(Some(0), Some(h))]);
+    loads.found.insert((0, 0));
+    assert_eq!(record_scopes(&loads, 0, 0..2), [(None, None)]);
+    // The holder in the first scope; the second's loads never read the subject.
+    let mut loads = writing_loads();
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &Default::default());
+    loads.next_scope(1);
+    loads.note_own(4);
+    loads.scoped.end = 2;
+    assert!(loads.writes_shown_records(0));
+    assert_eq!(record_scopes(&loads, 0, 0..2), [(Some(0), Some(h))]);
+    assert_eq!(record_scopes(&loads, 0, 1..2), [(None, Some(h))]);
+}
+
+// (h) A scope's view of the answers (`ScopeLoads`) against the call's record (`merged`).
+#[test]
+fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
+    let holder = holder_load(1, 1);
+    let mut loads = writing_loads();
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &Default::default());
+    loads.next_scope(1);
+    loads.note_own(0);
+    loads.scoped.end = 2;
+    let h = DbSequence::of_unrestricted(1);
+    let (first, second, call) = (loads.in_report(0), loads.in_report(1), loads.merged());
+    assert_eq!(
+        (first.scope(), second.scope(), call.scope()),
+        (Some(0), Some(1), None)
+    );
+    assert_eq!(first.written_holder(0), Some((h, 1)));
+    assert_eq!(second.written_holder(0), None);
+    assert_eq!(call.written_holder(0), None);
+    assert_eq!(first.load(0), HitLoad::Shown(holder));
+    assert_eq!(second.load(0), HitLoad::Loaded);
+    assert_eq!(call.load(0), HitLoad::Shown(holder));
+    assert_eq!(first.load_seen(0, true), HitLoad::Loaded);
+    assert_eq!(first.read_alone(0), loads.read_alone_in(0, 0));
+    assert_eq!(first.anchored_row(0), loads.anchored_row_in(0, 0));
+    assert_eq!(first.described_line(0), loads.described_line_in(0, 0));
+    assert_eq!(first.loaded_for_id(0), loads.loaded_for_id_in(0, 0));
+    // A call of one scope: each report's view is the call's record.
+    let mut one = writing_loads();
+    one.show(0, holder);
+    one.note_shown(0, holder, &Default::default());
+    assert_eq!(
+        one.in_report(1).written_holder(0),
+        one.merged().written_holder(0)
+    );
+    assert_eq!(one.in_report(1).load(0), one.merged().load(0));
+}
+
 /// The walk of reports `reports` (one by one, of the query batch and the keys given) of the
 /// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
 /// its second line), in a run that keeps one scope where `keeps_scope`.

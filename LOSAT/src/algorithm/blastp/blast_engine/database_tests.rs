@@ -2550,3 +2550,65 @@ fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_nam
         .check_held_in(&[], &own_first, Some("DELTABLAST"))
         .is_ok());
 }
+
+// Line DBID hlb step 2b-1: the records that a subject's checks made in the scopes that read it
+// (`ShownRecords::keep`): one that every scope writes is the call's; else each record with the
+// scopes that write it, of which LOSAT refuses any (`report_prep::refuse_scoped_records`).
+#[test]
+fn a_record_of_some_query_batches_only_is_kept_with_its_scopes() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    let shown = |oid| crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap()),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    };
+    let (a, b) = (shown(0), shown(1));
+    assert_ne!(a, b);
+    let mut records = ShownRecords::default();
+    let mut others = Vec::new();
+    // The call's record (one scope, or no scope with an entry).
+    assert_eq!(
+        records.keep(3, Some((None, Some(a.clone()))), &mut others),
+        0..0
+    );
+    assert_eq!(records.keep(4, Some((None, None)), &mut others), 0..0);
+    assert_eq!(records.keep(5, None, &mut others), 0..0);
+    // One holder's record in each scope that reads the subject.
+    others.push((Some(2), Some(a.clone())));
+    assert_eq!(
+        records.keep(6, Some((Some(0), Some(a.clone()))), &mut others),
+        0..0
+    );
+    assert!(others.is_empty());
+    // The subject's own in each scope.
+    others.push((Some(1), None));
+    assert_eq!(records.keep(8, Some((Some(0), None)), &mut others), 0..0);
+    let ranks = records
+        .call
+        .iter()
+        .map(|(rank, _)| *rank)
+        .collect::<Vec<_>>();
+    assert_eq!(ranks, [3, 6]);
+    // A's record in the first and third scopes, the subject's own in the second, B's in the
+    // fourth.
+    others.extend([
+        (Some(1), None),
+        (Some(2), Some(a.clone())),
+        (Some(3), Some(b.clone())),
+    ]);
+    assert_eq!(
+        records.keep(7, Some((Some(0), Some(a.clone()))), &mut others),
+        0..2
+    );
+    assert!(others.is_empty());
+    assert_eq!(
+        records.scoped,
+        [(7, vec![0, 2], a.clone()), (7, vec![3], b)]
+    );
+    // The subject's own in the first scope, A's in the second.
+    others.push((Some(1), Some(a.clone())));
+    assert_eq!(records.keep(9, Some((Some(0), None)), &mut others), 2..3);
+    assert_eq!(records.scoped[2], (9, vec![1], a));
+    assert_eq!(records.call.len(), 2);
+}

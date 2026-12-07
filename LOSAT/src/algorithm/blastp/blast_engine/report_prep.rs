@@ -1947,7 +1947,16 @@ fn check_listed_reports(
     )?;
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
     // sequence's from the domain database.
-    for (rank, bioseq) in &shown_records {
+    let scoped = shown_records
+        .scoped
+        .iter()
+        .map(|(rank, _, bioseq)| (rank, bioseq));
+    for (rank, bioseq) in shown_records
+        .call
+        .iter()
+        .map(|(rank, bioseq)| (rank, bioseq))
+        .chain(scoped)
+    {
         crate::algorithm::common::database::check_reported_title(
             DomainRecords::database_of(domain, *rank, (db, scope_next)).seqdb(),
             bioseq.ordinal(),
@@ -1956,13 +1965,39 @@ fn check_listed_reports(
             args.app.name(),
         )?;
     }
+    refuse_scoped_records(titles, &shown_records, args.app.name())?;
     // A PSSM read that another sequence answers where LOSAT does not know which, or whose
     // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
     // refusals, as NCBI reads the PSSM after the round's reports.
     if let Some(refusal) = pssm_refusal {
         return Err(refusal);
     }
-    Ok(shown_records)
+    Ok(shown_records.call)
+}
+
+/// LOSAT's refusal of a record that the reports of some query batches only write for a subject
+/// (`database::ShownRecords::scoped`; line DBID hlb): every writer reads a subject's record by
+/// rank for the whole call (`ListedTitles::show_holders`, `HeldLetters::recounted`), so it would
+/// write one record for every batch. The one place that the later steps of line DBID hlb narrow
+/// as each format reads a subject's record by query (2b-2: outfmt 0 to 4; 2c: the tables; 2d:
+/// XML2 and JSON).
+fn refuse_scoped_records(
+    titles: &database::ListedTitles<'_>,
+    records: &database::ShownRecords,
+    program: &str,
+) -> Result<()> {
+    match records.scoped.first() {
+        None => Ok(()),
+        Some((rank, _, bioseq)) => Err(crate::algorithm::common::database::parsed_refusal(
+            titles.oid(*rank),
+            &format!(
+                "has the Seq-align id {}, for which the reports of some query batches only write the record of database sequence {}",
+                String::from_utf8_lossy(&bioseq.record.alignment_fasta()),
+                bioseq.source,
+            ),
+            program,
+        )),
+    }
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in

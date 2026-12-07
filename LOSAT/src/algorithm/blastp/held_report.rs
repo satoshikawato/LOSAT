@@ -36,7 +36,8 @@ use crate::seqdb::DbSequence;
 /// which can be in a later call whose queries are others: the id, title and length that its
 /// query shows (`id`, `title`, `len`), its statistics, message and masks, its result set
 /// (`ResultSet::of_batch`: whether its batch was searched), whether it joins the report of the round before (`joins`,
-/// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), its `Hit`s
+/// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), whether the scope
+/// gives its dropped query a database sequence (`found`, `XmlQuery::found`), its `Hit`s
 /// in the order of the report, the run of the call that found it (`run`: a made report's head is
 /// its first `Search`'s, [`with_head_params`]), and the database whose walk loads its `Hit`s
 /// (`of`: the made report's answers of that walk are its `Hit`s', [`write_held_report`]).
@@ -49,6 +50,7 @@ pub(crate) struct HeldSearch {
     pub masks: Vec<QueryMask>,
     pub result: ResultSet,
     pub joins: bool,
+    pub found: bool,
     pub hits: Vec<HeldSearchHit>,
     pub run: Arc<HeldRun>,
     pub of: HeldOf,
@@ -172,10 +174,12 @@ pub(crate) struct HeldSearchHit {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
 /// The HSPs of a kept `Hit` (the reported ones, in the order of the report) as the report made
 /// later writes them. Where the report's query is dropped (`Xml2Run::query_dropped`: every held
-/// report of psiblast's and deltablast's FASTA queries against a database), NCBI's `catch` writes
-/// of each HSP the Seq-align's scores and the engine's count of identities alone, all that is kept
-/// of it (`Caught`, `blast_xml::CaughtHsp`); else (psiblast's `-in_pssm` and `-in_msa`, a run
-/// without rounds) each HSP with the rows of its alignment (`Aligned`).
+/// report of psiblast's and deltablast's FASTA queries against a database) and the scope gives it
+/// no database sequence (`XmlQuery::found`), NCBI's `catch` writes of each HSP the Seq-align's
+/// scores and the engine's count of identities alone, all that is kept of it (`Caught`,
+/// `blast_xml::CaughtHsp`); else (psiblast's `-in_pssm` and `-in_msa`, a run without rounds, a
+/// dropped query that the scope finds, whose query rows show the found sequence's letters) each
+/// HSP with the rows of its alignment (`Aligned`).
 pub(crate) enum KeptHsps {
     Aligned {
         hsps: Vec<BlastpHsp>,
@@ -185,14 +189,14 @@ pub(crate) enum KeptHsps {
 }
 
 impl KeptHsps {
-    /// The HSPs `hsps` of a `Hit` with their rows `rows` (in order) as a report whose query is
-    /// dropped (`dropped`) or not writes them later ([`KeptHsps`]).
+    /// The HSPs `hsps` of a `Hit` with their rows `rows` (in order) as a report whose HSPs are
+    /// the `catch`'s (`caught`) or not writes them later ([`KeptHsps`]).
     pub(crate) fn of<'h>(
         hsps: impl Iterator<Item = &'h BlastpHsp>,
         rows: &[PairwiseHit],
-        dropped: bool,
+        caught: bool,
     ) -> Result<Self> {
-        if !dropped {
+        if !caught {
             return Ok(KeptHsps::Aligned {
                 hsps: hsps.cloned().collect(),
                 rows: rows.to_vec(),
@@ -338,6 +342,7 @@ impl HeldSearch {
             result: self.result,
             masks: &self.masks,
             joins_held: self.joins,
+            found: self.found,
         }
     }
 }
@@ -346,11 +351,11 @@ impl HeldSearch {
 /// The form in which a held report's `Hit` writes the record that the walk where NCBI makes the
 /// report gives it ([`MadeRecord`]): one that an earlier call found, where it is another record
 /// than the one that call wrote, or one of the making call's own whose Seq-align id the scope
-/// there finds as a query; the record's names and length (`Hit_len`). Its HSPs stay as kept:
-/// the report's query is dropped there ([`MadeRecord::form`] refuses a report whose query
-/// stays), where NCBI's `catch` writes of each HSP the
-/// Seq-align's scores and engine count of identities alone (`KeptHsps::Caught`), which no record
-/// changes.
+/// there finds as a query; the record's names and length (`Hit_len`). Its HSPs stay as kept
+/// ([`MadeRecord::form`]): where the report's query is dropped and the scope gives it no
+/// sequence, NCBI's `catch` writes of each HSP the Seq-align's scores and engine count of
+/// identities alone (`KeptHsps::Caught`), which no record changes; where the query stays in the
+/// scope, the scope that makes the report is the one whose finds made the kept rows.
 pub(crate) struct HeldForm {
     pub names: SubjectNames,
     pub len: i32,
@@ -432,18 +437,24 @@ impl KeptRecords<'_> {
 
 impl MadeRecord {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:271-318
-    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), NCBI counts the
-    // identities and positives again on the record's letters: LOSAT does not write that form.
+    // NCBI counts the identities and positives of an HSP that it aligns on the record's letters.
+    // Where the query stays in the scope (psiblast's `-in_pssm` and `-in_msa`), the scope that
+    // makes the report is the one whose finds made the kept rows (the query's own, or its batch's
+    // for an arrival in the batch: line PS item PS15b-7, `ps15b4.r.msaq.it1.15`); where the
+    // query is dropped and the scope gives it no sequence, the `catch` writes no letters. Where
+    // the scope gives the dropped query a database sequence (`DroppedFind`), the kept rows read
+    // that sequence's letters, the record those of a later query: LOSAT does not write that form.
     /// The form in which the `Hit` writes this record ([`HeldForm`]), in a report whose query is
-    /// dropped where it is made (`query_dropped`, `Xml2Run::query_dropped`); LOSAT's refusal
-    /// where the query stays in the scope.
-    pub(crate) fn form(&self, query_dropped: bool) -> Result<HeldForm> {
-        if !query_dropped {
+    /// dropped where it is made (`query_dropped`, `Xml2Run::query_dropped`) or not, and that the
+    /// scope gives a database sequence or not (`found`, `XmlQuery::found`); LOSAT's refusal where
+    /// it does both.
+    pub(crate) fn form(&self, query_dropped: bool, found: bool) -> Result<HeldForm> {
+        if query_dropped && found {
             bail!(
-                "a Hit of database sequence {} of a held report whose query stays in the scope \
-                 writes another record where NCBI BLAST+ makes the report, whose identities \
-                 NCBI BLAST+ 2.17.0 counts again on that record's letters: this is not \
-                 supported by LOSAT",
+                "a Hit of database sequence {} of a held report whose query NCBI BLAST+ shows as \
+                 a database sequence writes the record of another query where NCBI BLAST+ makes \
+                 the report, whose identities NCBI BLAST+ 2.17.0 counts again on that record's \
+                 letters: this is not supported by LOSAT",
                 self.ordinal
             );
         }
@@ -484,7 +495,7 @@ impl HeldRecords for KeptRecords<'_> {
     }
 
     // The made record's form (`MadeRecord::form`), by whether the kept `Search`'s query is
-    // dropped where the report is made.
+    // dropped where the report is made and whether the scope gives it a database sequence.
     fn form(
         &self,
         search: &HeldSearch,
@@ -500,7 +511,7 @@ impl HeldRecords for KeptRecords<'_> {
             .params
             .as_ref()
             .is_some_and(|params| params.query_dropped);
-        made.form(dropped).map(Some)
+        made.form(dropped, search.found).map(Some)
     }
 
     fn hit<'s>(&'s self, hit: &'s HeldSearchHit, _: HeldRecord) -> Result<XmlHit<'s>> {

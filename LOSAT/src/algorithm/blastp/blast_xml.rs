@@ -255,6 +255,14 @@ fn write_documents<W: StructuredXml>(
     // `searched_of(query)`.
     let searched_of = |query: usize| xml.searched_base + query;
     let found_of = |searched: usize| drops.then(|| xml.dropped_queries.find(searched)).flatten();
+    // The run's record of the call's result `q_idx`'s query where the document drops it
+    // (`DroppedQueries::of`): its find, and the `Hit`s that the scope's handle of its id ties to it
+    // (`SubjectNameCache::held`).
+    let dropped_of = |q_idx: usize| {
+        drops
+            .then(|| xml.dropped_queries.of(searched_of(query_of(q_idx))))
+            .flatten()
+    };
     let dropped_text = |searched, record, warnings: &[String], has_hits| {
         let mut text = names::dropped_query_text(record, warnings, has_hits);
         if let Some(found) = found_of(searched) {
@@ -353,13 +361,20 @@ fn write_documents<W: StructuredXml>(
             .message;
         }
     }
-    // The names of the subjects with hits in the written reports, made once each; a title NCBI
-    // crashes on is refused here, before the first byte.
+    // The names of the subjects with hits in the written reports, made once each (and the
+    // catch's names of those that a dropped query's held report ties to the query,
+    // `SubjectNameCache::make_dropped`); a title NCBI crashes on is refused here, before the first
+    // byte.
     let mut subjects = SubjectNameCache::new(&xml.subjects);
-    for hit_list in hit_lists.iter().take(reports).flatten() {
+    for (q_idx, hit_list) in hit_lists.iter().enumerate().take(reports) {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        let dropped = dropped_of(q_idx);
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
             if let Some(hsp) = hsp_list.hsps.first() {
                 subjects.get(hsp.s_idx as usize, program)?;
+                subjects.make_dropped(dropped, hsp.s_idx as usize);
             }
         }
     }
@@ -500,13 +515,9 @@ fn write_documents<W: StructuredXml>(
                 )
             }
         };
-        // The run's record of the query where NCBI's formatter dropped it from its scope
-        // (`DroppedQueries::of`): the database sequence that the scope gives for its Seq-id
-        // (`DroppedFind`), whose letters its HSPs' query rows show, and the `Hit`s that the
-        // scope's handle of its id ties to it (`SubjectNameCache::held`).
-        let dropped = drops
-            .then(|| xml.dropped_queries.of(searched_of(query_of(q_idx))))
-            .flatten();
+        // The database sequence that the scope gives the dropped query for its Seq-id
+        // (`DroppedFind`), whose letters its HSPs' query rows show (`KeptSearch::rows`).
+        let dropped = dropped_of(q_idx);
         let found = dropped.and_then(|query| query.find.as_ref());
         let query = XmlQuery {
             id: text.query_id(shown_id),
@@ -529,7 +540,11 @@ fn write_documents<W: StructuredXml>(
         );
         let written = if xml.held_hits {
             // NCBI makes the held report later (`make_kept`); what this arrival made was written.
-            kept.push(KeptSearch { q_idx, query });
+            kept.push(KeptSearch {
+                q_idx,
+                query,
+                dropped,
+            });
             made_written
         } else {
             let hit_rows: &[PairwiseHit] = match hit_list {
@@ -669,10 +684,42 @@ fn write_documents<W: StructuredXml>(
 }
 
 /// A result of the call's held database report, kept until NCBI makes the report (`make_kept`):
-/// its index among the results, and the `Search` that the document writes for it.
+/// its index among the results, the `Search` that the document writes for it, and the run's
+/// record of its query where the document drops it (`DroppedQueries::of`).
 struct KeptSearch<'q> {
     q_idx: usize,
     query: XmlQuery<'q>,
+    dropped: Option<&'q crate::report::query_bioseq::DroppedQuery>,
+}
+
+impl KeptSearch<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:129-153
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:279-297
+    /// The rows `rows` of the HSPs of the result's hit list `hit_list` (in the lists' order) as
+    /// its report shows them: where the scope gives the dropped query a database sequence
+    /// (`DroppedFind`), each query row read with that sequence's letters (`DroppedFind::row`),
+    /// copied once where the report keeps them; else `rows`.
+    fn rows<'r>(
+        &self,
+        hit_list: Option<&BlastpHitList>,
+        rows: &'r [PairwiseHit],
+    ) -> std::borrow::Cow<'r, [PairwiseHit]> {
+        let find = self.dropped.and_then(|query| query.find.as_ref());
+        let (Some(find), Some(hit_list)) = (find, hit_list) else {
+            return std::borrow::Cow::Borrowed(rows);
+        };
+        let lists =
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+        let mut found = rows.to_vec();
+        let mut letters = Vec::new();
+        for (hsp, row) in lists.iter().flat_map(|list| &list.hsps).zip(&mut found) {
+            if let Some(qrow) = row.query_seq.as_mut() {
+                find.row(qrow.as_bytes(), hsp.q_start - 1, &mut letters);
+                *qrow = letters.iter().copied().map(char::from).collect();
+            }
+        }
+        std::borrow::Cow::Owned(found)
+    }
 }
 
 /// A kept `Search` where the report is made: the `Search`, its `Hit`s, the database whose walk
@@ -686,13 +733,15 @@ struct MadeSearch<'c> {
 }
 
 /// A `Hit` of a kept `Search`: one of the call's (`Call`: its subject, the HSP lists that it shows
-/// in the call's hit list, `XmlSubjects::joins`, and the rows of their HSPs), or one that a call
+/// in the call's hit list, `XmlSubjects::joins`, the rows of their HSPs, and the run's record of
+/// the `Search`'s query where the document drops it, `KeptSearch::dropped`), or one that a call
 /// before kept (`Kept`, as that call wrote it).
 enum MadeHit<'c> {
     Call {
         s_idx: usize,
         lists: &'c [BlastpHspList],
         rows: &'c [PairwiseHit],
+        dropped: Option<&'c crate::report::query_bioseq::DroppedQuery>,
     },
     Kept(&'c HeldSearchHit),
 }
@@ -729,7 +778,7 @@ impl MadeRecords<'_> {
     /// (`StructuredXml::hold_hits`).
     fn names<'h>(&'h self, hit: &'h MadeHit<'_>) -> Result<&'h SubjectNames> {
         match *hit {
-            MadeHit::Call { s_idx, .. } => self.names.made(s_idx)?.names(),
+            MadeHit::Call { s_idx, dropped, .. } => self.names.held(dropped, s_idx)?.names(),
             MadeHit::Kept(hit) => hit.names.names(),
         }
     }
@@ -746,15 +795,23 @@ impl MadeRecords<'_> {
         run: &Arc<HeldRun>,
         mut text: impl FnMut(&SubjectNames, &XmlHit<'_>) -> Result<Option<HeldHitText>>,
     ) -> Result<HeldSearch> {
-        let dropped = run
-            .params
-            .as_ref()
-            .is_some_and(|params| params.query_dropped);
+        // NCBI's `catch` writes the HSPs of a dropped query that the scope gives no sequence.
+        let caught = !search.query.found
+            && run
+                .params
+                .as_ref()
+                .is_some_and(|params| params.query_dropped);
         let hits = search
             .hits
             .iter()
             .map(|hit| {
-                let MadeHit::Call { s_idx, lists, rows } = *hit else {
+                let MadeHit::Call {
+                    s_idx,
+                    lists,
+                    rows,
+                    dropped,
+                } = *hit
+                else {
                     bail!("LOSAT internal error: a kept Search of the held report is kept again");
                 };
                 let XmlSubjects::Database { .. } = self.subjects else {
@@ -762,7 +819,7 @@ impl MadeRecords<'_> {
                         "LOSAT internal error: a held report of -subject records is kept for later"
                     );
                 };
-                let names = self.names.made(s_idx)?;
+                let names = self.names.held(dropped, s_idx)?;
                 let len = self.subjects.length(s_idx);
                 Ok(HeldSearchHit {
                     text: match names {
@@ -774,7 +831,7 @@ impl MadeRecords<'_> {
                     hsps: KeptHsps::of(
                         lists.iter().flat_map(|hsp_list| &hsp_list.hsps),
                         rows,
-                        dropped,
+                        caught,
                     )?,
                 })
             })
@@ -789,6 +846,7 @@ impl MadeRecords<'_> {
             masks: query.masks.to_vec(),
             result: query.result,
             joins: query.joins_held,
+            found: query.found,
             hits,
             run: Arc::clone(run),
             of: search.of,
@@ -854,7 +912,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         match (hit, search.kept) {
             (MadeHit::Call { .. }, _) => KeptRecords(self.made_records)
                 .made(key)
-                .map(|made| made.form(self.query_dropped))
+                .map(|made| made.form(self.query_dropped, search.query.found))
                 .transpose(),
             (MadeHit::Kept(hit), Some(kept)) => {
                 KeptRecords(self.made_records).form(kept, hit, record, key)
@@ -867,8 +925,8 @@ impl<'c> HeldRecords for MadeRecords<'c> {
 
     fn hit<'s>(&'s self, hit: &'s MadeHit<'c>, _: HeldRecord) -> Result<XmlHit<'s>> {
         match *hit {
-            MadeHit::Call { s_idx, .. } => {
-                let names = self.names.made(s_idx)?.names()?;
+            MadeHit::Call { s_idx, dropped, .. } => {
+                let names = self.names.held(dropped, s_idx)?.names()?;
                 Ok(XmlHit::of(names, self.subjects.length(s_idx)))
             }
             MadeHit::Kept(hit) => Ok(XmlHit::of(hit.names.names()?, hit.len)),
@@ -897,11 +955,13 @@ impl<'c> HeldRecords for MadeRecords<'c> {
 }
 
 /// The `Hit`s of the hit list `hit_list` as the document shows them (`hit_ranges`), each with
-/// the rows of its HSPs among `rows` (the rows of the list's HSPs in order).
+/// the rows of its HSPs among `rows` (the rows of the list's HSPs in order) and the run's record
+/// of the query where the document drops it (`dropped`, `KeptSearch::dropped`).
 fn call_hits<'c>(
     subjects: &XmlSubjects<'_>,
     hit_list: Option<&'c BlastpHitList>,
     rows: &'c [PairwiseHit],
+    dropped: Option<&'c crate::report::query_bioseq::DroppedQuery>,
 ) -> Vec<MadeHit<'c>> {
     let Some(hit_list) = hit_list else {
         return Vec::new();
@@ -923,6 +983,7 @@ fn call_hits<'c>(
             s_idx: lists[0].hsps[0].s_idx as usize,
             lists,
             rows: &rows[start..first.min(rows.len())],
+            dropped,
         }
     })
     .collect()
@@ -963,24 +1024,34 @@ fn make_kept<W: StructuredXml>(
     let earlier = kept.len().saturating_sub(1);
     let mut earlier_rows: Vec<Vec<PairwiseHit>> = Vec::with_capacity(earlier);
     for search in &kept[..earlier] {
-        earlier_rows.push(match hit_lists[search.q_idx] {
-            Some(_) => rows.query(search.q_idx)?.to_vec(),
+        let hit_list = hit_lists[search.q_idx].as_ref();
+        earlier_rows.push(match hit_list {
+            Some(_) => search
+                .rows(hit_list, rows.query(search.q_idx)?)
+                .into_owned(),
             None => Vec::new(),
         });
     }
-    let last_rows: &[PairwiseHit] = match kept.last() {
-        Some(last) if hit_lists[last.q_idx].is_some() => rows.query(last.q_idx)?,
-        _ => &[],
+    let last_rows = match kept.last() {
+        Some(last) if hit_lists[last.q_idx].is_some() => {
+            last.rows(hit_lists[last.q_idx].as_ref(), rows.query(last.q_idx)?)
+        }
+        _ => std::borrow::Cow::Borrowed(&[][..]),
     };
     let searches: Vec<MadeSearch<'_>> = carried
         .iter()
         .map(MadeSearch::kept)
         .chain(
             kept.iter()
-                .zip(earlier_rows.iter().map(Vec::as_slice).chain([last_rows]))
+                .zip(earlier_rows.iter().map(Vec::as_slice).chain([&*last_rows]))
                 .map(|(search, rows)| MadeSearch {
                     query: search.query,
-                    hits: call_hits(&xml.subjects, hit_lists[search.q_idx].as_ref(), rows),
+                    hits: call_hits(
+                        &xml.subjects,
+                        hit_lists[search.q_idx].as_ref(),
+                        rows,
+                        search.dropped,
+                    ),
                     of: xml.held_of,
                     kept: None,
                 }),
@@ -1084,13 +1155,13 @@ fn hand_on_kept<W: StructuredXml>(
     };
     for search in kept {
         let hit_list = hit_lists[search.q_idx].as_ref();
-        let hit_rows: &[PairwiseHit] = match hit_list {
-            Some(_) => rows.query(search.q_idx)?,
-            None => &[],
+        let hit_rows = match hit_list {
+            Some(_) => search.rows(hit_list, rows.query(search.q_idx)?),
+            None => std::borrow::Cow::Borrowed(&[][..]),
         };
         let made = MadeSearch {
             query: search.query,
-            hits: call_hits(&xml.subjects, hit_list, hit_rows),
+            hits: call_hits(&xml.subjects, hit_list, &hit_rows, search.dropped),
             of: xml.held_of,
             kept: None,
         };

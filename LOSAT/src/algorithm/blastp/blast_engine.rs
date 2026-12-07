@@ -6994,10 +6994,11 @@ fn blastp_xml_failing_query(
 ///   `held_report_maker`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
 ///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`). A reported sequence whose
 ///   Seq-align id that scope finds in a query of the batch that makes the report (with or
-///   without `-parse_deflines`: a generated id `lcl|Query_N` of that batch), or in the domain
-///   database where the scope of the report's query found it as a query when the call loaded
-///   it, is refused at its call's prefetch (`refuse_dropped_hits`); the domain database's other
-///   sequences are the call's domain records (`ListedTitles::domain_shown`, line DBID item dlz).
+///   without `-parse_deflines`: a generated id `lcl|Query_N` of that batch) shows that query's
+///   record (`held_report::MadeRecord::of_found`); one that the domain database may serve, where
+///   the scope of the report's query found it as a query when the call loaded it, is refused at
+///   its call's prefetch (`refuse_dropped_hits`); the domain database's other sequences are the
+///   call's domain records (`ListedTitles::domain_shown`, line DBID item dlz).
 /// - With `-parse_deflines` and rounds, where that batch or the next has several queries, the
 ///   next batch's first query with the Seq-id of a query whose report may end the batch
 ///   (`refuse_rounds_join`).
@@ -7198,14 +7199,14 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 /// (`held_query_id`) of the report's first query (`QueryBatches::held_lead`, NCBI's
 /// `m_AccumulatedResults[0]`), after `ResetScopeHistory` has put that query's batch in NCBI's scope
 /// (`QueryBatches::searched_span`); `None` where no searched query does (the epilog makes it, with
-/// no query in the scope). The one maker of both kinds of query ids: under `-parse_deflines`, the
-/// scope of the maker's batch alone (`QueryScopes::of_query_batch`, also where the call writes BLAST XML,
-/// whose scope NCBI keeps for the run) is asked for the dropped query's own id
-/// (`refuse_held_xml2_reports`) and for the reported sequences (`refuse_dropped_hits`); without
-/// it, the generated ids `Query_N` of the maker's batch are asked for the reported sequences
-/// (`ReportMaker::Generated`: a database sequence `lcl|Query_2` in the report of the first of
-/// two psiblast queries shows as the second query, review 30 of line RG item X7-2c, C1), while a
-/// dropped query's own generated id is unique in the run, so no query of that batch has it.
+/// no query in the scope). Under `-parse_deflines`, the scope of the maker's batch alone
+/// (`QueryScopes::of_query_batch`, also where the call writes BLAST XML, whose scope NCBI keeps
+/// for the run) is asked for the dropped query's own id (`refuse_held_xml2_reports`); without it,
+/// a dropped query's own generated id is unique in the run, so no query of that batch has it. The
+/// reported sequences that a query of the maker's batch takes the place of (a database sequence
+/// `lcl|Query_2` in the report of the first of two psiblast queries shows as the second query,
+/// review 30 of line RG item X7-2c, C1) are the records that the held report's walk makes there
+/// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`).
 fn held_report_maker(
     batches: &crate::blastinput::query_batch::QueryBatches,
     searched: &[FastaRecord],
@@ -7260,11 +7261,12 @@ fn refuse_dropped_loads(
 /// The prefetch's refusals of the sequences that the call's XML2 and JSON reports show, which
 /// NCBI makes after it dropped the call's queries from its scope (`prefetch_call`;
 /// `ListedTitles::refuse_dropped_hits` of the call's `titles`). Each query's report
-/// (`DroppedReport`) asks with the run's record of the query, the queries of the batch whose
-/// result makes the report (`held_report_maker`: the batch's scope with `-parse_deflines`, else
-/// its generated ids), and deltablast's domain database (`-show_domain_hits`,
-/// `DeltaRun::scope_domain`); the writer, after it, asks with the record alone
-/// (`blast_xml::SubjectNameCache::dropped_hit`). `first`: the run's searched query of the call's
+/// (`DroppedReport`) asks with the run's record of the query and deltablast's domain database
+/// (`-show_domain_hits`, `DeltaRun::scope_domain`); the writer, after it, asks with the record
+/// alone (`blast_xml::SubjectNameCache::held`). A sequence whose Seq-align id a query of the
+/// batch whose result makes the report has is that query's record where the held report is made
+/// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`). `first`: the
+/// run's searched query of the call's
 /// first query (`BlastpRanges::searched_base`); `database`: the call's `-db`, whose posts of
 /// NCBI's warning of a UTF8String header the domain database's asks take into account
 /// (`ScopeDatabase::other_database`). The report asks the scope for the query itself first, which
@@ -7279,11 +7281,8 @@ fn refuse_dropped_hits(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
     first: usize,
-    reports: &BlastpReports<'_>,
 ) -> Result<()> {
-    use crate::report::query_bioseq::{
-        DroppedReport, ReportMaker, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE,
-    };
+    use crate::report::query_bioseq::{DroppedReport, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE};
     if titles.parsed.is_empty() {
         return Ok(());
     }
@@ -7300,35 +7299,11 @@ fn refuse_dropped_hits(
             indexed: indexed.as_ref(),
             other_database: database.map(database::BlastpDatabase::seqdb),
         });
-    // The run's searched queries, as the batches number them: the round calls' (psiblast's
-    // rounds, deltablast's batches) `all_searched_queries`, else the call's from the run's first.
-    let searched = reports
-        .all_searched_queries
-        .or_else(|| (first == 0).then_some(query_records));
-    titles.refuse_dropped_hits(hit_lists, |query| {
-        let record = query_records.get(query);
-        let maker =
-            record
-                .and(searched)
-                .zip(reports.run_batches)
-                .and_then(|(searched, batches)| {
-                    let maker = held_report_maker(batches, searched, first + query)?;
-                    Some(match reports.query_scopes {
-                        Some(scopes) => ReportMaker::Shown(scopes.run().of_query_batch(maker)),
-                        None => {
-                            let records = batches.input_span(maker);
-                            ReportMaker::Generated {
-                                first: records.start,
-                                end: records.end,
-                            }
-                        }
-                    })
-                });
-        DroppedReport {
-            query: record.and_then(|_| args.dropped_queries.of(first + query)),
-            maker,
-            domain: domain.as_ref(),
-        }
+    titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
+        query: query_records
+            .get(query)
+            .and_then(|_| args.dropped_queries.of(first + query)),
+        domain: domain.as_ref(),
     })
 }
 
@@ -12935,7 +12910,6 @@ fn prefetch_call<'a>(
                 &args,
                 query_records,
                 ranges.searched_base,
-                reports,
             ),
             _ => Ok(()),
         })

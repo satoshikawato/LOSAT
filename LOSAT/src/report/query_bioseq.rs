@@ -2020,14 +2020,6 @@ pub(crate) enum DroppedHit {
     /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
     /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
     Caught,
-    /// Refused: the query that the scope finds for the sequence's Seq-align id among the queries
-    /// of the batch whose result makes the report (`DroppedReport::maker`), which NCBI shows in
-    /// the sequence's place: `found`, by a generated id `Query_N` where `generated`
-    /// ([`ReportMaker::Generated`]).
-    Query {
-        found: crate::seqid::relation::Found,
-        generated: bool,
-    },
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
     /// serve a sequence for the id (`ScopeDatabase::serves`: `Served::Kept`,
@@ -2053,11 +2045,6 @@ impl DroppedHit {
     ) -> anyhow::Result<()> {
         match self {
             DroppedHit::Database | DroppedHit::Caught => Ok(()),
-            DroppedHit::Query { found, generated } => {
-                crate::algorithm::common::database::refuse_id_of_a_held_query(
-                    subject, oid, found, generated, program,
-                )
-            }
             DroppedHit::Domain => Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
                 "has the Seq-align id of a query of its query batch (read with -parse_deflines, or \
@@ -2120,59 +2107,22 @@ impl DroppedQuery {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 /// NCBI's scope where it makes the XML2 and JSON report of a query that it dropped from the
 /// scope (`found_dropped_query`), as it decides what the report shows for each reported sequence
-/// (`hit`): the run's record of the query, the queries of the batch whose result makes the report,
-/// and deltablast's domain database. The call's prefetch asks with all three and refuses what the
-/// report cannot show (`ListedTitles::refuse_dropped_hits`); the writer, after it, asks with the
-/// record alone (`SubjectNameCache::dropped_hit`).
+/// (`hit`): the run's record of the query and deltablast's domain database. The call's prefetch
+/// asks with both and refuses what the report cannot show (`ListedTitles::refuse_dropped_hits`);
+/// the writer, after it, asks with the record alone (`SubjectNameCache::held`). A reported
+/// sequence whose Seq-align id the scope there finds as a query of the batch whose result makes
+/// the report is that query's record, which the held report's walk makes
+/// (`blastp::held_report::MadeRecord::of_found`, where the scope that makes the report finds it).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DroppedReport<'a> {
     /// The query's record, where the run checked it (`DroppedQueries::of`).
     pub(crate) query: Option<&'a DroppedQuery>,
-    /// The queries of the batch whose first result of another Seq-id makes the report
-    /// (`blast_engine::held_report_maker`); `None` where the epilog makes it.
-    pub(crate) maker: Option<ReportMaker<'a>>,
     /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db`: the domain database, which
     /// NCBI's scope asks before `-db` (`deltablast_app.cpp:252-256`), for the reports of `-db`'s
     /// sequences that the scope of the query's batch found as a query when the call loaded them
     /// (`ListedTitles::refuse_dropped_hits`; the domain loader's answers for the others are the
     /// call's domain records, `ListedTitles::domain_shown`, which every report writes).
     pub(crate) domain: Option<&'a ScopeDatabase<'a, 'a>>,
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the scope
-// finds a local string id in any case)
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-/// The queries of the batch whose first result of another Seq-id makes a held report
-/// (`DroppedReport::maker`, `blast_engine::held_report_maker`), as NCBI's scope finds them for a
-/// reported sequence then: under `-parse_deflines`, the batch's scope (`Shown`,
-/// `query_batch::QueryScopes::of_query`); without it, the batch's input records (`Generated`, the
-/// run's indexes `first..end`, those that `-query_loc` drops included, as NCBI's reader adds them
-/// to its scope), whose generated local ids `Query_N` number them from 1 (`N` is the index plus
-/// one, `query_batch::BatchScopes::prefetch_end`): the scope finds such a query by a local string
-/// id `Query_N` in any letter case ([`crate::seqid::relation::ReportedKeys::generated`]).
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ReportMaker<'a> {
-    Shown(crate::seqid::relation::QueryFinds<'a>),
-    Generated { first: usize, end: usize },
-}
-
-impl ReportMaker<'_> {
-    /// What the batch's scope finds for a reported sequence with the keys `keys` by its Seq-align
-    /// id: `QueryFinds::found`, or the input record that its generated id numbers (`item` its
-    /// place in the batch; a generated id has no weak match).
-    pub(crate) fn found(
-        self,
-        keys: &crate::seqid::relation::ReportedKeys,
-    ) -> Option<crate::seqid::relation::Found> {
-        match self {
-            ReportMaker::Shown(scope) => scope.found(keys),
-            ReportMaker::Generated { first, end } => {
-                let index = keys.generated?.checked_sub(1)?;
-                let item = index.checked_sub(first).filter(|_| index < end)?;
-                Some(crate::seqid::relation::Found::Query { item, weak: false })
-            }
-        }
-    }
 }
 
 impl DroppedReport<'_> {
@@ -2197,15 +2147,15 @@ impl DroppedReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
-    /// What the report shows for the reported sequence `subject`:
-    /// - [`DroppedHit::Query`] where a query of the batch that makes the report has the sequence's
-    ///   Seq-align id ([`ReportMaker::found`]), by an own or a weak key, or as its generated id
-    ///   `lcl|Query_N`: NCBI shows that later query's Bioseq (probes `other_then_qc.f15`,
-    ///   `other_then_unrel.f15` and `other_then_exact.f15` of line RG item X7-2c, round fixF12,
-    ///   NCBI BLAST+ 2.17.0: the `Hit` of `lcl|MyProt` is the second query, `"title": "q
-    ///   second"`; without `-parse_deflines`, review 30 of X7-2c, C1, `ga.ps.serp_lig.f15`: the
-    ///   `Hit` of the database's `lcl|Query_2` is the second query, `"title": "second q two"`,
-    ///   its `len` the query's). A weak find refuses alone.
+    /// What the report shows for the reported sequence `subject`, where no query of the batch
+    /// whose result makes the report has the sequence's Seq-align id (one that does, by an own or
+    /// a weak key, or as its generated id `lcl|Query_N`, shows that later query's Bioseq: probes
+    /// `other_then_qc.f15`, `other_then_unrel.f15` and `other_then_exact.f15` of line RG item
+    /// X7-2c, round fixF12, NCBI BLAST+ 2.17.0, the `Hit` of `lcl|MyProt` is the second query,
+    /// `"title": "q second"`; without `-parse_deflines`, review 30 of X7-2c, C1,
+    /// `ga.ps.serp_lig.f15`, the `Hit` of the database's `lcl|Query_2` is the second query,
+    /// `"title": "second q two"`, its `len` the query's; the held report's walk makes that record,
+    /// `blastp::held_report::MadeRecord::of_found`, which takes this answer's place):
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
     ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
     ///   `LoaderLoads::Domain`, other than `Served::Nothing` and `Unsure::Utf8`; `x_GetOid`'s rule
@@ -2234,14 +2184,6 @@ impl DroppedReport<'_> {
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
-        if let Some(maker) = self.maker {
-            if let Some(found) = maker.found(keys) {
-                return DroppedHit::Query {
-                    found,
-                    generated: matches!(maker, ReportMaker::Generated { .. }),
-                };
-            }
-        }
         if let Some(domain) = self.domain {
             match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
                 Ok(Served::Nothing) => {}

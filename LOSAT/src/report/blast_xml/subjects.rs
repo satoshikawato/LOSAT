@@ -702,9 +702,9 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
     /// use (`hit`).
     found: std::collections::HashMap<(usize, usize), SubjectNames>,
-    /// The catch's names of the subjects that a dropped query's report ties to it, by subject,
-    /// made at their first use (`dropped_hit`).
-    caught: std::collections::HashMap<usize, SubjectNames>,
+    /// The catch's names of the subjects that a dropped query's held report ties to it, by
+    /// subject, made before the first byte (`make_dropped`).
+    caught: std::collections::HashMap<usize, HitNames>,
 }
 
 /// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
@@ -775,41 +775,58 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
-    /// [`hit`](Self::hit) of subject `s_idx` in a report that NCBI's formatter makes after it
-    /// dropped the queries from its scope, as `dropped` shows it
-    /// (`report::query_bioseq::DroppedReport::hit` of the subject's definition lines): the
-    /// database's names (`hit` of no query), or the catch's names of its Seq-align id
-    /// (`of_unknown`) with `XmlSubjects::length` where the scope's handle of the query's id ties
-    /// the sequence to the query (line RG item X7-2c); LOSAT's refusal of what the report cannot
-    /// show (`DroppedHit::refuse`).
-    pub(crate) fn dropped_hit(
-        &mut self,
-        dropped: &crate::report::query_bioseq::DroppedReport<'_>,
+    /// The subject `s_idx` where the held report of the dropped query `query` (its record,
+    /// `DroppedQueries::of`) shows it by the catch's names (`DroppedReport::hit` of no domain
+    /// database: `DroppedHit::Caught`, line RG item X7-2c; the call's prefetch refused the
+    /// sequences that the report cannot show, `ListedTitles::refuse_dropped_hits`).
+    fn caught(
+        &self,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
         s_idx: usize,
-        program: &str,
-    ) -> Result<(&SubjectNames, i32)> {
-        use crate::report::query_bioseq::DroppedHit;
-        let subjects = self.subjects;
-        if let XmlSubjects::Database {
-            parsed,
-            ordinals,
-            oids,
-            ..
-        } = subjects
-        {
-            if let Some(subject) = parsed.get(s_idx).and_then(Option::as_deref) {
-                let hit = dropped.hit(subject);
-                hit.refuse(subject, || oids.oid(ordinals[s_idx]), program)?;
-                if hit == DroppedHit::Caught {
-                    let names = self
-                        .caught
-                        .entry(s_idx)
-                        .or_insert_with(|| SubjectNames::of_unknown(subject.alignment_fasta()));
-                    return Ok((names, subjects.length(s_idx)));
-                }
-            }
+    ) -> Option<&'a ParsedSubject> {
+        let XmlSubjects::Database { parsed, .. } = self.subjects else {
+            return None;
+        };
+        let parsed: &'a [Option<Arc<ParsedSubject>>] = *parsed;
+        let subject = parsed.get(s_idx).and_then(Option::as_deref)?;
+        let report = crate::report::query_bioseq::DroppedReport {
+            query: Some(query?),
+            domain: None,
+        };
+        (report.hit(subject) == crate::report::query_bioseq::DroppedHit::Caught).then_some(subject)
+    }
+
+    /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
+    /// the dropped query `query` where it shows the catch's names (`caught`: its Seq-align id
+    /// alone, `SubjectNames::of_unknown`), which `held` reads where the report is made.
+    pub(crate) fn make_dropped(
+        &mut self,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
+        s_idx: usize,
+    ) {
+        if let Some(subject) = self.caught(query, s_idx) {
+            self.caught.entry(s_idx).or_insert_with(|| {
+                HitNames::Names(Box::new(SubjectNames::of_unknown(
+                    subject.alignment_fasta(),
+                )))
+            });
         }
-        self.hit(None, s_idx, program)
+    }
+
+    /// The names of subject `s_idx`'s `Hit` in a held report whose query's record is `query`
+    /// (`None`: a query that the report does not drop): the catch's where the report ties the
+    /// subject to the dropped query (`make_dropped`), else those that `get` made (`made`).
+    pub(crate) fn held(
+        &self,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
+        s_idx: usize,
+    ) -> Result<&HitNames> {
+        if self.caught(query, s_idx).is_none() {
+            return self.made(s_idx);
+        }
+        self.caught.get(&s_idx).context(
+            "LOSAT internal error: the catch's names of a held report's subject were not made",
+        )
     }
 
     /// The names made so far, for the cache of the run's next report call (`resume`).

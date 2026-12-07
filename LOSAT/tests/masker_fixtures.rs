@@ -781,7 +781,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 124] = [
+const REFUSED_ROWS: [RefusedRow; 126] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1023,15 +1023,16 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
     },
-    // A Seq-align subject of a local id that the database lacks, at -outfmt 6: NCBI asks no
-    // server and throws a null-pointer exception with a stack trace of its own binary.
+    // A Seq-align subject of a local id that neither the request nor the database holds, at
+    // -outfmt 6: NCBI asks no server and throws a null-pointer exception at the subject's
+    // accession (a stack trace of its own binary).
     RefusedRow {
         program: "blast_formatter",
         name: "r_bn_subjlcl_6",
-        kind: "NotInDatabase",
+        kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+        losat_err: "follows a null pointer at its accession",
     },
     // An SRA Seq-id that neither holds, at -outfmt 7: NCBI follows the null Bioseq handle of the
     // query (its exception with a stack trace of its own binary), as for a local id.
@@ -1052,15 +1053,38 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         ncbi_err: "GetBioseqCore",
         losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
-    // A Seq-align subject of an SRA Seq-id that the database lacks, at -outfmt 6: NCBI asks no
-    // server and throws a null-pointer exception with a stack trace of its own binary.
+    // A Seq-align subject of an SRA Seq-id that neither the request nor the database holds, at
+    // -outfmt 6: NCBI asks no server and throws a null-pointer exception at the subject's
+    // accession (a stack trace of its own binary).
     RefusedRow {
         program: "blast_formatter",
         name: "r_bn_subjsra_6",
-        kind: "NotInDatabase",
+        kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+        losat_err: "follows a null pointer at its accession",
+    },
+    // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
+    // (item 6h), at -outfmt 6: the table follows the null pointer at the subject's accession
+    // (a stack trace that differs from run to run).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6h_bn_6",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "follows a null pointer at its accession",
+    },
+    // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
+    // (item 6h), at -outfmt 7: the table follows the null pointer at the subject's accession
+    // (a stack trace that differs from run to run).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6h_bn_7",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "follows a null pointer at its accession",
     },
     // A query location of a general Seq-id of another database than SRA that neither holds:
     // NCBI asks its servers (no network here).

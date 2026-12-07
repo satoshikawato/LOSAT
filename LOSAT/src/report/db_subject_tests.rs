@@ -9009,3 +9009,23 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
     assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
 }
+
+// The copies of a record that load one Bioseq join their rows in each scope's record: a join
+// that the call's record made in an earlier scope is made again in the later one, and a join of
+// a later scope is not the earlier scope's (`HitLoads::join_copies`).
+#[test]
+fn copies_join_their_rows_in_each_scope() {
+    let mut loads = HitLoads::default();
+    loads.join_copies(5, 3);
+    loads.next_scope(1);
+    loads.join_copies(5, 3);
+    loads.join_copies(7, 6);
+    loads.scoped.end = 2;
+    assert_eq!(loads.anchored_row(5), Some(Some(3)));
+    assert_eq!(loads.anchored_row_in(0, 5), Some(Some(3)));
+    assert_eq!(loads.anchored_row_in(1, 5), Some(Some(3)));
+    assert_eq!(loads.anchored_row(7), Some(Some(6)));
+    assert_eq!(loads.anchored_row_in(0, 7), None);
+    assert_eq!(loads.anchored_row_in(1, 7), Some(Some(6)));
+    assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
+}

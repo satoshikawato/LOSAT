@@ -8784,7 +8784,7 @@ impl CallScopes {
         if refused(key) || refused(row) {
             return;
         }
-        let (one, other) = (self.row_of(current, key), self.row_of(current, row));
+        let (one, other) = (self.row_in(current, key), self.row_in(current, row));
         let (kept, joined) = (one.min(other), one.max(other));
         if kept == joined {
             return;
@@ -8798,7 +8798,7 @@ impl CallScopes {
     }
 
     /// The row of `key` in the scope `scope` ([`HitLoads::row_of`]).
-    fn row_of(&self, scope: u32, key: usize) -> usize {
+    fn row_in(&self, scope: u32, key: usize) -> usize {
         match self.entries.get(&(scope, key)).and_then(|entry| entry.row) {
             Some(Some(row)) => row,
             _ => key,
@@ -9373,6 +9373,7 @@ impl HitLoads {
             .into_iter()
             .map(|(read, keys)| (read.into(), keys.into()))
             .collect();
+        loads.scoped.end = reports.len() as u32;
         let run = match run {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
@@ -9846,7 +9847,6 @@ impl HitLoads {
             .map(|(&key, _)| key)
             .filter(|&key| loader_holds(key))
             .collect();
-        loads.scoped.end = given as u32;
         if loads.scoped.split {
             loads.note_scope_reads(&reports, &light_reads, &loader_holds);
         }
@@ -11231,7 +11231,7 @@ impl HitLoads {
     fn note_row(&mut self, key: usize, row: Option<usize>) {
         let scope_row = row
             .filter(|_| self.scoped.split)
-            .map(|row| self.scoped.row_of(self.scoped.current, row));
+            .map(|row| self.scoped.row_in(self.scoped.current, row));
         let row = row.map(|row| self.row_of(row));
         self.rows
             .entry(key)
@@ -11257,8 +11257,13 @@ impl HitLoads {
     /// one Bioseq in every scope). Where another query or batch gave it another row, both rows
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
-    /// `pairwise::anchored_section_row`). So a copy's row is always one that LOSAT names.
+    /// `pairwise::anchored_section_row`). So a copy's row is always one that LOSAT names. The
+    /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
+    /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
+        if self.scoped.split {
+            self.scoped.join_copies(key, row);
+        }
         if [key, row]
             .iter()
             .any(|key| self.rows.get(key) == Some(&None))
@@ -11277,9 +11282,6 @@ impl HitLoads {
             }
         }
         self.rows.insert(joined, Some(kept));
-        if self.scoped.split {
-            self.scoped.join_copies(key, row);
-        }
     }
 
     /// Loads whose copies `copies` (key, row) join as [`HitLoads::join_copies`] joins them (the

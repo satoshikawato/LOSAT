@@ -160,11 +160,17 @@ pub(super) fn refuse_anchored_reports(
                     .records()
                     .get(s_idx as usize)
                     .is_some_and(|subject| {
-                        crate::report::query_anchored::subject_is_query_record(record, subject)
+                        crate::report::query_anchored::subject_is_query_record(
+                            record, subject, None,
+                        )
                     }),
             };
             let asked = match report.database_ordinals {
-                None => record.believed().is_some_and(|ids| ids.shared.is_some()),
+                None => crate::report::query_anchored::subject_section_asked(
+                    record,
+                    Default::default(),
+                    || reported_subjects(hit_lists, q_idx).into_iter().any(is_query),
+                ),
                 Some(_) => {
                     own_found.is_some()
                         && reported_subjects(hit_lists, q_idx)
@@ -593,6 +599,7 @@ pub(super) fn write_structured_xml(
             records: subject_records,
             length: &record_length,
             protein: false,
+            found: Default::default(),
         },
     };
     // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on

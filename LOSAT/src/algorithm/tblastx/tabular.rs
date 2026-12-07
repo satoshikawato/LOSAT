@@ -166,6 +166,7 @@ pub(super) fn write_tblastx_tabular(
             length: &record_length,
             parsed: &records_parsed,
             records: run.subjects,
+            seen: Default::default(),
         },
         Some(database) => TabularSubjects::Database {
             ids: tab.subject_ids,

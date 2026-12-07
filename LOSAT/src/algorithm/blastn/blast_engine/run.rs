@@ -6411,6 +6411,7 @@ fn write_custom_tabular(
             length: &record_length,
             parsed: report.database_parsed,
             records: report.subjects.records(),
+            seen: Default::default(),
         },
     };
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also

@@ -130,6 +130,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         records: &records,
         length: &|_| 4,
         protein: false,
+        found: Default::default(),
     };
     let mut made = SubjectNameCache::new(&set);
     made.get(0, "BLASTN").unwrap();
@@ -150,6 +151,7 @@ fn a_subject_sets_names_go_to_the_cache_of_the_next_call_and_are_not_made_again(
         records: &records,
         length: &|_| 4,
         protein: false,
+        found: Default::default(),
     };
     let mut first = SubjectNameCache::new(&subjects);
     let made: *const SubjectNames = first.get(1, "BLASTN").unwrap().names().unwrap();

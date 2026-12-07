@@ -76,6 +76,36 @@ pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> Se
     }
 }
 
+/// The Seq-id that SAM names the `-subject` record `record` (subject index `s_idx`) by, and the
+/// key of the reference that it is: its own (`fasta_sam_id`, `SamKey::Own` of its index), or,
+/// where the scope finds a query's Bioseq `found` for its Seq-align id (`report::query_bioseq::
+/// FoundShown` by the subject index, line RG-XT item X7-6), the Seq-id that `GetAccVer` gives from
+/// that Seq-align id and the found Bioseq's ids, listed by that Bioseq (`SamKey::Found`), as
+/// [`database_reference`] names a database sequence; `own_number` is the index where that Seq-id
+/// is the record's own SAM id. Only a record read with `-parse_deflines` is found as a query.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :179-187, :445-452
+pub fn record_reference<'a>(
+    record: &'a crate::blastinput::fasta_reader::FastaRecord,
+    found: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+    s_idx: usize,
+) -> (SeqId<'a>, SamKey) {
+    let number = s_idx as u64;
+    match (record.seq_loc_believed(), found) {
+        (Some(ids), Some(found)) => {
+            let id = crate::report::db_subject::forced_accession(
+                &ids.best,
+                &found.record.bioseq_defline().ids,
+            );
+            let own = crate::report::db_subject::forced_accession(&ids.best, &ids.ids);
+            let own_number = (std::ptr::eq(id, own) || id == own).then_some(number);
+            let bioseq = std::ptr::from_ref(found) as usize;
+            (SeqId::Db(id), SamKey::Found { bioseq, own_number })
+        }
+        _ => (fasta_sam_id(record), SamKey::Own(number)),
+    }
+}
+
 /// The Seq-id that SAM names a database sequence by, and the key of the reference that it is
 /// (`SamKey`): an id of its Bioseq where it has parsed Seq-ids (`ParsedSubject::sam_id`), else its
 /// `BL_ORD_ID` (the OID of `ordinal`); the sequence's own reference, keyed by `ordinal`. Where
@@ -135,10 +165,11 @@ pub enum SamKey {
     /// A sequence whose Bioseq and handle are its own: a query by its number in the run, a
     /// database sequence by its ordinal id, a `-subject` record by its index.
     Own(u64),
-    /// A database sequence whose Seq-align id the scope finds a query's Bioseq for: that Bioseq
-    /// (the address of its `FoundBioseq`, one per found query and batch) and, where the Seq-id
-    /// SAM writes for it is the sequence's own SAM id, its ordinal id (`own_number`, fallback
-    /// only when the parsed Seq-id has no handle key of its own).
+    /// A database sequence or a `-subject` record whose Seq-align id the scope finds a query's
+    /// Bioseq for: that Bioseq (the address of its `FoundBioseq`, one per found query and batch)
+    /// and, where the Seq-id SAM writes for it is the sequence's own SAM id, its ordinal id or
+    /// subject index (`own_number`, fallback only when the parsed Seq-id has no handle key of its
+    /// own).
     Found {
         bioseq: usize,
         own_number: Option<u64>,
@@ -296,9 +327,9 @@ pub trait SamLetters {
 /// What BLASTN's SAM (`blastn::sam::add_blastn_sam`) and TBLASTX's
 /// (`tblastx::sam::write_tblastx_sam`) read of the scope's finds (line RG item X7-2b).
 pub(crate) struct SamFinds<'a, 's> {
-    /// The query Bioseq that NCBI's scope finds for a reported database sequence, by the call's
-    /// query and the subject's index (`report::query_bioseq::FoundFrom::of`; none for a subject
-    /// set).
+    /// The query Bioseq that NCBI's scope finds for a reported database sequence or `-subject`
+    /// record, by the call's query and the subject's index (`report::query_bioseq::FoundFrom::of`
+    /// of the ordinal id, or of the subject index: `record_reference`).
     pub of: &'a dyn Fn(usize, usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
 }
 

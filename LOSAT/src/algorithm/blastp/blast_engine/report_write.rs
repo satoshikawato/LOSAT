@@ -703,6 +703,7 @@ fn write_xml_of<const PHI: bool>(
             protein: true,
             records: subject_records,
             length: &record_length,
+            found: Default::default(),
         },
     };
     let query_names = crate::report::record::QueryNames {

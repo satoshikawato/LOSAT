@@ -323,6 +323,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             records: run.subjects,
             length: &subject_length,
             protein: false,
+            found: Default::default(),
         },
     };
     let mut cache = SubjectNameCache::new(&subjects);

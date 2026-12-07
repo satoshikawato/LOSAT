@@ -19,7 +19,7 @@
   refuses. `psiblast -in_msa` refuses a master sequence's `gim|` or `gnl|BL_ORD_ID|n` Seq-id at that stage too, after
   the request and round 1's files, where it refused the alignment at its read. With `-out_ascii_pssm`, `psiblast` refuses the Seq-data coding, letters or sizes of a PSSM with scores
   before any output (NCBI's file reads them first), and now writes that file of a query in ncbi8aa, as NCBI does. A query that NCBI's query set-up stops at ends with
-  NCBI's error there instead (exit status 3): a nucleotide query, and now also a Seq-inst that is not `raw` and letters
+  NCBI's error there instead (exit status 3): a nucleotide query, and now also a Seq-inst that is not `raw`, a Seq-inst without Seq-data, and letters
   in a coding that NCBI does not convert to a protein one (iupacna, ncbi2na, ncbi4na, ncbi8na, ncbipna, ncbi8aa, ncbipaa, a gap),
   which LOSAT refused. A run whose search strategy's request NCBI's stream cannot write ends
   there with NCBI's error (exit status 255), with no PSSM file, `-outfmt 11` included for `tblastn -in_pssm`, where LOSAT

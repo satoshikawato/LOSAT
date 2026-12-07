@@ -3349,10 +3349,10 @@ pub(super) fn prefetch_format(
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
-/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
-/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
-/// the PSSMs, which read the lists before it), and the identities that the reports show
-/// (`recount_shown_identities`).
+/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
+/// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
+/// (after the prefetch's ranks and the PSSMs, which read the lists before it), and the identities
+/// that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
@@ -3470,11 +3470,12 @@ pub(super) fn report_values<'a>(
         });
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:291-309
     // psiblast's PSSM is made from the Seq-aligns of the round's results, before the
-    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are staged after the call's
-    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`) and written after the
-    // reports (`run_call`'s `output_result`). A refusal between there and the reports
-    // (`refuse_unreportable` in `run_call`) or a report write error drops them: no PSSM file has
-    // changed (`PssmFiles`).
+    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are made after the call's
+    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`), and each query's file is
+    // saved after that query's report, among its posts (`report_call`'s `pssm_posts_after`,
+    // `PssmFiles::take_read_warnings`; psiblast_app.cpp:319-321). A refusal before the reports
+    // (`refuse_unreportable` in `prefetch_call`) leaves every PSSM file as it was; a report write
+    // error ends the run after the files of the queries already reported (`PssmFiles`).
     // Whether each query's batch prefetches (`shared::BatchPrefetch`), by the first format and
     // the Seq-aligns of its results, one for each HSP or, `-ungapped`, for each subject
     // (`blastp_seq_aligns`; psiblast's and rpsblast's before the cut, as `psiblast_hits_found`

@@ -38,6 +38,7 @@ use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
     PssmQueryRecord, PssmScoring, PssmSeqAligns, QueryPssm,
 };
+use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
@@ -51,6 +52,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
+use crate::report::archive::RunDiagnostics;
 use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
@@ -111,7 +113,7 @@ pub(super) fn search_rounds(
         if let Some((warnings, error)) = batches.stop.as_ref() {
             // The prologs of the first report (the start of the XML2 and JSON documents,
             // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            write_unstarted_prologs(args, subject_source, subject_label, outputs)?;
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-329
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
@@ -145,26 +147,29 @@ pub(super) fn search_rounds(
             // (`PsiSearch::stop_before_search`: `SaveSearchStrategy` and `CPsiBlast` before the
             // rounds), but not the query set-up that `CPsiBlast::Run` starts with (the query's
             // invalid residues, `PssmQueryStop::after_round_files`).
-            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too.
-            let search_error = error.downcast_ref::<crate::cli::NativeError>().is_some()
-                && args.psi_search.as_deref().is_some_and(|psi| {
-                    psi.annot.abort.is_none()
-                        && psi
-                            .stop_before_search(
-                                args.strategy.is_some(),
-                                subject_source.database().is_some(),
-                            )
-                            .is_none_or(|stop| stop.after_round_files())
-                });
+            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too,
+            // as does NCBI's throw in the search strategy's request (`PsiSearch::
+            // writes_round_files`). LOSAT's refusal of a value of the PSSM that only the search or
+            // its reports read (`StopError::Refused` of the query set-up's stop, line WQA
+            // DECISIONS 153) comes where NCBI's run would go on past round 1's files: they are
+            // written first, as for NCBI's own error there.
+            let search_error = args.psi_search.as_deref().is_some_and(|psi| {
+                let (strategy, database) =
+                    (args.strategy.is_some(), subject_source.database().is_some());
+                psi.writes_round_files(strategy, database)
+                    && (error.downcast_ref::<crate::cli::NativeError>().is_some()
+                        || psi
+                            .stop_before_search(strategy, database)
+                            .is_some_and(|stop| stop.after_round_files()))
+            });
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;
-                RoundFiles::new(
-                    &plan.request,
-                    args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-                    args.app.ncbi_name(),
-                )
-                .write(files.asn.as_deref(), files.ascii.as_deref())?;
+                RoundFiles::new(&plan.request, args.app.ncbi_name()).write(
+                    files.asn_text(input.object()),
+                    files.ascii.as_ref(),
+                    &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+                )?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
                 if let Some(thrown) = files.thrown {
                     return Err(thrown.into());
@@ -174,11 +179,7 @@ pub(super) fn search_rounds(
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
         }
     } else {
-        let mut files = RoundFiles::new(
-            &plan.request,
-            args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-            args.app.ncbi_name(),
-        );
+        let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             run_queries(
                 args,
@@ -213,10 +214,23 @@ pub(super) fn search_rounds(
     files_end
 }
 
+/// The pairwise/tabular prologs when the round driver stops before its first round's report
+/// (`PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288).
+fn write_unstarted_prologs(
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    write_pairwise_prologs(args, subject_source, subject_label, outputs, false)
+}
+
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
 /// `run_queries`), which the driver writes before its query loop: once, through the documents
-/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
-/// flushed, as the first report's start is.
+/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; on the
+/// command line through `NcbiOstream` without flushing so NCBI's 4 KiB buffer holds the short
+/// prolog until the first report writes (matching NCBI 2.17.0's write order when `-out_pssm` or
+/// `-out_ascii_pssm` shares `/dev/stdout`).
 fn start_round_documents(
     outputs: &mut ReportOutputs<'_>,
     xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
@@ -225,9 +239,11 @@ fn start_round_documents(
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
             xml2_carries.xml2.start(format_index, kind, &mut start);
-            let mut writer = format.sink.open()?;
+            let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             writer.write_all(&start)?;
-            writer.flush()?;
+            if writer.report_handle().is_none() {
+                writer.flush()?;
+            }
         }
     }
     Ok(())
@@ -243,7 +259,14 @@ fn write_round_pssm(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     write_file_posts(args, &current.asn_posts, outputs)?;
-    files.write(current.asn.as_deref(), current.ascii.as_deref())
+    files.write(
+        current
+            .asn
+            .as_deref()
+            .map(|bytes| AsnText::of(bytes, current.object.as_deref())),
+        current.ascii.as_ref(),
+        &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+    )
 }
 
 /// NCBI's posts of the bytes that its ASN.1 text stream replaces in a PSSM file
@@ -751,6 +774,7 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
+        run_batches: Some(batches),
         scope_records: Some(scope_records),
         strategy_next: None,
         call_requests: None,
@@ -1289,6 +1313,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
+            run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
                 dropped: scope_records.dropped.filter(|_| !self.followed),
                 ..scope_records
@@ -1313,23 +1338,24 @@ impl DomainCall<'_> {
 /// The scope records of a deltablast round-1 call (`ScopeRecords::dropped`), one answer for its
 /// prefetch's walk (whether the report that the call holds at its end is made after NCBI drops
 /// the batch, `db_subject::CallReads::dropped`) and for its report. With rounds, a batch of
-/// several queries ends with its first query's later rounds where that query's round 1 has
-/// alignments (`first_has_alignments`, its round's outcome; `run_queries`), whose query
-/// `scope_records` names; else with its last query's round 1 (`last_query`). No other round 1 is
-/// the batch's last report: the next round 1 makes the report of the one before in the batch's
-/// scope. `first_has_alignments` is `None` before the first query's outcome is made (that
-/// query's own call, not the last report either way). `alone`: one round or one query, whose
-/// `scope_records` hold the answer.
-fn round_one_scope(
-    scope_records: super::ScopeRecords<'_>,
-    (alone, last_query): (bool, usize),
+/// several queries (`batch_queries`, of the run's `batches`) ends with its first query's later
+/// rounds where that query's round 1 has alignments (`first_has_alignments`, its round's outcome;
+/// `run_queries`), whose query `scope_records` names; those rounds join the report of the round
+/// 1s of the batch's trailing joined run where `QueryBatches::rounds_join`, else the batch's last
+/// report holds those round 1s (`QueryBatches::rounds_dropped_run`). No other round 1 is in the
+/// batch's last report: the next round 1 makes the report of the one before in the batch's scope.
+/// `first_has_alignments` is `None` before the first query's outcome is made (that query's own
+/// call). `alone`: one round or one query, whose `scope_records` hold the answer.
+fn round_one_scope<'r>(
+    scope_records: super::ScopeRecords<'r>,
+    (batches, alone, batch_queries): (&QueryBatches, bool, std::ops::Range<usize>),
     first_has_alignments: Option<bool>,
-) -> super::ScopeRecords<'_> {
+) -> super::ScopeRecords<'r> {
     super::ScopeRecords {
-        dropped: match first_has_alignments {
-            _ if alone => scope_records.dropped,
-            Some(false) => Some(last_query),
-            _ => None,
+        dropped: if alone {
+            scope_records.dropped
+        } else {
+            batches.rounds_dropped_run(batch_queries, first_has_alignments)
         },
         ..scope_records
     }
@@ -1753,7 +1779,7 @@ fn search_delta_batch(
                 searched_queries,
                 round_one_scope(
                     scope_records,
-                    (one_round || alone, batch_queries.end - 1),
+                    (batches, one_round || alone, batch_queries.clone()),
                     first_has_alignments,
                 ),
                 Some(xml2_carries),
@@ -1882,7 +1908,7 @@ fn search_delta_batch(
         let record = std::slice::from_ref(&searched_queries[call.query]);
         let round_scope = round_one_scope(
             scope_records,
-            (one_round || alone, batch_queries.end - 1),
+            (batches, one_round || alone, batch_queries.clone()),
             outcomes
                 .first()
                 .map(|outcome: &RoundOutcome| outcome.has_alignments),
@@ -2052,14 +2078,15 @@ fn run_queries(
             start: input_start,
             end: input_end,
             in_pssm: args.psi_search.as_deref(),
-            // The query of the batch's last report: the batch's last query (psiblast's batches are
-            // of one query); with rounds, the first query's, whose later rounds (below) end a
-            // deltablast batch of several queries where its round 1 has alignments (else
-            // `search_delta_batch` names the last query's round 1).
+            // The queries of the batch's last report: the batch's trailing joined run
+            // (`QueryBatches::dropped_run`; psiblast's batches are of one query); with rounds, the
+            // first query's, whose later rounds (below) end a deltablast batch of several queries
+            // where its round 1 has alignments (`search_delta_batch` names the run of the round
+            // 1s, also where the later rounds join their report, `QueryBatches::rounds_join`).
             dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
-                batch_queries.start
+                crate::blastinput::query_batch::DroppedRun::one(batch_queries.start)
             } else {
-                batch_queries.end - 1
+                batches.dropped_run(batch_queries.clone())
             }),
             next: batches
                 .starts
@@ -2170,10 +2197,6 @@ fn run_queries(
             // The PSSM that the next round searches (`pssm`, made after the round before); before
             // round 1 of `-in_pssm` the input PSSM (`args.psi_search`), whose files are `input_files`.
             let mut pssm: Option<QueryPssm> = None;
-            let mut input_files = match &plan.input {
-                Some(input) => Some(input.files(&plan.request)?),
-                None => None,
-            };
             // `kbp_psi[0]` and `kbp_gap_psi[0]` of the input PSSM's search, after a round 1 without
             // alignments (`in_pssm_files::InPssmRounds::written_back`).
             let mut searched_input = None;
@@ -2196,6 +2219,14 @@ fn run_queries(
                     phi_second_set_options(args, rounds, batch, &batches.warnings[query], outputs)?;
                 }
             }
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
+            // The input PSSM's files of round 1 (`SavePssmToFile`), made after the request: a
+            // request that NCBI's stream throws in ends the run before them (NCBI BLAST+ 2.17.0,
+            // probes u2.* of line WQA D48: no round file; `PsiSearch::writes_round_files`).
+            let mut input_files = match &plan.input {
+                Some(input) => Some(input.files(&plan.request)?),
+                None => None,
+            };
             // deltablast: round 1 was the batch's (`search_delta_batch`): its outcome, and the
             // query of its PSSM's Bioseq, that of the later PSSMs and of round 2
             // (`CddPssm::query`).
@@ -2237,9 +2268,33 @@ fn run_queries(
                                 // in it, stops the run here.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
-                                files.write(input.asn.as_deref(), input.ascii.as_deref())?;
-                                if let Some(thrown) = input.thrown.take() {
-                                    return Err(thrown.into());
+                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                // a file that cannot be written, or NCBI's throw in it, stops the
+                                // run here.
+                                let object = plan.input.as_ref().and_then(|input| input.object());
+                                let written = files
+                                    .write(
+                                        input.asn_text(object),
+                                        input.ascii.as_ref(),
+                                        &mut RunDiagnostics::new(
+                                            &mut *outputs.diagnostics,
+                                            args.archive.as_ref(),
+                                        ),
+                                    )
+                                    .and_then(|()| match input.thrown.take() {
+                                        Some(thrown) => Err(thrown.into()),
+                                        None => Ok(()),
+                                    });
+                                if let Err(error) = written {
+                                    if calls == 0 {
+                                        write_unstarted_prologs(
+                                            args,
+                                            subject_source,
+                                            subject_label,
+                                            outputs,
+                                        )?;
+                                    }
+                                    return Err(error);
                                 }
                                 // Only the ASCII PSSM is written again (after a round 1 without
                                 // alignments; the ASN.1 text is then made with the write-back).
@@ -2279,9 +2334,13 @@ fn run_queries(
                             .filter(|_| cdd_query.is_none())
                             .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
-                        // batch's last query before deltablast's round 2 in a batch of several.
+                        // batch's last query before deltablast's round 2 in a batch of several,
+                        // whose report round 2 joins where `QueryBatches::rounds_join`.
                         io.follows_query = round > 1
-                            && !(delta.is_some() && round == 2 && batch_queries.len() > 1);
+                            && !(delta.is_some()
+                                && round == 2
+                                && batch_queries.len() > 1
+                                && !batches.rounds_join(batch_queries.clone()));
                         // The library's records of the round (`FormatObserver::round_begin`):
                         // the call's hit list and HSP numbers are the round's.
                         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -2407,9 +2466,24 @@ fn run_queries(
                 match (&pssm, &plan.input, &input_files, searched_input) {
                     (Some(current), _, _, _) => write_round_pssm(args, files, current, outputs)?,
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
-                        let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
+                        let (asn, posts, object) =
+                            input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
-                        files.write(asn.as_deref(), round_1.ascii.as_deref())?;
+                        let asn = asn.as_deref().map(|bytes| AsnText {
+                            bytes,
+                            object: object
+                                .as_ref()
+                                .map(|(object, karlin)| (object, Some(*karlin))),
+                            end: crate::report::ostream::DocumentEnd::Whole,
+                        });
+                        files.write(
+                            asn,
+                            round_1.ascii.as_ref(),
+                            &mut RunDiagnostics::new(
+                                &mut *outputs.diagnostics,
+                                args.archive.as_ref(),
+                            ),
+                        )?;
                     }
                     _ => {}
                 }
@@ -2452,14 +2526,24 @@ fn run_queries(
             strategy.note_searched(batch_queries.clone(), searched)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
         // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
         // (`-in_pssm`, `-in_msa`) is added outside it and never reset
-        // (`report_write::scope_reset_after_batch`).
+        // (`report_write::scope_reset_after_batch`). The batch's end, after its last call has
+        // handed on its loads: the one check of its dropped queries' Seq-ids against them
+        // (`BlastpDatabase::refuse_dropped_loads`), whose reports NCBI makes after this, then the
+        // scope's reset.
         if let Some(database) = subject_source
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
+            database.refuse_dropped_loads(
+                &args.dropped_queries,
+                batches.searched_span(first_query),
+                Vec::new,
+                true,
+            )?;
             database.reset_scope();
         }
     }

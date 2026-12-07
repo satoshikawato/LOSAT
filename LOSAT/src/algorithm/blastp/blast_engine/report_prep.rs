@@ -722,6 +722,16 @@ pub(super) struct ReportedPrefetch {
     /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
     /// whose records are its sequences' (`DomainRecords`); `None` where none is.
     pub(super) domain: Option<DomainRecords>,
+    /// The subjects, by rank, that `-db`'s data loader loads in this call for each of its batches
+    /// that holds a query whose XML2 and JSON report NCBI makes after it dropped the query from
+    /// its scope, by the run's searched queries of that batch (`BlastpReports::run_batch`), for
+    /// the check of those queries' Seq-ids once per batch, at its end
+    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, which gathers the loads of the batch's
+    /// calls): the batch's loads (`LoadedBefore::subjects`), but those that deltablast's
+    /// `-show_domain_hits` shows from the domain database, whose loader loads them
+    /// (`DomainRecords`). Only the batches with a query whose record holds `-db`'s answer, of the
+    /// calls of `-db` (not a domain section's).
+    pub(super) dropped_loads: Vec<(Range<usize>, Vec<usize>)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -1245,24 +1255,7 @@ pub(super) fn prefetch_reported_subjects(
     // that the cut reports left (`shared::XmlReportsBefore`, from the reads of the queries'
     // reports modelled here).
     let xml_first = first_report == Some(crate::blastinput::app::ReportFormat::Xml);
-    // The record that the report shows (`query_batch::xml_shown_record`).
-    let xml_cut = |query: usize| {
-        crate::blastinput::query_batch::xml_shown_record(
-            reports.query_scopes,
-            query,
-            query_records,
-            reports.all_searched_queries,
-        )
-        .is_some_and(|record| {
-            crate::report::blast_xml::names::iteration_cut_before_hits(
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                &record.title,
-                true,
-            )
-        })
-    };
+    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query);
     let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766 (cited at
     // `shared::batch_loads`)
@@ -1278,10 +1271,11 @@ pub(super) fn prefetch_reported_subjects(
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
     // that psiblast's PSSM includes (`PssmReads::one_by_one`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
-    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`).
+    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`); with `held_later`, also
+    // those that a held report's arrival makes after the call (`dropped_loads`).
     let hit_loads_ref = &hit_loads;
     let domain_ref = domain.as_ref();
-    let loaded = |start: usize| {
+    let loaded = |start: usize, held_later: bool| {
         crate::algorithm::common::database::LoadedBefore {
             hits: &hit_lists[..start],
             spans: batch_ranges,
@@ -1306,8 +1300,8 @@ pub(super) fn prefetch_reported_subjects(
                     // such a subject, nor one that the batch's scope finds as a query
                     // (`HitLoads::loaded_in`). A held report's loads are made at the next report's
                     // arrival (`held_reads`): before `start` where that report is of a batch
-                    // before it.
-                    let made = !held_reads || span.end < start;
+                    // before it, or after the call (`held_later`).
+                    let made = held_later || !held_reads || span.end < start;
                     let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(hits, rows)
                         .filter(|&rank| made && hit_loads_ref.loaded_in(span.clone(), rank))
                         .collect();
@@ -1354,7 +1348,7 @@ pub(super) fn prefetch_reported_subjects(
             // No report's reads are modelled before it (`prefetch_taxids` is off).
             titles.batch_prefetch(
                 database,
-                loaded(span.start),
+                loaded(span.start, false),
                 (
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     None,
@@ -1488,7 +1482,7 @@ pub(super) fn prefetch_reported_subjects(
                                 )?;
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (traceback, Some(&prefetched)),
                                     &queries,
                                 )?
@@ -1507,7 +1501,7 @@ pub(super) fn prefetch_reported_subjects(
                                 }
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (database::ListedTitles::reported_ranks(lists), None),
                                     &queries,
                                 )?
@@ -1668,7 +1662,10 @@ pub(super) fn prefetch_reported_subjects(
     record_call_loads(
         database.filter(|_| reports.psi_round.is_some()),
         (ranges.batch_base(), listed_titles.as_ref()),
-        (|| loaded(hit_lists.len()).map(|(_, rank)| rank), &arrived),
+        (
+            || loaded(hit_lists.len(), false).map(|(_, rank)| rank),
+            &arrived,
+        ),
         (&hit_loads, hit_lists.len(), walk),
     );
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
@@ -1795,6 +1792,18 @@ pub(super) fn prefetch_reported_subjects(
         ),
         _ => Default::default(),
     };
+    // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1): of every
+    // report of the call, also of a held one that a later arrival makes (`held_reads`).
+    let dropped_loads = dropped_loads(
+        (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
+        |span| reports.run_batch(ranges.searched_base, span),
+        batch_ranges,
+        || {
+            loaded(hit_lists.len(), true)
+                .filter(|&(_, rank)| !domain_ref.is_some_and(|domain| domain.has(rank)))
+                .collect()
+        },
+    );
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
@@ -1810,6 +1819,7 @@ pub(super) fn prefetch_reported_subjects(
         made_records,
         held_reads,
         domain,
+        dropped_loads,
     })
 }
 
@@ -2057,6 +2067,74 @@ fn held_made_records(
         (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
     let making = database::HeldMaking { arrival };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
+}
+
+/// Whether NCBI's XML stream (outfmt 5) cuts the report of the call's query `query` before its
+/// hits: the record that the report shows (`query_batch::xml_shown_record`, of `query_records`
+/// and the run's searched queries) is one whose iteration
+/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`).
+fn xml_cut_before_hits(
+    reports: &BlastpReports<'_>,
+    query_records: &[FastaRecord],
+    query: usize,
+) -> bool {
+    crate::blastinput::query_batch::xml_shown_record(
+        reports.query_scopes,
+        query,
+        query_records,
+        reports.all_searched_queries,
+    )
+    .is_some_and(|record| {
+        crate::report::blast_xml::names::iteration_cut_before_hits(
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            true,
+        )
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The loads of the batches of dropped queries, whose ids `-db`'s loader answers for a dropped
+/// query's Seq-id before its lookup when the report asks for the query (review 37 of line RG item
+/// X7-2c, F1; `ReportedPrefetch::dropped_loads`): of each of the call's batches (`batch_ranges`)
+/// whose batch of the run (`run_batch`: the run's searched queries of the batch that the call's
+/// queries of the span are of) holds a dropped query of `dropped` (`None` where the call is a
+/// domain section's or has no `-db`) whose record holds `-db`'s answer
+/// (`query_bioseq::DroppedQueries::asks_database`), that batch of the run with the ranks that the
+/// call's batch loads, of `batch_loads` (`(batch start, rank)` pairs; made only where such a batch
+/// is).
+fn dropped_loads(
+    dropped: Option<&crate::report::query_bioseq::DroppedQueries>,
+    run_batch: impl Fn(Range<usize>) -> Range<usize>,
+    batch_ranges: &[Range<usize>],
+    batch_loads: impl FnOnce() -> Vec<(usize, usize)>,
+) -> Vec<(Range<usize>, Vec<usize>)> {
+    let batches: Vec<(usize, Range<usize>)> = dropped.map_or_else(Vec::new, |dropped| {
+        batch_ranges
+            .iter()
+            .map(|span| (span.start, run_batch(span.clone())))
+            .filter(|(_, batch)| dropped.asks_database(batch.clone()))
+            .collect()
+    });
+    if batches.is_empty() {
+        return Vec::new();
+    }
+    let batch_loads = batch_loads();
+    batches
+        .into_iter()
+        .map(|(start, batch)| {
+            let ranks = batch_loads
+                .iter()
+                .filter(|&&(loaded, _)| loaded == start)
+                .map(|&(_, rank)| rank)
+                .collect();
+            (batch, ranks)
+        })
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
@@ -3413,6 +3491,24 @@ use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::report::{OutputFormat, ReportContext};
 use crate::stats::KarlinParams;
 
+/// The cut that a search makes of its hit lists for its formats `numbers` (one for the formats
+/// that cut, `BlastpApp::search_cuts`; `Uncut` where none does), and whether a format of it reads
+/// the lists before that cut (`ReportSetup::keeps_uncut`).
+pub(super) fn search_cut(
+    app: crate::algorithm::blastp::args::BlastpApp,
+    numbers: impl Iterator<Item = i32>,
+) -> (crate::algorithm::blastp::args::ListCut, bool) {
+    use crate::algorithm::blastp::args::ListCut;
+    let (mut cut, mut uncut) = (ListCut::Uncut, false);
+    for number in numbers {
+        match app.list_cut(number) {
+            ListCut::Uncut => uncut = true,
+            other => cut = other,
+        }
+    }
+    (cut, uncut && cut != ListCut::Uncut)
+}
+
 /// What the functions from `read_shown_residues` to `report_labels` read of `run_call`: each
 /// field is `run_call`'s value of the same name, by reference where it is not `Copy`
 /// (`requested_formats` is the requested formats, `run_call`'s `format_plans` after them;
@@ -3429,9 +3525,14 @@ pub(super) struct ReportSetup<'a> {
     pub(super) query_batches: &'a [RangedBatch],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) requested_formats: &'a [BlastpReport],
-    /// How the formatters cut the hit lists: the first format's (`BlastpApp::list_cut`; the
-    /// library searches formats of other cuts apart, `api::run::search_groups`).
+    /// How the formatters cut the hit lists: that of the formats that cut them, one for the
+    /// search (`BlastpApp::search_cuts`; the library searches formats of other cuts apart,
+    /// `api::run::search_groups`), `Uncut` where none does.
     pub(super) list_cut: crate::algorithm::blastp::args::ListCut,
+    /// Whether a format of the search reads the lists before that cut (the archive after
+    /// formats that cut a copy of them after the round's PSSM, LOSAT_X_PSIARCH): `report_values`
+    /// keeps them (`ReportValues::uncut`).
+    pub(super) keeps_uncut: bool,
     pub(super) contexts: &'a [QueryContext],
     pub(super) gapped_params: &'a KarlinParams,
     pub(super) subject_source: BlastpSubjectSource<'a>,
@@ -3699,6 +3800,19 @@ pub(super) struct ReportValues<'a> {
     pub(super) psi_found_before: Option<psi_round::FoundBefore>,
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
     pub(super) engine_counts: EngineCounts,
+    pub(super) uncut: Option<UncutLists>,
+}
+
+/// The hit lists of a search before the formatters' cut, with their engine counts, kept for the
+/// formats that read them beside formats that cut them (`ReportSetup::keeps_uncut`: the archive,
+/// LOSAT_X_PSIARCH); the steps after `report_values` that change the cut lists change these too
+/// (`shift_and_split_hit_lists`, `HeldLetters::recounted`).
+///
+/// No NCBI counterpart: NCBI's formatters cut a copy of the round's results (`PruneSeqalign`),
+/// whose results the archive writes as they are (`WriteArchive`).
+pub(super) struct UncutLists {
+    pub(super) hit_lists: Vec<Option<BlastpHitList>>,
+    pub(super) engine_counts: EngineCounts,
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
@@ -3720,10 +3834,10 @@ pub(super) fn prefetch_format(
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
-/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
-/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
-/// the PSSMs, which read the lists before it), and the identities that the reports show
-/// (`recount_shown_identities`).
+/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
+/// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
+/// (after the prefetch's ranks and the PSSMs, which read the lists before it), and the identities
+/// that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
@@ -3743,6 +3857,7 @@ pub(super) fn report_values<'a>(
         database,
         requested_formats,
         list_cut,
+        keeps_uncut,
         contexts,
         gapped_params,
         ..
@@ -3841,11 +3956,12 @@ pub(super) fn report_values<'a>(
         });
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:291-309
     // psiblast's PSSM is made from the Seq-aligns of the round's results, before the
-    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are staged after the call's
-    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`) and written after the
-    // reports (`run_call`'s `output_result`). A refusal between there and the reports
-    // (`refuse_unreportable` in `run_call`) or a report write error drops them: no PSSM file has
-    // changed (`PssmFiles`).
+    // formatter's cut (kept here, `psi_round::PssmMaking`); its files are made after the call's
+    // walk of the loads (`psiblast_pssms`, `prefetch_reported_subjects`), and each query's file is
+    // saved after that query's report, among its posts (`report_call`'s `pssm_posts_after`,
+    // `PssmFiles::take_read_warnings`; psiblast_app.cpp:319-321). A refusal before the reports
+    // (`refuse_unreportable` in `prefetch_call`) leaves every PSSM file as it was; a report write
+    // error ends the run after the files of the queries already reported (`PssmFiles`).
     // Whether each query's batch prefetches (`shared::BatchPrefetch`), by the first format and
     // the Seq-aligns of its results, one for each HSP or, `-ungapped`, for each subject
     // (`blastp_seq_aligns`; psiblast's and rpsblast's before the cut, as `psiblast_hits_found`
@@ -4016,6 +4132,10 @@ pub(super) fn report_values<'a>(
         parsed,
         made: pssm_made,
     };
+    // The lists before the cut, for the formats that read them (the archive beside formats
+    // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
+    // the formatters' (`PruneSeqalign` of a copy).
+    let uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
@@ -4030,16 +4150,26 @@ pub(super) fn report_values<'a>(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    let engine_counts = recounted_call_counts(
-        setup.phi.is_some(),
-        hit_lists,
-        (
-            ShownQueries::of(query_records, args, setup.phi),
-            shown_subjects,
-            args.shown_matrix(),
-        ),
-        searched_other_letters,
-    );
+    let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
+        recounted_call_counts(
+            setup.phi.is_some(),
+            hit_lists,
+            (
+                ShownQueries::of(query_records, args, setup.phi),
+                shown_subjects,
+                args.shown_matrix(),
+            ),
+            searched_other_letters,
+        )
+    };
+    let engine_counts = recounted(hit_lists);
+    let uncut = uncut_lists.map(|mut hit_lists| {
+        let engine_counts = recounted(&mut hit_lists);
+        UncutLists {
+            hit_lists,
+            engine_counts,
+        }
+    });
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -4055,6 +4185,7 @@ pub(super) fn report_values<'a>(
         psi_found_before,
         psiblast_hits_found,
         engine_counts,
+        uncut,
     })
 }
 

@@ -208,6 +208,13 @@ pub struct XmlQuery<'a> {
     /// report, shown with the id, title and length of the report's first `Search` and masked by
     /// its masks. Read by no other document.
     pub joins_held: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:129-153
+    /// Whether NCBI's scope gets a Bioseq for the query where the XML2 and JSON documents make its
+    /// report after the scope dropped it (`blast_xml2::Xml2Run::query_dropped`): a database
+    /// sequence with its Seq-id (`report::query_bioseq::DroppedFind`), whose id and title the
+    /// report shows and whose letters its HSPs' query rows hold; the HSPs of a dropped query that it
+    /// does not get are the `catch`'s. Read by XML2 alone.
+    pub found: bool,
 }
 
 /// A subject with HSPs (a `Hit`).

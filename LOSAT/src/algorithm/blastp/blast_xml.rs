@@ -119,6 +119,14 @@ pub(crate) struct BlastpXml<'a> {
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
     pub results: Option<&'a [XmlResult]>,
+    /// What NCBI's scope gives the run's queries that it dropped
+    /// (`ResolvedBlastpArgs::dropped_queries`), read where the document drops the queries
+    /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
+    /// (`searched_base` plus the call's query, or `XmlShow::before`).
+    pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
+    /// The number among the run's searched queries of the call's first query
+    /// (`BlastpRanges::searched_base`).
+    pub searched_base: usize,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
@@ -218,6 +226,9 @@ fn write_documents<W: StructuredXml>(
         results.last().map_or(0, |last| last.warned)
     });
     let holds_back = xml.only_xml2 && document.holds_back();
+    // A report made after NCBI's formatter dropped the queries from its scope finds no query for
+    // a subject: its `Hit`s show the database's sequences (`SubjectNameCache::hit`).
+    let drops = document.drops_queries();
     let held_start = match xml.results {
         None => crate::blastinput::query_batch::held_start_of(xml.query_scopes, hit_lists.len()),
         Some(_) => {
@@ -238,13 +249,31 @@ fn write_documents<W: StructuredXml>(
         })
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
-    // title generated (`StructuredXml::drops_queries`).
-    let mut texts = if document.drops_queries() {
+    // title generated (`StructuredXml::drops_queries`), or as the database sequence that the
+    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show; the run's
+    // searched query `searched` (`DroppedQueries`) of the call's query `query` is
+    // `searched_of(query)`.
+    let searched_of = |query: usize| xml.searched_base + query;
+    let found_of = |searched: usize| drops.then(|| xml.dropped_queries.find(searched)).flatten();
+    let dropped_text = |searched, record, warnings: &[String], has_hits| {
+        let mut text = names::dropped_query_text(record, warnings, has_hits);
+        if let Some(found) = found_of(searched) {
+            text.title.clone_from(&found.title);
+            text.id = Some(found.id.clone());
+        }
+        text
+    };
+    let mut texts = if drops {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
             .map(|(q_idx, record)| {
-                names::dropped_query_text(record, &xml.messages[q_idx], has_hits(q_idx))
+                dropped_text(
+                    searched_of(query_of(q_idx)),
+                    record,
+                    &xml.messages[q_idx],
+                    has_hits(q_idx),
+                )
             })
             .collect()
     } else {
@@ -293,14 +322,15 @@ fn write_documents<W: StructuredXml>(
             xml.run_queries,
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
-        let text = if document.drops_queries() {
-            names::dropped_query_text(record, &[], true)
+        let text = if drops {
+            dropped_text(before, record, &[], true)
         } else {
             names::query_text(
                 program,
                 record.local_id.as_bytes(),
                 record.warning_id(),
                 record.believed(),
+                record.seq_loc_believed(),
                 &record.title,
                 true,
                 &[],
@@ -470,6 +500,14 @@ fn write_documents<W: StructuredXml>(
                 )
             }
         };
+        // The run's record of the query where NCBI's formatter dropped it from its scope
+        // (`DroppedQueries::of`): the database sequence that the scope gives for its Seq-id
+        // (`DroppedFind`), whose letters its HSPs' query rows show, and the `Hit`s that the
+        // scope's handle of its id ties to it (`SubjectNameCache::held`).
+        let dropped = drops
+            .then(|| xml.dropped_queries.of(searched_of(query_of(q_idx))))
+            .flatten();
+        let found = dropped.and_then(|query| query.find.as_ref());
         let query = XmlQuery {
             id: text.query_id(shown_id),
             title: &text.title,
@@ -479,6 +517,7 @@ fn write_documents<W: StructuredXml>(
             result: crate::report::blast_xml::ResultSet::of_batch(xml.searched[q_idx]),
             masks: &xml.masks[q_idx],
             joins_held: show.joins_held || xml.follows_query,
+            found: found.is_some(),
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and
@@ -517,8 +556,8 @@ fn write_documents<W: StructuredXml>(
                 );
                 for range in ranges {
                     let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                    let subject = subjects.get(s_idx, program)?.names()?;
-                    let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
+                    let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
+                    let hit = XmlHit::of(subject, length);
                     // NCBI's messages about the taxonomy database: opening and the volume's lookup
                     // at the first `Hit` that needs them, the lookup of the `Hit` every time.
                     posts.hit(sink.position(), &hit, s_idx as u32, titles, |texts| {
@@ -566,10 +605,12 @@ fn write_documents<W: StructuredXml>(
     if let (Some(_), Some(warnings)) = (xml.results, warnings.as_deref_mut()) {
         warnings.leave_phi_batch();
     }
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562
-    // The warnings after the last query's report (psiblast's last PSSM reads), before the
-    // epilog and the held report it makes, as before each query's arrival above
-    // (`QueryWarnings::after_last_query`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308, 319-321 and 562
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2204-2246
+    // The warnings after the last query's report (`QueryWarnings::after_last_query`: psiblast's
+    // last PSSM reads and the save of the last query's PSSM), before the epilog and the held
+    // report it makes (the held last report of iterative XML2/JSON, which `PrintEpilog` writes
+    // after `SavePssmToFile`), as before each query's arrival above.
     if let Some(warnings) = warnings.as_deref_mut() {
         warnings.after_last_query(queries, &mut *writer)?;
     }

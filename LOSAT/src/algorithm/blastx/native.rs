@@ -68,7 +68,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     if error.is::<super::blast_xml::XmlRefusal>()
         || error.is::<crate::algorithm::common::database::ReportSumRefusal>()
-        || crate::report::pairwise::is_total_score_refusal(&error)
+        || crate::report::pairwise::is_sort_column_refusal(&error)
         || error.is::<crate::report::tax_report::TaxReportRefusal>()
         || error.is::<crate::report::tabular::FailedLookupRefusal>()
         || error.is::<crate::algorithm::common::database::ParsedRefusal>()
@@ -76,8 +76,8 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         || error.is::<crate::algorithm::common::database::FetchRefusal>()
     {
         // LOSAT's refusal of a title NCBI's XML crashes on, of the database counts a report
-        // would print where NCBI's sums overflow (`ReportSumRefusal`), of a `-sorthits` table whose
-        // last total NCBI pads without end (`TotalScoreRefusal`, an `io::Error` of the report's
+        // would print where NCBI's sums overflow (`ReportSumRefusal`), of a `-sorthits` table with
+        // a value NCBI pads without end (`SortColumnRefusal`, an `io::Error` of the report's
         // writes), of an organism report (outfmt 18, made before its first byte), of a tabular
         // row at which NCBI stops (`report::tabular::row_stop_end`), of a database
         // sequence that a query-anchored report (outfmt 1 to 4) would show as a query
@@ -1704,6 +1704,7 @@ fn xml_report_cut(
             record.internal_id.as_bytes(),
             record.warning_id(),
             record.believed(),
+            record.seq_loc_believed(),
             &record.title,
             false,
         )
@@ -2932,8 +2933,14 @@ pub fn run(
     if let (Err(_), Some(held)) = (&result, held.take()) {
         held.end_with_error();
     }
-    // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`).
-    let result = crate::report::archive::strategy::end_run(strategy.as_ref(), result);
+    // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`). The
+    // run's diagnostics (`run_inner`'s) are the process's standard error and the archive's handle.
+    let result = crate::report::archive::strategy::end_run(
+        strategy.as_ref(),
+        &mut crate::cli::CliStderr::process(),
+        archive.as_ref(),
+        result,
+    );
     // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.
     let result = match output.as_ref().and_then(|output| output.report_handle()) {
         Some(report) => report.finish(result),

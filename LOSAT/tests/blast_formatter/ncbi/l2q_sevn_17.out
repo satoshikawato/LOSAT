@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:AB000011.1	LN:120
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/l2q_sevn.asn -outfmt 17 	PN:blastn
+Subject_1	0	AB000011.1	1	255	100H120M180H	*	0	0	*	*	AS:i:117	EV:f:1.82103e-61	NM:i:0	PI:f:99.17	BS:f:217.178

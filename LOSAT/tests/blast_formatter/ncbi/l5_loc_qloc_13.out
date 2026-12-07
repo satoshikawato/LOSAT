@@ -1,0 +1,108 @@
+
+@OUT@/o.json 51
+{
+	"BlastJSON": [
+		{"File": "o.json_1.json" }
+	]
+}
+@OUT@/o_1.json 3909
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "db": "in/db/s3gb"
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "AB000011.1",
+          "query_title": "s1 in gb",
+          "query_len": 190,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gb|AB000011.1|",
+                  "accession": "AB000011",
+                  "title": "s1 in gb"
+                }
+              ],
+              "len": 400,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 351.984,
+                  "score": 190,
+                  "evalue": 1.90818e-101,
+                  "identity": 190,
+                  "query_from": 11,
+                  "query_to": 200,
+                  "query_strand": "Plus",
+                  "hit_from": 11,
+                  "hit_to": 200,
+                  "hit_strand": "Plus",
+                  "align_len": 190,
+                  "gaps": 0,
+                  "qseq": "GCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA",
+                  "hseq": "GCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA",
+                  "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gb|AB000012.1|",
+                  "accession": "AB000012",
+                  "title": "s2 in gb"
+                }
+              ],
+              "len": 400,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 324.284,
+                  "score": 175,
+                  "evalue": 4.15981e-93,
+                  "identity": 185,
+                  "query_from": 11,
+                  "query_to": 200,
+                  "query_strand": "Plus",
+                  "hit_from": 11,
+                  "hit_to": 200,
+                  "hit_strand": "Plus",
+                  "align_len": 190,
+                  "gaps": 0,
+                  "qseq": "GCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA",
+                  "hseq": "GCTGGCGAGACGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCCATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTAGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTA",
+                  "midline": "|||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 1000,
+            "hsp_len": 11,
+            "eff_space": 173093,
+            "kappa": 0.46,
+            "lambda": 1.28,
+            "entropy": 0.85
+          }
+        }
+      }
+    }
+  }
+}

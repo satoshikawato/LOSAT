@@ -110,22 +110,32 @@ pub fn use_this_seqid(subject: Option<&ParsedSubject>) -> &[Vec<u8>] {
     subject.map_or(&[], ParsedSubject::use_this_seqid)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2747
+/// Whether `id` is an accession with a version, which `CScope::GetAccVer` (the
+/// `eGetId_ForceAcc` of `forced_accession`) gives back as it is, without a lookup.
+pub(crate) fn is_acc_ver(id: &ParsedSeqId) -> bool {
+    id.textseq().is_some_and(text_acc_ver)
+}
+
+/// Whether the text Seq-id `id` has an accession and a version (`is_acc_ver`).
+fn text_acc_ver(id: &crate::seqid::model::TextseqId) -> bool {
+    id.accession.is_some() && id.version.is_some()
+}
+
 /// `AdjustSeqIdType` with `eGetId_ForceAcc` (`ParsedSubject::sam_id`) of a Bioseq with the ids
 /// `ids` and the Seq-align id `alignment_id`.
 pub fn forced_accession<'a>(
     alignment_id: &'a ParsedSeqId,
     ids: impl IntoIterator<Item = &'a ParsedSeqId>,
 ) -> &'a ParsedSeqId {
-    let acc_ver =
-        |id: &crate::seqid::model::TextseqId| id.accession.is_some() && id.version.is_some();
-    if alignment_id.textseq().is_some_and(acc_ver) {
+    if is_acc_ver(alignment_id) {
         return alignment_id;
     }
     let mut found = None;
     for id in ids {
         if let Some(text) = id.textseq() {
             found = Some(id);
-            if acc_ver(text) {
+            if text_acc_ver(text) {
                 break;
             }
         }
@@ -2618,8 +2628,8 @@ impl ScopeRecord {
         found
     }
 
-    /// The sequences that `m_Ids` may hold now, by ordinal id, in order (tests).
-    #[cfg(test)]
+    /// The sequences that `m_Ids` may hold now, by ordinal id, in order
+    /// (`common::database::TaxdbRun::loaded`).
     pub fn registered_sequences(&self) -> Vec<u32> {
         let mut ordinals: Vec<u32> = self
             .ids
@@ -5630,10 +5640,7 @@ impl ParsedSubject {
     /// Seq-align id but for a PDB `chain` that the handle normalizes
     /// (`seqid::mask_handle::pdb_handle_seq_id`).
     pub fn loader_id(&self) -> std::borrow::Cow<'_, ParsedSeqId> {
-        match handle_changes(&self.alignment_id) {
-            Some(handle) => std::borrow::Cow::Owned(handle),
-            None => std::borrow::Cow::Borrowed(&self.alignment_id),
-        }
+        loader_seq_id(&self.alignment_id)
     }
 
     /// What NCBI's lookup of the Seq-align id finds where that is not this sequence
@@ -7215,8 +7222,21 @@ impl ParsedSubject {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:389-411
+/// The Seq-id that NCBI's data loader looks the Seq-id `id` up as and compares with the ids of
+/// the sequence its lookup gives (`CSeq_id_Handle::GetSeqId` of the id's handle): `id` but for a
+/// PDB `chain` that the handle normalizes (`handle_changes`). The one form of a reported
+/// sequence's Seq-align id (`ParsedSubject::loader_id`) and of a dropped query's Seq-id
+/// (`report::query_bioseq::ScopeDatabase::serves`).
+pub(crate) fn loader_seq_id(id: &ParsedSeqId) -> std::borrow::Cow<'_, ParsedSeqId> {
+    match handle_changes(id) {
+        Some(handle) => std::borrow::Cow::Owned(handle),
+        None => std::borrow::Cow::Borrowed(id),
+    }
+}
+
 /// The Seq-id of the handle of the Seq-align id `id` where it is not `id` in a way that
-/// `compare` sees (`ParsedSubject::loader_id`): a PDB id whose `chain` the handle normalizes
+/// `compare` sees (`loader_seq_id`): a PDB id whose `chain` the handle normalizes
 /// (`seqid::mask_handle::pdb_handle_seq_id`). A branch on the decoded id: other ids cost nothing.
 fn handle_changes(id: &ParsedSeqId) -> Option<ParsedSeqId> {
     let ParsedSeqId::Pdb(pdb) = id else {

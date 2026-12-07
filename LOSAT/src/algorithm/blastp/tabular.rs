@@ -108,6 +108,10 @@ pub(super) enum TabularSubjects<'a> {
         accessions: &'a [Option<[Arc<[u8]>; 2]>],
         parsed: &'a [Option<Arc<ParsedSubject>>],
         length: &'a dyn Fn(usize) -> usize,
+        /// The queries whose Bioseqs NCBI's scope finds for the records, by the call's query and
+        /// the subject index as the ordinal (`report::query_bioseq::check` with `Named::Record`,
+        /// line RG-XT item X7-6): such a row shows the query's, as `Database`'s `seen`.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     /// The reported sequences of a database: their tabular ids (`sseqid`, and `sacc` and
     /// `saccver` of a sequence with parsed Seq-ids; the default report's), ordinal ids, stored
@@ -256,13 +260,18 @@ impl<'a> TabularSubjects<'a> {
                 accessions,
                 parsed,
                 length,
-            } => TabularSubjects::Records {
-                records,
-                ids,
-                accessions,
-                parsed,
-                length,
-            },
+                seen,
+            } => {
+                *occurrences = seen.of_occurrences(query, results);
+                TabularSubjects::Records {
+                    records,
+                    ids,
+                    accessions,
+                    parsed,
+                    length,
+                    seen: occurrences.numbered_from(0),
+                }
+            }
             TabularSubjects::Database {
                 ids,
                 accessions,
@@ -329,14 +338,20 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; none for a subject set).
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
+    /// index, line RG-XT item X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
         s_idx: usize,
     ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
         match *self {
-            TabularSubjects::Records { .. } => None,
+            TabularSubjects::Records { seen, .. } => {
+                if !seen.any() {
+                    return None;
+                }
+                seen.of(q_idx, u32::try_from(s_idx).ok()?)
+            }
             TabularSubjects::Database { ordinals, seen, .. } => {
                 if !seen.any() {
                     return None;
@@ -384,6 +399,7 @@ impl<'a> TabularSubjects<'a> {
                 accessions,
                 parsed,
                 length,
+                ..
             } => {
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);

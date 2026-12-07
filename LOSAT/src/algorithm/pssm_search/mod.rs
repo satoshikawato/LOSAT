@@ -399,7 +399,17 @@ impl PsiSearch {
     ) -> anyhow::Result<FastaRecord> {
         let query = self.query_record(parse_deflines);
         if let (Some(scope), Some(believed), true) = (scope, query.believed(), searches) {
-            scope.add_record(&believed.ids, None, "query", program)?;
+            // The PSSM's query keeps LOSAT's refusal of a subject that NCBI's scope finds as it
+            // (line RG-XT item X7-6, lead answer 3): its forms write no such find
+            // (`FoundWriters::finds_of`), in the words of the read's refusal.
+            if let crate::seqid::id_scope::Collision::Differs { id } =
+                scope.add_record(&believed.ids, None, "query", program)?
+            {
+                return Err(crate::seqid::id_scope::subject_find_refusal(
+                    &believed.ids[id],
+                    program,
+                ));
+            }
         }
         Ok(query)
     }

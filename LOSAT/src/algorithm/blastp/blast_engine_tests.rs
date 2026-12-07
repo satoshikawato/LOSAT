@@ -3956,3 +3956,57 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
     assert_eq!(batches.held_lead(1), 0);
     assert_eq!(batches.report_query(batches.held_lead(1)), 0);
 }
+
+// A refused `-subject` find stops the run at the batch of its found query, where the read's
+// refusal of the record stopped it, after the reports of the batches before (line RG-XT item
+// X7-6, `stop_at_refused_batch`): two batches of one query each, the refused query in the second.
+#[test]
+fn refused_subject_find_stops_at_its_query_batch() {
+    let batches = || crate::blastinput::query_batch::QueryBatches {
+        warnings: vec![b"first".to_vec(), b"second".to_vec()],
+        input_done: 2,
+        searched_done: 2,
+        starts: vec![(0, 0), (1, 1)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let mut second = batches();
+    stop_at_refused_batch(&mut second, 1, anyhow::anyhow!("refused"));
+    assert_eq!(second.starts, vec![(0, 0)]);
+    assert_eq!((second.input_done, second.searched_done), (1, 1));
+    assert_eq!(second.warnings[0], b"first");
+    let (warnings, error) = second.stop.expect("the second batch stops the run");
+    assert_eq!(
+        (warnings.as_slice(), error.to_string()),
+        (&b"second"[..], "refused".to_string())
+    );
+    // In the first batch, no batch is reported.
+    let mut first = batches();
+    stop_at_refused_batch(&mut first, 0, anyhow::anyhow!("refused"));
+    assert!(first.starts.is_empty());
+    assert_eq!((first.input_done, first.searched_done), (0, 0));
+    // A query past the searched batches changes nothing.
+    let mut past = batches();
+    stop_at_refused_batch(&mut past, 2, anyhow::anyhow!("refused"));
+    assert_eq!(past.starts, vec![(0, 0), (1, 1)]);
+    assert!(past.stop.is_none());
+}
+
+// Outfmt 11 of a run whose `-subject` records have finds is the `-subject` archive (line RG-XT item
+// X7-6, `FoundWriter::SubjectArchive`); otherwise, and against a database, it stays `Annots`.
+#[test]
+fn subject_archive_is_its_found_writer_only_with_finds() {
+    use crate::report::query_bioseq::FoundWriter;
+    let args = make_blastp_args().resolve().expect("resolved blastp args");
+    let formats = [BlastpReport::Archive];
+    let with = BlastpReport::found_writers_of(&args, &formats, None, true);
+    assert!(matches!(with.writers[..], [FoundWriter::SubjectArchive]));
+    let without = BlastpReport::found_writers_of(&args, &formats, None, false);
+    assert!(matches!(without.writers[..], [FoundWriter::Annots]));
+    // `found_writers` reads the run's finds (none here).
+    let run = BlastpReport::found_writers(&args, &formats, None);
+    assert!(matches!(run.writers[..], [FoundWriter::Annots]));
+}

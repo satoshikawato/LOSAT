@@ -1010,7 +1010,7 @@ impl OpenFiles {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (cited at
-    // `writedb::makeblastdb::run_with_env`)
+    // `writedb::makeblastdb::run_with`)
     /// The file of the `-logfile` value `name` that a tool opens as an output to append its log to,
     /// besides its diagnostics' opening (`log_target`): makeblastdb's `AsOutputFile` with
     /// `fAppend`, which the system opens under the name as written (line WQA's D11 round 2). On

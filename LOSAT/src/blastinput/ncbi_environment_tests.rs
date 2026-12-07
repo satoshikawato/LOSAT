@@ -1695,7 +1695,6 @@ fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
         config: Ok(config),
         settings: Ok(ApplicationSettings::default()),
         registry_inputs: Vec::new(),
-        search_path: std::sync::OnceLock::new(),
     }
 }
 

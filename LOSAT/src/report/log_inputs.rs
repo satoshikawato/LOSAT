@@ -13,6 +13,7 @@
 //! F2f), which NCBI reads after it has opened the file of `-logfile`; a library call's words name
 //! its inputs as the command line does, those that it holds in memory too (`Supplied`).
 
+use std::cell::LazyCell;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -949,13 +950,13 @@ impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
     /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
-    /// the search path of `start` (`ApplicationStart::search_path`, made where a database is
-    /// opened). The walk goes to `walked`, for the run (`Found::run_walk`).
+    /// `search_path` (made where a database is opened). The walk goes to `walked`, for the run
+    /// (`Found::run_walk`).
     fn reads_any(
         &self,
         candidates: &[LogTarget],
         db_use: DbUse,
-        start: &ApplicationStart,
+        search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
         walked: &mut Option<Found>,
     ) -> bool {
         let created: Vec<PathBuf> = candidates
@@ -984,7 +985,6 @@ impl DirWalk {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
                 let seqtypes = seqtype_slice(db.seqtype);
                 let entry = EntryArgs::default();
-                let search_path = start.search_path();
                 database_reads_named(&name, seqtypes, search_path, db_use, candidates, entry).0
             })
     }
@@ -1376,11 +1376,16 @@ fn matches_any_input(
     {
         return false;
     }
-    // The search path of the start (`ApplicationStart::search_path`), which the run reads too, is
-    // made where a file of a database is looked for along it: a walk whose run opens none of the
-    // databases it finds (`-list_outfmt %f`) reads no file there.
+    // Made where a file of a database is looked for along it (the output database of makeblastdb
+    // and makeprofiledb too, `output_dbs`): a walk whose run opens none of the databases it finds
+    // (`-list_outfmt %f`) reads no file there. The run makes its own: makeblastdb's build makes it
+    // after it has removed the old database (`writedb::makeblastdb::copy_input_databases`).
+    let search_path = LazyCell::new(|| {
+        let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
+        SearchPath::from_environment(registry_blastdb.as_deref())
+    });
     for (db_base, seqtype) in &inputs.output_dbs {
-        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, start.search_path())
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, &search_path)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {
@@ -1405,7 +1410,7 @@ fn matches_any_input(
     };
     for (db, seqtypes, db_use) in databases {
         let (named, volumes) =
-            database_reads_named(db, seqtypes, start.search_path(), db_use, candidates, entry);
+            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry);
         if named {
             return true;
         }
@@ -1413,21 +1418,21 @@ fn matches_any_input(
     }
     if inputs.new_alias.as_ref().is_some_and(|alias| {
         alias
-            .read_paths(start.search_path(), inputs.db_use)
+            .read_paths(&search_path, inputs.db_use)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
     }) {
         return true;
     }
     if let Some(walk) = &inputs.walk {
-        if walk.reads_any(candidates, inputs.db_use, start, walked) {
+        if walk.reads_any(candidates, inputs.db_use, &search_path, walked) {
             return true;
         }
     }
     inputs
         .mb_index
         .as_ref()
-        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, start.search_path()))
+        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, &search_path))
 }
 
 /// The sequence types tried when resolving a BLAST database for `program` (`SeqDb::open_in` /

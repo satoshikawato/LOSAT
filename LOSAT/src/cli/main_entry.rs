@@ -479,7 +479,7 @@ fn run_main_entry() -> Result<()> {
                 std::env::var_os(name)
             })
             .map_err(anyhow::Error::msg)?;
-            let status = crate::writedb::makeblastdb::run(&args, &settings, start.search_path());
+            let status = crate::writedb::makeblastdb::run(&args, &settings);
             if status != 0 {
                 std::process::exit(status);
             }

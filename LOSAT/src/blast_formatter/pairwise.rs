@@ -346,10 +346,11 @@ struct PlannedQuery<'a> {
     /// scores (`build_query_hits`, `validate_object_hits`; one whose `seq_` scores do not read is
     /// the sort's, `TableSink::unread`).
     sorted_table: bool,
-    /// `-sorthits 3`, which compares the hits by the `seq_evalue` and `seq_percent_identity` of
-    /// their first Seq-aligns: the writer's sort takes them (`PairwiseConfig::seq_scores`,
-    /// `build_query_hits`).
-    seq_sorted: bool,
+    /// Under `-sorthits 3`, which compares the hits by the `seq_evalue` and `seq_percent_identity`
+    /// of their first Seq-aligns, those of each Seq-align that carries them (not -1), by its
+    /// index: the writer's sort takes them (`PairwiseConfig::seq_scores`, `build_query_hits`).
+    /// Read once, in the plan's check of the sort's reads (`sorted_unread_table`); else none.
+    seq_scores: Vec<(u32, [f64; 2])>,
     /// With `sorted_table`, the reads of the sort that fail (`SortFailures`, `sorted_conversions`'),
     /// where there is one: for the sort's order where a Seq-align's `seq_` scores do not read
     /// (`sorted_unread_refusal`).
@@ -1011,6 +1012,8 @@ pub(super) fn print_object(
         // Under `-sorthits 3`, whether the `seq_` scores of a Seq-align do not read: the sort reads
         // those of the first Seq-align of each hit it compares (`sorted_conversions`).
         let mut sorted_unread_table = false;
+        // With it, the `seq_` scores that it reads (`PlannedQuery::seq_scores`).
+        let mut seq_table = Vec::new();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
         let mut placeholders = Placeholders::new();
@@ -1160,8 +1163,16 @@ pub(super) fn print_object(
             if sort.sorts() && !sorted_unread_scores {
                 sorted_unread_scores = matches!(align.scores(), Err(ReadStop::Stop(_)));
             }
-            if sort.hits == Some(3) && !sorted_unread_table {
-                sorted_unread_table = align.table_values().is_err();
+            if sort.hits == Some(3) {
+                match align.table_values() {
+                    Ok(table) => {
+                        let seq = seq_scores(table);
+                        if seq != [-1.0; 2] {
+                            seq_table.push((u32::try_from(aligns.len()).unwrap_or(u32::MAX), seq));
+                        }
+                    }
+                    Err(_) => sorted_unread_table = true,
+                }
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
@@ -1289,7 +1300,7 @@ pub(super) fn print_object(
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
-            seq_sorted: sort.hits == Some(3),
+            seq_scores: seq_table,
             sort_failures: (sorted_table
                 && !(sorted_failures.is_empty()
                     && range_failures.is_empty()
@@ -3014,6 +3025,14 @@ fn build_query_hits<'r>(
         .align_s_idx
         .partition_point(|&s_idx| (s_idx as usize) < keep_s_idx_end);
     out.reserve(keep_count);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
+    // `-sorthits 3` compares the hits by the `seq_` scores of their first Seq-aligns: the
+    // writer's sort takes those that the Seq-align carries (-1 where none: not kept), as the plan
+    // read them. Each kept Seq-align makes one hit, so its index is its hit's.
+    let seq_kept = pq
+        .seq_scores
+        .partition_point(|&(at, _)| (at as usize) < keep_count);
+    seq_out.extend_from_slice(&pq.seq_scores[..seq_kept]);
     // The query index of the hits is the block's (the writers' query `q`).
     let q = pq.q;
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
@@ -3025,17 +3044,6 @@ fn build_query_hits<'r>(
         .take(keep_count)
         .enumerate()
     {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
-        // `-sorthits 3` compares the hits by the `seq_` scores of their first Seq-aligns: the
-        // writer's sort takes those that the Seq-align carries (-1 where none: not kept).
-        if pq.seq_sorted {
-            if let Ok(table) = align.table_values() {
-                let seq = seq_scores(table);
-                if seq != [-1.0; 2] {
-                    seq_out.push((u32::try_from(out.len()).unwrap_or(u32::MAX), seq));
-                }
-            }
-        }
         let query = lookups.entry(queries, row);
         let query_length = usize::try_from(query.length).unwrap_or(0);
         // The HSP is its own subject's (letters, title, length: `PlannedQuery::subject_of`), the

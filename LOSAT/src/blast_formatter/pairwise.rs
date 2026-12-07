@@ -489,29 +489,48 @@ impl<'a> JoinedBioseqs<'a> {
 /// (`previousId`), which only the writer knows (`x_pairwise_par::QueryGroup::heading`), so for
 /// such a query the writer is given each HSP's Seq-align id (`PlannedQuery::seq_align_ids`).
 /// `keys`: the `match_keys` of the ids of the query's runs so far (ids that share none never
-/// `Match`; one run can hold ids that differ, each the same as the one before it).
+/// `Match`), of each run's first and last Seq-align (`first`: the current run's first id). A run
+/// can hold ids that differ, each `Match`ing the one before it (`X`, `X.1`): its first and last
+/// ids are those that the display compares with the runs around it, unless a Seq-align between
+/// is skipped (the heading inside a run that the writer does not make, `QueryGroup::heading`).
+/// Noted once per run, not per Seq-align: a query whose subjects never repeat adds no work per
+/// HSP, and its writer is given no ids.
 #[derive(Default)]
-struct MatchingRuns {
+struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,
     shared: bool,
+    first: Option<&'a ParsedSeqId>,
 }
 
-impl MatchingRuns {
-    /// Notes the subject id `id` of a Seq-align, where `same_run` is the id of the Seq-align
-    /// before it in its run (`None` for a run's first): an id equal to it adds no key.
-    fn note(&mut self, id: &ParsedSeqId, same_run: Option<&ParsedSeqId>) {
-        if same_run.is_some_and(|before| before == id) {
-            return;
+impl<'a> MatchingRuns<'a> {
+    /// Notes the run that starts with the subject id `id`, where `last` is the id of the Seq-align
+    /// before it (the last of the run before, `None` for the query's first run).
+    fn note(&mut self, id: &'a ParsedSeqId, last: Option<&ParsedSeqId>) {
+        self.note_last(last);
+        self.add(id);
+        self.first = Some(id);
+    }
+
+    /// The last id of the run that ends, where it is not its first (an id equal to the first
+    /// would share its own keys).
+    fn note_last(&mut self, last: Option<&ParsedSeqId>) {
+        if let Some(last) = last.filter(|&last| self.first != Some(last)) {
+            self.add(last);
         }
+    }
+
+    fn add(&mut self, id: &ParsedSeqId) {
         crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
             self.shared |= !self.keys.insert(key)
         });
     }
 
-    /// Whether an id of the query shared a key with an earlier one (`PlannedQuery::ids_shared`);
-    /// the next query starts without keys.
-    fn take(&mut self) -> bool {
+    /// Whether an id of the query shared a key with an earlier one (`PlannedQuery::ids_shared`),
+    /// `last` the id of its last Seq-align; the next query starts without keys.
+    fn take(&mut self, last: Option<&ParsedSeqId>) -> bool {
+        self.note_last(last);
         self.keys.clear();
+        self.first = None;
         std::mem::take(&mut self.shared)
     }
 }
@@ -1064,7 +1083,6 @@ pub(super) fn print_object(
             };
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
-            matching.note(id, previous.filter(|_| same_hit).map(|(before, _)| before));
             let s_idx = if same_hit {
                 runs.len() - 1
             } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
@@ -1074,6 +1092,7 @@ pub(super) fn print_object(
                      BLAST+ shows as two subjects",
                 ));
             } else {
+                matching.note(id, previous.map(|(last, _)| last));
                 runs.push(source_at);
                 run_ids.push(id);
                 runs_before += 1;
@@ -1252,7 +1271,7 @@ pub(super) fn print_object(
             placeholders,
             query_id: first_query_id,
             run_ids,
-            ids_shared: matching.take(),
+            ids_shared: matching.take(previous.map(|(last, _)| last)),
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,

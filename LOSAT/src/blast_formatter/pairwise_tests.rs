@@ -298,23 +298,25 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
             version,
         })
     };
+    let (x, x1, x2) = (text(None), text(Some(1)), text(Some(2)));
+    let (g5, g6) = (ParsedSeqId::Gi(5), ParsedSeqId::Gi(6));
     let mut matching = MatchingRuns::default();
-    // Runs of distinct ids: nothing shared.
-    for id in [text(Some(1)), ParsedSeqId::Gi(5), ParsedSeqId::Gi(6)] {
-        matching.note(&id, None);
-    }
-    assert!(!matching.take());
+    // Runs of distinct ids (the last Seq-align of each run before the next): nothing shared.
+    matching.note(&x1, None);
+    matching.note(&g5, Some(&x1));
+    matching.note(&g6, Some(&g5));
+    assert!(!matching.take(Some(&g6)));
     // A later run of `X.2` after one of `X.1`: shared (the writer compares them).
-    matching.note(&text(Some(1)), None);
-    matching.note(&ParsedSeqId::Gi(5), None);
-    matching.note(&text(Some(2)), None);
-    assert!(matching.take());
-    // The next query starts without the keys of this one's runs; a run's Seq-aligns of one id
-    // add its keys once.
-    let x = text(Some(1));
+    matching.note(&x1, None);
+    matching.note(&g5, Some(&x1));
+    matching.note(&x2, Some(&g5));
+    assert!(matching.take(Some(&x2)));
+    // The next query starts without the keys of this one's runs; a run whose last id is its
+    // first adds no key, one whose last id differs (`X`, then `X.1`) adds the last one's.
+    matching.note(&x1, None);
+    assert!(!matching.take(Some(&text(Some(1)))));
     matching.note(&x, None);
-    matching.note(&x, Some(&x));
-    assert!(!matching.take());
+    assert!(matching.take(Some(&x1)));
 }
 
 #[test]

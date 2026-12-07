@@ -1078,7 +1078,8 @@ fn write_phi_xml(
 /// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
 /// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped
 /// its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm`
-/// or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
+/// or `-in_msa`; `last_of_batch`: the call's report is made after NCBI drops its batch, a query of
+/// the batch's trailing joined run, `BlastpReports::made_after_drop`).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,

@@ -823,13 +823,14 @@ impl Classes for Built {
 ///
 /// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
 /// it reads where it reads it, so a value notes its own class as its read starts
-/// ([`begin`](Self::begin), [`begin_list`](Self::begin_list), a constant of the program: no walk
-/// of the table per value), where NCBI's reader asks for it as the member, variant or element that
-/// holds it is read; a pointer notes its declared type before it reads `:name`, and a value that
-/// the typed reader reads notes its type first ([`ahead`](Self::ahead)), so the registry holds
-/// the same classes whenever `:name` looks in it. A debug build also keeps the classes noted where
-/// NCBI's reader asks (`shadow`) and checks the two equal wherever the registry is read
-/// ([`class_named`](Self::class_named), [`check`](Self::check)).
+/// ([`begin`](Self::begin), [`begin_elements`](Self::begin_elements), a constant of the program:
+/// no walk of the table per value), where NCBI's reader asks for it as the member, variant or
+/// element that holds it is read; a pointer notes its declared type before it reads `:name` (its
+/// value's reader notes it before its first byte, where the pointer's other forms start), and a
+/// value that the typed reader reads notes its type first ([`ahead`](Self::ahead)), so the
+/// registry holds the same classes whenever `:name` looks in it. A debug build also keeps the
+/// classes noted where NCBI's reader asks (`shadow`) and checks the two equal wherever the
+/// registry is read ([`class_named`](Self::class_named), [`check`](Self::check)).
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:132-136
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-263
 // NCBI reference (598d8ae6): c++/include/serial/serialimpl.hpp:287-309
@@ -951,11 +952,10 @@ impl Built {
         }
     }
 
-    /// The start of a list of the type `TY` that a hand grammar reads: [`begin`](Self::begin) and
-    /// [`value`](Self::value) of `TY` (`shadow_value`).
+    /// The elements of a list of the type `TY` that a hand grammar reads, once its `{` is read
+    /// (after [`begin`](Self::begin) of `TY`): [`value`](Self::value) of `TY` (`shadow_value`).
     #[inline(always)]
-    pub(crate) fn begin_list<const TY: u16>(&mut self) {
-        self.begin::<TY>();
+    pub(crate) fn begin_elements<const TY: u16>(&mut self) {
         let class = const { super::element_class_of(TY) };
         if class != NO_TYPE {
             set(&mut self.classes, class);

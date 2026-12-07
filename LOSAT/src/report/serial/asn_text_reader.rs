@@ -650,6 +650,11 @@ pub(crate) struct Reader<S: AsnSource> {
     /// The name of the document's type, the first name of the stack traces of a hand grammar's
     /// posts (`Blast4-archive`, `string`); empty for the other readers.
     pub(crate) root: &'static str,
+    /// The last value of a hand grammar that failed at its first byte where that byte, `N`, `@`
+    /// or `:`, may start another form of a pointer to it (`NULL`, `@n`, `:Type`): the address of
+    /// the frame that holds the value and the byte's position (`at_pointer_form`). Written only
+    /// where such a value fails, so that a pointer costs its value's read nothing.
+    pointer_form: (usize, usize),
 }
 
 /// Where the VisibleStrings of a hand grammar (rpsbproc's archive reader, `rpsbproc::archive`,
@@ -911,6 +916,7 @@ impl<S: AsnSource> Reader<S> {
             document,
             reader,
             root: "",
+            pointer_form: (0, 0),
         }
     }
 
@@ -1412,7 +1418,7 @@ impl<S: AsnSource> Reader<S> {
         built: &mut Built,
     ) -> Result<Frame<'a>> {
         built.begin::<TY>();
-        let index = self.variant(names)?;
+        let index = self.variant(at, names)?;
         let frame = Frame::of_value::<TY>(at, names, index + 1);
         #[cfg(debug_assertions)]
         built.shadow_resolve(frame.value_type());
@@ -1424,10 +1430,12 @@ impl<S: AsnSource> Reader<S> {
     // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1436-1475
     // (`NextElement` at the choice's start fails at a `}`, which reads as no id here; the variant
     // names of the modules LOSAT reads are their ASN.1 names, `GetChoiceIndex` (:426-442).)
-    fn variant(&mut self, names: &[&str]) -> Result<usize> {
+    /// No id at the start of the value that `at` holds is noted for a pointer whose other form
+    /// starts there (`at_pointer_form`).
+    fn variant(&mut self, at: &Frame<'_>, names: &[&str]) -> Result<usize> {
         let id = self.member_id_range()?;
         if id.is_empty() {
-            return Err(self.error("choice variant id expected"));
+            return Err(self.no_variant(at, id.start));
         }
         let text = self.bytes(id);
         match names.iter().position(|name| name.as_bytes() == text) {
@@ -1439,10 +1447,59 @@ impl<S: AsnSource> Reader<S> {
         }
     }
 
+    /// [`variant`](Self::variant)'s error where no id starts at `start`.
+    #[cold]
+    #[inline(never)]
+    fn no_variant(&mut self, at: &Frame<'_>, start: usize) -> AsnTextError {
+        self.note_pointer_form(at, start);
+        self.error("choice variant id expected")
+    }
+
     /// `StartBlock` (objistrasn.cpp:1199-1203).
     pub(crate) fn start_block(&mut self) -> Result<bool> {
         self.expect(b'{')?;
         Ok(true)
+    }
+
+    /// [`start_block`](Self::start_block) of the value that the frame `at` holds: a byte other
+    /// than `{` there is noted for a pointer whose other form starts there (`at_pointer_form`).
+    #[inline]
+    fn start_value_block(&mut self, at: &Frame<'_>) -> Result<bool> {
+        let (pos, c) = self.white_space_at(self.pos)?;
+        if c != b'{' {
+            return Err(self.no_block(at, pos));
+        }
+        self.pos = pos + 1;
+        Ok(true)
+    }
+
+    /// [`start_value_block`](Self::start_value_block)'s error at `pos`.
+    #[cold]
+    #[inline(never)]
+    fn no_block(&mut self, at: &Frame<'_>, pos: usize) -> AsnTextError {
+        self.pos = pos;
+        self.note_pointer_form(at, pos);
+        self.expected(b'{')
+    }
+
+    /// The value that the frame `at` holds failed at its first byte, at `start`: where the reading
+    /// stopped there and the byte is `N`, `@` or `:`, a pointer to the value may have another
+    /// form there (`pointer_form`).
+    #[inline(always)]
+    fn note_pointer_form(&mut self, at: &Frame<'_>, start: usize) {
+        if start == self.pos && matches!(self.src.byte_at(start), Some(b'N' | b'@' | b':')) {
+            self.pointer_form = (std::ptr::from_ref(at).addr(), start);
+        }
+    }
+
+    /// Whether the value that the frame `at` holds failed at its first byte, where the reading
+    /// still is, at a byte that may start another form of a pointer to it (`NULL`, `@n`,
+    /// `:Type`): the caller that reads the pointer reads that form there (`ReadPointerType`).
+    /// Taken: a second failure of the value there is the value's own error.
+    #[cold]
+    pub(crate) fn at_pointer_form(&mut self, at: &Frame<'_>) -> bool {
+        let form = std::mem::take(&mut self.pointer_form);
+        form == (std::ptr::from_ref(at).addr(), self.pos)
     }
 
     /// `NextElement`: whether another element follows (its `,` taken), or the block ends. The
@@ -1492,7 +1549,7 @@ impl<S: AsnSource> Reader<S> {
     ) -> Result<Members<'a>> {
         built.begin::<TY>();
         Ok(Members {
-            block_start: self.start_block()?,
+            block_start: self.start_value_block(at)?,
             frame: Frame::of_value::<TY>(at, names, 0),
         })
     }
@@ -1516,7 +1573,8 @@ impl<S: AsnSource> Reader<S> {
                 self.pos = pos;
                 self.trailing_members(&members.frame, built)?;
             }
-            self.pos = self.expect_at(pos, b'}')?;
+            // `next_element_at` stopped at the `}` (`Expect` of it, taken).
+            self.pos = pos + 1;
             return Ok(None);
         }
         let (pos, id) = self.member_or_tag_at(pos)?;
@@ -1525,12 +1583,21 @@ impl<S: AsnSource> Reader<S> {
             return Err(self.not_supported("a member or variant named by its tag"));
         };
         let text = self.bytes(id.clone());
-        let Some(index) = members
-            .frame
-            .names
-            .iter()
-            .position(|name| name.as_bytes() == text)
-        else {
+        // The names are distinct: looked up from the one after the last member read, which is
+        // nearly always the member read, then before it (a member out of order).
+        let (names, next) = (members.frame.names, members.frame.next);
+        let found = names.get(next..).and_then(|after| {
+            after
+                .iter()
+                .position(|name| name.as_bytes() == text)
+                .map(|at| next + at)
+        });
+        let Some(index) = found.or_else(|| {
+            names
+                .iter()
+                .take(next)
+                .position(|name| name.as_bytes() == text)
+        }) else {
             let message = format!("unexpected member {}", String::from_utf8_lossy(text));
             return Err(self.error(message));
         };
@@ -1596,19 +1663,21 @@ impl<S: AsnSource> Reader<S> {
 
     /// `StartBlock` of the SEQUENCE OF or SET OF `TY` of a hand grammar, held by the frame `at`;
     /// `next_item` reads the elements. The list notes its class, or its element's for an
-    /// anonymous one, and a named list (NCBI's implicit class) its element's (`Built::value`), as
-    /// NCBI's reader asks for it here (`Built::begin_list`).
+    /// anonymous one (`Built::begin`), and a named list (NCBI's implicit class) its element's once
+    /// its `{` is read (`Built::value`), as NCBI's reader asks for them (`Built::begin_elements`).
     #[inline]
     pub(crate) fn begin_list<'a, const TY: u16>(
         &mut self,
         at: &'a Frame<'a>,
         built: &mut Built,
     ) -> Result<List<'a>> {
-        built.begin_list::<TY>();
+        built.begin::<TY>();
+        let block_start = self.start_value_block(at)?;
+        built.begin_elements::<TY>();
         #[cfg(debug_assertions)]
         built.shadow_value(at.value_type());
         Ok(List {
-            block_start: self.start_block()?,
+            block_start,
             frame: Frame::element::<TY>(at),
         })
     }

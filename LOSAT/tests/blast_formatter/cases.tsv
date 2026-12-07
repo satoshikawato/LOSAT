@@ -3519,3 +3519,6 @@ bsrc_6t_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt '6 qseqid sseqid stit
 bsrc_6t_subj_p_srcx	-archive in/bsrc_subj_p_srcx.asn -outfmt '6 qseqid sseqid stitle salltitles'
 bsrc_6t_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt '6 qseqid sseqid stitle salltitles'
 bsrc_6t_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt '6 qseqid sseqid stitle salltitles'
+# Rows bsrc_18_subj_p_magp and bsrc_18h_subj_p_magp (2026-12-07, line WQA-AR item D59, NCBI BLAST+ 2.17.0 official release as above): in/bsrc_subj_p_magp.asn is in/bsrc_subj_p_mag.asn with Subject_1's title descriptor ", ,". The organism report's title of a subject without a Blast-def-line is GenerateDefline of the whole Bioseq (taxFormat.cpp:926): its metagenome-source makes it "MAG: , ,", which NCBI's x_CleanAndCompress does not read past the end of, so the report is written (the subject dropped at GetTaxInfo(0)); the title descriptor alone is a protein title of punctuation that LOSAT refuses.
+bsrc_18_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18
+bsrc_18h_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18 -html

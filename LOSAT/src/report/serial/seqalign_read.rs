@@ -572,7 +572,7 @@ impl<'a> ReadAlign<'a> {
         let first = |segs: V<'a>| {
             segs.item(0).ok_or_else(|| {
                 ReadStop::from(Stop::Undefined(
-                    "front() of a Seq-align's empty segment list",
+                    "the first segment of a Seq-align's empty segment list",
                 ))
             })
         };
@@ -1431,7 +1431,7 @@ impl<'a> ReadAlign<'a> {
         while align.variant() == "disc" {
             let Some(first) = align.segs_view().item(0) else {
                 return Err(Stop::Undefined(
-                    "front() of the empty list of a Seq-align's discontinuous segments",
+                    "the first segment of the empty list of a Seq-align's discontinuous segments",
                 )
                 .into());
             };

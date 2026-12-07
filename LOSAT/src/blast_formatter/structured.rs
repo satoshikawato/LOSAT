@@ -975,20 +975,27 @@ impl Document {
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
         let prefetches = prefetches(prefetch_limit, sets);
-        let prefetched = prefetches
-            && prefetch_object(
-                sets,
-                alignments,
-                &mut subjects,
-                &inputs,
-                &scope,
-                Some(&mut made),
-            )?;
+        let prefetch = prefetches
+            .then(|| {
+                prefetch_object(
+                    sets,
+                    alignments,
+                    &mut subjects,
+                    &inputs,
+                    &scope,
+                    Some(&mut made),
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let prefetched = prefetch.loaded;
         let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
-        // The Seq-align subject ids that NCBI's scope of an object without a database gets no
-        // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
+        // The Seq-align subject ids that NCBI's scope gets no Bioseq for, in FASTA form: those of
+        // an object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`;
+        // NCBI's offline bytes, also where it asks a server first) and those that a database
+        // lacks and NCBI asks no server for (`SubjectSource::NoBioseq`). The `Hit` of each is the
         // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
@@ -1011,6 +1018,9 @@ impl Document {
         let formats = inputs.formats();
         let unheld = |id: &ParsedSeqId| -> Result<bool> {
             Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+        };
+        let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
+            matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
         };
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
         // The subject id of each Seq-align that the pruning keeps (`None`: `disc`) and whether it
@@ -1060,7 +1070,16 @@ impl Document {
                         group.rows.push(row);
                     }
                 } else {
-                    let subject = if unheld(sid)? {
+                    let source = if unheld(sid)? {
+                        None
+                    } else {
+                        Some(subjects.index_of(&inputs, &scope, sid)?)
+                    };
+                    let subject = if let Some(source) =
+                        source.filter(|&source| !no_bioseq(&subjects, source))
+                    {
+                        HitSubject::Source(source)
+                    } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);
@@ -1068,8 +1087,6 @@ impl Document {
                             unscoped.push(fasta_id);
                             unscoped.len() - 1
                         }))
-                    } else {
-                        HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
                     };
                     groups.push(HitGroup {
                         subject,
@@ -1119,9 +1136,6 @@ impl Document {
         } else {
             Vec::new()
         };
-        if prefetches && !prefetched {
-            post_line(output, diag, &prefetch_warning_of(None));
-        }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:455-456
         // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
@@ -1140,6 +1154,10 @@ impl Document {
             None => None,
         };
         post_line(output, diag, &load_texts);
+        // The prefetch's warning follows its loads.
+        if prefetch.threw {
+            post_line(output, diag, &prefetch_warning_of(None));
+        }
 
         // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
         psi_round(args.iteration, sets.len())?;
@@ -1960,6 +1978,14 @@ fn build_subject_names(
                 let (names, len) = bioseq_subject_names(bioseq, protein)?;
                 names_out.push(names);
                 lengths_out.push(len);
+            }
+            // Its hits are `HitSubject::Unscoped`, named after the subjects: these names are
+            // the same ones, kept by subject index.
+            SubjectSource::NoBioseq(subject) => {
+                let mut fasta_id = Vec::new();
+                crate::seqid::label::fasta(subject.alignment_id(), &mut fasta_id);
+                names_out.push(SubjectNames::of_unloaded(fasta_id));
+                lengths_out.push(-1);
             }
         }
     }

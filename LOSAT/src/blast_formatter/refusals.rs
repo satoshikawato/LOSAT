@@ -103,14 +103,10 @@ pub(crate) enum Refusal {
     Database(String),
     /// A Seq-id of the archive (a subject of its Seq-aligns, or a row's query id, which
     /// `tabular::database_sequence` looks up) that its database (the name), opened here, does not
-    /// hold, the id in FASTA form: NCBI's scope then asks NCBI's servers for its sequence, or for a
-    /// local or SRA Seq-id (`no_server`, `tabular::asks_no_server`; a subject's) asks no server
-    /// and finds no sequence.
-    NotInDatabase {
-        database: String,
-        id: String,
-        no_server: bool,
-    },
+    /// hold, the id in FASTA form: NCBI's scope then asks NCBI's servers for its sequence (not for
+    /// a local or SRA Seq-id, `tabular::asks_no_server`, whose subject the reports write as NCBI
+    /// writes an empty Bioseq handle, `tabular::SubjectSource::NoBioseq`).
+    NotInDatabase { database: String, id: String },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
@@ -178,24 +174,10 @@ impl Refusal {
                  then asks NCBI's servers for its sequences, which is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::NotInDatabase {
-                database,
-                id,
-                no_server: false,
-            } => format!(
+            Refusal::NotInDatabase { database, id } => format!(
                 "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
                  NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by \
                  LOSAT's {}",
-                super::PROGRAM
-            ),
-            Refusal::NotInDatabase {
-                database,
-                id,
-                no_server: true,
-            } => format!(
-                "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
-                 for a local or SRA Seq-id NCBI BLAST+ asks no server and then finds no \
-                 sequence, which is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::Undecided(what) => format!(
@@ -269,12 +251,7 @@ impl Refusal {
             Refusal::Rid => "`-rid`".to_string(),
             Refusal::OutputFormat(number) => format!("`{number}`"),
             Refusal::Database(_) => "cannot be opened".to_string(),
-            Refusal::NotInDatabase {
-                no_server: false, ..
-            } => "does not hold".to_string(),
-            Refusal::NotInDatabase {
-                no_server: true, ..
-            } => "asks no server".to_string(),
+            Refusal::NotInDatabase { .. } => "does not hold".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
@@ -331,12 +308,6 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::NotInDatabase {
             database: String::new(),
             id: String::new(),
-            no_server: false,
-        },
-        Refusal::NotInDatabase {
-            database: String::new(),
-            id: String::new(),
-            no_server: true,
         },
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),

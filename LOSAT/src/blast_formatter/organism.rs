@@ -191,17 +191,20 @@ pub(super) fn print_object(
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
     let prefetches = prefetches(prefetch_limit, sets);
-    let prefetched =
-        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
+    let prefetch = prefetches
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .transpose()?
+        .unwrap_or_default();
+    let prefetched = prefetch.loaded;
     // The texts of the loads of the database subjects at the prefetch.
     let load_texts = load_texts_of(inputs, &subjects.sources, LoadsAt::Prefetch)?;
     // The round of the first result set (`GetPsiNumberOfIterations`, `archive::psi_round`): a
     // `Web_StepNumber` that is no integer throws after the prefetch, before any byte.
     if let Err(error) = super::archive::psi_round(inputs.iteration, sets.len()) {
-        if prefetches && !prefetched {
+        sink.post(&load_texts);
+        if prefetch.threw {
             sink.post(&prefetch_warning_of(None));
         }
-        sink.post(&load_texts);
         return Err(error);
     }
 
@@ -351,6 +354,8 @@ pub(super) fn print_object(
                 check_reported_title(db, *ordinal, replaced_bytes, TitleReads::Reports, PROGRAM)?;
                 parsed.push(subject);
             }
+            // No Bioseq: the report leaves its HSPs out (`ParsedSubject::scope_finds_none`).
+            SubjectSource::NoBioseq(subject) => parsed.push(Some(Arc::clone(subject))),
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
                 if records.protein[at] != protein {
                     return Err(refused(
@@ -399,10 +404,12 @@ pub(super) fn print_object(
                 },
             }
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Record {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-        },
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) | SubjectSource::NoBioseq(_) => {
+            TaxPlain::Record {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+            }
+        }
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()
@@ -474,10 +481,10 @@ pub(super) fn print_object(
 
     // The prefetch's warning and the texts of its loads, then each query's report.
     let cell = SinkCell::new(sink);
-    if prefetches && !prefetched {
+    cell.post(&load_texts);
+    if prefetch.threw {
         cell.post(&prefetch_warning_of(None));
     }
-    cell.post(&load_texts);
     let mut posts = PostOut(&cell);
     let mut warnings =
         QueryWarnings::of_posts(&[], None, &mut posts).with_subject_reads(&subject_reads);

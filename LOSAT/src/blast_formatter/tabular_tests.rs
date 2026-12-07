@@ -1256,3 +1256,56 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         assert_eq!(status, 0, "{format} {more}: {err}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2386-2575,4092-4095
+// An untitled protein whose protein feature names it with punctuation alone takes that name as
+// its title (`x_SetTitleFromProtein` strips the end only where another byte is left), which
+// NCBI's `x_CleanAndCompress` reads past the end of. The pairwise report refuses such a subject
+// shown as a record (`check_bioseq_record_title`) by its whole Bioseq's title: its title
+// descriptor alone (none) would not be refused (in/bsrc_subj_p_mag.asn's Subject_3, a hit,
+// with its title descriptor dropped and that feature added).
+#[test]
+fn a_record_subject_s_title_of_punctuation_is_its_whole_bioseq_s() {
+    let annot = ", annot { { data ftable { { data prot { name { \", ,\" } }, \
+                 location whole local str \"s1\" } } } }";
+    let titles = titles_of(true, "", annot).expect("titles");
+    assert!(titles.reads_past_end());
+    assert!(
+        !crate::report::defline::generate_defline(b"", true, false)
+            .unwrap()
+            .reads_past_end
+    );
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_subj_p_mag.asn"
+    ))
+    .unwrap();
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replacen(old, new, 1)
+    };
+    let text = edit(&text, "},\n            title \"p3\"\n", "}\n");
+    let text = edit(
+        &text,
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          }\n        }\n      },\n      \
+         algorithm-options",
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          },\n          annot { { data \
+         ftable { { data prot { name { \", ,\" } }, location whole local str \"Subject_3\" } } \
+         } }\n        }\n      },\n      algorithm-options",
+    );
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "0"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_ne!(status, 0, "{err}");
+    assert!(
+        err.contains(concat!(
+            "a subject Bioseq with a title ",
+            crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0")
+        )),
+        "{err}"
+    );
+}

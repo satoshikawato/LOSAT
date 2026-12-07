@@ -107,7 +107,7 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
 }
 
 /// How many alignment headings NCBI's display starts for one subject of a query
-/// (`QueryGroup::heading_rank`).
+/// (`QueryGroup::heading`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeadingStarts {
     /// One heading, for the subject's first alignment.
@@ -127,9 +127,19 @@ pub(crate) struct QueryGroup<'h> {
     pub(crate) subject_hits: HashMap<u32, Vec<&'h PairwiseHit>>,
     pub(crate) subject_hit_indices: HashMap<u32, Vec<HspIndex>>,
     pub(crate) subject_titles: HashMap<u32, Vec<u8>>,
-    /// The rank of each subject's alignment heading (`heading_rank`), made at the first `-html`
-    /// heading of the query.
-    heading_ranks: std::sync::OnceLock<HashMap<u32, usize>>,
+    /// The rank of each subject's alignment heading and whether it has none (`heading`), made at
+    /// the first call of the query.
+    headings: std::sync::OnceLock<HashMap<u32, HeadingPlace>>,
+}
+
+/// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingPlace {
+    /// NCBI's `m_cur_align` at the heading, the `blast_rank` of its `-html` links.
+    pub(crate) rank: usize,
+    /// No heading: the subject's Seq-align id `Match`es `previousId`, that of the alignment the
+    /// display showed last.
+    pub(crate) continued: bool,
 }
 
 impl<'h> QueryGroup<'h> {
@@ -172,47 +182,60 @@ impl<'h> QueryGroup<'h> {
             subject_hits,
             subject_hit_indices,
             subject_titles,
-            heading_ranks: std::sync::OnceLock::new(),
+            headings: std::sync::OnceLock::new(),
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1955-1981, 2307
-    /// The rank of subject `s_idx`'s alignment heading (NCBI's `m_cur_align`, the `blast_rank` of
-    /// its `-html` links, from 1 for each query): `x_PrintDefLine` counts each heading it starts
-    /// (`starts`): once for a subject, once for each alignment of a subject whose heading throws
-    /// (its title cannot be made; NCBI tries again at each alignment, as `write_hsps_or_skips`
-    /// notes), and never for a subject whose load throws (the display's load of the alignment's
-    /// subject fails before the heading is started; line RG T4a2 review N1). The ranks are made
-    /// once, at the first call (only `-html` headings call it); a heading that the registry fails
-    /// throws in every subject, so it shows no rank.
-    pub(crate) fn heading_rank(&self, s_idx: u32, starts: impl Fn(u32) -> HeadingStarts) -> usize {
-        let ranks = self.heading_ranks.get_or_init(|| {
-            let mut started = 0;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
+    /// Subject `s_idx`'s alignment heading in NCBI's display. `rank`: NCBI's `m_cur_align`, the
+    /// `blast_rank` of its `-html` links, from 1 for each query: `x_PrintDefLine` counts each
+    /// heading it starts (`starts`): once for a subject, once for each alignment of a subject
+    /// whose heading throws (its title cannot be made; NCBI tries again at each alignment, as
+    /// `write_hsps_or_skips` notes), and never for a subject whose load throws (the display's
+    /// load of the alignment's subject fails before the heading is started; line RG T4a2 review
+    /// N1), nor for its HSPs skipped before the display (`PairwiseHit::skips_pairwise_hsp`, which
+    /// throw in the same `try` before `x_PrintDefLine`). `continued`: the display asks for no
+    /// heading where the alignment's Seq-align id `Match`es `previousId` (`same_ids(a, b)`, of
+    /// two subjects), the id of the alignment it showed last: set after each alignment it shows
+    /// and kept over the alignments it skips, the subjects whose load or heading throws among
+    /// them, so a later run of one subject of an archive continues the alignments of its earlier
+    /// one (`blast_formatter`; a continued subject neither starts a heading nor counts one). Made
+    /// once, at the first call (`-html` headings, and the subjects of a query whose ids
+    /// `Match`). A heading that the registry fails (`-html`) throws in every subject, so it shows
+    /// no rank; it is taken as made here, as `starts` takes it.
+    pub(crate) fn heading(
+        &self,
+        s_idx: u32,
+        same_ids: impl Fn(u32, u32) -> bool,
+        starts: impl Fn(u32) -> HeadingStarts,
+    ) -> HeadingPlace {
+        let headings = self.headings.get_or_init(|| {
+            let (mut started, mut shown_last) = (0, None);
             self.subject_order
                 .iter()
                 .map(|&subject| {
                     let rank = started + 1;
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982,3965-3972
-                    // An HSP whose query row starts left of its record throws in `x_PrepareRowData`
-                    // before `x_PrintDefLine`, so it neither starts a heading nor increments `m_cur_align`.
+                    let starts = starts(subject);
                     let shown_hsps = self.subject_hits[&subject]
                         .iter()
-                        .filter(|hit| !hit.query_left_of_record())
+                        .filter(|hit| !hit.skips_pairwise_hsp())
                         .count();
-                    started += if shown_hsps == 0 {
-                        0
-                    } else {
-                        match starts(subject) {
-                            HeadingStarts::Once => 1,
-                            HeadingStarts::EachAlignment => shown_hsps,
-                            HeadingStarts::Never => 0,
-                        }
+                    let continued = starts != HeadingStarts::Never
+                        && shown_last.is_some_and(|last| same_ids(last, subject));
+                    started += match starts {
+                        _ if continued || shown_hsps == 0 => 0,
+                        HeadingStarts::Once => 1,
+                        HeadingStarts::EachAlignment => shown_hsps,
+                        HeadingStarts::Never => 0,
                     };
-                    (subject, rank)
+                    if shown_hsps > 0 && (continued || starts == HeadingStarts::Once) {
+                        shown_last = Some(subject);
+                    }
+                    (subject, HeadingPlace { rank, continued })
                 })
                 .collect()
         });
-        ranks[&s_idx]
+        headings[&s_idx]
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530

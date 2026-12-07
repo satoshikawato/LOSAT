@@ -246,6 +246,7 @@ fn plan_of(
         placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
+        same_ids: Vec::new(),
         table_unchecked: false,
         table_rows: 0,
         sorted_table: false,
@@ -283,6 +284,37 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
     assert_eq!(aligns, vec![(1, 0), (2, 0), (4, 1)]);
     assert_eq!(runs, vec![4, 5, 7, 7]);
     assert_eq!(run_ids, vec![&ids[2], &ids[2], &ids[0], &ids[2]]);
+}
+
+#[test]
+fn matching_runs_pair_each_run_with_the_earlier_runs_whose_ids_match() {
+    // CSeq_id::Match of text ids: `X` (no version) matches `X.1` and `X.2`, which do not match
+    // each other; a gi matches no text id.
+    let text = |version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(b"X".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let ids = [
+        text(Some(1)),
+        ParsedSeqId::Gi(5),
+        text(Some(2)),
+        ParsedSeqId::Gi(6),
+        text(None),
+        ParsedSeqId::Gi(5),
+    ];
+    let mut matching = MatchingRuns::default();
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    for (run, id) in ids.iter().enumerate() {
+        matching.note(run, id, &refs[..run]);
+    }
+    assert_eq!(matching.take(), vec![(4, 0), (4, 2), (5, 1)]);
+    // The next query starts without the keys of this one's runs.
+    matching.note(0, &ids[1], &[]);
+    assert_eq!(matching.take(), Vec::new());
 }
 
 #[test]

@@ -327,6 +327,9 @@ struct PlannedQuery<'a> {
     placeholders: Placeholders,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
+    /// The pairs (run, earlier run) of the runs whose subject ids `Match` (`MatchingRuns`), for
+    /// the writer's headings (`PairwiseConfig::same_subject_ids`).
+    same_ids: Vec<(u32, u32)>,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
     /// segments and scores, the first of each run that the table reads with its scores,
@@ -454,6 +457,46 @@ impl<'a> JoinedBioseqs<'a> {
             run_ids.push(id);
         }
         self.aligns
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// The runs of one query whose subject Seq-ids `Match` (`compare` finds them the same, `Sic::Yes`)
+/// those of earlier runs: an archive may hold a later, non-adjacent run of a subject (each run is
+/// its own subject, `s_idx`). NCBI's alignment display writes no heading for an alignment whose
+/// id `Match`es that of the alignment it showed last (`previousId`), and only the writer knows
+/// which that is (`x_pairwise_par::QueryGroup::heading`, `PairwiseConfig::same_subject_ids`).
+/// `keys`: the `match_keys` of the query's runs so far (ids that share none never `Match`, so
+/// only a run that shares one is compared with each earlier run).
+#[derive(Default)]
+struct MatchingRuns {
+    keys: FxHashSet<u64>,
+    pairs: Vec<(u32, u32)>,
+}
+
+impl MatchingRuns {
+    /// Notes run `run` with subject id `id` after the runs whose ids are `earlier`: each pair of
+    /// it and an earlier run whose id `Match`es its own, as (run, earlier run).
+    fn note(&mut self, run: usize, id: &ParsedSeqId, earlier: &[&ParsedSeqId]) {
+        let mut shared = false;
+        crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+            shared |= !self.keys.insert(key)
+        });
+        if !shared {
+            return;
+        }
+        let run = u32::try_from(run).unwrap_or(u32::MAX);
+        for (at, &before) in (0u32..).zip(earlier) {
+            if compare(before, id) == Sic::Yes {
+                self.pairs.push((run, at));
+            }
+        }
+    }
+
+    /// The query's pairs (`PlannedQuery::same_ids`); the next query starts without keys.
+    fn take(&mut self) -> Vec<(u32, u32)> {
+        self.keys.clear();
+        std::mem::take(&mut self.pairs)
     }
 }
 
@@ -766,6 +809,7 @@ pub(super) fn print_object(
     }
     let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
     let mut subjects = Subjects::default();
+    let mut matching = MatchingRuns::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
@@ -1013,6 +1057,7 @@ pub(super) fn print_object(
                      BLAST+ shows as two subjects",
                 ));
             } else {
+                matching.note(runs.len(), id, &run_ids);
                 runs.push(source_at);
                 run_ids.push(id);
                 runs_before += 1;
@@ -1191,6 +1236,7 @@ pub(super) fn print_object(
             placeholders,
             query_id: first_query_id,
             run_ids,
+            same_ids: matching.take(),
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
@@ -1360,6 +1406,7 @@ pub(super) fn print_object(
         unconverted: None,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        same_subject_ids: Vec::new(),
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
@@ -1550,6 +1597,7 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
+        config.same_subject_ids.clone_from(&pq.same_ids);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();

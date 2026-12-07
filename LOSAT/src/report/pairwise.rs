@@ -81,6 +81,10 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// The pairs of the query's subjects (`s_idx`; the later one first, in increasing order) whose
+    /// Seq-align ids `Match`: `blast_formatter`'s later, non-adjacent runs of a subject of an
+    /// archive, each its own subject (`subject_ids_match`). Empty for every search.
+    pub(crate) same_subject_ids: Vec<(u32, u32)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -125,12 +129,21 @@ impl Default for PairwiseConfig {
             unconverted: None,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            same_subject_ids: Vec::new(),
             rows_nucleotide: None,
         }
     }
 }
 
 impl PairwiseConfig {
+    /// Whether the Seq-align ids of the query's subjects `a` and `b` `Match`
+    /// (`same_subject_ids`; `CSeq_id::Match` is symmetric).
+    pub(crate) fn subject_ids_match(&self, a: u32, b: u32) -> bool {
+        self.same_subject_ids
+            .binary_search(&(a.max(b), a.min(b)))
+            .is_ok()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
     /// Whether the program's display is a nucleotide alignment's (`m_AlignType`,
@@ -516,7 +529,7 @@ impl PairwiseHit {
     /// `NullbSkipTranslate` also for `blast_formatter`'s Seq-aligns whose scores do not read or
     /// whose row the display cannot translate).
     #[inline]
-    fn skips_pairwise_hsp(&self) -> bool {
+    pub(crate) fn skips_pairwise_hsp(&self) -> bool {
         matches!(
             self.edge,
             PairwiseEdge::QueryLeftOfRecord
@@ -1194,7 +1207,7 @@ enum SubjectHeading<'a> {
 }
 
 impl SubjectHeading<'_> {
-    /// How many headings NCBI starts for the subject (`QueryGroup::heading_rank`): none where its
+    /// How many headings NCBI starts for the subject (`QueryGroup::heading`): none where its
     /// load throws (`DatabaseHeading::Skipped`), one for each alignment where the heading's title
     /// cannot be made (NCBI's line in place of each alignment), else one.
     fn starts(self, protein: bool) -> super::x_pairwise_par::HeadingStarts {
@@ -1336,9 +1349,12 @@ fn group_heading<'g>(
 /// The alignments of the HSPs `part` of subject `s_idx` of `group` (its heading with the first):
 /// the subject's heading is `heading_of(s_idx)` (a database heading or a `-subject` record's,
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
-/// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`html`, the
+/// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
-/// (`QueryGroup::heading_rank` with `heading_of`), made only then.
+/// (`QueryGroup::heading` with `heading_of`), made only then. A subject whose Seq-align id
+/// `Match`es that of the subject whose alignment the display showed last
+/// (`config.same_subject_ids`, `QueryGroup::heading`) has no heading: its HSPs are written as
+/// those after a heading (`write_continued_subject_part`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1347,24 +1363,37 @@ fn write_subject_part<'h, W: Write>(
     s_idx: u32,
     part: std::ops::Range<usize>,
     protein: bool,
-    html: Option<&super::html_ids::HtmlReport>,
+    config: &PairwiseConfig,
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
     heading_of: impl Fn(u32) -> SubjectHeading<'h>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    let posts = std::cell::RefCell::new(Vec::new());
-    let html = html.map(|report| HtmlHeading {
-        report,
-        s_idx,
-        rank: group.heading_rank(s_idx, |subject| heading_of(subject).starts(protein)),
-        posts: &posts,
-    });
+    let heading = |s_idx| {
+        group.heading(
+            s_idx,
+            |a, b| config.subject_ids_match(a, b),
+            |subject| heading_of(subject).starts(protein),
+        )
+    };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
+    if !config.same_subject_ids.is_empty() && heading(s_idx).continued {
+        let skip_id = heading_of(s_idx).skip_id(records, oids, s_idx);
+        return write_continued_subject_part(
+            writer, probe, &skip_id, hits, indices, part, write_hsp,
+        );
+    }
+    let posts = std::cell::RefCell::new(Vec::new());
+    let html = config.html.as_ref().map(|report| HtmlHeading {
+        report,
+        s_idx,
+        rank: heading(s_idx).rank,
+        posts: &posts,
+    });
     match heading_of(s_idx) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
             writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
@@ -1375,6 +1404,39 @@ fn write_subject_part<'h, W: Write>(
             write_hsp,
         ),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// The alignments of the HSPs `part` of a subject whose Seq-align id `Match`es NCBI's
+/// `previousId` (`QueryGroup::heading`'s `continued`): NCBI asks for no heading
+/// (`showDefLine` is false), so none is made or tried and its registries are not read; each HSP
+/// is written by `write_hsp`, or, where it is skipped before the display
+/// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with `skip_id`.
+fn write_continued_subject_part<W: Write>(
+    writer: &mut W,
+    mut probe: Option<&mut FormatProbe<'_>>,
+    skip_id: &[u8],
+    hits: &[&PairwiseHit],
+    hsp_indices: &[HspIndex],
+    part: std::ops::Range<usize>,
+    mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
+) -> io::Result<()> {
+    for (&hit, &hsp_index) in hits[part.clone()].iter().zip(&hsp_indices[part]) {
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.begin(hsp_index);
+        }
+        if hit.skips_pairwise_hsp() {
+            write_skipped_alignment(writer, skip_id)?;
+        } else {
+            write_hsp(writer, hit, hsp_index)?;
+        }
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.end(hsp_index);
+        }
+    }
+    Ok(())
 }
 
 /// One subject's alignments in a BLASTP, PSIBLAST, or PHI-BLAST pairwise report
@@ -1422,7 +1484,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         s_idx,
         part,
         true,
-        config.html.as_ref(),
+        config,
         parsed_subjects,
         None,
         |subject| {
@@ -6328,7 +6390,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             s_idx,
             part,
             false,
-            config.html.as_ref(),
+            config,
             parsed,
             report.subject_oids.as_deref(),
             |subject| {
@@ -7060,7 +7122,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             s_idx,
             part,
             false,
-            config.html.as_ref(),
+            config,
             parsed,
             None,
             |subject| {
@@ -7489,7 +7551,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 s_idx,
                 written,
                 false,
-                config.html.as_ref(),
+                config,
                 parsed,
                 self.subject_oids,
                 heading,
@@ -7963,7 +8025,7 @@ impl BlastxSections<'_> {
             s_idx,
             part,
             true,
-            config.html.as_ref(),
+            config,
             self.records_parsed,
             None,
             heading_of,

@@ -241,6 +241,40 @@ fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+/// A query row of the other molecule than the section's rows whose block's subjects are all of
+/// its own molecule (line RG-KB item 12h review rv_h48 M1; tests/blast_formatter rows
+/// `l2q_bnn_*`: a BLASTP archive whose block of the protein query 1 holds a Seq-align of query 1
+/// and one whose query id names the nucleotide query 2, both against the nucleotide query 3 as
+/// subject): blast_formatter marks the row by its own Bioseq (`other_query_rows`), so the mix
+/// gives it the width 3, as NCBI's `IsProtein` does, and not the section's 1.
+#[test]
+fn widths_of_a_query_row_of_its_subjects_molecule() {
+    let nucleotide_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), nucleotide_row);
+    hsps.set_subject_proteins(&[false]);
+    // Unmarked, the row takes the section's molecule (`Hsps::hsp`).
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, nucleotide_row), 1);
+    hsps.set_other_query_row(nucleotide_row, false);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, SeqKey::Query), 1);
+    assert_eq!(width_of(&widths, nucleotide_row), 3);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 3);
+    // Without query 1's Seq-align, nucleotides only: the widths stay.
+    assert_eq!(row_widths(&hsps, &[1]), None);
+    // The mirror (BLASTN): a protein query row against subjects found proteins.
+    let protein_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::of_nucleotides(), SeqKey::Query), protein_row);
+    hsps.set_subject_proteins(&[true]);
+    hsps.set_other_query_row(protein_row, true);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, SeqKey::Query), 3);
+    assert_eq!(width_of(&widths, protein_row), 1);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 1);
+    assert_eq!(row_widths(&hsps, &[1]), None);
+}
+
 /// The sequences of a section whose merge fails before any row is read.
 struct Unread;
 

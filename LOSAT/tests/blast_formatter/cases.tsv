@@ -3392,6 +3392,29 @@ l2q_u2_1	-archive in/l2q_u2.asn -outfmt 1
 l2q_u2_2	-archive in/l2q_u2.asn -outfmt 2
 l2q_u2_3	-archive in/l2q_u2.asn -outfmt 3
 l2q_u2_4	-archive in/l2q_u2.asn -outfmt 4
+# Rows of item 12h, fix round fh49 (line RG-KB, review rv_h48 M1, 2026-12-08): NCBI BLAST+ 2.17.0, the official release build on ws (its blast_formatter has the sha256 of the local oracle build that froze the l2q_* rows above), each row run twice with identical bytes under unshare -rn with BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/K/kb/m49/tools/freeze49.py. in/l2q_bnn.asn (a BLASTP -subject archive made from in/l2q_bpn.asn by remaining-gaps-20261112/K/kb/m49/tools/mk_bnn.py): protein query 1 gb AB000011, nucleotide query 2 gb AB000011.1 and nucleotide query 3 gb AB000013.1 (120 letters, a back-translation of l2q_bpn's Subject_2); the -subject sequences one protein Bioseq of query 3's Seq-id (a nucleotide one there ends every NCBI format with CSeqVectorException eCodingError), which NCBI's scope finds as query 3; two Seq-aligns in query 1's block, query 1 against query 3, then query 2 against query 3; the database genetic code 1 (with BLASTP's 0 NCBI's -outfmt 1 to 4 sections are empty). In the query-anchored formats (1 to 4) every row has its own Bioseq's molecule, so the nucleotide query 2, whose only subject is the nucleotide query 3, still mixes with the protein query 1 (l2q_bnn_1: AB000013.1 1..120, AB000011 1..40, AB000011.1 1..120).
+l2q_bnn_0	-archive in/l2q_bnn.asn -outfmt 0
+l2q_bnn_0h	-archive in/l2q_bnn.asn -html -outfmt 0
+l2q_bnn_1	-archive in/l2q_bnn.asn -outfmt 1
+l2q_bnn_2	-archive in/l2q_bnn.asn -outfmt 2
+l2q_bnn_3	-archive in/l2q_bnn.asn -outfmt 3
+l2q_bnn_4	-archive in/l2q_bnn.asn -outfmt 4
+l2q_bnn_5	-archive in/l2q_bnn.asn -outfmt 5
+l2q_bnn_6	-archive in/l2q_bnn.asn -outfmt 6
+l2q_bnn_6c	-archive in/l2q_bnn.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_bnn_7	-archive in/l2q_bnn.asn -outfmt 7
+l2q_bnn_7c	-archive in/l2q_bnn.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_bnn_8	-archive in/l2q_bnn.asn -outfmt 8
+l2q_bnn_9	-archive in/l2q_bnn.asn -outfmt 9
+l2q_bnn_10	-archive in/l2q_bnn.asn -outfmt 10
+l2q_bnn_10c	-archive in/l2q_bnn.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus"
+l2q_bnn_11	-archive in/l2q_bnn.asn -outfmt 11
+l2q_bnn_12	-archive in/l2q_bnn.asn -outfmt 12
+l2q_bnn_13	-archive in/l2q_bnn.asn -outfmt 13 -out @OUT@/o.json
+l2q_bnn_14	-archive in/l2q_bnn.asn -outfmt 14 -out @OUT@/o.xml
+l2q_bnn_15	-archive in/l2q_bnn.asn -outfmt 15
+l2q_bnn_16	-archive in/l2q_bnn.asn -outfmt 16
+l2q_bnn_18	-archive in/l2q_bnn.asn -outfmt 18
 # Rows of item 6e, psiblast (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 H-1, 2026-12-04): NCBI BLAST+ 2.17.0, the official release build on the local machine, every row run twice byte-identical under unshare -rnu with BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_unr.asn (in/loc_ps1.asn with the location's Seq-id and the Seq-aligns' query ids set to the local id nowhere, as a psiblast -parse_deflines search of a FASTA query with a local id writes it; neither the database nor a subject holds it) at -outfmt 0 to 4, with -html and with -logfile (in a directory that exists: NCBI writes its posts to the log file and nothing to the standard error): NCBI writes the result set's heading `Results from round 1` before its post of the query that it does not resolve, exit status 255; in/r_batch_ps_unr.asn: in/loc_ps1.asn followed by in/r_ps_unr.asn (two archive objects).
 r_ps_unr_0	-archive in/r_ps_unr.asn -outfmt 0
 r_ps_unr_0h	-archive in/r_ps_unr.asn -html -outfmt 0

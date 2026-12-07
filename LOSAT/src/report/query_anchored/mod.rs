@@ -267,7 +267,7 @@ impl Hsps {
     /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
     /// the section's rows (`other_queries`), a protein if `protein`: blast_formatter's
     /// untranslated Seq-aligns whose query id finds a query Bioseq of the molecule that the
-    /// subjects are not (`ReportSequences::other_query_row`).
+    /// subjects or the section's rows are not (`ReportSequences::other_query_row`).
     pub(crate) fn set_other_query_row(&mut self, query: SeqKey, protein: bool) {
         if !self.other_queries.contains(&(query, protein)) {
             self.other_queries.push((query, protein));
@@ -809,8 +809,8 @@ pub(crate) trait ReportSequences: Sync {
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
-    /// other molecule than the subjects' (`Hsps::set_other_query_row`), and then whether it is a
-    /// protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
+    /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
+    /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
     /// and BLASTP's that find a nucleotide one. `None` in the search programs.
     fn other_query_row(&self, _q_idx: usize, _query: SeqKey) -> Option<bool> {
         None
@@ -1159,7 +1159,11 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         // query row of the other molecule, to the writer's refusal (`merge_error`), and
         // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
         // reached only by input that none of them asks: a translated row's segments have their
-        // HSP's frame.
+        // HSP's frame, or an untranslated section of an edited archive whose subjects' found
+        // molecules (`Hsps::set_subject_proteins`) mix with its query rows' while no query row
+        // is marked (`other_queries` empty), which the writer meets after the section's earlier
+        // bytes, where NCBI crashes (SIGSEGV; line RG-KB item 12h review rv_h48 L2: a non-zero
+        // exit, and no check on every section's path for an input that no search writes).
         aln_mix::MixError::NcbiNullSecondRow => {
             internal("a section whose merge NCBI BLAST+ writes through a null row in")
         }

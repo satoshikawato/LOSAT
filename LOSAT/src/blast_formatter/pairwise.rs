@@ -2526,8 +2526,8 @@ fn object_query_reads<'r>(
     Ok(query_reads)
 }
 
-/// The query rows of the other molecule than the subjects' (`other_query_rows`) of each query that
-/// has any, by its index, in the queries' order: asked once, before the object's first byte
+/// The query rows of the other molecule than the subjects' or the section's rows'
+/// (`other_query_rows`) of each query that has any, by its index, in the queries' order: asked once, before the object's first byte
 /// (`validate_object_hits`), and read by the writer (`other_rows_of`). None in a report whose
 /// queries and subjects are of one molecule.
 type OtherRows = Vec<(usize, Vec<(SeqKey, bool)>)>;
@@ -2789,15 +2789,15 @@ fn validate_object_hits<'r>(
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
-            // The query rows of the other molecule than the subjects' (`other_query_rows`), whose
-            // merge NCBI may not finish (`refuse_other_row_section`).
+            // The query rows of the other molecule than the subjects' or the section's rows'
+            // (`other_query_rows`), whose merge NCBI may not finish (`refuse_other_row_section`).
             let other_rows = other_query_rows(
                 lookups.entry(queries, pq.block),
                 &pq.hsp_queries,
                 (queries, lookups),
                 (subject_bioseqs, sources, &pq.runs),
                 db,
-                translated,
+                (translated, !(nucleotide || rows_nucleotide)),
             );
             if !has_self_hit && !check_frees && other_rows.is_empty() {
                 continue;
@@ -3400,8 +3400,8 @@ struct QueryArchiveSequences<'a, 'r> {
     /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
     /// index of `QueryLookups::entry`).
     rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
-    /// The query rows whose Bioseqs are of the other molecule than the subjects', each with
-    /// whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
+    /// The query rows whose Bioseqs are of the other molecule than the subjects' or the
+    /// section's rows' (`other_query_rows`), each with whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
     other_rows: &'a [(SeqKey, bool)],
     queries: &'a [QueryEntry<'r>],
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
@@ -3435,15 +3435,19 @@ struct QueryArchiveSequences<'a, 'r> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
 /// The query rows of a query's section whose Bioseqs are of the other molecule than its
-/// subjects', each with whether it is a protein (`ReportSequences::other_query_row`): `CAlnMix`
-/// tells a row's molecule by its Bioseq (`IsProtein`), so a query Bioseq that an untranslated
-/// Seq-align's query id finds, of the other molecule than the subjects (a protein against
-/// BLASTN's, a nucleotide sequence against BLASTP's), mixes both kinds (`aln_mix::merge`),
-/// whatever the first query's molecule. `query` is the block's query (`SeqKey::Query`),
-/// `hsp_queries` the query rows of its Seq-aligns (`PlannedQuery::hsp_queries`) and `runs` its
-/// subjects (`PlannedQuery::runs`) by their sources. Asked once, before the object's first byte
-/// (`validate_object_hits`), which keeps the rows for the writer (`OtherRows`). A query's
-/// molecule is its entry's (`QueryEntry::nucleotide`, its Bioseq's `bioseq_protein`).
+/// subjects' or than the section's query rows (`rows_protein`, the molecule that the section's
+/// HSPs give an unmarked query row: `archive_section_hsps`, `Hsps::hsp`), each with whether it is
+/// a protein (`ReportSequences::other_query_row`): `CAlnMix` tells a row's molecule by its Bioseq
+/// (`IsProtein`), so a query Bioseq that an untranslated Seq-align's query id finds, of the other
+/// molecule than the subjects (a protein against BLASTN's, a nucleotide sequence against
+/// BLASTP's), mixes both kinds (`aln_mix::merge`), whatever the first query's molecule; one of
+/// the other molecule than the section's rows keeps its own whatever the subjects (a nucleotide
+/// row against BLASTP's subjects found nucleotides: line RG-KB item 12h review rv_h48 M1, rows
+/// `l2q_bnn_*`). `query` is the block's query (`SeqKey::Query`), `hsp_queries` the query rows of
+/// its Seq-aligns (`PlannedQuery::hsp_queries`) and `runs` its subjects (`PlannedQuery::runs`) by
+/// their sources. Asked once, before the object's first byte (`validate_object_hits`), which
+/// keeps the rows for the writer (`OtherRows`). A query's molecule is its entry's
+/// (`QueryEntry::nucleotide`, its Bioseq's `bioseq_protein`).
 fn other_query_rows<'r>(
     query: &QueryEntry<'r>,
     hsp_queries: &[SeqKey],
@@ -3454,7 +3458,7 @@ fn other_query_rows<'r>(
         &[u32],
     ),
     db: Option<&crate::seqdb::SeqDb>,
-    translated: Option<Translated>,
+    (translated, rows_protein): (Option<Translated>, bool),
 ) -> Vec<(SeqKey, bool)> {
     let mut other_rows = Vec::new();
     if translated.is_some() {
@@ -3472,13 +3476,15 @@ fn other_query_rows<'r>(
                 .is_some_and(|_| queries[idx].nucleotide != protein),
         })
     };
-    // Whether a subject is of each molecule, asked once, by the first entry of the other one.
+    // Whether a subject is of each molecule, asked once, by the first entry of the other one
+    // that is of the section's rows' molecule.
     let mut subjects: [Option<bool>; 2] = [None; 2];
     let mut other = |entry: &QueryEntry<'_>| {
         let protein = entry.bioseq().map(|_| !entry.nucleotide)?;
         let subject_protein = !protein;
-        (*subjects[usize::from(subject_protein)]
-            .get_or_insert_with(|| subjects_of(subject_protein)))
+        (protein != rows_protein
+            || *subjects[usize::from(subject_protein)]
+                .get_or_insert_with(|| subjects_of(subject_protein)))
         .then_some(protein)
     };
     if let Some(protein) = other(query) {

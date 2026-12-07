@@ -2915,7 +2915,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
 
 /// The number of decimal digits of `value` (the length of `value.to_string()`).
 #[inline]
-fn digit_count(value: usize) -> usize {
+fn digit_count(value: u64) -> usize {
     value.checked_ilog10().map_or(1, |log| log as usize + 1)
 }
 
@@ -2928,7 +2928,7 @@ fn digit_count(value: usize) -> usize {
 /// `k_StartSequenceMargin`, which is one space in that case; callers write
 /// `width + 2 - digits` (showalign.cpp:1614; align_format_util.cpp:932-936).
 fn coordinate_width(hit: &Hit) -> usize {
-    digit_count(hit.q_start.max(hit.q_end).max(hit.s_start).max(hit.s_end) - 1)
+    digit_count((hit.q_start.max(hit.q_end).max(hit.s_start).max(hit.s_end) - 1) as u64)
 }
 
 #[inline]
@@ -4894,13 +4894,7 @@ fn write_description_table<W: Write>(
         max_score = max_score.max(format_bitscore_ncbi(bits).len());
         max_evalue = max_evalue.max(format_evalue_ncbi(evalue).len());
         // The length of `sum_n.to_string()`, without the string.
-        max_sum_n = max_sum_n.max(
-            usize::from(sum_n < 0)
-                + sum_n
-                    .unsigned_abs()
-                    .checked_ilog10()
-                    .map_or(1, |log| log as usize + 1),
-        );
+        max_sum_n = max_sum_n.max(usize::from(sum_n < 0) + digit_count(sum_n.unsigned_abs()));
         let total_len = format_total_bitscore_ncbi(total).len();
         if index + 1 == rows.len() && last_row_counted {
             if max_total < total_len {
@@ -8141,12 +8135,12 @@ fn write_blastx_alignment(
     let s = sseq.as_bytes();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1364-1367
     let width = digit_count(
-        hit.hit
+        (hit.hit
             .q_start
             .max(hit.hit.q_end)
             .max(hit.hit.s_start)
             .max(hit.hit.s_end)
-            - 1,
+            - 1) as u64,
     );
     // The query's translated row (width 3: three nucleotides per residue, in the direction of its
     // frame) and the subject's row of letters, whose stored gap characters are residues of the

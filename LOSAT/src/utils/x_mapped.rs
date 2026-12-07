@@ -88,13 +88,20 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of
 /// `x_mapped_capacity` once the buffer reaches `X_MAPPED_FROM` bytes.
 pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {
+    let more = x_mapped_growth(v, additional);
+    v.reserve_exact(more);
+}
+
+/// No NCBI counterpart: the entries past `v`'s length that `x_reserve_mapped(v, additional)`
+/// reserves (`reserve_exact`'s argument), 0 where `v` has the room; a caller that meets the
+/// allocator's refusal reserves them with `try_reserve_exact` (`XBucketChunks::open`).
+pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
     let need = v.len().saturating_add(additional);
     if v.capacity() >= need {
-        return;
+        return 0;
     }
     let grown = need.max(v.capacity().saturating_mul(2));
-    let target = x_mapped_capacity(grown, std::mem::size_of::<T>());
-    v.reserve_exact(target - v.len());
+    x_mapped_capacity(grown, std::mem::size_of::<T>()) - v.len()
 }
 
 /// No NCBI counterpart: the built-in bound of `x_pool_idle_bytes`, in MiB (BLASTN of 1,500 cDNAs
@@ -359,6 +366,13 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
+
+    /// The number of idle buffers the pool holds.
+    #[cfg(test)]
+    pub(crate) fn x_idle_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle.len()
     }
 }
 

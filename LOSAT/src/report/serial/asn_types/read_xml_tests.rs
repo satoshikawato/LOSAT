@@ -4,7 +4,7 @@
 //! stops, with its messages (objistrxml.cpp, cited at each step of `read_xml`), on small values
 //! written by LOSAT's port of NCBI's XML writer (`XmlEncoder::ncbi_object`).
 
-use super::read::{read_delayed, ObjectStream, Post, Read, ReadError};
+use super::read::{read_delayed, NoClasses, ObjectStream, Post, Read, ReadError};
 use super::read_xml::{find_empty, XmlStyle};
 use super::table::named;
 use super::write::write_document;
@@ -19,7 +19,13 @@ use crate::report::serial::xml::XmlEncoder;
 
 /// What the XML stream reads of `bytes` as the root type `root`, in the ASN.1 style.
 fn read(bytes: &[u8], root: u16) -> Read<Value> {
-    ObjectStream::xml(SliceSource::new(bytes), XmlStyle::Asn, Names::TEST).read_object(root)
+    ObjectStream::xml_with(
+        SliceSource::new(bytes),
+        XmlStyle::Asn,
+        Names::TEST,
+        NoClasses,
+    )
+    .read_object(root)
 }
 
 /// The ASN.1 text of a value of the root type `root`.
@@ -413,10 +419,11 @@ fn namespace_prefixes_and_nil_are_read_as_ncbi_reads_them() {
 #[test]
 fn the_standard_style_is_refused_until_it_is_read() {
     let document = xml(named::DBTAG, "NCBI-General", DBTAG);
-    let read = ObjectStream::xml(
+    let read = ObjectStream::xml_with(
         SliceSource::new(document.as_bytes()),
         XmlStyle::Std,
         Names::TEST,
+        NoClasses,
     )
     .read_object(named::DBTAG);
     assert!(

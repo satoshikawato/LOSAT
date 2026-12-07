@@ -3850,7 +3850,20 @@ pub(super) fn report_values<'a>(
             (&seq_aligns, &fails),
         )
     };
-    let batch_prefetch = batches_of(prefetch_format);
+    // The call's own batches: an instance of `BatchPrefetch::at` of their own (its closures by
+    // value), whose one caller inlines it as dev's does; `batches_of` (the same closures by
+    // reference) makes only a later format's other answer (`FormatReads::of`).
+    let batch_prefetch = crate::algorithm::common::database::BatchPrefetch::at(
+        prefetch_limit,
+        prefetch_format,
+        hit_lists.len(),
+        0,
+        &batch_ranges,
+        (
+            |span: Range<usize>| seq_aligns(span),
+            |span: Range<usize>| fails(span),
+        ),
+    );
     // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
     // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the

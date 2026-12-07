@@ -403,6 +403,10 @@ fn the_rounds_of_an_iterative_report_are_its_iterations() {
                     panic!("a query of an unsearched batch has no hits")
                 })
                 .unwrap();
+            // The writer's buffer of the reports that it makes has no room after a round: the
+            // framing hands it back empty from the first, and a round that joins the held report
+            // is made in the held report's own buffer (`join_search`).
+            assert_eq!(writer.buffer_sizes().report, 0, "{kind:?} round {round}");
             carries.put(1, writer.document_mut().take_carry());
         }
         // Held: the prolog alone so far, written once.
@@ -2337,6 +2341,130 @@ fn a_joined_result_is_the_next_search_of_the_held_report() {
             .unwrap();
         writer.unwritten(&mut out, true).unwrap();
         assert_eq!(out, framing::prolog_bytes(kind), "{kind:?}");
+    }
+}
+
+/// The document and the posts of a `-subject` run of outfmt `kind` whose results are `queries`
+/// (the first held, those that join it after it). After each result the writer's buffer of the
+/// reports that it makes has no room: the framing hands it back empty from the first report
+/// (`Xml2Document::report`), and a result that joins the held report is made in the held report's
+/// own buffer (`join_search`).
+fn joined_document(
+    kind: Xml2Kind,
+    queries: &[XmlQuery<'_>],
+) -> (Vec<u8>, Vec<crate::report::blast_xml::writer::DocumentPost>) {
+    let run = run(None, "");
+    let mut writer = Xml2Writer::new(kind, params(Xml2Target::Subjects(2)));
+    let mut out = Vec::new();
+    for query in queries {
+        writer.query(&run, query, &mut out, |_| Ok(())).unwrap();
+        assert_eq!(writer.buffer_sizes().report, 0, "{kind:?}");
+    }
+    let mut posts = writer.take_posts().posts;
+    writer.finish(&mut out).unwrap();
+    posts.extend(writer.take_posts().posts);
+    (out, posts)
+}
+
+/// The numbers after `line ` in the text of a post (the stream's lines and the source's), and the
+/// text without them.
+fn post_lines(text: &[u8]) -> (String, Vec<usize>) {
+    let (mut words, mut lines) = (String::new(), Vec::new());
+    let mut rest = std::str::from_utf8(text).unwrap();
+    while let Some(at) = rest.find("line ") {
+        let after = at + "line ".len();
+        words.push_str(&rest[..after]);
+        rest = &rest[after..];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 {
+            lines.push(rest[..digits].parse().unwrap());
+            rest = &rest[digits..];
+        }
+    }
+    words.push_str(rest);
+    (words, lines)
+}
+
+/// A result that joins the held report is made in the held report's own buffer, after its end,
+/// and its `Search` moves to after the held report's last (`join_search`): no buffer of the writer
+/// grows for it (`joined_document`), and the document is the held report with each joined
+/// `Search` after the one before. A joined `Search` with a control character (16), a byte that is
+/// no UTF-8 (16) or a NaN (15) gives the bytes, the cut where the stream threw and the posts of the
+/// same `Search` held alone, one `Search` later: the stream's lines in its posts count the held
+/// report's lines before it.
+#[test]
+fn a_joined_result_is_made_in_the_held_reports_buffer() {
+    let first = invalid_message();
+    let shape = |kind: Xml2Kind| match kind {
+        Xml2Kind::Single16 => (INVALID_ONLY_16, "\n            <Search>", "</Search>", ""),
+        _ => (INVALID_ONLY_15, "\n          {", "\n          }", ","),
+    };
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let (alone, open, close, comma) = shape(kind);
+        let start = alone.find(open).unwrap();
+        let end = start + alone[start..].find(close).unwrap() + close.len();
+        let joined = XmlQuery {
+            joins_held: true,
+            ..invalid_query(&first)
+        };
+        let (out, _) = joined_document(kind, &[invalid_query(&first), joined, joined]);
+        let search = &alone[start..end];
+        let expected = format!(
+            "{}{comma}{search}{comma}{search}{}",
+            &alone[..end],
+            &alone[end..]
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), expected, "{kind:?}");
+    }
+    let nan = XmlStats {
+        kappa: f64::NAN,
+        ..XmlStats::NONE
+    };
+    for (kind, message, stats, lined) in [
+        (Xml2Kind::Single16, b"\x01m".to_vec(), XmlStats::NONE, true),
+        (
+            Xml2Kind::Single16,
+            b"m\xffm".to_vec(),
+            XmlStats::NONE,
+            false,
+        ),
+        (Xml2Kind::Single15, first.clone(), nan, true),
+    ] {
+        let (alone, open, close, comma) = shape(kind);
+        let start = alone.find(open).unwrap();
+        let end = start + alone[start..].find(close).unwrap() + close.len();
+        let result = XmlQuery {
+            stats,
+            message: Some(&message),
+            ..invalid_query(&first)
+        };
+        let (held, held_posts) = joined_document(kind, &[result]);
+        let joined = XmlQuery {
+            joins_held: true,
+            ..result
+        };
+        let (out, posts) = joined_document(kind, &[invalid_query(&first), joined]);
+        let expected = [alone[..end].as_bytes(), comma.as_bytes(), &held[start..]].concat();
+        assert_eq!(out, expected, "{kind:?} {message:?}");
+        // The held report's lines before the joined `Search`: those of the first `Search`.
+        let shift = alone[start..end].matches('\n').count();
+        assert!(!held_posts.is_empty(), "{kind:?} {message:?}");
+        assert_eq!(posts.len(), held_posts.len(), "{kind:?} {message:?}");
+        let mut shifted = 0;
+        for (post, held_post) in posts.iter().zip(&held_posts) {
+            let (words, lines) = post_lines(&post.text);
+            let (held_words, held_lines) = post_lines(&held_post.text);
+            assert_eq!(words, held_words, "{kind:?} {message:?}");
+            assert_eq!(lines.len(), held_lines.len(), "{kind:?} {message:?}");
+            for (&line, &held_line) in lines.iter().zip(&held_lines) {
+                assert!(
+                    line == held_line || line == held_line + shift,
+                    "{kind:?} {message:?}: line {line}, held alone {held_line}"
+                );
+                shifted += usize::from(line != held_line);
+            }
+        }
+        assert_eq!(shifted > 0, lined, "{kind:?} {message:?}");
     }
 }
 

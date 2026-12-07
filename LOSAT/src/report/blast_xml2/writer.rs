@@ -1019,10 +1019,12 @@ fn hands_on_error(result: &Result<()>, thrown: Option<&StreamThrow>) -> bool {
 /// Adds the `Search` of a result that joins the held report `held` (`XmlQuery::joins_held`), as
 /// NCBI writes its accumulated results: one report, each `Search` shown with the id, title and
 /// length of the first and listing and applying its masks (`HeldSearches`), with the result's own
-/// hits, statistics and message. The result's report is made alone in `report` with that label
-/// and its `Search` (its list element, `write_report`'s `search`) goes after the held report's
-/// last, as the stream writes a later element: for JSON after a comma; its posts at their places
-/// and lines there (its other posts are those of the held report's own start and end).
+/// hits, statistics and message. The result's report is made with that label after the held
+/// report's end, in the held report's own buffer (no second buffer of it is made), and its
+/// `Search` (its list element, `write_report`'s `search`) moves to after the held report's last,
+/// as the stream writes a later element: for JSON after a comma; the held report's end follows
+/// it, and the rest of the result's report is dropped. Its posts go at their places and lines
+/// there (its other posts are those of the held report's own start and end).
 ///
 /// NCBI fills every `Search` of the report before it writes any: a `Search` whose filling raises an
 /// exception that the report function catches (`CaughtException`) fails the whole report, and no
@@ -1031,7 +1033,6 @@ fn hands_on_error(result: &Result<()>, thrown: Option<&StreamThrow>) -> bool {
 fn join_search<H>(
     held: HeldReport<'_>,
     kind: Xml2Kind,
-    report: &mut Vec<u8>,
     params: &Xml2Run,
     scratch: &mut Scratch,
     run: &XmlRun<'_>,
@@ -1060,15 +1061,17 @@ where
         joins_held: true,
         found: query.found,
     };
-    report.clear();
-    let mut search = 0..0;
+    // The result's report starts at the held report's end (`base`): the encoders' offsets of its
+    // posts and throw, and its lines, count from there; `search` is a range of `held.report`.
+    let base = held.report.len();
+    let mut search = base..base;
     let masks = &searches.masks;
     let (result, posts, mut thrown) = match kind {
         Xml2Kind::Single16 | Xml2Kind::Files14 => {
             let mut enc = if kind == Xml2Kind::Single16 {
-                XmlEncoder::xml2_report(report)
+                XmlEncoder::xml2_report(held.report)
             } else {
-                XmlEncoder::xml2_document(report)
+                XmlEncoder::xml2_document(held.report)
             };
             let result = write_report(
                 &mut enc,
@@ -1091,9 +1094,9 @@ where
         }
         Xml2Kind::Single15 | Xml2Kind::Files13 => {
             let mut enc = if kind == Xml2Kind::Single15 {
-                JsonEncoder::array_element(report)
+                JsonEncoder::array_element(held.report)
             } else {
-                JsonEncoder::new(report)
+                JsonEncoder::new(held.report)
             };
             let result = write_report(
                 &mut enc,
@@ -1113,7 +1116,7 @@ where
     };
     if hands_on_error(&result, thrown.as_ref()) {
         *held.searches = searches;
-        report.clear();
+        held.report.truncate(base);
         let error = result.expect_err("an error that the report hands on");
         return match error.downcast::<crate::report::blast_xml::CaughtException>() {
             Ok(caught) => {
@@ -1124,32 +1127,40 @@ where
             Err(error) => Err(error),
         };
     }
-    if !searches.cut {
+    if searches.cut {
+        held.report.truncate(base);
+    } else {
         let end = search.end.max(search.start);
         let end = thrown
             .as_ref()
-            .map_or(end, |thrown| thrown.at().clamp(search.start, end));
+            .map_or(end, |thrown| (base + thrown.at()).clamp(search.start, end));
         let lines = |bytes: &[u8]| bytes.iter().filter(|&&byte| byte == b'\n').count() as i64;
         // The lines of the posts and of the JSON stream's throw count in the joined report.
         let line_shift = match posts.is_empty() && !matches!(thrown, Some(StreamThrow::Json(_))) {
             true => 0,
-            false => lines(&held.report[..searches.end]) - lines(&report[..search.start]),
+            false => lines(&held.report[..searches.end]) - lines(&held.report[base..search.start]),
         };
         if let Some(StreamThrow::Json(thrown)) = &mut thrown {
             thrown.line = (thrown.line as i64 + line_shift) as u64;
         }
-        let tail = held.report.split_off(searches.end);
-        if matches!(kind, Xml2Kind::Single15 | Xml2Kind::Files13) {
-            held.report.push(b',');
+        // The held report's end, after its last `Search`; the result's `Search` moves to there,
+        // after the comma of a JSON list, and the end follows it.
+        let tail = held.report[searches.end..base].to_vec();
+        let json = matches!(kind, Xml2Kind::Single15 | Xml2Kind::Files13);
+        let spliced = searches.end + usize::from(json);
+        held.report.copy_within(search.start..end, spliced);
+        if json {
+            held.report[searches.end] = b',';
         }
-        let spliced = held.report.len();
-        held.report.extend_from_slice(&report[search.start..end]);
+        held.report.truncate(spliced + (end - search.start));
         searches.end = held.report.len();
+        // The posts' offsets count from the result's report's start (`base`).
+        let (from, to) = (search.start - base, end - base);
         let posts: Vec<crate::report::serial::xml::XmlPost> = posts
             .into_iter()
-            .filter(|post| (search.start..end).contains(&post.at))
+            .filter(|post| (from..to).contains(&post.at))
             .map(|mut post| {
-                post.at = spliced + (post.at - search.start);
+                post.at = spliced + (post.at - from);
                 if let crate::report::serial::encoder::StreamPosition::Line(line) =
                     &mut post.replaced.position
                 {
@@ -1177,7 +1188,6 @@ where
         }
     }
     *held.searches = searches;
-    report.clear();
     Ok(())
 }
 
@@ -1256,18 +1266,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 return Ok(());
             }
             if let Some(held) = self.document.held_report() {
-                let report = &mut self.report;
-                return join_search(
-                    held,
-                    kind,
-                    report,
-                    params,
-                    scratch,
-                    run,
-                    query,
-                    out.len(),
-                    hits,
-                );
+                return join_search(held, kind, params, scratch, run, query, out.len(), hits);
             }
         }
         // The masks that the report lists and applies: those of the result. A query of a batch
@@ -1446,8 +1445,8 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<()> {
         // No report is made after the document's end: the buffer that the reports were made in
-        // (the results that joined the held report, `join_search`) is freed before the epilog
-        // writes the held report.
+        // (emptied, with the room of the report that `Xml2Document::report` wrote last) is freed
+        // before the epilog writes the held report.
         self.report = Vec::new();
         self.document.epilog(out)
     }

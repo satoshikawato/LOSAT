@@ -1113,9 +1113,9 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
 }
 
 /// The error of the merge of `hsps` (`write_decorated_section`): LOSAT's refusal
-/// (`UnreadableMergeRefusal`) where a query row of the other molecule than the subjects'
-/// (`Hsps::set_other_query_row`) makes NCBI's merge fail without a checkable result
-/// (`MergeFailure`), else `unasked_merge_stop`.
+/// (`UnreadableMergeRefusal`) where a query row of the other molecule than the subjects' or the
+/// section's rows' (`Hsps::set_other_query_row`) makes NCBI's merge fail without a checkable
+/// result (`MergeFailure`), else `unasked_merge_stop`.
 fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     let other = hsps.other_queries.first().map(|&(_, protein)| protein);
     match (MergeFailure::of(&error), other) {
@@ -1128,9 +1128,9 @@ fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     }
 }
 
-/// The refusal of a section with a query row of the other molecule than the subjects'
-/// (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_error`), asked before the
-/// object's first byte as the aborts of `merge_stop` are (blast_formatter's
+/// The refusal of a section with a query row of the other molecule than the subjects' or the
+/// section's rows' (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_error`),
+/// asked before the object's first byte as the aborts of `merge_stop` are (blast_formatter's
 /// `validate_object_hits`): NCBI's output before its crash is what its stream had flushed, which
 /// depends on its buffer, so no prefix of it is NCBI's. `Ok` for a section without such a row
 /// and for a merge that ends otherwise (the writer meets the same merge).
@@ -1224,8 +1224,8 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
     if hsps.is_empty() {
         return writer.write_all(b"\n");
     }
-    // A merge of a query row of the other molecule than the subjects' (`Hsps::
-    // set_other_query_row`) can fail as that of a PSSM query of the molecule `other` does
+    // A merge of a query row of the other molecule than the subjects' or the section's rows'
+    // (`Hsps::set_other_query_row`) can fail as that of a PSSM query of the molecule `other` does
     // (`write_unreadable_section`): LOSAT refuses where NCBI's merge has no checkable result,
     // which blast_formatter asks before the object's first byte (`refuse_other_row_merge`).
     let (merged, num_distinct_frames) =
@@ -1391,8 +1391,8 @@ enum MergeOf {
     /// A PSSM query of the molecule `other` in the report of the program, in LOSAT's words
     /// (`PSIBLAST`, `write_unreadable_section`).
     PssmOther(String),
-    /// An archive's query row of the other molecule than the subjects', a protein if `protein`
-    /// (`Hsps::set_other_query_row`, `write_section`).
+    /// An archive's query row of the other molecule than the subjects' or the section's rows', a
+    /// protein if `protein` (`Hsps::set_other_query_row`, `write_section`).
     QueryRow { protein: bool },
 }
 
@@ -1480,10 +1480,10 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
         match aln_mix::merge(hsps, indices) {
             Ok(_) => {}
-            // A section with query rows of the other molecule than the subjects' (blast_formatter's
-            // `Hsps::set_other_query_row`; a search marks none): the writer's refusal of its
-            // merge (`merge_error`), one text for this check and the writer (also for its null row
-            // below).
+            // A section with query rows of the other molecule than the subjects' or the section's
+            // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
+            // writer's refusal of its merge (`merge_error`), one text for this check and the
+            // writer (also for its null row below).
             Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
                 return Err(merge_error(hsps, error))
             }

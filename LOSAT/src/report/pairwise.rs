@@ -4476,14 +4476,14 @@ pub(crate) fn section_merge_stop(
 
 /// The refusal of the query-anchored section (`view`) of query `q_idx` of a blast_formatter
 /// archive whose query rows `other_rows` (each with whether its Bioseq is a protein) are of the
-/// other molecule than the subjects', where NCBI's merge of the section fails without a
-/// checkable result (`query_anchored::refuse_other_row_merge`). The section is the report's, as
-/// for `section_aborts`: `rows` the rows of its hits in the final order, sorted by `sort`, the
-/// first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those of the
-/// writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), the subjects that are the query's own record `is_query` and each HSP's
-/// query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope finds
-/// for each (`found`, `Hsps::set_subject_proteins`). Asked before the object's first byte.
+/// other molecule than the subjects' or the section's rows', where NCBI's merge of the section
+/// fails without a checkable result (`query_anchored::refuse_other_row_merge`). The section is
+/// the report's, as for `section_aborts`: `rows` the rows of its hits in the final order, sorted
+/// by `sort`, the first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those
+/// of the writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
+/// with `rows_nucleotide`), the subjects that are the query's own record `is_query` and each
+/// HSP's query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope
+/// finds for each (`found`, `Hsps::set_subject_proteins`). Asked before the object's first byte.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
@@ -4566,9 +4566,9 @@ pub(crate) fn archive_section_aborts(
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
 /// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
 /// `rows_nucleotide`), with the query rows `other_rows` of the other molecule than the subjects'
-/// marked (`Hsps::set_other_query_rows`) and the subjects' rows of their found molecules `found`
-/// (`Hsps::set_subject_proteins`), as `write_anchored_section` marks them: one producer
-/// for the checks before the object's first byte (`archive_section_aborts`,
+/// or the section's rows' marked (`Hsps::set_other_query_rows`) and the subjects' rows of their
+/// found molecules `found` (`Hsps::set_subject_proteins`), as `write_anchored_section` marks
+/// them: one producer for the checks before the object's first byte (`archive_section_aborts`,
 /// `refuse_other_row_section`).
 fn archive_section_hsps(
     num_alignments: usize,

@@ -455,12 +455,12 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
     assert!(other_rows_of(&Vec::new(), 0).is_empty());
 }
 
-/// The query rows of the other molecule than the subjects' that the pre-pass keeps for a query
-/// (`validate_object_hits`) reach its section's writer (`other_rows_of`): the query-anchored
-/// report of a BLASTP archive whose Seq-align's query id names a nucleotide query sequence, and of
-/// a BLASTN archive whose names a protein one, gives NCBI's bytes (the rows `l2q_bpng2_1` and
-/// `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with LOSAT's version statement; NCBI BLAST+
-/// 2.17.0, line RG-F3 item L2Q).
+/// The query rows of the other molecule than the subjects' or the section's rows' that the
+/// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
+/// (`other_rows_of`): the query-anchored report of a BLASTP archive whose Seq-align's query id
+/// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
+/// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
+/// LOSAT's version statement; NCBI BLAST+ 2.17.0, line RG-F3 item L2Q).
 #[test]
 fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
     let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
@@ -478,6 +478,34 @@ fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
         let ncbi = crate::wording::losat_output_bytes(&ncbi);
         assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
     }
+}
+
+/// The pre-pass (`other_query_rows`) keeps a query row of the other molecule than the section's
+/// rows even where no subject is of the other molecule than that row: in a BLASTP section
+/// (`rows_protein`) whose only subject is a nucleotide query's record (`SubjectSource::Query`), the
+/// block's protein query is kept as a protein (the subject is a nucleotide) and its nucleotide row
+/// as a nucleotide, though no subject is a protein (line RG-KB item 12h review rv_h48 M1, rows
+/// `l2q_bnn_*`: NCBI shows that row at width 3). A rule by the subjects only would leave the row
+/// unmarked, and the section would give it the rows' molecule (a protein, width 1).
+#[test]
+fn a_query_row_of_the_other_molecule_than_the_rows_is_kept_whatever_the_subjects() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein query", true),
+        query_seq("q2", "nucleotide row", false),
+        query_seq("q3", "nucleotide subject", false),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let lookups = QueryLookups::new();
+    let sources = [SubjectSource::Query(2)];
+    let rows = other_query_rows(
+        &queries[0],
+        &[SeqKey::Query, SeqKey::Row(1), SeqKey::Row(1)],
+        (&queries, &lookups),
+        (&[], &sources, &[0]),
+        None,
+        (None, true),
+    );
+    assert_eq!(rows, [(SeqKey::Query, true), (SeqKey::Row(1), false)]);
 }
 
 #[test]

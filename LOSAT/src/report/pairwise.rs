@@ -1411,7 +1411,8 @@ fn write_subject_part<'h, W: Write>(
 /// `previousId` (`QueryGroup::heading`'s `continued`): NCBI asks for no heading
 /// (`showDefLine` is false), so none is made or tried and its registries are not read; each HSP
 /// is written by `write_hsp`, or, where it is skipped before the display
-/// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with `skip_id`.
+/// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with `skip_id`. Also the alignments of a
+/// subject each of whose HSPs is skipped so (`write_subject_with_skips`), which start no heading.
 fn write_continued_subject_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
@@ -1694,18 +1695,16 @@ fn write_subject_with_skips<W: Write>(
 ) -> io::Result<()> {
     let skip_id = heading.skip_id(parsed, oids, s_idx);
     let Some(first_shown) = hits.iter().position(|hit| !hit.skips_pairwise_hsp()) else {
-        for &hsp_index in &hsp_indices[part] {
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.begin(hsp_index);
-            }
-            write_skipped_alignment(writer, &skip_id)?;
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.end(hsp_index);
-            }
-        }
-        return Ok(());
+        // Every HSP is skipped: no heading, each HSP NCBI's line.
+        return write_continued_subject_part(
+            writer,
+            probe,
+            &skip_id,
+            hits,
+            hsp_indices,
+            part,
+            write_hsp,
+        );
     };
     let mut heading_done = part.start > first_shown;
     let mut heading_skipped: Option<Vec<u8>> = None;

@@ -311,11 +311,17 @@ impl<'h> QueryGroup<'h> {
             &self.subject_order,
             &self.subject_hits,
             |s_idx, k, hit| {
+                let scores = super::hit_sort::HspScores::of(hit);
+                // No `seq_` scores (all but `-sorthits 3` of an archive that carries them): no
+                // lookup per HSP.
+                if seq_scores.is_empty() {
+                    return scores;
+                }
                 let seq = indices
                     .get(&s_idx)
                     .and_then(|indices| indices.get(k))
                     .and_then(|&index| super::hit_sort::given_seq_scores(seq_scores, index));
-                super::hit_sort::HspScores::of(hit).with_seq_scores(seq)
+                scores.with_seq_scores(seq)
             },
             sort,
             tblastx,

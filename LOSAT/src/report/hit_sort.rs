@@ -611,7 +611,7 @@ fn read_length(
     translation: bool,
 ) {
     let hsp = &hits[hit][k];
-    if read.get().is_none() && hsp.unconverted && (translation || !hsp.untranslated) {
+    if hsp.unconverted && (translation || !hsp.untranslated) && read.get().is_none() {
         read.set(Some((hit, k, FailedRead::Length)));
     }
 }
@@ -640,7 +640,8 @@ fn read_scores(
     hits: &[Vec<HspScores>],
     (hit, k): (usize, usize),
 ) {
-    if read.get().is_none() && hits[hit][k].unread_scores {
+    // The HSP's flag first: most HSPs read, and the comparators note each read.
+    if hits[hit][k].unread_scores && read.get().is_none() {
         read.set(Some((hit, k, FailedRead::AlnScores)));
     }
 }

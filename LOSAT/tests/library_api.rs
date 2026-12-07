@@ -2348,9 +2348,12 @@ fn a_pssm_query_is_the_command_lines() {
 /// them, as the command line's reader of a run that writes the archive does, and NCBI's archive of
 /// them is the row `db.x7.s7.bp.v3.f11` (`tests/db_search_fixtures.py check --library`); a search
 /// that writes another format refuses them with the message of the command line's reader of that
-/// format (line DBID item s7wk-a11).
+/// format (line DBID item s7wk-a11), `run_batches` too, whose batches write the tabular format.
 #[test]
 fn weak_id_family_subjects_by_format() {
+    const REFUSAL: &str = "two subject records have the accession of gb|LOCUSV| with and without \
+                           a version under -parse_deflines (NCBI BLAST+ shows them as one \
+                           sequence); this is not supported by LOSAT's BLASTP";
     let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
     let (queries, subjects) = read_inputs(
         &search,
@@ -2362,14 +2365,13 @@ fn weak_id_family_subjects_by_format() {
     for formats in [&["6"][..], &["11", "6"]] {
         let error = run_collect(&search, inputs, formats).unwrap_err();
         assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert!(
-            error.to_string().starts_with(
-                "two subject records have the accession of gb|LOCUSV| with and without a version \
-                 under -parse_deflines (NCBI BLAST+ shows them as one sequence)"
-            ),
-            "{formats:?}: {error}"
-        );
+        assert_eq!(error.to_string(), REFUSAL, "{formats:?}");
     }
+    let Err(error) = run_batches(&search, inputs) else {
+        panic!("run_batches searched the records");
+    };
+    assert!(matches!(error, Error::Search(_)), "{error:?}");
+    assert_eq!(error.to_string(), REFUSAL);
     run_collect(&search, inputs, &["11"]).unwrap();
 }
 

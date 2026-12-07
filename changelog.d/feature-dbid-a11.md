@@ -17,6 +17,12 @@
 - LOSAT Web reads such subject records as the command line does: only for a run that writes the archive. A run that
   writes a search strategy (`-export_search_strategy`) without the archive refuses them by name, as there NCBI
   BLAST+'s pairwise report and XML (`-outfmt 0` and `5`) list only the first of them.
+- The library API and pylosat read subject records of an accession with and without a version, or of a name with
+  and without an accession, as the command line's reader of a run that writes the archive does, so their
+  `-outfmt 11` is written as the command line writes it; `read_inputs` and `read_input_records` refused them
+  (`Error::Input`, pylosat's `InputError`). A search of another format refuses them by name as the command line
+  does, when it starts (`Error::Search`, pylosat's `SearchError`), `run_batches` and pylosat's searches without
+  reports and its batches included.
 - `blast_formatter` on NCBI's archives of such searches (one record listed in another's place, or an accession
   without a version listed as the record of its highest version) now gives NCBI's output: a subject id finds the
   record NCBI's scope chooses. LOSAT refused these archives (exit status 1). Where one record is then the subject

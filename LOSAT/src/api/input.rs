@@ -132,7 +132,8 @@ fn reader_config(
 // LOSAT's archive does not write this Seq-hist alignment of a record with a range; the command
 // line's reader refuses such a record as it reads it.
 /// The refusal of a search that writes the BLAST archive of records with a range in their first
-/// word under `-parse_deflines` (`refuse_range_in_archive`).
+/// word under `-parse_deflines` (`refuse_range_in_archive`). Every search of read records that
+/// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
 pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
     use crate::blastinput::fasta_reader::believed::{defline_has_range, refuse_range_in_archive};
     let name = program.reader_name();
@@ -166,7 +167,8 @@ pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Resu
 /// reader of that format, which refuses the second as it reads it. The reader of `read_inputs`,
 /// which does not know the formats, reads them as the archive's reader does: only the archive's
 /// list of the records answers them (`report::db_subject::archive_listed`). The records are
-/// checked in their order as that reader checks them, each id after the ids before it.
+/// checked in their order as that reader checks them, each id after the ids before it. Every
+/// search of read records checks them (`run::check_inputs`, with a reader error that comes first).
 pub(super) fn check_subject_id_families(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
     use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
     let name = program.reader_name();
@@ -267,7 +269,11 @@ pub fn read_inputs(
 /// after the reports of the batches before (line WQA's D10, 2026-11-19). The records are those
 /// read before the end; a search of [`InputRecords::inputs`] (or of [`Inputs::query_end`]) meets
 /// the end where the command line meets it. A subject's error fails here, as the command line
-/// reads every subject before the first query.
+/// reads every subject before the first query. A subject record whose refusal depends on the
+/// format (under `-parse_deflines`, an id with a range for the archive, outfmt 11, and two records
+/// of one weak id family for the other formats) is read here and refused by the search
+/// (`Error::Search`), which knows the formats; a reader error of a later record is returned here
+/// first.
 pub fn read_input_records(
     search: &Search,
     query: &[u8],
@@ -534,13 +540,14 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// of one weak id family are read for the archive alone. `None` where the formats are not known yet
 /// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
 /// archive (`check_archive_inputs`); two subject records of one weak id family are read, and the
-/// search refuses them when it writes another format (`check_subject_id_families`). `data_loaders` is whether NCBI's data loaders are on
-/// (`ApplicationSettings::data_loaders` of the search's start; the library reads with them on,
-/// `CallStart::settings`), under which the reader refuses a first line that NCBI would fetch as a
-/// Seq-id and without which it reads that line as data. A subject's reader error is the command
-/// line's message (`read_source`); the query keeps the records read before its reader's error and
-/// the error (`QueryEnd`), which the search meets in its batch, as the command line's batches read
-/// the queries (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
+/// search refuses them when it writes another format (`check_subject_id_families`).
+/// `data_loaders` is whether NCBI's data loaders are on (`ApplicationSettings::data_loaders` of
+/// the search's start; the library reads with them on, `CallStart::settings`), under which the
+/// reader refuses a first line that NCBI would fetch as a Seq-id and without which it reads that
+/// line as data. A subject's reader error is the command line's message (`read_source`); the
+/// query keeps the records read before its reader's error and the error (`QueryEnd`), which the
+/// search meets in its batch, as the command line's batches read the queries
+/// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
 /// `register_inputs` (`web/adapter`, docs/web/abi_v2.md §4).
 pub fn read_search_inputs(
     program: Program,

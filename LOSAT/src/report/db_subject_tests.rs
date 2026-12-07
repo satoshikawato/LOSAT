@@ -8801,3 +8801,211 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(records_find_each_other(&records));
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }
+
+// Line DBID hlb step 2a (`RCA_O23` O2, O3): the record of a subject in each scope of a call's walk
+// (`CallScopes`), whose reports NCBI makes one query batch at a time, emptying the scope after
+// each (`ResetScopeHistory`). The per-subject answers stay the call's (merged) record.
+
+/// The answer of a load that gives the holder `holder` by its line `line`.
+fn holder_load(holder: u32, line: u32) -> ShownInstead {
+    ShownInstead::new(
+        Some(DbSequence::of_unrestricted(holder)),
+        ShownBy::Holder,
+        line,
+    )
+}
+
+/// A call whose formats write the holders' records, before any load.
+fn writing_loads() -> HitLoads {
+    HitLoads {
+        writes_shown: true,
+        ..HitLoads::default()
+    }
+}
+
+// (a) O2: the first scope's load gives subject 0 as sequence 1; the second scope's reads it as
+// itself. Each scope keeps its own; the call's record is today's (no holder).
+#[test]
+fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer() {
+    let holder = holder_load(1, 1);
+    let mut loads = writing_loads();
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &Default::default());
+    loads.next_scope(1);
+    loads.note_own(0);
+    loads.scoped.end = 2;
+    let h = DbSequence::of_unrestricted(1);
+    assert_eq!(loads.written_holder_in(0, 0), Some((h, 1)));
+    assert!(loads.writes_shown_records_in(0, 0));
+    assert_eq!(loads.load_in(0, 0), HitLoad::Shown(holder));
+    assert_eq!(loads.written_holder_in(1, 0), None);
+    assert!(!loads.writes_shown_records_in(1, 0));
+    assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
+    assert_eq!((loads.scope_of(0), loads.scope_of(1)), (0, 1));
+    assert_eq!(loads.scopes_of(0).collect::<Vec<_>>(), [0]);
+    assert_eq!(
+        (loads.scope_reports(0), loads.scope_reports(1)),
+        (0..1, 1..2)
+    );
+    // The call's record: the second scope's own load clears the holder (`note_own`).
+    assert_eq!(loads.written_holder(0), None);
+    assert_eq!(loads.load(0), HitLoad::Shown(holder));
+}
+
+// (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its
+// display lookup threw) and sequence 1's line 2 in the second; the call's record knows neither.
+#[test]
+fn a_description_line_of_each_scope_is_that_scopes() {
+    let holder = holder_load(1, 2);
+    let mut loads = writing_loads();
+    loads.show(5, holder);
+    loads.note_shown(5, holder, &Default::default());
+    loads.note_described(5, Some(Described::Thrown));
+    loads.next_scope(3);
+    loads.show(5, holder);
+    loads.note_shown(5, holder, &Default::default());
+    loads.note_described(5, Some(Described::Line(2)));
+    loads.scoped.end = 4;
+    assert_eq!(loads.described_line(5), Some(None));
+    assert!(!loads.describes_thrown(5));
+    assert_eq!(loads.described_line_in(2, 5), Some(Some(Described::Thrown)));
+    assert!(loads.describes_thrown_in(2, 5));
+    assert_eq!(
+        loads.described_line_in(3, 5),
+        Some(Some(Described::Line(2)))
+    );
+    assert!(!loads.describes_thrown_in(3, 5));
+    assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(loads.written_holder_in(3, 5), loads.written_holder(5));
+    // A subject without entries is its own in every scope.
+    assert_eq!(loads.scopes_of(4).count(), 0);
+    assert_eq!(loads.load_in(3, 4), HitLoad::Loaded);
+}
+
+// (e) The other order: the first scope reads subject 0 as itself, the second's load gives it as
+// sequence 1. The second scope writes the holder (no load of its own read the subject itself);
+// the call's record, whose loads read it as itself first, does not (`note_shown`).
+#[test]
+fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
+    let holder = holder_load(1, 1);
+    let mut loads = writing_loads();
+    let mut loaded = rustc_hash::FxHashSet::default();
+    loads.note_own(0);
+    loaded.insert(0);
+    loads.next_scope(1);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loads.scoped.end = 2;
+    let h = DbSequence::of_unrestricted(1);
+    assert_eq!(loads.written_holder(0), None);
+    assert_eq!(loads.written_holder_in(0, 0), None);
+    assert_eq!(loads.load_in(0, 0), HitLoad::Loaded);
+    assert_eq!(loads.written_holder_in(1, 0), Some((h, 1)));
+    assert_eq!(loads.scopes_of(0).collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        (loads.scope_reports(0), loads.scope_reports(1)),
+        (0..1, 1..2)
+    );
+    // Within one scope, an own load of a subject that a load gave as another sequence before
+    // clears the scope's holder, as it does the call's.
+    loads.next_scope(2);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loads.note_own(0);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loads.scoped.end = 3;
+    assert_eq!(loads.written_holder_in(2, 0), None);
+    assert_eq!(loads.written_holder_in(1, 0), Some((h, 1)));
+    assert_eq!(loads.scope_reports(2), 2..3);
+}
+
+/// The walk of reports `reports` (one by one, of the query batch and the keys given) of the
+/// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
+/// its second line), in a run that keeps one scope where `keeps_scope`.
+fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let reports = reports.iter().map(|&(batch, keys)| {
+        (
+            ReportRead {
+                one_by_one: true,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            keys.iter().map(|&key| Some(key)).collect::<Vec<_>>(),
+        )
+    });
+    HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow {
+            keeps_scope,
+            ..RunThrow::every_row(AfterThrow::EndsReport)
+        }),
+        reports,
+        parsed,
+        |_, _| 0,
+        (&CallReads::default(), NO_HOLDER_LINES),
+    )
+}
+
+/// Whether every answer of the scope of each report of `reports` is the call's ([`HitLoads`]'s
+/// per-subject answers) for the subjects `keys`.
+fn scopes_answer_as_the_call(loads: &HitLoads, reports: usize, keys: &[usize]) -> bool {
+    (0..reports).all(|report| {
+        keys.iter().all(|&key| {
+            loads.load_in(report, key) == loads.load(key)
+                && loads.written_holder_in(report, key) == loads.written_holder(key)
+                && loads.writes_shown_records_in(report, key) == loads.writes_shown_records(key)
+                && loads.read_alone_in(report, key) == loads.read_alone(key)
+                && loads.loaded_for_id_in(report, key) == loads.loaded_for_id(key)
+                && loads.described_line_in(report, key) == loads.described_line(key)
+                && loads.describes_thrown_in(report, key) == loads.describes_thrown(key)
+                && loads.anchored_row_in(report, key) == loads.anchored_row(key)
+        })
+    })
+}
+
+// (c), (d) A call of one batch, or one whose run keeps one scope (outfmt 5), has one scope: no
+// scope's record is kept, and every report's answers are the call's.
+#[test]
+fn a_call_of_one_scope_keeps_no_scope_record() {
+    let one_batch = walk_of_a_and_b(&[(0, &[1, 0]), (0, &[0])], false);
+    let kept = walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0])], true);
+    for loads in [&one_batch, &kept] {
+        assert!(!loads.scoped.split && loads.scoped.entries.is_empty());
+        assert!(loads.scoped.scopes.is_empty() && loads.scoped.own.is_empty());
+        assert_eq!(loads.scoped.scopes.capacity(), 0);
+        assert_eq!((loads.scope_of(0), loads.scope_of(1)), (0, 0));
+        assert_eq!(loads.scopes_of(0).collect::<Vec<_>>(), [0]);
+        assert_eq!(loads.scope_reports(0), 0..2);
+        assert!(scopes_answer_as_the_call(loads, 2, &[0, 1]));
+    }
+    // A's load by its id finds B, which registered it.
+    assert!(matches!(one_batch.load(0), HitLoad::Shown(_)));
+}
+
+// The walk counts the scopes it empties: the reports of a second batch are of a second scope,
+// and the first scope's entries are its record as it ended.
+#[test]
+fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
+    let loads = walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0])], false);
+    assert!(loads.scoped.split);
+    assert_eq!(loads.scoped.current, 1);
+    assert_eq!(loads.scope_of(0), 0);
+    let first = loads.load_in(0, 0);
+    assert!(matches!(first, HitLoad::Shown(_)));
+    assert_eq!(
+        loads.written_holder_in(0, 0).map(|(holder, _)| holder),
+        Some(DbSequence::of_unrestricted(1))
+    );
+    // B is its own in each scope.
+    assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
+    assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
+}

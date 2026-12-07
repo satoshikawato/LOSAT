@@ -9405,7 +9405,10 @@ impl HitLoads {
             let watched = std::mem::take(&mut loads.scoped.unsure);
             walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
             loads = walk_reports(&mut walk, watched);
-            debug_assert!(loads.scoped.unsure.is_empty(), "the second walk watches them");
+            debug_assert!(
+                loads.scoped.unsure.is_empty(),
+                "the second walk watches them"
+            );
         }
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
@@ -9466,9 +9469,9 @@ impl HitLoads {
             FormatThrow::Refused(why) => {
                 loads.refused = Some(why);
                 if call.held {
-                    loads.held_unordered(&reports, call, &parsed, why);
+                    loads.held_unordered(reports, call, &parsed, why);
                 }
-                loads.unordered(walk, (&reports, call), &parsed);
+                loads.unordered(walk, (reports, call), &parsed);
                 // Their order unknown, such loads give the record nothing sure.
                 walk.take_held();
                 return loads;
@@ -9506,7 +9509,7 @@ impl HitLoads {
         let records = std::cell::OnceCell::new();
         let holder_record = |holder: DbSequence| {
             records
-                .get_or_init(|| subject_records(&reports, &parsed))
+                .get_or_init(|| subject_records(reports, &parsed))
                 .get(&holder.ordinal())
                 .copied()
                 .or_else(|| {
@@ -9596,14 +9599,14 @@ impl HitLoads {
                 // ended before.
                 if ended.get() {
                     passed.extend(keys.keys());
-                } else if prefetched.is_none_or(|first| !same_batch(&reports, first, report)) {
+                } else if prefetched.is_none_or(|first| !same_batch(reports, first, report)) {
                     // The batch's other calls' subjects load in the walk's first prefetch, in
                     // one pass with the call's own (`CallReads::batch_pass`).
                     if prefetched.is_none() {
                         loads.batch_pass.clone_from(&call.batch_pass);
                     }
                     prefetched = Some(report);
-                    let (shown_keys, further) = batch_prefetch_set(&reports, report, call);
+                    let (shown_keys, further) = batch_prefetch_set(reports, report, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
                         .iter()
                         .chain(&further)
@@ -9921,7 +9924,7 @@ impl HitLoads {
         loads.prefetched_only = prefetched_only;
         loads.unread = unread;
         loads.found_only = found_only;
-        loads.note_read_alone(&reports, &light_reads);
+        loads.note_read_alone(reports, &light_reads);
         let loader_holds = |key: usize| {
             parsed(key)
                 .and_then(|subject| subject.sequence)
@@ -9935,7 +9938,7 @@ impl HitLoads {
             .filter(|&key| loader_holds(key))
             .collect();
         if loads.scoped.split {
-            loads.note_scope_reads(&reports, &light_reads, &loader_holds);
+            loads.note_scope_reads(reports, &light_reads, &loader_holds);
             // The walk's alone (`note_shown`); `unsure` goes to `walk_call`.
             loads.scoped.own = Default::default();
             loads.scoped.watched = Default::default();
@@ -11403,6 +11406,33 @@ impl HitLoads {
             loads.join_copies(key, row);
         }
         loads
+    }
+
+    /// Loads of a call of `end` reports whose walk enters a second scope at the report `first`,
+    /// whose loads join the copies `copies` as [`HitLoads::join_copies`] joins them: in that
+    /// scope's record (and the call's), not in the first scope's (a query of a scoped batch,
+    /// `pairwise::anchored_section_row`).
+    #[cfg(test)]
+    pub(crate) fn with_copies_joined_after(
+        first: usize,
+        end: usize,
+        copies: &[(usize, usize)],
+    ) -> Self {
+        let mut loads = Self::default();
+        loads.next_scope(first);
+        for &(key, row) in copies {
+            loads.join_copies(key, row);
+        }
+        loads.scoped.end = end as u32;
+        loads
+    }
+
+    /// The loads whose walk leaves out the subjects `found` (report, key), whose Bioseq the
+    /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
+    #[cfg(test)]
+    pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
+        self.found.extend(found);
+        self
     }
 
     /// Loads of a run whose formats write the holders' records ([`HitLoads::writes_shown`]) where

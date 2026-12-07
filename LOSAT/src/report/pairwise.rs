@@ -3894,7 +3894,7 @@ fn section_hsps_of(
     let aligned = group.aligned(num_alignments);
     // The loads of the section's query, those of its batch's scope, and the records that its
     // report writes, a holder's where that scope's loads give one (line DBID hlb).
-    let (loads, parsed) = match loads {
+    let (loads, shown) = match loads {
         Some((loads, found)) => {
             let query = group_query(group);
             (Some((loads, query)), found.parsed_of(parsed, query))
@@ -3903,7 +3903,7 @@ fn section_hsps_of(
     };
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
-        if finds_no_bioseq(&parsed, s_idx) {
+        if finds_no_bioseq(&shown, s_idx) {
             continue;
         }
         if is_query(s_idx) {
@@ -3933,10 +3933,13 @@ fn section_hsps_of(
                 query => query,
             };
             // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
-            // scope (`db_subject::joins_in_hit`): its own row.
+            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
+            // own record's (`parsed`): a found query's record in a database subject's place
+            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
+            // id gives, and a holder's is a database sequence's.
             let own = hit.hit.s_idx;
             let row = if own != s_idx
-                && crate::report::db_subject::rank_is_record(&parsed, own as usize)
+                && crate::report::db_subject::rank_is_record(parsed, own as usize)
             {
                 own
             } else {

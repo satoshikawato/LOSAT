@@ -8980,7 +8980,10 @@ fn an_own_load_of_a_scope_before_does_not_keep_the_watched_scopes_holder_unwritt
         loads.scoped.end = 3;
         loads
     };
-    assert_eq!(walk(&[]).scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+    assert_eq!(
+        walk(&[]).scoped.unsure.iter().copied().collect::<Vec<_>>(),
+        [0]
+    );
     let loads = walk(&[0]);
     assert!(loads.scoped.unsure.is_empty());
     let h = DbSequence::of_unrestricted(1);
@@ -9010,7 +9013,10 @@ fn a_split_walk_without_holders_records_no_own_load() {
     assert_eq!(loads.scoped.own.capacity(), 0);
     assert_eq!(loads.scoped.keyed.capacity(), 0);
     assert!(loads.scoped.entries.is_empty() && loads.scoped.unsure.is_empty());
-    let scopes: Vec<_> = loads.record_scopes(1, 0..3).map(|scope| scope.scope()).collect();
+    let scopes: Vec<_> = loads
+        .record_scopes(1, 0..3)
+        .map(|scope| scope.scope())
+        .collect();
     assert_eq!(scopes, [None]);
 }
 
@@ -9113,7 +9119,13 @@ fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
 /// The walk of reports `reports` (one by one, of the query batch and the keys given) of the
 /// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
 /// its second line), in a run that keeps one scope where `keeps_scope`.
-fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads {
+/// The walk of the reports `reports` (batch, keys) of A and B, with the scopes' records
+/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`HitLoads::of_call`, TBLASTN's).
+fn walk_of_a_and_b_in(
+    reports: &[(usize, &[usize])],
+    keeps_scope: bool,
+    call_only: bool,
+) -> HitLoads {
     let a = sequence(vec![gb("AA000001", 1)], 0);
     let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
         .in_database(DbSequence::of_unrestricted(1));
@@ -9132,7 +9144,7 @@ fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads
             keys.iter().map(|&key| Some(key)).collect::<Vec<_>>(),
         )
     });
-    HitLoads::of_call(
+    HitLoads::walk_call(
         LoadsBefore::none(),
         Some(RunThrow {
             keeps_scope,
@@ -9142,7 +9154,14 @@ fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads
         parsed,
         |_, _| 0,
         (&CallReads::default(), NO_HOLDER_LINES),
+        (false, !call_only),
     )
+    .0
+}
+
+/// [`walk_of_a_and_b_in`] with the scopes' records.
+fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads {
+    walk_of_a_and_b_in(reports, keeps_scope, false)
 }
 
 /// Whether every answer of the scope of each report of `reports` is the call's ([`HitLoads`]'s
@@ -9198,6 +9217,12 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     // B is its own in each scope.
     assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
     assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
+    // TBLASTN's walk (`HitLoads::of_call`, review rv1 N2) keeps the call's record alone.
+    let call = walk_of_a_and_b_in(&[(0, &[1, 0]), (1, &[0])], false, true);
+    assert!(!call.scoped.split && call.scoped.entries.is_empty());
+    assert_eq!(call.scoped.scopes.capacity(), 0);
+    assert_eq!(call.load(0), loads.load(0));
+    assert!(scopes_answer_as_the_call(&call, 2, &[0, 1]));
 }
 
 // The copies of a record that load one Bioseq join their rows in each scope's record: a join

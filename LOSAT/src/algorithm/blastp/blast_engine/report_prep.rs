@@ -2072,7 +2072,7 @@ fn check_listed_reports(
 /// DBID hlb narrow as each other format reads a subject's record by query (2c: the tables; 2d:
 /// XML2 and JSON; the archive and the Seq-align formats, 8 to 11, until it is shown that they read
 /// no subject's record).
-fn refuse_scoped_records(
+pub(super) fn refuse_scoped_records(
     titles: &database::ListedTitles<'_>,
     records: &database::ShownRecords,
     format_plans: &[BlastpReport],

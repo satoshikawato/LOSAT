@@ -2692,3 +2692,88 @@ fn a_record_of_some_query_batches_only_is_kept_with_its_scopes() {
     assert_eq!(records.scoped[2], (9, vec![1], a));
     assert_eq!(records.call.len(), 2);
 }
+
+// Line DBID hlb 2b, review rv1 N4: a record that the reports of some query batches only write
+// (`ShownRecords::scoped`) is refused where a query of one of those batches finds the subject
+// (`ListedTitles::keep_shown`, `HitLoads::found_in`: NCBI's scope gives that query, not the
+// holder), not where only another batch's query does; and where a format of the run reads a
+// subject's record by rank (`report_prep::refuse_scoped_records`), not for the pairwise report
+// and the query-anchored formats alone.
+#[test]
+fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subject() {
+    use super::super::BlastpReport;
+    use crate::report::pairwise::PairwiseView;
+    let db = open("prot_v4");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let subject = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    // Reports 0 (scope 0) and 1 (scope 1, whose loads hold an entry).
+    let loads = |found: &[(usize, usize)]| {
+        HitLoads::with_copies_joined_after(1, 2, &[(1, 0)]).finding(found)
+    };
+    let kept = |records: &mut ShownRecords, holder_scope: u32, loads: &HitLoads| {
+        let own = (Some(1 - holder_scope), None);
+        let mut others = vec![own];
+        titles.keep_shown(
+            records,
+            (0, &subject),
+            Some((Some(holder_scope), Some(holder.clone()))),
+            &mut others,
+            loads,
+        )
+    };
+    let refusal = "in a query batch that has a query with the subject's Seq-align id";
+    // The holder's record in the first batch's scope; a query of the second finds the subject.
+    let mut records = ShownRecords::default();
+    kept(&mut records, 0, &loads(&[(1, 0)])).unwrap();
+    assert_eq!(records.scoped, [(0, vec![0], holder.clone())]);
+    // A query of the holder's batch finds it.
+    let error = kept(&mut ShownRecords::default(), 0, &loads(&[(0, 0)])).unwrap_err();
+    assert!(format!("{error:#}").contains(refusal), "{error:#}");
+    let error = kept(&mut ShownRecords::default(), 1, &loads(&[(1, 0)])).unwrap_err();
+    assert!(format!("{error:#}").contains(refusal), "{error:#}");
+    // The kept record: the pairwise report and the query-anchored formats read it by query.
+    let pairwise = [
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Pairwise(PairwiseView::QueryAnchored {
+            identity: true,
+            anchored: false,
+        }),
+    ];
+    let refuse = |plans: &[BlastpReport]| {
+        super::super::report_prep::refuse_scoped_records(&titles, &records, plans, "BLASTP")
+    };
+    refuse(&pairwise).unwrap();
+    refuse(&[]).unwrap();
+    let error = refuse(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Xml,
+    ])
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("the reports of some query batches only write the record"),
+        "{error:#}"
+    );
+    assert!(refuse(&[BlastpReport::Archive]).is_err());
+    // A call without such records.
+    let none = ShownRecords::default();
+    super::super::report_prep::refuse_scoped_records(
+        &titles,
+        &none,
+        &[BlastpReport::Archive],
+        "BLASTP",
+    )
+    .unwrap();
+}

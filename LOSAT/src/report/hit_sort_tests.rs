@@ -27,6 +27,8 @@ fn hsp(
         unread_rows: [false; 2],
         unread_table: false,
         unread_scores: false,
+        seq_evalue: -1.0,
+        seq_percent_identity: -1.0,
     }
 }
 
@@ -583,6 +585,58 @@ fn percent_identity_hit_sort_reads_the_seq_scores_of_each_compared_first() {
             None
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1562-1594
+/// The hit sort by percent identity compares the `seq_percent_identity` of each hit's first HSP
+/// (`HspScores::seq_percent_identity`), and equal ones by their `seq_evalue`, as NCBI BLAST+ 2.17.0
+/// orders a BLAST archive's subjects by them (line WQA item D64: `-sorthits 3` on bx_subj.asn with
+/// them on each subject's first Seq-align, pi_up, pi_down, pi_tie_ev); it sorts no hit's HSPs
+/// then. Where either is below 0 (none read: -1), it sorts both hits' HSPs by identity and
+/// compares the identities it computes.
+#[test]
+fn percent_identity_hit_sort_compares_the_seq_scores_of_each_first() {
+    // Each hit's first HSP has the lower identity, its second the higher.
+    let hit = |bits: f64, seq: Option<[f64; 2]>| {
+        vec![
+            hsp(bits, 1e-5, 10, 20, (0, 19), 0).with_seq_scores(seq),
+            hsp(bits, 1e-5, 19, 20, (20, 39), 0),
+        ]
+    };
+    let order = |hits: &[Vec<HspScores>]| {
+        let sorted = sorted(by(Some(3), None), false, hits);
+        (sorted.hits, sorted.hsps)
+    };
+    let given = |percents: [f64; 3], evalues: [f64; 3]| {
+        (0..3)
+            .map(|i| hit(50.0, Some([evalues[i], percents[i]])))
+            .collect::<Vec<_>>()
+    };
+    let kept = vec![vec![0, 1]; 3];
+    // pi_up: 10, 20, 30; pi_down: 30, 20, 10; pi_tie_ev: 50 each, E-values 3, 2, 1.
+    assert_eq!(
+        order(&given([10.0, 20.0, 30.0], [-1.0; 3])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    assert_eq!(
+        order(&given([30.0, 20.0, 10.0], [-1.0; 3])),
+        (vec![0, 1, 2], kept.clone())
+    );
+    assert_eq!(
+        order(&given([50.0; 3], [3.0, 2.0, 1.0])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    // None read: the HSPs are sorted by identity and the hits compared by the computed ones.
+    let none = vec![hit(50.0, None), hit(40.0, None)];
+    assert_eq!(order(&none), (vec![0, 1], vec![vec![1, 0]; 2]));
+    // One hit's first has none: both hits' HSPs are sorted and both identities computed (the
+    // given 100 of the first hit is not compared with the second's computed 100).
+    let full = vec![
+        hsp(40.0, 1e-5, 20, 20, (40, 59), 0),
+        hsp(40.0, 1e-5, 20, 20, (60, 79), 0),
+    ];
+    let one = vec![hit(50.0, Some([-1.0, 100.0])), full];
+    assert_eq!(order(&one), (vec![1, 0], vec![vec![1, 0], vec![0, 1]]));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458

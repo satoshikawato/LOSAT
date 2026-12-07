@@ -93,6 +93,22 @@ pub(crate) struct HspScores {
     /// `ReadAlign::scores`, a value of the other kind): each comparator that reads them records it
     /// (`SortedHits::unconverted_read`); `bits`, `evalue` and `num_ident` are then not read.
     pub(crate) unread_scores: bool,
+    /// The `seq_evalue` and `seq_percent_identity` of the HSP's Seq-align
+    /// (`GetSeqAlignSetCalcParamsFromASN`, -1 where it has none: `blast_formatter`'s
+    /// `ReadAlign::table_values`; -1 for every search's): the sort by percent identity
+    /// (`-sorthits 3`) compares hits by those of their first HSPs.
+    pub(crate) seq_evalue: f64,
+    pub(crate) seq_percent_identity: f64,
+}
+
+/// The `seq_evalue` and `seq_percent_identity` of HSP `index` among `given` (by HSP index,
+/// increasing: `pairwise::PairwiseConfig::seq_scores`), `None` where it has neither.
+pub(crate) fn given_seq_scores(given: &[(u32, [f64; 2])], index: usize) -> Option<[f64; 2]> {
+    let index = u32::try_from(index).ok()?;
+    given
+        .binary_search_by_key(&index, |(at, _)| *at)
+        .ok()
+        .map(|at| given[at].1)
 }
 
 /// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
@@ -173,6 +189,8 @@ impl HspScores {
             unread_rows: [false; 2],
             unread_table: false,
             unread_scores: false,
+            seq_evalue: -1.0,
+            seq_percent_identity: -1.0,
         }
     }
 
@@ -221,6 +239,21 @@ impl HspScores {
             unread_rows: [false; 2],
             unread_table: false,
             unread_scores: false,
+            seq_evalue: -1.0,
+            seq_percent_identity: -1.0,
+        }
+    }
+
+    /// These values with the `seq_evalue` and `seq_percent_identity` `seq` of the HSP's Seq-align
+    /// (`None`: it has neither, -1 as here).
+    pub(crate) fn with_seq_scores(self, seq: Option<[f64; 2]>) -> Self {
+        match seq {
+            Some([seq_evalue, seq_percent_identity]) => Self {
+                seq_evalue,
+                seq_percent_identity,
+                ..self
+            },
+            None => self,
         }
     }
 
@@ -659,12 +692,12 @@ fn hit_by_score_descending(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1595
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4473-4488
-/// `SortHitByPercentIdentityDescendingEx` of hits `a` and `b`. The Seq-aligns of a BLAST+ search
-/// carry none of the "seq_*" scores that `GetSeqAlignSetCalcParamsFromASN` reads, so both
-/// E-values and percentages start at -1 (of a BLAST archive's, only whether they read is known
-/// here, `HspScores::unread_table`): the comparison sorts both hits' HSPs by percent
-/// identity (kept) and takes their `GetSeqAlignSetCalcPercentIdent`; equal percentages, or one
-/// not above 0, compare their E-values of -1 (`-1 < -1`, false).
+/// `SortHitByPercentIdentityDescendingEx` of hits `a` and `b`: the `seq_evalue` and
+/// `seq_percent_identity` of each one's first HSP as they are (`HspScores::seq_evalue`; -1 where
+/// it has none, as every search's Seq-align; one that does not read, `HspScores::unread_table`,
+/// is the sort's error); where either percentage is below 0, the comparison sorts both hits'
+/// HSPs by percent identity (kept) and takes their `GetSeqAlignSetCalcPercentIdent`. Equal
+/// percentages, or one not above 0, compare the E-values (`-1 < -1`, false).
 fn hit_by_percent_identity_descending(
     hits: &[Vec<HspScores>],
     orders: &mut [Vec<usize>],
@@ -673,32 +706,42 @@ fn hit_by_percent_identity_descending(
     tblastx: bool,
     translation: bool,
 ) -> bool {
-    let (evalue1, evalue2) = (-1.0f64, -1.0f64);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1572-1573
-    // `GetSeqAlignSetCalcParamsFromASN` of `a`'s, then `b`'s, first HSP reads its `seq_` scores.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
+    // `GetSeqAlignSetCalcParamsFromASN` of `a`'s, then `b`'s, first HSP reads its `seq_` scores:
+    // their `seq_evalue` and `seq_percent_identity`, -1 where it has none.
     for hit in [a, b] {
         let k = orders[hit][0];
         if read.get().is_none() && hits[hit][k].unread_table {
             read.set(Some((hit, k, FailedRead::Scores)));
         }
     }
-    for hit in [a, b] {
-        let hsps = &hits[hit];
-        list_sort(&mut orders[hit], |&x, &y| {
-            read_percent_identity(read, hits, (hit, [x, y]), translation);
-            hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
-        });
-    }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
-    // `GetSeqAlignSetCalcPercentIdent` of each HSP: its length, then its scores.
-    for hit in [a, b] {
-        for &k in &orders[hit] {
-            read_length(read, hits, (hit, k), translation);
-            read_scores(read, hits, (hit, k));
+    let first = |hit: usize| &hits[hit][orders[hit][0]];
+    let (evalue1, evalue2) = (first(a).seq_evalue, first(b).seq_evalue);
+    let (mut percent1, mut percent2) =
+        (first(a).seq_percent_identity, first(b).seq_percent_identity);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1581-1582
+    // Only where either is below 0 (`s_CalcAlnPercentIdent`): both hits' HSPs are sorted by
+    // percent identity and each hit's identity computed from them.
+    if percent1 < 0.0 || percent2 < 0.0 {
+        for hit in [a, b] {
+            let hsps = &hits[hit];
+            list_sort(&mut orders[hit], |&x, &y| {
+                read_percent_identity(read, hits, (hit, [x, y]), translation);
+                hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
+            });
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+        // `GetSeqAlignSetCalcPercentIdent` of each HSP: its length, then its scores.
+        for hit in [a, b] {
+            for &k in &orders[hit] {
+                read_length(read, hits, (hit, k), translation);
+                read_scores(read, hits, (hit, k));
+            }
+        }
+        percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
+        percent2 = set_percent_identity(&hits[b], &orders[b], tblastx, translation);
     }
-    let percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
-    let percent2 = set_percent_identity(&hits[b], &orders[b], tblastx, translation);
     if percent1 > 0.0 && percent2 > 0.0 {
         if percent1 == percent2 {
             evalue1 < evalue2

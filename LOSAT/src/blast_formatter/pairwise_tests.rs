@@ -249,6 +249,7 @@ fn plan_of(
         table_unchecked: false,
         table_rows: 0,
         sorted_table: false,
+        seq_sorted: false,
         sort_failures: None,
         sources_before: 0,
         row_ids: std::collections::HashMap::new(),

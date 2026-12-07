@@ -76,6 +76,11 @@ pub struct PairwiseConfig {
     /// `blast_formatter`): the description table takes a subject's row from them where its first
     /// HSP is one of them (`GivenRows`). Empty for every search.
     pub(crate) table_values: Vec<(u32, super::serial::seqalign_read::TableValues)>,
+    /// The `seq_evalue` and `seq_percent_identity` of the query's HSPs, by index in the query's
+    /// hits (`HspIndex`) in increasing order, whose Seq-align of an archive carries either
+    /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
+    /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
+    pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -119,6 +124,7 @@ impl Default for PairwiseConfig {
             section: None,
             unconverted: None,
             table_values: Vec::new(),
+            seq_scores: Vec::new(),
             rows_nucleotide: None,
         }
     }
@@ -4497,7 +4503,13 @@ fn blastp_report_group<'h>(
         .enumerate()
         .filter(|(_, hit)| hit.hit.q_idx as usize == q_idx)
         .collect();
-    super::x_pairwise_par::QueryGroup::sorted(&query_hits, subject_titles, joins, sort, false)
+    super::x_pairwise_par::QueryGroup::sorted(
+        &query_hits,
+        subject_titles,
+        joins,
+        sort,
+        (false, &[]),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
@@ -4558,6 +4570,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
 
     fn sort(&self) -> (super::hit_sort::ReportSort, bool) {
         (self.config.sort, self.config.tblastx())
+    }
+
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -6144,6 +6160,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         (self.config.sort, self.config.tblastx())
     }
 
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(
             &self.report.parsed_subjects,
@@ -6935,6 +6955,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         (self.config.sort, self.config.tblastx())
     }
 
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(
             &self.report.parsed_subjects,
@@ -7282,6 +7306,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     // `-sorthits` and `-sorthsps` before the table and the alignments (`QueryGroup::sort`).
     fn sort(&self) -> (super::hit_sort::ReportSort, bool) {
         (self.config.sort, self.config.tblastx())
+    }
+
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
     }
 
     // The subjects' hits; a copy of one record, or a `-subject` record whose Seq-align id
@@ -7961,6 +7989,10 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // `-sorthits` and `-sorthsps` before the table and the alignments (`QueryGroup::sort`).
     fn sort(&self) -> (super::hit_sort::ReportSort, bool) {
         (self.config.sort, self.config.tblastx())
+    }
+
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
     }
 
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,

@@ -343,6 +343,10 @@ struct PlannedQuery<'a> {
     /// scores (`build_query_hits`, `validate_object_hits`; one whose `seq_` scores do not read is
     /// the sort's, `TableSink::unread`).
     sorted_table: bool,
+    /// `-sorthits 3`, which compares the hits by the `seq_evalue` and `seq_percent_identity` of
+    /// their first Seq-aligns: the writer's sort takes them (`PairwiseConfig::seq_scores`,
+    /// `build_query_hits`).
+    seq_sorted: bool,
     /// With `sorted_table`, the reads of the sort that fail (`SortFailures`, `sorted_conversions`'),
     /// where there is one: for the sort's order where a Seq-align's `seq_` scores do not read
     /// (`sorted_unread_refusal`).
@@ -910,6 +914,10 @@ pub(super) fn print_object(
         // Under a sort, whether the scores of a Seq-align stop (`GetAlnScores`): the sort and the
         // table read them where `sorted_conversions` says, the alignment display skips the HSP.
         let mut sorted_unread_scores = false;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
+        // Under `-sorthits 3`, whether the `seq_` scores of a Seq-align do not read: the sort reads
+        // those of the first Seq-align of each hit it compares (`sorted_conversions`).
+        let mut sorted_unread_table = false;
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
         let mut placeholders = Placeholders::new();
@@ -1058,6 +1066,9 @@ pub(super) fn print_object(
             if sort.sorts() && !sorted_unread_scores {
                 sorted_unread_scores = matches!(align.scores(), Err(ReadStop::Stop(_)));
             }
+            if sort.hits == Some(3) && !sorted_unread_table {
+                sorted_unread_table = align.table_values().is_err();
+            }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
             row_ids.entry(row).or_insert(query_id);
@@ -1103,6 +1114,7 @@ pub(super) fn print_object(
                     translated == Some(Translated::Tblastx),
                 ) == Some(false));
         if sorted_unread_scores
+            || sorted_unread_table
             || !sorted_failures.is_empty()
             || !range_failures.is_empty()
             || !sorted_unsupported.is_empty()
@@ -1182,6 +1194,7 @@ pub(super) fn print_object(
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
+            seq_sorted: sort.hits == Some(3),
             sort_failures: (sorted_table
                 && !(sorted_failures.is_empty()
                     && range_failures.is_empty()
@@ -1346,6 +1359,7 @@ pub(super) fn print_object(
         section: None,
         unconverted: None,
         table_values: Vec::new(),
+        seq_scores: Vec::new(),
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
@@ -1562,7 +1576,7 @@ pub(super) fn print_object(
                 },
             ),
             Some(&given),
-            &mut q_hits,
+            (&mut q_hits, &mut config.seq_scores),
         )?;
         config.table_values = given.into_inner();
         if view == PairwiseView::Pairwise {
@@ -2464,6 +2478,7 @@ fn object_query_reads<'r>(
     );
     let mut loaded = vec![false; sources.len()];
     let mut hits = Vec::new();
+    let mut seq = Vec::new();
     for pq in planned {
         build_query_hits(
             pq,
@@ -2481,7 +2496,7 @@ fn object_query_reads<'r>(
             matrix,
             (usize::MAX, 0),
             None,
-            &mut hits,
+            (&mut hits, &mut seq),
         )?;
         let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
             .runs
@@ -2489,8 +2504,13 @@ fn object_query_reads<'r>(
             .map(|&at| shown[at as usize].parsed.clone())
             .collect();
         let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
-            hits.iter().map(|hit| (hit.hit.s_idx, hit)),
-            |hit| crate::report::hit_sort::HspScores::of(hit),
+            hits.iter()
+                .enumerate()
+                .map(|(i, hit)| (hit.hit.s_idx, (i, hit))),
+            |&(i, hit)| {
+                crate::report::hit_sort::HspScores::of(hit)
+                    .with_seq_scores(crate::report::hit_sort::given_seq_scores(&seq, i))
+            },
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
             reading,
             false,
@@ -2817,7 +2837,7 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                &mut q_hits,
+                (&mut q_hits, &mut Vec::new()),
             )?;
             refuse_anchored_aborts(
                 view,
@@ -2880,9 +2900,10 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    out: &mut Vec<PairwiseHit>,
+    (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
 ) -> Result<()> {
     out.clear();
+    seq_out.clear();
     // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
     // that NCBI reads (`sorted_unread_refusal`): the others are read without them.
     let unread = RefCell::new(Vec::new());
@@ -2901,6 +2922,17 @@ fn build_query_hits<'r>(
         .take(keep_count)
         .enumerate()
     {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
+        // `-sorthits 3` compares the hits by the `seq_` scores of their first Seq-aligns: the
+        // writer's sort takes those that the Seq-align carries (-1 where none: not kept).
+        if pq.seq_sorted {
+            if let Ok(table) = align.table_values() {
+                let seq = seq_scores(table);
+                if seq != [-1.0; 2] {
+                    seq_out.push((u32::try_from(out.len()).unwrap_or(u32::MAX), seq));
+                }
+            }
+        }
         let query = lookups.entry(queries, row);
         let query_length = usize::try_from(query.length).unwrap_or(0);
         // The HSP is its own subject's (letters, title, length: `PlannedQuery::subject_of`), the
@@ -3104,6 +3136,11 @@ fn table_reads(run: &[ReadAlign<'_>]) -> std::result::Result<bool, ReadStop> {
         align.scores()?;
     }
     Ok(true)
+}
+
+/// The `seq_evalue` and `seq_percent_identity` of `table` (`SortValues::seq_scores`).
+fn seq_scores(table: TableValues) -> [f64; 2] {
+    [table.evalue, table.percent_identity]
 }
 
 /// The refusal of a Seq-align whose `seq_` scores do not read under `-sorthits` or `-sorthsps`
@@ -4517,6 +4554,10 @@ struct SortValues {
     /// The Seq-align's scores do not read (`ReadAlign::scores` stops): `bits`, `evalue` and
     /// `num_ident` above are then not read (`hit_sort::HspScores::unread_scores`).
     unread_scores: bool,
+    /// The Seq-align's `seq_evalue` and `seq_percent_identity` (`ReadAlign::table_values`, -1
+    /// where it has none), which `-sorthits 3` compares (`hit_sort::HspScores::seq_evalue`);
+    /// `None` where they do not read (`hit_sort::HspScores::unread_table`).
+    seq_scores: Option<[f64; 2]>,
 }
 
 impl SortValues {
@@ -4535,6 +4576,7 @@ impl SortValues {
                 self.subject,
             )
         }
+        .with_seq_scores(self.seq_scores)
     }
 }
 
@@ -4664,6 +4706,7 @@ fn sort_values(
             untranslated,
             unread_rows,
             unread_scores,
+            seq_scores: align.table_values().ok().map(seq_scores),
         });
     }
     Ok(values)
@@ -4737,12 +4780,13 @@ fn sorted_conversions(
     use crate::report::hit_sort::FailedRead;
     let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx)?;
     let mut scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
     // `-sorthits 3` reads the `seq_` scores of the first Seq-align of each two hits it compares,
     // as they are then, before it reads their lengths: one whose scores do not read is noted
-    // (`hit_sort::FailedRead::Scores`) where the description table runs (`num_descriptions`
-    // above 0 only then), as `sorted_unread_refusal` notes them.
-    if sort.hits == Some(3) && num_descriptions > 0 {
+    // (`hit_sort::FailedRead::Scores`), whether the description table runs or not (NCBI sorts
+    // before it, under any `-num_descriptions`).
+    if sort.hits == Some(3) {
         for (hsp, align) in scores.iter_mut().zip(aligns) {
             hsp.unread_table = align.table_values().is_err();
         }

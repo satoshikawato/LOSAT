@@ -428,3 +428,39 @@ fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
         "{message}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+// The title that a database sequence's line takes from the query Bioseq its display id names is
+// `GenerateDefline` of the whole query Bioseq (`fLeavePrefixSuffix`): an untitled query with a
+// BioSource gives the organism's title, as a record subject's
+// (`a_request_bioseq_s_titles_are_generated_of_the_whole_bioseq`), not an empty title.
+#[test]
+fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    for (protein, inst, expected) in [
+        (
+            false,
+            "repr raw, mol na, length 4, seq-data iupacna \"ACGT\"",
+            &b"Homo sapiens"[..],
+        ),
+        (
+            true,
+            "repr raw, mol aa, length 4, seq-data iupacaa \"ACDE\"",
+            &b"unnamed protein product [Homo sapiens]"[..],
+        ),
+    ] {
+        let seq = format!(
+            "seq {{ id {{ local str \"kcd8\" }}, descr {{ {SOURCE} }}, inst {{ {inst} }} }}"
+        );
+        let (value, count) = parse_query_bioseqs(&[seq]);
+        let queries = query_entries_of(&value, count);
+        let scope = ScopeBioseqs::new(&queries, &[]);
+        let mut subject = kcd8_gi_subject();
+        described_by_query(&mut subject, &scope).unwrap();
+        assert_eq!(subject.description_protein(!protein), protein);
+        let (_, title, caught) = subject.description_line(protein);
+        assert!(!caught, "{protein}");
+        assert_eq!(title.text, expected, "{protein}");
+    }
+}

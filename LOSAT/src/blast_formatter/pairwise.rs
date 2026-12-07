@@ -3111,7 +3111,8 @@ fn source_shown(
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's
-/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
+/// title (`GenerateDefline` of the whole query Bioseq, `tabular::bioseq_titles`, as a record
+/// subject's), made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
 /// that this format writes searches a database of its query's molecule, a tblastn or blastx query
 /// is not of the database's; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
 /// stay the sequence's.
@@ -3128,7 +3129,10 @@ fn described_by_query(
                 bioseq.ids().cloned().collect(),
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
-            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
+            let titles = super::tabular::bioseq_titles(bioseq)
+                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
+            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
+                .with_bioseq_titles(Arc::new(titles));
             Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
             Ok(())
         }

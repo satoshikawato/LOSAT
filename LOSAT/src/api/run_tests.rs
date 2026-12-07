@@ -260,9 +260,9 @@ fn each_report_is_its_formats_alone(
 
 // The rule of LOSAT_X_PSIARCH (`BlastpArgs::archive_joins`) on each side: the archive after the
 // pairwise format 0 with `-line_length` or `-sorthits` keeps its own search, whose handler writes
-// the option's warning for formats above 4 (review rvP1a H1), and joins outfmt 6 there; at two
-// rounds it keeps its own search (its round 2 is made of its own reads, M1). Each report is the
-// one of its format alone.
+// the option's warning for formats above 4, which format 0's does not, to the diagnostics and the
+// archive's messages (review rvP1a H1), and joins outfmt 6 there; at two rounds it keeps its own
+// search (its round 2 is made of its own reads, M1). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let query_name = "tests/fasta/psiblast/ps5_pk.faa";
@@ -285,13 +285,28 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
         let inputs =
             Inputs::database(&records, "tests/db_search/paja").named(query_name, "ignored");
         if let Some(warning) = warning {
+            let holds = |bytes: &[u8]| bytes.windows(warning.len()).any(|window| window == warning);
             let archive = run_collect(&search, inputs, &["11"]).unwrap();
+            // The ASN.1 text breaks the message's long string over two lines (the line break
+            // before a space), so the archive is read with its line breaks taken out.
+            let unbroken: Vec<u8> = archive.reports[0]
+                .bytes
+                .iter()
+                .copied()
+                .filter(|&byte| byte != b'\n')
+                .collect();
             assert!(
-                archive.reports[0]
-                    .bytes
-                    .windows(warning.len())
-                    .any(|window| window == warning),
+                holds(&unbroken),
                 "{options:?}: the archive alone saves the handler's warning"
+            );
+            assert!(
+                holds(&archive.diagnostics),
+                "{options:?}: the archive alone writes the handler's warning"
+            );
+            let pairwise = run_collect(&search, inputs, &["0"]).unwrap();
+            assert!(
+                !holds(&pairwise.diagnostics),
+                "{options:?}: format 0's handler writes no such warning"
             );
         }
         each_report_is_its_formats_alone(
@@ -343,10 +358,9 @@ fn psiblast_archive_that_fails_leaves_the_other_formats_whole() {
 // of its format alone, and the call's error is the archive's own.
 #[test]
 fn psiblast_archive_of_a_pssm_query_against_subjects_keeps_its_own_search() {
-    let pssm = crate::utils::test_dir::temp_dir().join(format!(
-        "losat_run_tests_{}_ps4_tk_paja.asn",
-        crate::utils::test_dir::process_id()
-    ));
+    // Removed with the PSSM when the test ends, passed or failed.
+    let dir = crate::utils::test_dir::TempDir::unique("run-tests-pssm");
+    let pssm = dir.join("ps4_tk_paja.asn");
     let mut inflated = Vec::new();
     std::io::Read::read_to_end(
         &mut flate2::read::GzDecoder::new(
@@ -411,7 +425,6 @@ fn psiblast_archive_of_a_pssm_query_against_subjects_keeps_its_own_search() {
         assert!(tabular == tabular_alone, "{case}: -outfmt 6 is its alone");
         assert!(archive == archive_alone, "{case}: -outfmt 11 is its alone");
     }
-    std::fs::remove_file(&pssm).unwrap();
 }
 
 // review P2 L4: joined calls of ranges, `-query_loc` against a database and `-query_loc` with

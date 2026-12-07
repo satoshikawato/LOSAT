@@ -3388,7 +3388,8 @@ Rebuilding less:
   of `run` that fails keeps in its writers what was written before the error: where the joined search fails at a
   later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
-  `run_collect` returns no report on either side.
+  `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
+  searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
   Gain: <to refresh>. Memory: the copy of one round's lists, from its cut to the end of its reports; <to refresh>.
   Evidence: <to refresh>.
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,

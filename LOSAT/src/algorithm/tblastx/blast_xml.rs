@@ -315,7 +315,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: database.seen,
+                query_bioseqs: run.seen,
                 protein: false,
             },
         },
@@ -323,7 +323,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             records: run.subjects,
             length: &subject_length,
             protein: false,
-            found: Default::default(),
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: run.seen,
+                protein: false,
+            },
         },
     };
     let mut cache = SubjectNameCache::new(&subjects);

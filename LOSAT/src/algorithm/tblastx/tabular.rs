@@ -166,7 +166,7 @@ pub(super) fn write_tblastx_tabular(
             length: &record_length,
             parsed: &records_parsed,
             records: run.subjects,
-            seen: Default::default(),
+            seen: run.seen,
         },
         Some(database) => TabularSubjects::Database {
             ids: tab.subject_ids,
@@ -178,7 +178,7 @@ pub(super) fn write_tblastx_tabular(
             lengths: &lengths,
             taxonomy: run.tabular_taxonomy,
             loads: &database.reported.loads,
-            seen: database.seen,
+            seen: run.seen,
         },
     };
     let names = run.tabular_names;

@@ -931,7 +931,9 @@ fn the_queries_of_each_form_are_read() {
     );
     assert_eq!(
         results.alignment_sets(&null_first.queries),
-        Err(Stop::NullPointer("GetSeqAlignSets: a null query id"))
+        Err(Stop::NullPointer(
+            "a null query id where NCBI groups the alignments by query"
+        ))
     );
 }
 
@@ -1117,9 +1119,7 @@ fn the_masks_are_taken_per_query() {
     );
     assert_eq!(
         abc.masks(2, || Ok(false)).map(|masks| ranges(&masks)),
-        Err(Stop::Undefined(
-            "GetMasks: a mask of a query after the last (retval[++query_index])"
-        ))
+        Err(Stop::Undefined("a mask of a query after the last query"))
     );
     let minus = reply(&[
         mask("a", "minus1"),
@@ -1138,7 +1138,7 @@ fn the_masks_are_taken_per_query() {
     assert_eq!(
         notset.masks(1, || Ok(true)).map(|masks| ranges(&masks)),
         Err(Stop::Abort(
-            "NetworkFrame2FrameNumber: a frame other than plus1-minus3"
+            "a mask frame other than plus1-minus3 of a translated query"
         ))
     );
     assert_eq!(
@@ -1163,15 +1163,13 @@ fn the_masks_are_taken_per_query() {
     assert_eq!(
         empty.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
         Err(Stop::Undefined(
-            "GetMasks: front() of a mask without locations"
+            "the first location of a mask without locations"
         ))
     );
     let null = results("masks { { locations { null NULL }, frame plus1 } }");
     assert_eq!(
         null.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
-        Err(Stop::NullPointer(
-            "GetMasks: the id of a mask's first location"
-        ))
+        Err(Stop::NullPointer("a mask whose first location has no id"))
     );
     let none = results("masks { }");
     assert_eq!(

@@ -2551,7 +2551,7 @@ impl<'a> ListSet<'a, '_> {
                             path: path_from_bytes(list.path),
                             message: format!(
                                 "the id {} of the seqid list of an alias file's SEQIDLIST throws \
-                                 in NCBI's SeqDB_SimplifyAccession: {}",
+                                 in NCBI's simplification of the id: {}",
                                 String::from_utf8_lossy(&id.si),
                                 error.to_string().trim_end()
                             ),
@@ -2972,7 +2972,7 @@ fn scan_compare_seqids<S: SeqIdSlice + ?Sized>(
         return Err(OidListError::reader(SeqDbError::Unsupported {
             path: optional_path(list_path),
             message: format!(
-                "{list_kind} holds Seq-ids (`{}` and `{}`) that fail NCBI's `s_CompareSeqId` with \
+                "{list_kind} holds Seq-ids (`{}` and `{}`) that fail NCBI's Seq-id comparison with \
                  different exceptions; combining a version 5 alias SEQIDLIST with a search seqid \
                  list then depends on the C++ library's sort order",
                 display_seqid_token(items.get(*first_idx)),
@@ -3028,7 +3028,7 @@ fn validate_compare_seqids<S: SeqIdSlice + ?Sized>(
                             path: optional_path(list_path),
                             message: format!(
                                 "{list_kind} holds two differently spelled Seq-ids (`{}` and \
-                                 `{}`) that NCBI's `s_CompareSeqId` treats as equivalent; \
+                                 `{}`) that NCBI's Seq-id comparison treats as equivalent; \
                                  combining a version 5 alias SEQIDLIST with a search seqid list \
                                  then depends on the C++ library's sort order",
                                 display_seqid_token(items.get(prev_idx)),

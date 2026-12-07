@@ -1555,11 +1555,22 @@ fn the_pssm_files_are_the_command_lines() {
         &[&["-num_iterations", "2"][..], &files].concat(),
     )
     .unwrap();
-    for formats in [["11", "6"], ["5", "6"]] {
+    for formats in [["11", "6"], ["6", "11"], ["5", "6"]] {
         let error = run_collect(&other_cuts, inputs, &formats).unwrap_err();
         assert!(refused(&error), "{formats:?}: {error}");
         assert!(take_files(&directory).is_empty(), "{formats:?}");
     }
+    // The archive after a format that cuts a copy of the lists after the round's PSSM keeps its
+    // own search where a PSSM file is written, one round too (LOSAT_X_PSIARCH,
+    // `BlastpArgs::archive_joins`).
+    let one_round = validate(
+        Program::Psiblast,
+        &[&["-save_pssm_after_last_round"][..], &files].concat(),
+    )
+    .unwrap();
+    let error = run_collect(&one_round, inputs, &["6", "11"]).unwrap_err();
+    assert!(refused(&error), "one round, [6, 11]: {error}");
+    assert!(take_files(&directory).is_empty(), "one round, [6, 11]");
     // One format, or formats of one hit list size, search once.
     run_collect(&search, inputs, &["6", "7"]).unwrap();
     assert!(!take_files(&directory).is_empty());

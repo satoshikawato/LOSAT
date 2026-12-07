@@ -71,10 +71,12 @@
 //! (`x_make_room`), starts when that table is ready, as where no batch is split. The last block starts
 //! no build.
 //!
-//! Errors: the task keeps nothing but a table. A build that fails (its `Err` is dropped), that the
-//! reference builder would make (`TooLarge`), or whose vectors lack the room (below) gives no
-//! values, and block i + 1 builds inline as without the switch, so its error is raised by the same
-//! call at the same point of its search: after block i's rows, before any of block i + 1's.
+//! Errors: the task keeps nothing but a table (the compressed blocks' task also gives back, on a
+//! refused build, the state that block's own build starts from). A build that fails (its `Err` is
+//! dropped), that the reference builder would make (`TooLarge`), or whose vectors lack the room
+//! (below) gives no values, and block i + 1 builds inline as without the switch, so its error is
+//! raised by the same call at the same point of its search: after block i's rows, before any of
+//! block i + 1's.
 //!
 //! Panics: the task catches a panic of its build (`catch_unwind`) and keeps it, and the block loop
 //! resumes it (`resume_unwind`) when block i + 1's search would start, after block i's rows, at the
@@ -1721,8 +1723,12 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 // next block builds its table itself once this block is done and its table is
                 // given back (the block loop, `x_build_next_compressed_block`), from the state that
                 // the refused build gave back (`XRefusedBuild`); only the refusal of that build
-                // ends the run out of memory.
-                Some(Err(refused)) => return (result, Some(Err(refused.state))),
+                // ends the run out of memory. Counted as a build ahead that gave none
+                // (`X_DROPPED`), as `x_take_built` counts one.
+                Some(Err(refused)) => {
+                    X_DROPPED.fetch_add(1, Ordering::Relaxed);
+                    return (result, Some(Err(refused.state)));
+                }
                 None => {}
             }
             let fallback = pending_state

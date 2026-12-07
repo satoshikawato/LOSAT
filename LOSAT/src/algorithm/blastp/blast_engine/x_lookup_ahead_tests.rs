@@ -1456,6 +1456,14 @@ fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
                     match result {
                         Ok(()) => {
                             assert_eq!(built_ahead.len(), want.len(), "{what}");
+                            // At the smallest limit every build ahead is refused, so each kind of
+                            // start (carry, topped-up and new window) goes through the restored path.
+                            assert!(
+                                limit != 4
+                                    || armed == Armed::AndOwnBuild
+                                    || built_ahead[1..].iter().all(|&ahead| !ahead),
+                                "{what}: built ahead {built_ahead:?}"
+                            );
                             if armed != Armed::AndOwnBuild
                                 && built_ahead[1..].iter().any(|&ahead| !ahead)
                             {

@@ -1266,12 +1266,13 @@ impl<F: SideFiles> Xml2Document<F> {
     }
 }
 
-/// Puts the report `report` after the bytes of the output `out` and leaves `report` empty: the
-/// shorter of the two is copied into the buffer of the longer one. A report written whole
-/// (`Xml2Document::write`: a held one) is mostly longer than what its output holds before it (the
-/// document's start, outfmt 15's separator): its own buffer becomes the output, with those bytes
-/// moved in front of it, so no second buffer of the report is made, and `report` keeps the
-/// output's buffer.
+/// Puts the report `report` after the bytes of the output `out` and leaves `report` empty. Where
+/// the output holds more bytes than the report, the report is copied after them; else the
+/// report's own buffer becomes the output, with the output's bytes copied in front of the
+/// report's, which move within their buffer (where the output holds none, nothing is copied or
+/// moved), so no second buffer of the report is made, and `report` keeps the output's buffer. A
+/// report written whole (`Xml2Document::write`: a held one) mostly holds more bytes than its
+/// output holds before it (the document's start, outfmt 15's separator).
 fn take_report(out: &mut Vec<u8>, report: &mut Vec<u8>) {
     if out.len() > report.len() {
         out.extend_from_slice(report);

@@ -7266,12 +7266,12 @@ fn refuse_dropped_loads(
 /// alone (`blast_xml::SubjectNameCache::held`). A sequence whose Seq-align id a query of the
 /// batch whose result makes the report has is that query's record where the held report is made
 /// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`). `first`: the
-/// run's searched query of the call's
-/// first query (`BlastpRanges::searched_base`); `database`: the call's `-db`, whose posts of
-/// NCBI's warning of a UTF8String header the domain database's asks take into account
-/// (`ScopeDatabase::other_database`). The report asks the scope for the query itself first, which
-/// `-db`'s loader answers with a sequence that the query's batch loaded where it holds the query's
-/// Seq-id: the run checks that once per batch, at its end (`refuse_dropped_loads`, before this).
+/// run's searched query of the call's first query (`BlastpRanges::searched_base`); `database`: the
+/// call's `-db`, whose posts of NCBI's warning of a UTF8String header the domain database's asks
+/// take into account (`ScopeDatabase::other_database`). The report asks the scope for the query
+/// itself first, which `-db`'s loader answers with a sequence that the query's batch loaded where
+/// it holds the query's Seq-id: the run checks that once per batch, at its end
+/// (`refuse_dropped_loads`, before this).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_hits(
@@ -12621,8 +12621,10 @@ fn prefetch_call<'a>(
     // an XML2 or JSON report shows no query of its batch for a domain database sequence: NCBI's
     // scope has dropped them, and writes the sequence's own record (probes `qv1.mv2.dv1`,
     // `qunv.mv1.dunv`, `qv1.mv1.dunv` of review 32 of line RG item X7-2c, R32b-1). Its sequences
-    // take the one after-drop rule of the main calls (`refuse_dropped_hits`, below: a query of
-    // the batch whose result makes the report refuses), not the check of the batch's scope
+    // take the one after-drop rule of the main calls (`refuse_dropped_hits`, below: the domain
+    // database's sequences that LOSAT cannot write; one whose Seq-align id a query of the batch
+    // whose result makes the report has writes that query's record there,
+    // `held_report::MadeRecord::of_found`), not the check of the batch's scope
     // (`resolve_seen_queries`), which would note or refuse finds of queries that NCBI's scope no
     // longer holds (the section is rpsblast's call, whose own and weak finds
     // `BlastpReport::written_finds` lets the reports write since line RG item X7-3); a main call's

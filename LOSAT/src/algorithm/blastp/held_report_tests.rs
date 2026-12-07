@@ -657,6 +657,75 @@ fn a_hit_that_writes_a_made_record_reads_none_of_its_own_names() {
     }
 }
 
+// Line PS, PS15b-7 (deltablast -show_domain_hits): the held report that a domain section's call
+// makes holds a `Search` of the domain database and one of `-db`; the writer answers each from the
+// walk of its own database (`MadeKey`): the `-db` `Hit` whose own names were not read (the scope
+// there finds its Seq-align id as a query) writes the record that `-db`'s walk made at its place,
+// with the bytes of a `Hit` that read its names, and the domain `Hit` at the same place of the
+// domain walk keeps its own. Without `-db`'s walk (the section's own walk alone), or with that
+// record under the domain database, the writer's guard of a `Hit` that no report loads stands.
+// XML2 and JSON alike.
+#[test]
+fn a_domain_section_s_report_answers_its_db_hits_from_the_db_walk() {
+    let domain = || HeldSearch {
+        of: HeldOf::Domain,
+        ..dropped_search()
+    };
+    let unread = || {
+        let mut search = dropped_search();
+        search.hits[1].names = HitNames::Unread;
+        search
+    };
+    let made_of = |answers: Vec<HitLoad>| HeldMade {
+        at: 0,
+        hits: vec![HeldKey::Carried(0), HeldKey::Carried(1)],
+        answers,
+        thrown: None,
+        exception: None,
+    };
+    let domain_made = made_of(vec![HitLoad::Loaded, HitLoad::Loaded]);
+    let db_made = made_of(vec![HitLoad::Loaded, HitLoad::Unread]);
+    let both = [(HeldOf::Domain, &domain_made), (HeldOf::Db, &db_made)];
+    let made = [holder_made(1)];
+    let bytes = |kind: Xml2Kind,
+                 records: KeptRecords<'_>,
+                 db: HeldSearch,
+                 walks: &[(HeldOf, &HeldMade)]|
+     -> Result<Vec<u8>> {
+        let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+        let run = run(&matrix);
+        let mut document = writer(kind);
+        let mut out = Vec::new();
+        write_held_report(
+            (&mut document, &run),
+            (&records, &[domain(), db][..]),
+            walks,
+            (None, None),
+            &mut out,
+            |_, _, _| Ok(()),
+        )?;
+        document.finish(&mut out)?;
+        Ok(out)
+    };
+    let holder_title = Records::holder_hit().title;
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let db_records = KeptRecords::of(HeldOf::Db, &made);
+        let written = bytes(kind, db_records, unread(), &both).unwrap();
+        let read = bytes(kind, db_records, dropped_search(), &both).unwrap();
+        assert_eq!(written, read);
+        let holders = written
+            .windows(holder_title.len())
+            .filter(|window| *window == holder_title)
+            .count();
+        assert_eq!(holders, 1);
+        let own_walk = bytes(kind, db_records, unread(), &both[..1]).unwrap_err();
+        assert!(format!("{own_walk:#}").contains("do not load"));
+        let domain_records = KeptRecords::of(HeldOf::Domain, &made);
+        let elsewhere = bytes(kind, domain_records, unread(), &both).unwrap_err();
+        assert!(format!("{elsewhere:#}").contains("do not load"));
+    }
+}
+
 // Line PS, PS15b-7 S3b3b (U7): kept records (`KeptRecords`) give a `Hit` that the calls before
 // handed on the names and length of the record that the call's walk gave it where the report is
 // made (`MadeRecord`, by place), where the report's query is dropped (NCBI's `catch` writes the
@@ -703,6 +772,7 @@ fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
     for key in [
         Some((HeldOf::Db, HeldKey::Carried(0))),
         Some((HeldOf::Db, HeldKey::Key(1))),
+        Some((HeldOf::Domain, HeldKey::Carried(1))),
         None,
     ] {
         assert!(form(&dropped, key).unwrap().is_none());

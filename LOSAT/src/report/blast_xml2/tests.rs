@@ -739,7 +739,7 @@ fn a_delayed_document_writes_one_report_late_and_drops_the_last_on_a_failure() {
 }
 
 /// The held report that the epilog writes goes into the output from its own buffer
-/// (`framing::take_report`): where the output holds fewer bytes than the report (the caller has
+/// (`framing::take_report`): where the output holds no more bytes than the report (the caller has
 /// written what it held: nothing, or outfmt 15's separator, is there), the report's buffer becomes
 /// the output's, those bytes moved in front of the report, and no second buffer of the report is
 /// made; else the report is copied after the output's bytes. The bytes are the same.
@@ -765,9 +765,11 @@ fn the_epilog_writes_the_held_report_from_its_own_buffer() {
             for report in &reports {
                 put(&mut doc, report, &mut out).unwrap();
             }
-            // The caller writes the output's bytes (and empties it), or keeps them.
+            // The caller writes the output's bytes (and empties it, taking their posts and cuts,
+            // which are at offsets of those bytes), or keeps them.
             if written {
                 out.clear();
+                let _ = doc.take_posts();
             }
             let before = out.clone();
             let held = doc.held_report().expect("a held report").report;

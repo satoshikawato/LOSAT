@@ -94,7 +94,7 @@ pub(crate) struct BlastpXml<'a> {
     /// section, `psi_round`), as `made` and `made_records` are the section's walk's: the writer
     /// answers each kept `Search` from the walk of its own database (`make_kept`); `None`
     /// elsewhere.
-    pub db_walk: Option<(&'a [crate::report::db_subject::HeldMade], &'a [MadeRecord])>,
+    pub db_walk: Option<(&'a [HeldMade], &'a [MadeRecord])>,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -998,6 +998,20 @@ fn call_hits<'c>(
     .collect()
 }
 
+/// The report that a walk made at the arrival of result `at` (`made`: its made reports, `at`
+/// ascending, `BlastpXml::made`).
+fn made_at(made: &[HeldMade], at: usize) -> Option<&HeldMade> {
+    made.get(made.partition_point(|made| made.at < at))
+        .filter(|made| made.at == at)
+}
+
+/// The records that a walk made for the `Hit`s of its report at the arrival of result `at`
+/// (`records`: its records, `at` ascending, `BlastpXml::made_records`).
+fn records_at(records: &[MadeRecord], at: usize) -> &[MadeRecord] {
+    let records = &records[records.partition_point(|record| record.at < at)..];
+    &records[..records.partition_point(|record| record.at == at)]
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 /// Makes the held database report of the `Search`es that the calls before handed on (`carried`,
@@ -1005,12 +1019,11 @@ fn call_hits<'c>(
 /// the arrival of result `at` that does not join it (the number of the results: the epilog), by
 /// that point's answers of the walk of each database (`BlastpXml::made`, and `-db`'s
 /// `BlastpXml::db_walk` where a domain section makes it; `held_report::write_held_report`), with
-/// the head of
-/// its first `Search`'s call (`held_report::with_head_params`), and the rows of the results' HSPs
-/// (asked of `rows` now, in order; those of a result that a later one joins are copied before the
-/// later one's are made), and hands the document the texts of its `Hit`s' lookups
-/// (`StructuredXml::hold_hits`: those that the keeping calls made, `HeldSearchHit::text`, and by
-/// `taxdb_printer` where the call posts for the call's own). Nothing where nothing is kept.
+/// the head of its first `Search`'s call (`held_report::with_head_params`), and the rows of the
+/// results' HSPs (asked of `rows` now, in order; those of a result that a later one joins are
+/// copied before the later one's are made), and hands the document the texts of its `Hit`s'
+/// lookups (`StructuredXml::hold_hits`: those that the keeping calls made, `HeldSearchHit::text`,
+/// and by `taxdb_printer` where the call posts for the call's own). Nothing where nothing is kept.
 fn make_kept<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     (document, buf): (&mut W, &mut Vec<u8>),
@@ -1078,25 +1091,17 @@ fn make_kept<W: StructuredXml>(
     // `BlastpXml::made_records`): this report's are found by `at` (a `Hit` of the call's own may
     // be in reports made at several arrivals). The call's walk answers the `Search`es of its
     // database; `-db`'s, where a domain section makes the report, its `-db` `Search`es.
-    let made_at = |made: &'_ [HeldMade]| {
-        made.get(made.partition_point(|made| made.at < at))
-            .filter(|made| made.at == at)
-    };
-    let records_at = |records: &'_ [MadeRecord]| {
-        let records = &records[records.partition_point(|record| record.at < at)..];
-        &records[..records.partition_point(|record| record.at == at)]
-    };
-    let own = (xml.held_of, made_at(xml.made).unwrap_or(&none));
+    let own = (xml.held_of, made_at(xml.made, at).unwrap_or(&none));
     let db = xml
         .db_walk
-        .and_then(|(made, _)| made_at(made))
+        .and_then(|(made, _)| made_at(made, at))
         .map(|made| [own, (HeldOf::Db, made)]);
     let walks = db
         .as_ref()
         .map_or(std::slice::from_ref(&own), |both| &both[..]);
-    let mut made_records = KeptRecords::of(xml.held_of, records_at(xml.made_records));
+    let mut made_records = KeptRecords::of(xml.held_of, records_at(xml.made_records, at));
     if let Some((_, records)) = xml.db_walk {
-        made_records = made_records.with(HeldOf::Db, records_at(records));
+        made_records = made_records.with(HeldOf::Db, records_at(records, at));
     }
     let records = MadeRecords {
         subjects: &xml.subjects,

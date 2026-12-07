@@ -1704,6 +1704,7 @@ fn xml_report_cut(
             record.internal_id.as_bytes(),
             record.warning_id(),
             record.believed(),
+            record.seq_loc_believed(),
             &record.title,
             false,
         )

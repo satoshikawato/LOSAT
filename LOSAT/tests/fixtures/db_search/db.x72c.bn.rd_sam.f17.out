@@ -1,0 +1,8 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:AB000001.1	LN:100
+@SQ	SN:NM_000001.1	LN:100
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -db tests/db_search/nslice -query tests/db_search/x72c/rd_sam.fna -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+BL_ORD_ID:0	0	AB000001.1	1	255	1000H100M4900H	*	0	0	*	*	AS:i:100	EV:f:2.79088e-50	NM:i:0	PI:f:100.00	BS:f:185.785
+BL_ORD_ID:1	0	AB000001.1	2	255	1001H98M4912H	*	0	0	*	*	AS:i:71	EV:f:3.68767e-34	NM:i:0	PI:f:90.82	BS:f:132.232
+BL_ORD_ID:0	0	NM_000001.1	1	255	1000H100M4900H	*	0	0	*	*	AS:i:100	EV:f:2.79088e-50	NM:i:0	PI:f:100.00	BS:f:185.785
+BL_ORD_ID:1	0	NM_000001.1	2	255	1001H98M4912H	*	0	0	*	*	AS:i:71	EV:f:3.68767e-34	NM:i:0	PI:f:90.82	BS:f:132.232

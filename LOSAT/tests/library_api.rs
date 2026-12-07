@@ -2932,6 +2932,106 @@ fn a_database_fails_as_on_the_command_line() {
     assert!(outcome.reports[0].bytes.is_empty());
 }
 
+/// A psiblast call whose XML2 or JSON report and another format take one search (line RG item
+/// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
+/// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
+/// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
+/// are made after NCBI drops the query and show the database's sequence: the two cannot both be
+/// exact in one call. The library can request several formats in one call (the command line writes
+/// one stream per call, so no row reaches this).
+#[test]
+fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+    let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(query).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = || Inputs::database(&records, &db);
+    // The XML2 or JSON report alone, BLAST XML alone: written.
+    for formats in [&["15"][..], &["16"], &["5"]] {
+        let outcome = run_collect(&search, inputs(), formats).unwrap();
+        assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
+    // are those of the call with that format alone (the pairwise report is refused by the dropped
+    // hits' own check, `refuse_dropped_hits`).
+    for formats in [
+        ["15", "6"],
+        ["6", "15"],
+        ["16", "11"],
+        ["11", "16"],
+        ["15", "7"],
+        ["7", "15"],
+    ] {
+        let outcome = run_collect(&search, inputs(), &formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            assert_eq!(report.outfmt, *format, "{formats:?}");
+            let alone = run_collect(&search, inputs(), &[*format]).unwrap();
+            let alone = &alone.reports[0].bytes;
+            assert!(!alone.is_empty(), "{format}");
+            if report.bytes != *alone {
+                let (call, one) = (
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(alone),
+                );
+                let line = call.lines().zip(one.lines()).position(|(a, b)| a != b);
+                let (a, b) = line.map_or((None, None), |at| {
+                    (call.lines().nth(at), one.lines().nth(at))
+                });
+                panic!(
+                    "{formats:?}: format {format} of the call differs from the call with that \
+                     format alone; first differing line {line:?}\n  call: {a:?}\n  alone: {b:?}"
+                );
+            }
+        }
+    }
+    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
+    // the sequence, in either order: refused after the search, with the words of the refusal.
+    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
+        let error = run_collect(&search, inputs(), &formats).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
+                && text.contains("finds a query for a reported database sequence")
+                && text.contains("this is not supported by LOSAT's PSIBLAST"),
+            "{formats:?}: {text}"
+        );
+    }
+}
+
+/// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
+/// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
+/// report of the first query is made after NCBI drops it, in the scope of the second query's batch
+/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// written as the call of that format alone (the run's scope refused every such call).
+#[test]
+fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    // kco1's letters, which the database holds under lcl|kco1, for two queries of other ids.
+    let letters =
+        "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNN\
+                   PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW";
+    let text = format!(">lcl|q1 first\n{letters}\n>lcl|q2 second\n{letters}\n");
+    let (records, none) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    for formats in [["5", "15"], ["15", "5"], ["5", "16"]] {
+        let outcome = run_collect(&search, Inputs::database(&records, &db), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, Inputs::database(&records, &db), &[*format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format alone"
+            );
+        }
+    }
+}
+
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,
 /// `-mask_desc`): the database it writes has the mask column of the command line's, read back
 /// by `blastdbcmd` through the library and through the binary alike.

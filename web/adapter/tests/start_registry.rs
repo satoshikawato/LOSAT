@@ -32,7 +32,7 @@ fn run_blastp(words: &[&str]) -> Result<(), String> {
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run::run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run::run_with_ids(words, queries, end, subjects, ids),
     );
     store::release(query).unwrap();
     store::release(subject).unwrap();

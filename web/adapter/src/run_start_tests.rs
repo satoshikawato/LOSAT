@@ -61,7 +61,7 @@ fn run_on(
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
@@ -93,7 +93,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
         0,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     let mut streams = BTreeMap::new();

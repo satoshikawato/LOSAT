@@ -78,7 +78,7 @@ fn run_imported(
         subject_handle,
         words,
         crate::run::data_loaders(words).ok(),
-        |queries, query_end, subjects| run(words, queries, query_end, subjects),
+        |queries, query_end, subjects, ids| run_with_ids(words, queries, query_end, subjects, ids),
     );
     crate::store::release(query_handle).unwrap();
     // A run of `-db` has the subject handle 0, which names no input.

@@ -321,19 +321,50 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
             let mut e = NcbiException::new(site, "m");
             let mut stack = String::new();
             if let Some(kept) = kept {
-                e.add_frame_infos(&[kept]);
+                e.add_frame_infos([kept]);
                 one_by_one(&mut stack, kept);
             }
-            e.add_frame_infos(&names[..split]);
-            e.add_frame_infos(&names[split..]);
+            e.add_frame_infos(names[..split].iter().copied());
+            e.add_frame_infos(names[split..].iter().copied());
             for name in names {
                 one_by_one(&mut stack, name);
             }
-            let expected = (!stack.is_empty()).then(|| format!(" at {stack}").into_boxed_str());
-            assert_eq!(e.extra, expected, "{kept:?} {split}");
+            let expected = (!stack.is_empty()).then(|| format!(" at {stack}"));
+            assert_eq!(
+                e.extra.as_ref().map(Extra::text),
+                expected,
+                "{kept:?} {split}"
+            );
         }
     }
     let mut e = NcbiException::new(site, "m");
-    e.add_frame_infos(&["", ""]);
+    e.add_frame_infos(["", ""]);
     assert_eq!(e.extra, None);
+}
+
+/// The exceptions of a chain share the links of their frame stacks (`Extra`): the stack that
+/// `rethrow_same` freezes in the predecessor is the rest of the new exception's stack after the
+/// names added since, so an error rethrown at each level of a nest holds its chain in memory
+/// linear in the depth (a text of each stack, as NCBI's copies hold, is quadratic: with 100,000
+/// levels of Bioseq-sets, `query_sets_nest_to_any_depth` ran 143 s and reached 166 GiB of RSS).
+/// A stack of 1,000,000 links is dropped link by link, on the test's stack.
+#[test]
+fn a_chain_s_frame_stacks_share_their_links() {
+    let site = ThrowSite::generated("CSerialException");
+    let mut e = NcbiException::new(site, "m");
+    e.add_frame_infos(["E", "seq-set"]);
+    let mut e = e.rethrow_same("f", 1, "f", "error while reading seq-set");
+    e.add_frame_infos(["set", "E"]);
+    let new = e.extra.as_ref().expect("a stack");
+    let old = e.predecessor.as_ref().and_then(|p| p.extra.as_ref());
+    let old = old.expect("the predecessor's stack");
+    assert_eq!(new.text(), " at E.set.seq-set.E");
+    assert_eq!(old.text(), " at seq-set.E");
+    let rest = new.0.rest.as_ref().and_then(|set| set.rest.as_ref());
+    assert!(rest.is_some_and(|rest| Arc::ptr_eq(rest, &old.0)));
+    let mut deep = NcbiException::new(site, "m");
+    for _ in 0..1_000_000 {
+        deep.add_frame_infos(["E"]);
+    }
+    drop(deep);
 }

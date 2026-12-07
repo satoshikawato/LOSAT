@@ -58,13 +58,15 @@
 //! `XWords::neighbors_paired`): the same cells of each query offset, those of the last two positions
 //! in the row's order instead of the loops'. A cell gets at most one append per query offset (its
 //! cells are distinct, `XWords::for_each_word_in`), so each cell still gets o_0..o_{n-1}, and every
-//! test of the passes (the count chunks, the bound `x_max_appends`, the bucket and piece cuts) runs
-//! at the end of a query offset: the order within an offset changes no value.
+//! test of the passes (the count chunks, the bounds on the appends (`x_max_appends` and those of
+//! the bucket fills), the bucket and piece cuts) runs at the end of a query offset: the order
+//! within an offset changes no value.
 //!
 //! The overflow banks. The reference's overflow cells grow without NCBI's limit of 1024 banks
 //! (PD-LOSAT-NCBI-DEFECTS approved exception Q-BANK, stated at `compressed_list_get_new_cell` in
-//! `compressed.rs`), so it refuses no table, and neither do the builders here; their only bound is
-//! `x_max_appends` (`TooLarge`, below), past which the reference builder makes the table.
+//! `compressed.rs`), so it refuses no table, and neither do the builders here; their only bounds
+//! are `x_max_appends`, `x_max_bucket_appends` and `x_max_bx_bucket_appends` (`TooLarge`, below),
+//! past which the reference builder makes the table.
 //!
 //! The scans. `scan_subject` is the reference's `scan_subject` (NCBI's `s_BlastCompressedAaScanSubject`)
 //! statement for statement, with a cell's hits copied from its slice: the same `numhits` (the slice's
@@ -76,9 +78,9 @@
 //! unless `=0`) makes the same table with the count pass's random updates of the counts and the fill
 //! pass's random writes replaced by passes within buckets of 2^10 cells:
 //! - appends: the count pass's appends, in its order, recorded as it records them (the cell of each
-//!   append and the appends of each query offset), not counted. The bound `x_max_appends` is tested
-//!   after each query offset, as the count pass tests it, so `TooLarge` comes at the same offset; the
-//!   reference builder then makes the table.
+//!   append and the appends of each query offset), not counted. The bound `x_max_bucket_appends` is
+//!   tested after each query offset, as the count pass tests its own; past it the reference builder
+//!   makes the table.
 //! - partition: the appends sorted by bucket (the cell's index over 2^10), stably (a counting sort),
 //!   each packed as `query_offset << 10 | index & (2^10 - 1)` (the bucket fill declines a query of
 //!   2^22 letters or more, whose offsets would not fit). A bucket's cells are consecutive, so its
@@ -138,7 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::{x_pool_idle_bytes, x_reserve_mapped, XPool, X_MAPPED_BYTES};
+use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -262,7 +264,9 @@ impl XFlatSpare {
     /// by empty ones of `backbone_size + 1` and `(backbone_size >> PV_ARRAY_BTS) + 1` entries of
     /// capacity, and `hits` short of its room is grown in place to `hits_grown` (at least `hits`)
     /// entries of capacity (item SC2d; its entries are kept). Nothing is written into them. Returns
-    /// the number of vectors allocated or grown.
+    /// the number of vectors allocated or grown. A vector whose room the allocator refuses is left
+    /// short of it (a `starts` or PV array empty): the build ahead then makes no table, and the
+    /// block's own build meets the refusal (`XFlatBuild::OutOfMemory`).
     pub(crate) fn x_make_room(
         &self,
         block: &XFlatSpare,
@@ -282,19 +286,19 @@ impl XFlatSpare {
         let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
         let mut allocated = 0;
         if kept.0.capacity() < backbone_size + 1 {
-            kept.0 = Vec::with_capacity(backbone_size + 1);
-            allocated += 1;
+            kept.0 = Vec::new();
+            allocated += usize::from(x_try_reserve_exact(&mut kept.0, backbone_size + 1).is_ok());
         }
         if kept.1.capacity() < hits {
             // Item SC2d: grown in place of a new vector, so that the pages the vector's last table
             // touched stay with it (the room past them is not resident).
             let grown = hits_grown.max(hits);
-            kept.1.reserve_exact(grown - kept.1.len().min(grown));
-            allocated += 1;
+            let more = grown - kept.1.len().min(grown);
+            allocated += usize::from(x_try_reserve_exact(&mut kept.1, more).is_ok());
         }
         if pv.capacity() < pv_words {
-            pv = Vec::with_capacity(pv_words);
-            allocated += 1;
+            pv = Vec::new();
+            allocated += usize::from(x_try_reserve_exact(&mut pv, pv_words).is_ok());
         }
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         *self.1.lock().unwrap_or_else(PoisonError::into_inner) = pv;
@@ -536,6 +540,10 @@ pub(crate) enum XFlatBuild<H: XQueryOffset = i32> {
     Table(XFlatCompressedLookup<H>),
     /// More appends than the slices' `u32` offsets take: the reference builder runs instead.
     TooLarge,
+    /// The allocator refused a vector of the table or of its build's record (`XRefused`): the
+    /// search ends out of memory (`NativeError::out_of_memory`), as where the reference builder's
+    /// cells cannot grow; no other builder runs.
+    OutOfMemory,
 }
 
 impl XFlatBuild {
@@ -544,7 +552,148 @@ impl XFlatBuild {
         match self {
             XFlatBuild::Table(table) => XFlatBuild::Table(H::x_from_wide(table)),
             XFlatBuild::TooLarge => XFlatBuild::TooLarge,
+            XFlatBuild::OutOfMemory => XFlatBuild::OutOfMemory,
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1197-1235 (`finalize`'s
+// calloc of the backbone and the pv), :763-767 (a bank's malloc)
+// NCBI's release build writes through the null pointer of a refused calloc or malloc; LOSAT's
+// builders of the flat table take their vectors from these functions, and a refusal ends the build
+// with `XFlatBuild::OutOfMemory`. Each costs one check per allocation, none per append.
+/// The allocator's refusal of a vector of a flat table or of its build's record.
+#[derive(Debug)]
+pub(crate) struct XRefused;
+
+/// Integer types whose all-zero bytes are the value 0 (`x_try_zeroed`).
+///
+/// # Safety
+/// Every bit pattern of zeros must be a valid value of the type.
+pub(crate) unsafe trait XZeroed: Copy {}
+// SAFETY: all-zero bytes are 0 for each of these integer types.
+unsafe impl XZeroed for u16 {}
+// SAFETY: as above.
+unsafe impl XZeroed for u32 {}
+// SAFETY: as above.
+unsafe impl XZeroed for i32 {}
+
+/// `vec![0; n]` (calloc'd as that, so that a large one is mapped and its pages are touched only
+/// when written), or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_zeroed<T: XZeroed>(n: usize) -> Result<Vec<T>, XRefused> {
+    let layout = std::alloc::Layout::array::<T>(n).map_err(|_| XRefused)?;
+    if layout.size() == 0 {
+        return Ok(Vec::new());
+    }
+    #[cfg(test)]
+    x_test_refuses(layout.size())?;
+    // SAFETY: `layout` has a non-zero size (above).
+    let block = unsafe { std::alloc::alloc_zeroed(layout) };
+    if block.is_null() {
+        return Err(XRefused);
+    }
+    // SAFETY: `block` is the global allocator's block of `layout`: `n` entries of `T` at `T`'s
+    // alignment, each all-zero bytes, which is a value of `T` (`XZeroed`).
+    Ok(unsafe { Vec::from_raw_parts(block.cast::<T>(), n, n) })
+}
+
+/// `vector.reserve_exact(additional)`, or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_reserve_exact<T>(
+    vector: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), XRefused> {
+    // A test's allocator is asked for the new capacity's block.
+    #[cfg(test)]
+    if vector.capacity() - vector.len() < additional {
+        let capacity = vector.len().saturating_add(additional);
+        x_test_refuses(capacity.saturating_mul(std::mem::size_of::<T>()))?;
+    }
+    vector.try_reserve_exact(additional).map_err(|_| XRefused)
+}
+
+/// `vector.reserve(additional)` (the same growth), or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_reserve<T>(vector: &mut Vec<T>, additional: usize) -> Result<(), XRefused> {
+    // A test's allocator is asked for the new capacity's block (`Vec::reserve` doubles it, at least).
+    #[cfg(test)]
+    if vector.capacity() - vector.len() < additional {
+        let capacity =
+            (vector.len().saturating_add(additional)).max(vector.capacity().saturating_mul(2));
+        x_test_refuses(capacity.saturating_mul(std::mem::size_of::<T>()))?;
+    }
+    vector.try_reserve(additional).map_err(|_| XRefused)
+}
+
+/// `Vec::with_capacity(n)`, or `XRefused` where the allocator refuses it.
+pub(crate) fn x_try_with_capacity<T>(n: usize) -> Result<Vec<T>, XRefused> {
+    let mut vector = Vec::new();
+    x_try_reserve_exact(&mut vector, n)?;
+    Ok(vector)
+}
+
+// No NCBI counterpart: why a flat build ends without its table (item X-wasmcell of line RG-X); it
+// changes no value NCBI computes.
+/// The end of a flat build before its table: `XFlatBuild::TooLarge` or `XFlatBuild::OutOfMemory`.
+#[derive(Clone, Copy)]
+enum XFlatStop {
+    /// The appends pass the build's bound.
+    TooLarge,
+    /// The allocator refused a vector (`XRefused`).
+    OutOfMemory,
+}
+
+impl From<XRefused> for XFlatStop {
+    fn from(_: XRefused) -> Self {
+        XFlatStop::OutOfMemory
+    }
+}
+
+impl XFlatStop {
+    /// The build's outcome.
+    fn x_built<H: XQueryOffset>(self) -> XFlatBuild<H> {
+        match self {
+            XFlatStop::TooLarge => XFlatBuild::TooLarge,
+            XFlatStop::OutOfMemory => XFlatBuild::OutOfMemory,
+        }
+    }
+}
+
+/// `vector.push(value)` (the same growth); `false`, with nothing pushed, where the allocator
+/// refuses the room.
+#[inline(always)]
+pub(crate) fn x_try_push<T>(vector: &mut Vec<T>, value: T) -> bool {
+    if vector.len() == vector.capacity() && x_try_reserve(vector, 1).is_err() {
+        return false;
+    }
+    vector.push(value);
+    true
+}
+
+// No NCBI counterpart: a test's refusal of the flat builders' allocations made on its thread of
+// at least this many bytes (`usize::MAX`: none), so that a test on a 64-bit target meets the
+// allocator's refusal (`x_try_zeroed`, `x_try_reserve_exact`, `x_try_reserve`).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static X_TEST_REFUSED_BYTES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(usize::MAX) };
+}
+
+// No NCBI counterpart: where set, a test's builds on this thread run as with an allocator other
+// than 64-bit glibc's (WebAssembly's): no mapped first room (`x_mapped_entries` 0), so that a
+// record's first block, the hits of a build in waves and BLASTX's arena grow from their first
+// appends and a test meets the refusal of that growth (`X_TEST_REFUSED_BYTES`).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static X_TEST_UNMAPPED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// `XRefused` where a test refuses an allocation of `bytes` (`X_TEST_REFUSED_BYTES`).
+#[cfg(test)]
+fn x_test_refuses(bytes: usize) -> Result<(), XRefused> {
+    if bytes >= X_TEST_REFUSED_BYTES.with(std::cell::Cell::get) {
+        Err(XRefused)
+    } else {
+        Ok(())
     }
 }
 
@@ -609,6 +758,55 @@ trait XSink {
         for &code in codes {
             self.one(partial + u32::from(code) * scale);
         }
+    }
+}
+
+// No NCBI counterpart: the count pass's record of the appends (`x_flat_of`), whose growth the
+// allocator may refuse.
+/// The cells of the appends, in order, and whether the allocator refused their room (`refused`:
+/// the appends after that are not recorded, and the build ends out of memory).
+pub(super) struct XFlatTargets {
+    pub(super) entries: Vec<u32>,
+    pub(super) refused: bool,
+}
+
+impl XFlatTargets {
+    /// Room for `n` more entries (`Vec::reserve`'s growth); `false` once the allocator refused it.
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, n: usize) -> bool {
+        self.refused = self.refused || x_try_reserve(&mut self.entries, n).is_err();
+        !self.refused
+    }
+}
+
+// No NCBI counterpart: the count pass's record of the appends; one check of the room per append
+// or neighbour list, as `Vec::push` and `Vec::extend` make.
+impl XSink for XFlatTargets {
+    #[inline(always)]
+    fn one(&mut self, index: u32) {
+        if self.entries.len() == self.entries.capacity() && !self.grow(1) {
+            return;
+        }
+        self.entries.push(index);
+    }
+
+    #[inline(always)]
+    fn many(&mut self, partial: u32, last: &[u32]) {
+        if self.entries.capacity() - self.entries.len() < last.len() && !self.grow(last.len()) {
+            return;
+        }
+        self.entries
+            .extend(last.iter().map(|&letter| partial + letter));
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
+        if self.entries.capacity() - self.entries.len() < codes.len() && !self.grow(codes.len()) {
+            return;
+        }
+        self.entries
+            .extend(codes.iter().map(|&code| partial + u32::from(code) * scale));
     }
 }
 
@@ -1559,27 +1757,54 @@ fn x_for_each_offset(
     true
 }
 
-// No NCBI counterpart: the most appends the flat table takes; past it the reference builder runs
-// (`TooLarge`, the same table). Two facts bound it. A query offset appends to each cell at most
-// twice (its word and a neighbor), and the bound is tested after each query offset, so the
-// counts and the slices' `u32` offsets stay below `i32::MAX` (`num_used` is an Int4) and the
-// record holds at most the bound plus `2 * backbone_size` appends. And a `Vec` of `u32` grows
-// by doubling: a full capacity `c` asks for `2c`, which panics ("capacity overflow") when
-// `2c * 4` bytes pass `isize::MAX`, so a 32-bit target (isize::MAX = 2^31 - 1) must take the
-// fallback before the record gets there. `X_APPENDS_LIMIT` is the smaller of the two bounds
-// on the record's length: `i32::MAX` on a 64-bit target, 268,435,455 on a 32-bit one.
-const X_APPENDS_LIMIT: usize = {
-    let counts = i32::MAX as usize;
+// No NCBI counterpart: the most appends a flat table takes; past it the reference builder runs
+// (`TooLarge`, the same table, in NCBI's cells: as many as the words need, each of NCBI's size).
+// The bound of each builder is the most its types hold where its peak stays at or below the
+// reference table's (6 bytes per append in the cells of 4 offsets, NCBI's 24-byte cell):
+// - The count-and-fill builders (`x_flat_of`, `x_clut_par.rs`) hold the record of the appends and
+//   the hits together, 8 bytes per append, so they keep the bound `X_APPENDS_LIMIT`: past it the
+//   reference table is smaller than their peak. A query offset appends to each cell at most twice
+//   (its word and a neighbor), and the bound is tested after each query offset, so the counts and
+//   the slices' `u32` offsets stay below `i32::MAX` (`num_used` is an Int4) and the record holds at
+//   most the bound plus `2 * backbone_size` appends.
+// - The bucket fills (`x_buckets_with`, which frees each block of its record once read, 4 bytes
+//   per append, and BLASTX's `x_bx_buckets_with`, 4 bytes of chunks and 2 of `u16` hits) take
+//   `X_BUCKET_APPENDS_LIMIT`, as many appends as the slices' `u32` offsets and the chunks' `u32`
+//   indices hold: the record plus one query offset's appends (`2 * backbone_size`,
+//   `x_max_bucket_appends`) and, in BLASTX's arenas of chunks (one per part, each tested on its
+//   own appends after each query offset), their unfilled ends (fewer than `X_BX_CHUNK` entries per
+//   bucket of 2^`X_BUCKET_SHIFT` cells, `x_max_bx_bucket_appends`). A
+//   cell's count stays below 2^23 there: they take queries of fewer than 2^22 letters
+//   (`x_bucket_packs`, `X_U16_LETTERS`), two appends per query offset.
+// And a `Vec` of `u32` grows by doubling: a full capacity `c` asks for `2c`, which panics
+// ("capacity overflow") when `2c * 4` bytes pass `isize::MAX`, so a 32-bit target (isize::MAX =
+// 2^31 - 1) must take the fallback before the record gets there: both bounds are 268,435,455 there,
+// and on a 64-bit target `i32::MAX` and `u32::MAX`.
+const X_APPENDS_LIMIT: usize = x_appends_limit(i32::MAX as usize);
+const X_BUCKET_APPENDS_LIMIT: usize = x_appends_limit(u32::MAX as usize);
+
+// No NCBI counterpart: `types`, or less where the record's doubling would pass `isize::MAX` bytes.
+const fn x_appends_limit(types: usize) -> usize {
     let growth = isize::MAX as usize / (2 * core::mem::size_of::<u32>());
-    if counts < growth {
-        counts
+    if types < growth {
+        types
     } else {
         growth
     }
-};
+}
 
 fn x_max_appends(backbone_size: usize) -> usize {
     X_APPENDS_LIMIT.saturating_sub(2 * backbone_size)
+}
+
+fn x_max_bucket_appends(backbone_size: usize) -> usize {
+    X_BUCKET_APPENDS_LIMIT.saturating_sub(2 * backbone_size)
+}
+
+// BLASTX's arena of chunks also holds each bucket's unfilled chunk end.
+fn x_max_bx_bucket_appends(backbone_size: usize) -> usize {
+    let chunk_ends = backbone_size.div_ceil(1 << X_BUCKET_SHIFT) * (X_BX_CHUNK as usize - 1);
+    x_max_bucket_appends(backbone_size).saturating_sub(chunk_ends)
 }
 
 /// EXPERIMENT (LOSAT_X_BPCLUT): `try_build_blosum62_compressed_lookup` as a flat table. With
@@ -1642,7 +1867,7 @@ const X_COUNT_CHUNK: usize = 1 << 20;
 /// The count pass's state: the cell of each append in order, (query offset, appends) of each query
 /// offset with any, and each cell's count of the appends counted so far.
 struct XCount {
-    targets: Vec<u32>,
+    targets: XFlatTargets,
     per_offset: Vec<(i32, u32)>,
     counts: Vec<u32>,
     counted: usize,
@@ -1652,14 +1877,14 @@ impl XCount {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:787-849 (module header)
     /// Counts the appends recorded since the last call, in order.
     fn count_new(&mut self) {
-        let new = &self.targets[self.counted..];
+        let new = &self.targets.entries[self.counted..];
         for (k, &index) in new.iter().enumerate() {
             if let Some(&ahead) = new.get(k + X_COUNT_AHEAD) {
                 x_prefetch(self.counts.as_ptr().wrapping_add(ahead as usize));
             }
             self.counts[index as usize] += 1;
         }
-        self.counted = self.targets.len();
+        self.counted = self.targets.entries.len();
     }
 }
 
@@ -1709,8 +1934,8 @@ fn x_try_build_flat_of(
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix. `max_appends` is
-// the bound on the appends (`None`: `x_max_appends`, the builders' bound; a unit test takes smaller
-// ones, as the parallel builder's `XParallelCuts::max_appends`).
+// the bound on the appends (`None`: `x_max_appends`, the count-and-fill builders' bound; a unit
+// test takes smaller ones, as the parallel builder's `XParallelCuts::max_appends`).
 #[inline(always)]
 fn x_flat_of<S: CompressedScores>(
     scores: S,
@@ -1732,34 +1957,48 @@ fn x_flat_of<S: CompressedScores>(
     // Count pass, over the segments in order.
     // With `appends` (the caller's count), the record is reserved once; an offset has at most one
     // entry of `per_offset`.
-    let mut st = XCount {
-        targets: Vec::with_capacity(appends.min(max_appends + 1)),
-        per_offset: Vec::with_capacity(if appends > 0 { query.len() } else { 0 }),
-        // One more entry: the counts become the slices' starts.
-        counts: vec![0u32; backbone_size + 1],
-        counted: 0,
+    let count = || -> Result<XCount, XRefused> {
+        Ok(XCount {
+            targets: XFlatTargets {
+                entries: x_try_with_capacity(appends.min(max_appends + 1))?,
+                refused: false,
+            },
+            per_offset: x_try_with_capacity(if appends > 0 { query.len() } else { 0 })?,
+            // One more entry: the counts become the slices' starts.
+            counts: x_try_zeroed(backbone_size + 1)?,
+            counted: 0,
+        })
+    };
+    let Ok(mut st) = count() else {
+        return Some(XFlatBuild::OutOfMemory);
     };
     let completed = x_for_each_offset(word_size, query, locations, |offset, word| {
-        let before = st.targets.len();
+        let before = st.targets.entries.len();
         words.for_each_word(word, &mut st.targets);
-        let appends = st.targets.len() - before;
-        if appends != 0 {
-            st.per_offset.push((offset, appends as u32));
+        let appends = st.targets.entries.len() - before;
+        if appends != 0 && !x_try_push(&mut st.per_offset, (offset, appends as u32)) {
+            st.targets.refused = true;
         }
-        if st.targets.len() > max_appends {
+        if st.targets.entries.len() > max_appends || st.targets.refused {
             return false;
         }
-        if st.targets.len() - st.counted >= count_chunk {
+        if st.targets.entries.len() - st.counted >= count_chunk {
             st.count_new();
         }
         true
     });
     if !completed {
-        return Some(XFlatBuild::TooLarge);
+        return Some(if st.targets.refused {
+            XFlatBuild::OutOfMemory
+        } else {
+            XFlatBuild::TooLarge
+        });
     }
     st.count_new();
     let XCount {
-        targets,
+        targets: XFlatTargets {
+            entries: targets, ..
+        },
         per_offset,
         counts: mut starts,
         ..
@@ -1778,7 +2017,9 @@ fn x_flat_of<S: CompressedScores>(
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
-    let mut pv = vec![0u32; (backbone_size >> pv_array_bts) + 1];
+    let Ok(mut pv) = x_try_zeroed::<u32>((backbone_size >> pv_array_bts) + 1) else {
+        return Some(XFlatBuild::OutOfMemory);
+    };
     let mut longest_chain = 0i32;
     // The cells whose scan order is not the order of their appends (more than 5 offsets).
     let mut overflowed: Vec<u32> = Vec::new();
@@ -1790,8 +2031,10 @@ fn x_flat_of<S: CompressedScores>(
         if count > 0 {
             compressed_pv_set(&mut pv, index, pv_array_bts);
             longest_chain = longest_chain.max(count as i32);
-            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                overflowed.push(index as u32);
+            if count > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1
+                && !x_try_push(&mut overflowed, index as u32)
+            {
+                return Some(XFlatBuild::OutOfMemory);
             }
         }
         total += count;
@@ -1803,7 +2046,9 @@ fn x_flat_of<S: CompressedScores>(
     // start, so then entry `index` is cell `index`'s start and the last entry the number of hits. Then
     // each cell of more than 5 offsets puts o_k at `x_emission_position(k, n)` (cells of 5 or fewer:
     // position k).
-    let mut hits = vec![0i32; total as usize];
+    let Ok(mut hits) = x_try_zeroed::<i32>(total as usize) else {
+        return Some(XFlatBuild::OutOfMemory);
+    };
     let mut at = 0usize;
     for &(query_offset, appends) in &per_offset {
         let end = at + appends as usize;
@@ -1890,6 +2135,27 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
 /// threshold (`x_mapped_record_entries`).
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 
+// No NCBI counterpart: the room a refused record writes over (item X-wasmcell of line RG-X).
+/// The most entries an `XSink` call makes: `many`'s row of `BLASTAA_SIZE` letters or `many_coded`'s
+/// group of `X_PAIR_GROUP` pairs (`XRecord::void_room`).
+const X_SINK_MOST: usize = if BLASTAA_SIZE > X_PAIR_GROUP {
+    BLASTAA_SIZE
+} else {
+    X_PAIR_GROUP
+};
+
+// No NCBI counterpart: memory only (line RG item X-wasmcell). The least room of a record's first
+// block: at least a sink call's (`X_SINK_MOST`, the room `void_room` writes over) and a power of
+// two, so that a record whose first room is 0 (a wasm build: the caller's count, not a mapped
+// block) grows 32, 64, 128, ... entries, dev's powers of two from 32 on (`XRecord::grow`), and not
+// 28, 56, 112, ... (0.875 to 1.75 times dev's capacity). Where the first room is not 0 (a 64-bit
+// glibc build maps a whole block) the floor changes nothing.
+const X_RECORD_FIRST_FLOOR: usize = X_SINK_MOST.next_power_of_two();
+const _: () = assert!(
+    X_RECORD_FIRST_FLOOR.is_power_of_two() && X_RECORD_FIRST_FLOOR >= X_SINK_MOST,
+    "the first block's floor is a power of two that holds a sink call"
+);
+
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
 /// its own allocation: the first is allocated for the entries its builder gives it (a whole block
@@ -1912,6 +2178,10 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     kept_blocks: Vec<Vec<u32>>,
     /// The entries of `full`.
     before: usize,
+    /// The allocator refused a block's room (`XRefused`): the record is void. Later appends are
+    /// written over its own room (`void_room`) and never read; its run stops
+    /// (`XRunAppendState::record_offset`, `finish`) and the build ends out of memory.
+    refused: bool,
 }
 
 // No NCBI counterpart: a test's count of the blocks `XRecord::pop_back` has freed, on its thread
@@ -1939,13 +2209,20 @@ thread_local! {
 }
 
 impl<const BLOCK: usize> XRecord<BLOCK> {
-    /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows.
+    /// An empty record whose first block holds `first` entries (at most `BLOCK`, at least
+    /// `X_RECORD_FIRST_FLOOR`, a sink call's room `X_SINK_MOST` rounded up to a power of two)
+    /// before it grows; `refused` where the allocator refuses that block (its run then makes no
+    /// appends, `record_offset`).
     fn new(first: usize) -> Self {
+        let mut last = Vec::new();
+        let room = first.min(BLOCK).max(X_RECORD_FIRST_FLOOR.min(BLOCK));
+        let refused = x_try_reserve_exact(&mut last, room).is_err();
         Self {
             full: Vec::new(),
-            last: Vec::with_capacity(first.min(BLOCK)),
+            last,
             kept_blocks: Vec::new(),
             before: 0,
+            refused,
         }
     }
 
@@ -1969,6 +2246,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 
     /// The slices of entries appended since `mark` (`(full_idx, last_len)`), in order.
     fn blocks_from(&self, (full_idx, last_len): (usize, usize)) -> impl Iterator<Item = &[u32]> {
+        debug_assert!(!self.refused, "a refused record is void (`void_room`)");
         let (first, middle, tail) = if full_idx == self.full.len() {
             (&self.last[last_len..], &[][..], None)
         } else {
@@ -1999,27 +2277,55 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     }
 
     /// The room of `n` more entries: the first block grown (up to `BLOCK` entries), or a new block
-    /// (taken from `kept_blocks` when one with room is kept from an earlier wave).
+    /// (taken from `kept_blocks` when one with room is kept from an earlier wave). Where the
+    /// allocator refuses it (or refused one before), `refused` is set and the room is the record's
+    /// own (`void_room`): the sinks write on as with room, so that the neighbour loops test no
+    /// refusal, and the run stops at its next offset (`XRunAppendState::record_offset`).
     #[cold]
     #[inline(never)]
     fn more(&mut self, n: usize) {
+        if self.refused || self.grow(n).is_err() {
+            self.refused = true;
+            self.void_room(n);
+        }
+    }
+
+    /// `more`'s growth, or `XRefused` with the record's entries unchanged.
+    fn grow(&mut self, n: usize) -> Result<(), XRefused> {
         let len = self.last.len();
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
-            self.last.reserve_exact(grown - len);
-            return;
+            return x_try_reserve_exact(&mut self.last, grown - len);
         }
+        // The room of the last block's entry in `full` (one per block: it grows with the hits).
+        x_try_reserve(&mut self.full, 1)?;
         let need = BLOCK.max(n);
         let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
                 reused.clear();
                 reused
             }
-            _ => Vec::with_capacity(need),
+            _ => x_try_with_capacity(need)?,
         };
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
+        Ok(())
+    }
+
+    /// The room of `n` entries in a refused record, without an allocation: its last block's
+    /// entries are dropped and written over. The record is void: its run stops, the build ends out
+    /// of memory and reads none of it (`blocks_from`, `pop_back_with`); `before` takes the dropped
+    /// entries so that `len` still counts every append (`record_offset`).
+    fn void_room(&mut self, n: usize) {
+        self.before += self.last.len();
+        self.last.clear();
+        if self.last.capacity() < n {
+            // `new` gave the first block `X_RECORD_FIRST_FLOOR` entries and later blocks hold
+            // `BLOCK`: only a unit test's record of fewer entries per block (or a record refused
+            // when made, which makes no appends) is short of a sink call's room.
+            self.last.reserve_exact(n);
+        }
     }
 
     /// Hands the last `n` entries to `each`, from the last to the first; when `KEEP` is false,
@@ -2027,6 +2333,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     /// emptied blocks to `kept_blocks` so later waves reuse them without page faults or unmaps.
     #[inline(always)]
     fn pop_back_with<const KEEP: bool>(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
+        debug_assert!(!self.refused, "a refused record is void (`void_room`)");
         loop {
             let len = self.last.len();
             let read = n.min(len);
@@ -2046,7 +2353,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.before -= block.len();
             let old = std::mem::replace(&mut self.last, block);
             if KEEP {
-                self.kept_blocks.push(old);
+                // One entry per block (it grows with the hits): a block the allocator refuses the
+                // room to keep is freed, and a later wave takes a new one (`more`).
+                let _ = x_try_push(&mut self.kept_blocks, old);
             } else {
                 drop(old);
                 #[cfg(test)]
@@ -2256,13 +2565,17 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
 /// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
 /// not, and of BLASTX's arena of the chunks of its appends.
-const fn x_mapped_record_entries() -> usize {
+fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
 
 /// The fewest entries of type `T` that glibc maps whatever its dynamic mmap threshold (above), 0
-/// with another allocator.
-const fn x_mapped_entries<T>() -> usize {
+/// with another allocator (and in a test that builds as with one, `X_TEST_UNMAPPED`).
+fn x_mapped_entries<T>() -> usize {
+    #[cfg(test)]
+    if X_TEST_UNMAPPED.with(std::cell::Cell::get) {
+        return 0;
+    }
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
         X_MAPPED_BYTES / std::mem::size_of::<T>()
     } else {
@@ -2270,15 +2583,19 @@ const fn x_mapped_entries<T>() -> usize {
     }
 }
 
-// No NCBI counterpart: `vector` cleared and zero-filled to `n` entries (as calloc gives them); one
-// short of room is replaced by a zeroed one of `n` entries.
-fn x_zeroed_on<T: Copy + Default>(mut vector: Vec<T>, n: usize) -> Vec<T> {
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1217-1219 (`finalize`)
+// Buffer reuse (LOSAT_X_BPLKPAHEAD, LOSAT_X_BXCLUTPOOL): the PV array is zeroed as `calloc` zeroes
+// NCBI's.
+/// `vector` cleared and zero-filled to `n` entries (as calloc gives them: a build ahead's,
+/// `XFlatSpare::x_room_for`, or a lent set's); one short of room is replaced by a zeroed one of `n`
+/// entries (`x_try_zeroed`), or `XRefused` where the allocator refuses that one.
+fn x_zeroed_on<T: XZeroed + Default>(mut vector: Vec<T>, n: usize) -> Result<Vec<T>, XRefused> {
     if vector.capacity() < n {
-        return vec![T::default(); n];
+        return x_try_zeroed(n);
     }
     vector.clear();
     vector.resize(n, T::default());
-    vector
+    Ok(vector)
 }
 
 // No NCBI counterpart: `vector` with `n` entries for a fill that writes every entry before any is
@@ -2293,14 +2610,18 @@ fn x_zeroed_on<T: Copy + Default>(mut vector: Vec<T>, n: usize) -> Vec<T> {
     clippy::extra_unused_type_parameters,
     reason = "S only keeps one instance per bucket-fill matrix type (see above)"
 )]
-fn x_sized_on<S, T: Copy + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
+fn x_sized_on<S, T: XZeroed + Default>(
+    mut vector: Vec<T>,
+    n: usize,
+    slack: bool,
+) -> Result<Vec<T>, XRefused> {
     if vector.capacity() < n {
-        let mut fresh = vec![T::default(); if slack { n + n / 4 } else { n }];
+        let mut fresh = x_try_zeroed(if slack { n + n / 4 } else { n })?;
         fresh.truncate(n);
-        return fresh;
+        return Ok(fresh);
     }
     vector.resize(n, T::default());
-    vector
+    Ok(vector)
 }
 
 // No NCBI counterpart: buffer reuse (LOSAT_X_BXCLUTPOOL); NCBI frees the vectors.
@@ -2587,6 +2908,30 @@ struct XWorkerRecord<const BLOCK: usize> {
     stop: bool,
 }
 
+// No NCBI counterpart: the room of a worker's record (`x_buckets_with`).
+/// A worker's empty record: its first block of `first` entries (`XRecord::new`) and the room of
+/// `offsets` offsets' appends; where the allocator refuses either, the record is `refused`.
+fn x_worker_record<const BLOCK: usize>(
+    first: usize,
+    offsets: usize,
+) -> (XRecord<BLOCK>, Vec<(i32, u32)>) {
+    let mut targets = XRecord::new(first);
+    let mut per_offset = Vec::new();
+    targets.refused |= x_try_reserve_exact(&mut per_offset, offsets).is_err();
+    (targets, per_offset)
+}
+
+// No NCBI counterpart: why the runs of a record fill stopped (`x_buckets_one_wave`,
+// `x_buckets_waves`).
+/// `OutOfMemory` where the allocator refused a worker's record its room, else `TooLarge`.
+fn x_workers_stop<const BLOCK: usize>(workers: &[XWorkerRecord<BLOCK>]) -> XFlatStop {
+    if workers.iter().any(|worker| worker.targets.refused) {
+        XFlatStop::OutOfMemory
+    } else {
+        XFlatStop::TooLarge
+    }
+}
+
 type XRecordPool<const BLOCK: usize> = Mutex<Vec<(XRecord<BLOCK>, Vec<(i32, u32)>)>>;
 type XWorkerOut<const BLOCK: usize> = Mutex<Vec<XWorkerRecord<BLOCK>>>;
 type XFillScratchPool = Mutex<Vec<(Vec<u32>, Box<XCellSlots>, Vec<u32>)>>;
@@ -2607,7 +2952,7 @@ impl<'a, const BLOCK: usize> XWorkerCollector<'a, BLOCK> {
     ) -> Self {
         let (targets, per_offset) = x_lock(pool)
             .pop()
-            .unwrap_or_else(|| (XRecord::new(first_cap), Vec::with_capacity(per_offset_cap)));
+            .unwrap_or_else(|| x_worker_record(first_cap, per_offset_cap));
         Self {
             worker: Some(XWorkerRecord {
                 targets,
@@ -2646,6 +2991,8 @@ struct XFillScratchSlot<'a> {
     scratch: Option<(Vec<u32>, Box<XCellSlots>, Vec<u32>)>,
     pool: &'a XFillScratchPool,
     keep: bool,
+    /// The allocator refused the room of the largest bucket (`x_buckets_fill_wave` fills none).
+    refused: bool,
 }
 
 impl<'a> XFillScratchSlot<'a> {
@@ -2659,14 +3006,16 @@ impl<'a> XFillScratchSlot<'a> {
             let part = x_lock(firsts).pop().unwrap_or_default();
             (part, Box::new([0u32; X_BUCKET_CELLS]), Vec::new())
         });
+        let mut refused = false;
         if scratch.0.capacity() < largest {
             scratch.0 = Vec::new();
-            scratch.0.reserve_exact(largest);
+            refused = x_try_reserve_exact(&mut scratch.0, largest).is_err();
         }
         Self {
             scratch: Some(scratch),
             pool,
             keep,
+            refused,
         }
     }
 
@@ -2846,13 +3195,18 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
     firsts: &Mutex<Vec<Vec<u32>>>,
     fill_pool: &XFillScratchPool,
     keep_scratch: bool,
-) -> (usize, i32) {
+) -> Result<(usize, i32), XRefused> {
     let ranges = x_bucket_ranges(parts, bucket_starts, starts, hits, pv);
     let statistics = passes.run(
         ranges.len(),
         last_pass,
         || XFillScratchSlot::new(fill_pool, firsts, largest, keep_scratch),
         |slot, range| {
+            // A part without the room of the largest bucket fills none (its slices are not read:
+            // the build ends out of memory).
+            if slot.refused {
+                return None;
+            }
             let (part, cell_slots, overflowed) = slot.parts_mut();
             let (range_buckets, starts, hits, pv) = x_lock(&ranges[range])
                 .take()
@@ -2880,23 +3234,27 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
                 nonempty_count += nonempty;
                 longest_chain = longest_chain.max(longest);
             }
-            (nonempty_count, longest_chain)
+            Some((nonempty_count, longest_chain))
         },
     );
-    let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();
+    if statistics.iter().any(Option::is_none) {
+        return Err(XRefused);
+    }
+    let nonempty_count: usize = statistics.iter().flatten().map(|&(count, _)| count).sum();
     let longest_chain = statistics
         .iter()
+        .flatten()
         .map(|&(_, chain)| chain)
         .max()
         .unwrap_or(0);
-    (nonempty_count, longest_chain)
+    Ok((nonempty_count, longest_chain))
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix; `BLOCK` is the
 // record's (`XRecord`; a unit test takes smaller blocks), `CHUNK` the least appends a run makes
 // between its reports to `appended` (`X_COUNT_CHUNK`; a unit test takes 1, so that the runs'
 // stops before the build's end show), `max_appends` the bound on the appends (`None`:
-// `x_max_appends`; a unit test takes smaller ones, as `x_flat_of`).
+// `x_max_bucket_appends`; a unit test takes smaller ones, as `x_flat_of`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`)
 // NCBI builds a query chunk's table on one thread before the search threads start
@@ -2906,10 +3264,11 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
 /// into its own `XRecord` (`<= parts` records rather than one per run); when the backbone exceeds
 /// `X_WAVE_CELLS` (word sizes 6 and 7), the build proceeds in waves of last letters (reusing the
 /// workers' `XRecord` blocks and growing `hits` wave-by-wave so intermediate buffers stay one wave
-/// wide instead of the whole table, cutting page faults and unmaps). A run stops only where the
-/// build's appends pass `x_max_appends` (`TooLarge` at any part or wave). On the final wave (or the
-/// sole wave for word size 5), each worker reads its record from its last append back and frees
-/// each block once read (`XRecord::pop_back_with::<false>`).
+/// wide instead of the whole table, cutting page faults and unmaps). A run stops where the build's
+/// appends pass `x_max_bucket_appends` (`TooLarge` at any part or wave) or where the allocator
+/// refuses the room it needs (`OutOfMemory`). On the final wave
+/// (or the sole wave for word size 5), each worker reads its record from its last append back and
+/// frees each block once read (`XRecord::pop_back_with::<false>`).
 #[inline(always)]
 fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     scores: S,
@@ -2932,7 +3291,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
+    let max_appends = max_appends.unwrap_or_else(|| x_max_bucket_appends(backbone_size));
     let pooled = fill.pooled;
 
     // The vectors in the count-and-fill builder's order: the starts (its counts) first, the hits
@@ -2961,8 +3320,14 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
         XFlatTableVectors::default()
     };
     // One more entry: the number of hits.
-    let starts = x_sized_on::<S, _>(kept.starts, backbone_size + 1, false);
-    let cuts = XBucketCuts::new(word_size, locations, fill.parts);
+    let Ok(starts) = x_sized_on::<S, _>(kept.starts, backbone_size + 1, false) else {
+        x_buckets_give_back(pooled, Vec::new(), kept.hits, kept.pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
+    let Ok(cuts) = XBucketCuts::new(word_size, locations, fill.parts) else {
+        x_buckets_give_back(pooled, starts, kept.hits, kept.pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
     let parts = fill.parts.min(cuts.len());
     let tasks = if fill.extra.is_some() {
         fill.parts.max(parts)
@@ -3014,12 +3379,17 @@ enum XBucketCuts<'a> {
 }
 
 impl<'a> XBucketCuts<'a> {
-    fn new(word_size: usize, locations: &'a [(i32, i32)], parts: usize) -> Self {
-        if parts > 1 {
-            Self::Parts(x_offset_parts(word_size, locations, x_bucket_pieces(parts)))
+    /// `XRefused` where the allocator refuses the room of the runs (`x_offset_parts`).
+    fn new(word_size: usize, locations: &'a [(i32, i32)], parts: usize) -> Result<Self, XRefused> {
+        Ok(if parts > 1 {
+            Self::Parts(x_offset_parts(
+                word_size,
+                locations,
+                x_bucket_pieces(parts),
+            )?)
         } else {
             Self::Single(locations)
-        }
+        })
     }
 
     fn len(&self) -> usize {
@@ -3081,11 +3451,21 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
 
     #[inline(always)]
     fn record_offset(&mut self, offset: i32, emit: impl FnOnce(&mut XRecord<BLOCK>)) -> bool {
+        // One check per offset of the allocator's refusal (`XRecord::refused`), before its appends:
+        // a record refused its room when made, or at an earlier offset (whose appends it wrote over
+        // its own entries, `XRecord::void_room`), makes no more; its run stops, and so do the others
+        // (`stopped`); the build ends out of memory (`x_workers_stop`).
+        if self.worker.targets.refused {
+            self.stop = true;
+            return false;
+        }
         let before = self.worker.targets.len();
         emit(&mut self.worker.targets);
         let appends = self.worker.targets.len() - before;
         if appends != 0 {
-            self.worker.per_offset.push((offset, appends as u32));
+            if !x_try_push(&mut self.worker.per_offset, (offset, appends as u32)) {
+                self.worker.targets.refused = true;
+            }
             self.run_appends += appends;
         }
         if self.prior + self.run_appends > self.max_appends {
@@ -3104,7 +3484,17 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
         true
     }
 
+    /// Stops the run where the allocator refused the room of a value it keeps (`false`, as
+    /// `record_offset` returns where the run stops).
+    fn refuse(&mut self) -> bool {
+        self.worker.targets.refused = true;
+        self.stop = true;
+        false
+    }
+
     fn finish(mut self, part: usize, buckets: usize) {
+        // A refusal at the run's last offset (`record_offset` checks before each offset's appends).
+        self.stop |= self.worker.targets.refused;
         if self.stop {
             self.stopped.store(true, Ordering::Relaxed);
         } else if self.parts > 1 && self.run_appends > self.reported {
@@ -3128,12 +3518,20 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
     }
 }
 
-// No NCBI counterpart: gives pooled vectors back on `TooLarge` (`x_buckets_one_wave`,
-// `x_buckets_waves`).
-fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>) {
+// No NCBI counterpart: gives pooled vectors back on `TooLarge` or `OutOfMemory` (`x_buckets_with`,
+// `x_buckets_one_wave`, `x_buckets_waves`, `x_bx_buckets_with`). The hits are dropped, not pooled:
+// past the bound they hold the earlier waves' hits (up to the bound x 4 B), and on targets where
+// the pool keeps large vectors they would stay resident while the reference table is built.
+fn x_buckets_give_back<H: XPooledOffset + Default>(
+    pooled: bool,
+    mut starts: Vec<u32>,
+    hits: Vec<H>,
+    mut pv: Vec<u32>,
+) {
+    drop(hits);
     if pooled {
-        let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut pv);
-        let refused = x_flat_pool::<i32>().take_back(vectors).err();
+        let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut Vec::<H>::new(), &mut pv);
+        let refused = x_flat_pool::<H>().take_back(vectors).err();
         drop(refused);
     }
 }
@@ -3173,9 +3571,10 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         false,
         || (),
         |(), part| {
+            let (targets, per_offset) = x_worker_record(first_cap, per_offset_cap);
             let mut worker = XWorkerRecord {
-                targets: XRecord::new(first_cap),
-                per_offset: Vec::with_capacity(per_offset_cap),
+                targets,
+                per_offset,
                 runs: Vec::new(),
                 stop: false,
             };
@@ -3202,15 +3601,32 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
     drop(cuts);
     let total: usize = workers.iter().map(|w| w.targets.len()).sum();
     if workers.iter().any(|w| w.stop) || total > max_appends {
+        let stop = x_workers_stop(&workers);
         #[cfg(test)]
-        X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
+        if let XFlatStop::TooLarge = stop {
+            X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
+        }
         drop(workers);
         x_buckets_give_back(pooled, starts, kept_hits, kept_pv);
-        return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
+        return XBucketBuild::Built(Some(stop.x_built()));
     }
 
-    let mut pv = x_zeroed_on(kept_pv, (backbone_size >> PV_ARRAY_BTS) + 1);
-    let mut hits = x_sized_on::<S, _>(kept_hits, total, pooled);
+    let pv = x_zeroed_on(kept_pv, (backbone_size >> PV_ARRAY_BTS) + 1);
+    let (mut pv, mut hits) = match pv {
+        Ok(pv) => match x_sized_on::<S, _>(kept_hits, total, pooled) {
+            Ok(hits) => (pv, hits),
+            Err(XRefused) => {
+                drop(workers);
+                x_buckets_give_back(pooled, starts, Vec::<i32>::new(), pv);
+                return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+            }
+        },
+        Err(XRefused) => {
+            drop(workers);
+            x_buckets_give_back(pooled, starts, kept_hits, Vec::new());
+            return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+        }
+    };
     let passes = XBucketPasses::latched(parts, None);
     let empty_record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
     let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
@@ -3223,7 +3639,7 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         &empty_record_pool,
     );
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
-    let (nonempty_count, longest_chain) = x_buckets_fill_wave::<true>(
+    let filled = x_buckets_fill_wave::<true>(
         backbone_size,
         0,
         &bucket_starts,
@@ -3239,6 +3655,10 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         false,
     );
     drop(firsts);
+    let Ok((nonempty_count, longest_chain)) = filled else {
+        x_buckets_give_back(pooled, starts, hits, pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
     starts[backbone_size] = total as u32;
     let mut pv_array_bts = PV_ARRAY_BTS;
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
@@ -3315,7 +3735,9 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     let Some(start) = words.word_start(word, offset) else {
                         return true;
                     };
-                    run_starts.push(start);
+                    if !x_try_push(&mut run_starts, start) {
+                        return state.refuse();
+                    }
                     state.record_offset(offset, |targets| {
                         words.for_each_word_from(&start, word, &wave0.letters, targets);
                     })
@@ -3332,24 +3754,34 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     let wave0_workers = x_into_inner(workers_out);
     let wave0_total: usize = wave0_workers.iter().map(|w| w.targets.len()).sum();
     if wave0_workers.iter().any(|w| w.stop) || wave0_total > max_appends {
+        let stop = x_workers_stop(&wave0_workers);
         #[cfg(test)]
-        X_APPENDS_AT_TOO_LARGE.with(|made| made.set(wave0_total));
+        if let XFlatStop::TooLarge = stop {
+            X_APPENDS_AT_TOO_LARGE.with(|made| made.set(wave0_total));
+        }
         drop(wave0_workers);
         drop(word_starts);
         drop(record_pool);
         x_buckets_give_back(pooled, starts, kept_hits, kept_pv);
-        return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
+        return XBucketBuild::Built(Some(stop.x_built()));
     }
 
     // Hits vector: reuse pooled buffer if it fits wave 0, else allocate a mapped block so later
     // waves' `reserve_exact` moves pages in place (`mremap`) without copying or zeroing.
-    let mut hits = if kept_hits.capacity() != 0 && kept_hits.capacity() >= wave0_total {
+    let hits = if kept_hits.capacity() != 0 && kept_hits.capacity() >= wave0_total {
         let mut reused = kept_hits;
         reused.clear();
-        reused
+        Ok(reused)
     } else {
         drop(kept_hits);
-        Vec::with_capacity(wave0_total.max(x_mapped_entries::<i32>()))
+        x_try_with_capacity(wave0_total.max(x_mapped_entries::<i32>()))
+    };
+    let Ok(mut hits) = hits else {
+        drop(wave0_workers);
+        drop(word_starts);
+        drop(record_pool);
+        x_buckets_give_back(pooled, starts, Vec::<i32>::new(), kept_pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
     };
 
     let mut word_starts = Some(word_starts);
@@ -3358,7 +3790,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
 
-    let run_waves = |passes: XBucketPasses<'_>| -> bool {
+    let run_waves = |passes: XBucketPasses<'_>| -> Result<(), XFlatStop> {
         for wave_index in 0..waves {
             let is_last = wave_index + 1 == waves;
             let (wave, workers, wave_total) = match first_wave.take() {
@@ -3402,11 +3834,14 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     let workers = x_into_inner(workers_out);
                     let wave_total: usize = workers.iter().map(|w| w.targets.len()).sum();
                     if workers.iter().any(|w| w.stop) || prior + wave_total > max_appends {
+                        let stop = x_workers_stop(&workers);
                         #[cfg(test)]
-                        X_APPENDS_AT_TOO_LARGE.with(|made| made.set(prior + wave_total));
-                        return false;
+                        if let XFlatStop::TooLarge = stop {
+                            X_APPENDS_AT_TOO_LARGE.with(|made| made.set(prior + wave_total));
+                        }
+                        return Err(stop);
                     }
-                    hits.reserve_exact(wave_total);
+                    x_try_reserve_exact(&mut hits, wave_total)?;
                     (wave, workers, wave_total)
                 }
             };
@@ -3454,22 +3889,22 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                 &empty_firsts,
                 &fill_pool,
                 !is_last,
-            );
+            )?;
             nonempty_count += wave_nonempty;
             longest_chain = longest_chain.max(wave_longest);
             hits_base += wave_total;
         }
-        true
+        Ok(())
     };
 
-    let fits = XBucketPasses::with_gang(parts, run_waves);
+    let waved = XBucketPasses::with_gang(parts, run_waves);
 
     drop(record_pool);
     drop(fill_pool);
     drop(word_starts);
-    if !fits {
+    if let Err(stop) = waved {
         x_buckets_give_back(pooled, starts, hits, kept_pv);
-        return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
+        return XBucketBuild::Built(Some(stop.x_built()));
     }
     starts[backbone_size] = hits_base as u32;
     let mut pv_array_bts = PV_ARRAY_BTS;
@@ -3477,7 +3912,10 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1213-1222 (`finalize`)
-    let mut pv = x_zeroed_on(kept_pv, (backbone_size >> pv_array_bts) + 1);
+    let Ok(mut pv) = x_zeroed_on(kept_pv, (backbone_size >> pv_array_bts) + 1) else {
+        x_buckets_give_back(pooled, starts, hits, Vec::new());
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
     for (index, bounds) in starts.windows(2).enumerate() {
         if bounds[1] > bounds[0] {
             compressed_pv_set(&mut pv, index, pv_array_bts);
@@ -3622,6 +4060,10 @@ struct XBucketChunks {
     /// The query offset of the appends being made, above the cells' indices.
     high: u32,
     total: usize,
+    /// The allocator refused the room of a chunk (`XRefused`): the appends that need one are
+    /// written over the arena's first chunk (`void_entry`), and the build ends out of memory
+    /// (`x_bx_buckets_with`, one check per query offset).
+    refused: bool,
 }
 
 // No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
@@ -3636,13 +4078,23 @@ static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
 impl XBucketChunks {
     /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
-    /// whichever thread fills it (`x_mapped_record_entries`).
+    /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
+    /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
+    /// allocator refuses it (its part then makes no appends, `x_bx_buckets_with`).
     fn new(buckets: usize) -> Self {
-        let arena = X_BX_ARENAS
-            .take(x_mapped_record_entries())
-            .unwrap_or_else(|| Vec::with_capacity(x_mapped_record_entries()));
+        let first = x_mapped_record_entries();
+        let idle = if first == 0 {
+            None
+        } else {
+            X_BX_ARENAS.take(first)
+        };
+        let arena = match idle {
+            Some(arena) => Ok(arena),
+            None => x_try_with_capacity(first.max(X_BX_CHUNK as usize)),
+        };
+        let refused = arena.is_err();
         Self {
-            arena,
+            arena: arena.unwrap_or_default(),
             next_entry: vec![0; buckets],
             first: vec![u32::MAX; buckets],
             last: vec![u32::MAX; buckets],
@@ -3650,25 +4102,41 @@ impl XBucketChunks {
             link: Vec::new(),
             high: 0,
             total: 0,
+            refused,
         }
     }
 
-    /// A new chunk for bucket `b`: the arena index of its first entry.
+    /// A new chunk for bucket `b`: the arena index of its first entry. Where the allocator refuses
+    /// its room (or refused one before), `refused` is set and the index is `void_entry`'s, the
+    /// chunks unchanged: `one` writes on as into a chunk, so that the neighbour loops test no
+    /// refusal, and the part stops at its offset's end (`x_bx_buckets_with`).
     #[cold]
     #[inline(never)]
     fn open(&mut self, b: usize) -> u32 {
+        if self.refused {
+            return self.void_entry();
+        }
         let chunk = self.link.len() as u32;
         let entries = self.arena.len() + X_BX_CHUNK as usize;
         if entries > self.arena.capacity() {
             // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
             // a buffer at that address later does not inherit its touched bytes.
             X_BX_ARENAS.x_disown(&self.arena);
+            // `resize`'s growth.
+            if x_try_reserve(&mut self.arena, X_BX_CHUNK as usize).is_err() {
+                return self.void_entry();
+            }
         }
         self.arena.resize(entries, 0);
         // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
-        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units.
+        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units
+        // (`x_reserve_mapped`'s growth).
         if self.link.len() == self.link.capacity() {
-            x_reserve_mapped(&mut self.link, 4);
+            let growth = x_mapped_growth(&self.link, 4);
+            if x_try_reserve_exact(&mut self.link, growth).is_err() {
+                self.arena.truncate(entries - X_BX_CHUNK as usize);
+                return self.void_entry();
+            }
         }
         self.link.push(u32::MAX);
         match self.last[b] {
@@ -3678,6 +4146,20 @@ impl XBucketChunks {
         self.last[b] = chunk;
         self.chunks[b] += 1;
         chunk * X_BX_CHUNK
+    }
+
+    /// The arena index a refused part's appends are written to, without an allocation: the last
+    /// entry of the arena's first chunk, so that a bucket's next append opens a chunk again (`one`)
+    /// and its count (`count`) stays as it was. The part's chunks are void: the build ends out of
+    /// memory and reads none of them.
+    fn void_entry(&mut self) -> u32 {
+        self.refused = true;
+        if self.arena.len() < X_BX_CHUNK as usize {
+            // Within the chunk's room `new` reserved (a part refused it there makes no appends).
+            debug_assert!(self.arena.capacity() >= X_BX_CHUNK as usize);
+            self.arena.resize(X_BX_CHUNK as usize, 0);
+        }
+        X_BX_CHUNK - 1
     }
 
     /// The entries of bucket `b`.
@@ -3806,12 +4288,14 @@ fn x_bx_buckets_on<const WORD: usize>(
 // changes no value NCBI computes.
 /// The query offsets of `locations` cut into `parts` runs of about as many offsets each (fewer runs
 /// where there are fewer offsets; one empty run where there are none), in order: each run's
-/// segments. One run is the offsets of `locations` in the serial builders' order.
+/// segments. One run is the offsets of `locations` in the serial builders' order. `XRefused` where
+/// the allocator refuses the room of the runs or of their segments (one check per run or segment,
+/// `x_try_push`; as `x_chunks` of the count-and-fill builder in parts).
 fn x_offset_parts(
     word_size: usize,
     locations: &[(i32, i32)],
     parts: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Result<Vec<Vec<(i32, i32)>>, XRefused> {
     let word = word_size as i64;
     let offsets = |&(left, right): &(i32, i32)| {
         usize::try_from(i64::from(right) - word + 2 - i64::from(left)).unwrap_or(0)
@@ -3820,7 +4304,8 @@ fn x_offset_parts(
     let parts = parts.clamp(1, total.max(1));
     // The first offset (in order) of run `part`.
     let bound = |part: usize| (part * total).div_ceil(parts);
-    let mut runs: Vec<Vec<(i32, i32)>> = vec![Vec::new(); parts];
+    let mut runs: Vec<Vec<(i32, i32)>> = x_try_with_capacity(parts)?;
+    runs.resize_with(parts, Vec::new);
     let (mut part, mut placed) = (0usize, 0usize);
     for &(left, right) in locations {
         let to = i64::from(right) - word + 1;
@@ -3831,12 +4316,17 @@ fn x_offset_parts(
             }
             let take = ((bound(part + 1) - placed) as i64).min(to - from + 1);
             // Offsets from..=from + take - 1: the segment's right end less what follows them.
-            runs[part].push((from as i32, (from + take - 1 + word - 1) as i32));
+            if !x_try_push(
+                &mut runs[part],
+                (from as i32, (from + take - 1 + word - 1) as i32),
+            ) {
+                return Err(XRefused);
+            }
             placed += take as usize;
             from += take;
         }
     }
-    runs
+    Ok(runs)
 }
 
 // No NCBI counterpart: one piece of the query offsets of a bucket fill in parts (`x_bx_buckets_with`).
@@ -3847,7 +4337,7 @@ struct XBucketPiece {
     /// there is only one piece).
     offset: usize,
     /// Whether the piece stopped: its worker's appends, or the workers' together, passed the
-    /// table's most (`x_max_appends`), or another piece stopped.
+    /// table's most (`x_max_bx_bucket_appends`), or another piece stopped.
     stop: bool,
 }
 
@@ -3995,17 +4485,20 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// them. The fill declines a query of more than `X_U16_LETTERS` letters.
 ///
 /// In `parts` (line NP, SC9e: a BLASTX unit under the cap, `LOSAT_X_BXBUILDPAR`, `blastx/x_bx_mem.rs`;
-/// 1: on this thread), the same table slot for slot: the query offsets in order cut into runs
-/// (`x_offset_parts`), each run's appends in chunks of its own (the run's appends in order); a
-/// bucket's appends are then its runs' in run order, the appends of the serial fill in order, and
-/// its slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
+/// 1: on this thread), the same table slot for slot: the query offsets in order cut into pieces
+/// (`x_offset_parts`, `x_bucket_pieces`) that the parts take in turn, each part's appends in chunks
+/// of its own (its pieces' appends in order, with each piece's count per bucket); a bucket's
+/// appends are then its pieces' in piece order, the appends of the serial fill in order, and its
+/// slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
 /// words: 2^`X_BUCKET_SHIFT` cells), are counted, laid out and filled as on one thread, each range
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
-/// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
-/// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
-/// those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
-/// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK` the
-/// least appends a run makes between its reports to `appended` (as `x_buckets_with`'s).
+/// fill's but for a pass over each bucket's pieces. A piece stops where the build's appends pass
+/// `x_max_bx_bucket_appends` (its part's chunks', the parts' together, or another piece's stop,
+/// which follows one of those), where the serial fill stops: `TooLarge` at any part; or where the
+/// allocator refused its part's chunks their room: `OutOfMemory`.
+/// `max_appends` is that bound (`None`: `x_max_bx_bucket_appends`; a unit test takes smaller ones,
+/// as `x_buckets_with`), `CHUNK` the least appends a piece makes between its reports to `appended`
+/// (as `x_buckets_with`'s).
 /// `word_of` gives `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -4022,7 +4515,7 @@ fn x_bx_buckets_with<S, H, Q, const CHUNK: usize>(
 ) -> XBucketBuild<H>
 where
     S: CompressedScores,
-    H: XQueryOffset + XPooledOffset,
+    H: XQueryOffset + XPooledOffset + XZeroed,
     Q: XQueryWord + ?Sized,
 {
     if query.len() > X_U16_LETTERS {
@@ -4037,7 +4530,7 @@ where
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
+    let max_appends = max_appends.unwrap_or_else(|| x_max_bx_bucket_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
 
@@ -4046,11 +4539,17 @@ where
     // pieces, taken by the parts in turn (a part that is slower, or whose pieces have more appends,
     // takes fewer): each part appends its pieces to chunks of its own, so that a bucket's chunks
     // of a part hold its pieces' appends in piece order, and each piece keeps its number of appends
-    // per bucket. A piece stops where the serial fill would: its part's appends past
-    // `max_appends` (the parts' together, `appended`, at more than one). The parts' chunks and the
-    // pieces in order, or `None` where the build's appends pass `max_appends`.
-    let fill = |parts: usize| -> Option<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>)> {
-        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts));
+    // per bucket. A piece stops where the serial fill would: after the query offset at which its
+    // part's chunks (the appends of all the part's pieces so far) pass `max_appends`, or the parts'
+    // appends together do (`appended`, at more than one), or where the allocator refused its part's
+    // chunks their room (one check per query offset); a part whose chunks passed it, or were
+    // refused, makes no more appends (its later pieces stop at once). So each part's chunks hold at
+    // most `max_appends` and one query offset's appends, on one part or more
+    // (`x_max_bx_bucket_appends` keeps their `u32` indices). The parts' chunks and the pieces in
+    // order, or `XFlatStop::TooLarge` where the build's appends pass `max_appends`,
+    // `XFlatStop::OutOfMemory` where the allocator refused a part's chunks.
+    let fill = |parts: usize| -> Result<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>), XFlatStop> {
+        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts))?;
         let parts = parts.min(cuts.len());
         let multi_piece = cuts.len() > 1;
         let appended = std::sync::atomic::AtomicUsize::new(0);
@@ -4076,10 +4575,12 @@ where
                 if multi_piece {
                     appends.counts_into(&mut collector.before);
                 }
-                let mut stop = false;
-                // This piece's appends and the part not yet added to `appended`.
-                let start_total = appends.total;
-                let mut reported = 0usize;
+                // The part's chunks passed `max_appends`, or the allocator refused them their room,
+                // in an earlier piece (which stopped).
+                let mut stop = appends.total > max_appends || appends.refused;
+                // The part's appends up to its last report to `appended` in this piece (from the
+                // piece's start: an earlier piece's appends after its last report are not added).
+                let mut reported = appends.total;
                 for &segment in &cuts[piece] {
                     if stop {
                         break;
@@ -4088,13 +4589,12 @@ where
                         x_for_each_offset(word_size, query, &[segment], |offset, word| {
                             appends.high = (offset as u32) << 16;
                             words.for_each_word(word_of(word), appends);
-                            let run_appends = appends.total - start_total;
-                            if run_appends > max_appends {
+                            if appends.total > max_appends || appends.refused {
                                 return false;
                             }
-                            if parts > 1 && run_appends - reported >= CHUNK {
+                            if parts > 1 && appends.total - reported >= CHUNK {
                                 let more =
-                                    run_appends - std::mem::replace(&mut reported, run_appends);
+                                    appends.total - std::mem::replace(&mut reported, appends.total);
                                 if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
                                     || stopped.load(Ordering::Relaxed)
                                 {
@@ -4137,18 +4637,23 @@ where
             let task = worker.task;
             workers[task] = Some(worker);
         }
-        // A stop shows that the build's appends pass `max_appends`; else the workers' appends
-        // together are the serial fill's at its end.
+        // A stop shows that the build's appends pass `max_appends` or that the allocator refused a
+        // part's chunks (`OutOfMemory`, checked first); else the workers' appends together are the
+        // serial fill's at its end.
         let total: usize = workers.iter().flatten().map(|w| w.appends.total).sum();
         if pieces.iter().any(|piece| piece.stop) || total > max_appends {
+            if workers.iter().flatten().any(|w| w.appends.refused) {
+                return Err(XFlatStop::OutOfMemory);
+            }
             #[cfg(test)]
             X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
-            return None;
+            return Err(XFlatStop::TooLarge);
         }
-        Some((workers, pieces))
+        Ok((workers, pieces))
     };
-    let Some((workers, pieces)) = fill(parts) else {
-        return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
+    let (workers, pieces) = match fill(parts) {
+        Ok(filled) => filled,
+        Err(stop) => return XBucketBuild::Built(Some(stop.x_built())),
     };
 
     // Per bucket: its first slot of `hits`, after those of the buckets before.
@@ -4164,10 +4669,20 @@ where
     } else {
         XFlatTableVectors::default()
     };
-    // One more entry: the number of hits.
-    let mut starts = x_sized_on::<S, _>(kept.starts, backbone_size + 1, false);
-    let mut hits = x_sized_on::<S, _>(kept.hits, total, pooled);
-    let mut pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
+    // One more entry: the number of hits. Where the allocator refuses one of the vectors, the
+    // others go back (`x_buckets_give_back`) and the build ends out of memory.
+    let Ok(mut starts) = x_sized_on::<S, _>(kept.starts, backbone_size + 1, false) else {
+        x_buckets_give_back(pooled, Vec::new(), kept.hits, kept.pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
+    let Ok(mut hits) = x_sized_on::<S, _>(kept.hits, total, pooled) else {
+        x_buckets_give_back(pooled, starts, Vec::<H>::new(), kept.pv);
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
+    let Ok(mut pv) = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1) else {
+        x_buckets_give_back(pooled, starts, hits, Vec::new());
+        return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
+    };
 
     // Ranges of whole buckets of about as many appends each, with their slices of the vectors.
     let slices = x_bucket_ranges(
@@ -4931,14 +5446,16 @@ pub(crate) fn x_bp_build_compressed_lookup(
     locations: &[(i32, i32)],
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
         return None;
     }
-    let reference =
-        || try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations);
+    let reference = || {
+        try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
+            .map(|built| built.map(XCompressedLookup::Reference))
+    };
     if !x_bpclut_on() {
-        return reference().map(XCompressedLookup::Reference);
+        return reference();
     }
     match x_build_flat_in_pool(
         word_size,
@@ -4948,11 +5465,12 @@ pub(crate) fn x_bp_build_compressed_lookup(
         pool,
         x_flat_args,
     )? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
         // builds its table itself (`XFlatArgs::x_ahead`).
         XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
-        XFlatBuild::TooLarge => reference().map(XCompressedLookup::Reference),
+        XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5011,7 +5529,9 @@ pub(crate) fn x_bp_flat_ahead_table(
 ) -> Option<XFlatCompressedLookup> {
     match x_clut_par::x_flat_ahead_stripes_in_pool(matrix, appends, query, pool, spare, segments)? {
         XFlatBuild::Table(table) => Some(table),
-        XFlatBuild::TooLarge => None,
+        // A build ahead that the allocator refuses gives no table either: the block builds its
+        // own after its predecessor's table is freed (`blast_engine/x_lookup_ahead.rs`).
+        XFlatBuild::TooLarge | XFlatBuild::OutOfMemory => None,
     }
 }
 
@@ -5027,7 +5547,7 @@ pub(crate) fn x_tbn_build_compressed_lookup(
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     x_build_compressed_on(word_size, scaled_threshold, query, locations, false, 1)
 }
 
@@ -5043,10 +5563,10 @@ pub(crate) fn x_tbn_build_compressed_lookup_of(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     let reference = || {
         try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-            .map(XCompressedLookup::Reference)
+            .map(|built| built.map(XCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -5091,8 +5611,9 @@ pub(crate) fn x_tbn_build_compressed_lookup_of(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5116,11 +5637,13 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XBxCompressedLookup> {
-    let wide = |built: Option<XCompressedLookup>| {
-        built.map(|table| match table {
-            XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-            XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+) -> Option<Result<XBxCompressedLookup, NativeError>> {
+    let wide = |built: Option<Result<XCompressedLookup, NativeError>>| {
+        built.map(|built| {
+            built.map(|table| match table {
+                XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
+                XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+            })
         })
     };
     if query.len() > X_U16_LETTERS || !x_bpclut_on() {
@@ -5150,13 +5673,14 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
     };
     let reference = || {
         try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-            .map(XBxCompressedLookup::Reference)
+            .map(|built| built.map(XBxCompressedLookup::Reference))
     };
     let wide_built = match bucket {
         XBucketBuild::Built(built) => {
             return match built? {
-                XFlatBuild::Table(table) => Some(XBxCompressedLookup::Flat(table)),
+                XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
                 XFlatBuild::TooLarge => reference(),
+                XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
             };
         }
         XBucketBuild::Declined => x_flat_in_parts::<i32>(
@@ -5180,8 +5704,9 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
         }),
     };
     match wide_built? {
-        XFlatBuild::Table(table) => Some(XBxCompressedLookup::Wide(table)),
+        XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Wide(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5204,7 +5729,7 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
     locations: &[(i32, i32)],
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
         return None;
     }
@@ -5234,13 +5759,14 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
             )
         });
         return match built? {
-            XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+            XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
             // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
             // builds its table itself (`XFlatArgs::x_ahead`).
             XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
+            XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
             XFlatBuild::TooLarge => {
                 try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
-                    .map(XCompressedLookup::Reference)
+                    .map(|built| built.map(XCompressedLookup::Reference))
             }
         };
     }
@@ -5268,7 +5794,7 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
     query: &[u8],
     locations: &[(i32, i32)],
     parts: usize,
-) -> Option<XBxCompressedLookup> {
+) -> Option<Result<XBxCompressedLookup, NativeError>> {
     let word_size = WORD;
     if query.len() > X_U16_LETTERS {
         return x_build_compressed_on(
@@ -5279,14 +5805,16 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
             x_bx_clut_pool(),
             parts,
         )
-        .map(|table| match table {
-            XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-            XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+        .map(|built| {
+            built.map(|table| match table {
+                XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
+                XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+            })
         });
     }
     let reference = || {
         try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
-            .map(XBxCompressedLookup::Reference)
+            .map(|built| built.map(XBxCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -5323,8 +5851,9 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XBxCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XBxCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 
@@ -5396,10 +5925,10 @@ fn x_build_compressed_on(
     locations: &[(i32, i32)],
     pooled: bool,
     parts: usize,
-) -> Option<XCompressedLookup> {
+) -> Option<Result<XCompressedLookup, NativeError>> {
     let reference = || {
         try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
-            .map(XCompressedLookup::Reference)
+            .map(|built| built.map(XCompressedLookup::Reference))
     };
     if !x_bpclut_on() {
         return reference();
@@ -5444,8 +5973,9 @@ fn x_build_compressed_on(
         }),
     };
     match built? {
-        XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
+        XFlatBuild::Table(table) => Some(Ok(XCompressedLookup::Flat(table))),
         XFlatBuild::TooLarge => reference(),
+        XFlatBuild::OutOfMemory => Some(Err(NativeError::out_of_memory())),
     }
 }
 

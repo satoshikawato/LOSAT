@@ -584,7 +584,8 @@ impl<'d> AlnMap<'d> {
 
     /// `GetWholeAlnSeqString` of `row` and `buffer`, with the insert alignment starts, starts and
     /// lengths, `scrn_width`, and the screen lefts and rights (`whole_aln_seq_string`, outfmt 1-4), the
-    /// letters read by `seq_string` (`GetSeqString`), or, without `letters`, its per-line
+    /// letters read by `seq_string` (`GetSeqString`, added after the bytes `buffer` holds:
+    /// `aln_letters_into`), or, without `letters`, its per-line
     /// coordinates alone (`screen_coords`, outfmt 0): the one owner of the coordinates of a
     /// row's lines. The gap character is `-` and the end character a space (`x_PrepareRowData`,
     /// showalign.cpp:1209-1215). `emit(left, right)` gets each screen's entries of `scrn_lefts`
@@ -595,7 +596,7 @@ impl<'d> AlnMap<'d> {
     /// `int` are `i32`, and a quotient stored in an `int` is cut to 32 bits.) A row of width 3 counts
     /// its alignment positions and screens in its nucleotides (`scrn_width` multiplied by `width`). Without
     /// `letters` the insert pointers are null (`record_inserts` is false) and no letter is read:
-    /// the coordinates do not depend on them. Inlined into its two callers, so that the one without
+    /// the coordinates do not depend on them. Inlined into its callers, so that the one without
     /// letters (`screen_coords`) has no code of theirs.
     #[inline(always)]
     fn aln_seq_string(
@@ -613,7 +614,6 @@ impl<'d> AlnMap<'d> {
         let scrn_width = scrn_width.wrapping_mul(width);
         let record_coords = scrn_width != 0;
         if let Some(letters) = letters.as_mut() {
-            letters.buffer.clear();
             letters
                 .buffer
                 .reserve(self.aln_stop().wrapping_add(1) as usize);
@@ -776,6 +776,24 @@ impl<'d> AlnMap<'d> {
             rights.push_back(right);
         })?;
         Ok(out)
+    }
+
+    /// The letters of `GetWholeAlnSeqString` of row `row` (`whole_aln_seq_string`'s `buffer`, of
+    /// screens of width 0: the XML reports'), added to `out` after the bytes it holds, so that the
+    /// rows of many HSPs share one buffer (`blast_formatter::structured`'s made `Hit`s).
+    pub(crate) fn aln_letters_into(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let mut inserts = std::collections::VecDeque::new();
+        let letters = Letters {
+            sequences,
+            buffer: out,
+            inserts: &mut inserts,
+        };
+        self.aln_seq_string(row, 0, Some(letters), |_, _| {})
     }
 
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular

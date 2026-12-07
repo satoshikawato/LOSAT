@@ -328,42 +328,55 @@ fn resolve_chain_parent(chained: &Path) -> Option<PathBuf> {
     Some(resolved_parent.join(file_name))
 }
 
+/// Whether [`paths_equal`] folds the ASCII case of the last names it compares: on Windows. The
+/// forms `_by` take the rule as an argument, so that the tests check both rules on every platform.
+const FOLD_NAME_CASE: bool = cfg!(windows);
+
 /// Whether the last names of the paths `a` and `b` of [`missing_target_chain`] differ as
-/// [`paths_equal`] compares them (ASCII case folded on Windows): the paths that
-/// [`resolve_chain_parent`] makes of them end in these names, so they differ too, whatever
-/// their folders resolve to. `false` where one has no last name (none of the chain's paths).
+/// [`paths_equal`] compares them ([`last_names_differ_by`] with [`FOLD_NAME_CASE`]).
 fn last_names_differ(a: &Path, b: &Path) -> bool {
+    last_names_differ_by(a, b, FOLD_NAME_CASE)
+}
+
+/// Whether the last names of `a` and `b` differ as [`paths_equal_by`] compares them with
+/// `fold_case` ([`names_equal`]): the paths that [`resolve_chain_parent`] makes of `a` and `b`
+/// end in these names, so they differ too, whatever their folders resolve to. `false` where one
+/// has no last name (none of the chain's paths).
+fn last_names_differ_by(a: &Path, b: &Path, fold_case: bool) -> bool {
     let (Some(a), Some(b)) = (a.file_name(), b.file_name()) else {
         return false;
     };
-    #[cfg(windows)]
-    {
-        !a.as_encoded_bytes()
-            .eq_ignore_ascii_case(b.as_encoded_bytes())
-    }
-    #[cfg(not(windows))]
-    {
-        a != b
-    }
+    !names_equal(a, b, fold_case)
 }
 
-/// Compares two resolved non-existent target paths, folding ASCII case on Windows.
+/// Compares two resolved non-existent target paths, folding ASCII case on Windows
+/// ([`paths_equal_by`] with [`FOLD_NAME_CASE`]).
 fn paths_equal(a: &Path, b: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let (Some(a_parent), Some(b_parent)) = (a.parent(), b.parent()) else {
-            return a == b;
-        };
-        let (Some(a_name), Some(b_name)) = (a.file_name(), b.file_name()) else {
-            return a == b;
-        };
-        a_parent == b_parent
-            && a_name
-                .as_encoded_bytes()
-                .eq_ignore_ascii_case(b_name.as_encoded_bytes())
+    paths_equal_by(a, b, FOLD_NAME_CASE)
+}
+
+/// Compares two resolved non-existent target paths: as [`Path`]s, or where `fold_case`, their
+/// folders as [`Path`]s and their last names with ASCII case folded ([`names_equal`]).
+fn paths_equal_by(a: &Path, b: &Path, fold_case: bool) -> bool {
+    if !fold_case {
+        return a == b;
     }
-    #[cfg(not(windows))]
-    {
+    let (Some(a_parent), Some(b_parent)) = (a.parent(), b.parent()) else {
+        return a == b;
+    };
+    let (Some(a_name), Some(b_name)) = (a.file_name(), b.file_name()) else {
+        return a == b;
+    };
+    a_parent == b_parent && names_equal(a_name, b_name, true)
+}
+
+/// Whether two last names are one name: byte for byte, or with ASCII case folded where
+/// `fold_case`.
+fn names_equal(a: &std::ffi::OsStr, b: &std::ffi::OsStr, fold_case: bool) -> bool {
+    if fold_case {
+        a.as_encoded_bytes()
+            .eq_ignore_ascii_case(b.as_encoded_bytes())
+    } else {
         a == b
     }
 }

@@ -223,6 +223,7 @@ pub(super) fn write_tblastn_tabular(
             length: &record_length,
             parsed,
             records: tab.subject_records,
+            seen: Default::default(),
         },
         ShownSubjects::Database {
             reported,

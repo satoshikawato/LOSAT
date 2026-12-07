@@ -67,7 +67,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         match self.names {
             SubjectNames::Records(records) => {
                 match (self.queries.records.get(q_idx), records.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                    (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
                     _ => false,
                 }
             }

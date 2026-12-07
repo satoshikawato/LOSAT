@@ -2240,11 +2240,13 @@ pub(super) fn refuse_unreportable(
                     .found_at(q_idx, s_idx as usize)
                     .is_some_and(|(_, own)| own),
                 None => subject_records.get(s_idx as usize).is_some_and(|subject| {
-                    crate::report::query_anchored::subject_is_query_record(record, subject)
+                    crate::report::query_anchored::subject_is_query_record(record, subject, None)
                 }),
             };
             let asked = match database {
-                None => record.believed().is_some_and(|ids| ids.shared.is_some()),
+                None => crate::report::query_anchored::subject_section_asked(record, false, || {
+                    reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)
+                }),
                 Some(_) => {
                     own_found.is_some()
                         && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)

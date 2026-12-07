@@ -130,6 +130,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         records: &records,
         length: &|_| 4,
         protein: false,
+        found: Default::default(),
     };
     let mut made = SubjectNameCache::new(&set);
     made.get(0, "BLASTN").unwrap();
@@ -150,6 +151,7 @@ fn a_subject_sets_names_go_to_the_cache_of_the_next_call_and_are_not_made_again(
         records: &records,
         length: &|_| 4,
         protein: false,
+        found: Default::default(),
     };
     let mut first = SubjectNameCache::new(&subjects);
     let made: *const SubjectNames = first.get(1, "BLASTN").unwrap().names().unwrap();
@@ -503,4 +505,77 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
     }
     let (names, length) = cache.hit(None, 0, "BLASTP").unwrap();
     assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
+}
+
+// Line RG-XT item X7-6 (step 2): the `Hit` of a `-subject` record whose Seq-align id NCBI's scope
+// finds as a query has the query Bioseq's names and length (`XmlSubjects::found` by the subject
+// index as the ordinal, as a database sequence's by its ordinal id); another record, another
+// query's report, a report made after NCBI dropped the queries and a search without a find (every
+// caller today: the default) show the record's own.
+#[test]
+fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let records = [
+        FastaRecord::new("Subject_1".to_string(), b"one", b"ACGT"),
+        FastaRecord::new("Subject_2".to_string(), b"two", b"ACGTAC"),
+    ];
+    let length = |s_idx: usize| [4, 6][s_idx];
+    let own = XmlSubjects::Records {
+        records: &records,
+        length: &length,
+        protein: false,
+        found: Default::default(),
+    };
+    assert!(own.found(0, 1).is_none());
+    let mut own_cache = SubjectNameCache::new(&own);
+    let own_names = |cache: &mut SubjectNameCache<'_, '_>, s_idx: usize| {
+        let (names, length) = cache.hit(Some(0), s_idx, "BLASTN").unwrap();
+        (names.id.clone(), names.title.clone(), length)
+    };
+    let (own_one, own_two) = (own_names(&mut own_cache, 0), own_names(&mut own_cache, 1));
+    assert_eq!((&own_two.1[..], own_two.2), (&b"two"[..], 6));
+
+    let mut seen = FoundShown::default();
+    seen.note_generated(
+        (0, 1),
+        Some(QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"query title",
+            length: 148,
+            letters: b"ACGT",
+        }),
+        false,
+    );
+    let found = XmlSubjects::Records {
+        records: &records,
+        length: &length,
+        protein: false,
+        found: FoundHits {
+            query_bioseqs: seen.numbered_from(0),
+            protein: false,
+        },
+    };
+    assert!(std::ptr::eq(
+        found.found(0, 1).unwrap(),
+        seen.of(0, 1).unwrap()
+    ));
+    let mut cache = SubjectNameCache::new(&found);
+    let (names, length) = cache.hit(Some(0), 1, "BLASTN").unwrap();
+    assert_eq!(
+        (&names.id[..], &names.title[..], length),
+        (&b"Query_1"[..], &b"query title"[..], 148)
+    );
+    // Another record, another query, a report without the queries: the record's own.
+    assert_eq!(own_names(&mut cache, 0), own_one);
+    let (names, length) = cache.hit(Some(1), 1, "BLASTN").unwrap();
+    assert_eq!(
+        (&names.id, &names.title, length),
+        (&own_two.0, &own_two.1, own_two.2)
+    );
+    let (names, length) = cache.hit(None, 1, "BLASTN").unwrap();
+    assert_eq!(
+        (&names.id, &names.title, length),
+        (&own_two.0, &own_two.1, own_two.2)
+    );
 }

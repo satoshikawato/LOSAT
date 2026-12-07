@@ -18,8 +18,8 @@ use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
-    SamLetters, SamRow, SamSequence,
+    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
+    SamKey, SamLetters, SamRow, SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -41,7 +41,8 @@ pub(crate) struct SubjectLengths<'a> {
 /// query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id
 /// that `GetAccVer` gives from the sequence's Seq-align id and the query's ids
 /// (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that Bioseq and
-/// the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15).
+/// the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15; a `-subject`
+/// record's, `report::sam::record_reference`, line RG-XT item X7-6).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam<'s>(
     document: &mut SamDocument,
@@ -80,7 +81,7 @@ pub(crate) fn add_blastn_sam<'s>(
             let seen = (finds.of)(q_idx, s_idx);
             let ((id, key), offset) = match subjects {
                 SubjectNames::Records(records) => (
-                    (fasta_sam_id(&records[s_idx]), SamKey::Own(s_idx as u64)),
+                    record_reference(&records[s_idx], seen, s_idx),
                     subject_placements.offset(s_idx) as i32,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq

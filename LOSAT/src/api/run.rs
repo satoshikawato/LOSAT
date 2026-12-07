@@ -799,6 +799,9 @@ fn run_local_entry(
     // How the reading of the query records ended, which the search meets in its batch
     // (`Inputs::query_end`).
     let end = inputs.end();
+    // The ids of the records' reading, which the search resolves its `-subject` finds in as the
+    // command line does (`InputRecords::id_scope`); a database search reads no subject record.
+    super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
         let settings = start.settings();
         return match command {

@@ -940,7 +940,18 @@ pub use crate::config::ScoringMatrix;
 // query and the subjects) are read together, by the reading of the library API's `read_inputs`.
 // A query is read as the command line's query batches read it (`read_query_records`): the records
 // before the reader's error, and the error, which the run meets in its batch.
-pub use crate::api::input::{parse_deflines_of, read_query_records, read_search_inputs};
+pub use crate::api::input::{
+    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope,
+};
+// The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
+// run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).
+pub use crate::seqid::id_scope::IdScope;
+
+/// The ids of the reading of `records` under `-parse_deflines` (`read_search_inputs`), which LOSAT
+/// Web keeps with the handles of both inputs and gives their run (`set_id_scope`).
+pub fn input_id_scope(records: &crate::api::InputRecords) -> Option<std::sync::Arc<IdScope>> {
+    records.id_scope.clone()
+}
 pub use crate::blastinput::fasta_reader::{
     read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };

@@ -185,13 +185,8 @@ fn run_inner(
     // An RPSTBLASTN run (`BlastxArgs::rpstblastn`) is the NCBI application rpstblastn: its
     // settings, messages and query batches are that program's (`args::ProgramName`).
     let program = args.program();
-    // `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and `-subject`
-    // query-repeat checks); skipping it on `-db` avoids unused per-query hashing and map growth.
-    // A query that the scope finds a subject record by is resolved where the loop takes its
-    // batch (`SubjectRecords::resolve`, line RG-XT item X7-6), not refused at its read.
-    let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> = (args.parse_deflines
-        && args.db.is_none())
-    .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
+    // The ids of the `-subject` search's records (`BlastxArgs::run`).
+    let id_scope = &args.id_scope;
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;
@@ -259,7 +254,7 @@ fn run_inner(
     let (subject_range, mut subjects) = read_subjects(SubjectRead {
         args,
         settings: &settings,
-        id_scope: &id_scope,
+        id_scope,
         subject_file,
         archive: &archive,
         strategy: &strategy,
@@ -1487,7 +1482,7 @@ pub(super) fn batch_titles(
 /// `parsed`: the records' Seq-ids, `report::RecordsParsed`), as a database sequence's is
 /// (`report::query_bioseq::check` with `Named::Record`): the finds that the reports write
 /// (`FoundShown`, empty in a batch without one), else LOSAT's refusal.
-fn check_subject_finds(
+pub(super) fn check_subject_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     results: &[BatchResults],
